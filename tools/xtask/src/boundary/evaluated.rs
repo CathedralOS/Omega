@@ -1,7 +1,9 @@
-//! Check one concrete Build invocation through the same package planner used by omega --check.
+//! Check concrete Build invocations through the same package planner used by omega --check.
 use package_compilation::build_declarations::DependencyPurpose;
 use package_compilation::build_execution::BuildSnapshotRequest;
-use package_manager::project::{RootBuildInputs, open_check_subjects};
+use package_manager::project::{
+    CheckSubject, OfflineCheckBatch, RootBuildInputs, open_check_subjects,
+};
 use std::path::{Path, PathBuf};
 use target::TargetProfile;
 
@@ -18,16 +20,23 @@ pub(super) fn run(args: &[String]) -> Result<(), u8> {
 }
 
 struct Options {
-    entry: PathBuf,
-    target: TargetProfile,
+    entries: Vec<PathBuf>,
+    targets: Vec<TargetProfile>,
     profile: Option<String>,
     arguments: Vec<String>,
 }
 
 impl Options {
     fn parse(args: &[String]) -> Result<Self, String> {
-        let (entry, mut rest) = args.split_first().ok_or("expected a subsystem build.omg")?;
-        let mut target = None;
+        let count = args
+            .iter()
+            .take_while(|argument| !argument.starts_with('-'))
+            .count();
+        let (entries, mut rest) = args.split_at(count);
+        if entries.is_empty() {
+            return Err("expected a subsystem build.omg".into());
+        }
+        let mut targets = None;
         let mut profile = None;
         while !rest.is_empty() {
             match rest {
@@ -35,8 +44,23 @@ impl Options {
                     rest = remaining;
                     break;
                 }
-                [flag, name, remaining @ ..] if flag == "--target" && target.is_none() => {
-                    target = Some(name.as_str());
+                [flag, name, remaining @ ..] if flag == "--target" && targets.is_none() => {
+                    targets = Some(vec![
+                        TargetProfile::from_omega_target_name(Some(name))
+                            .map_err(|error| error.message)?,
+                    ]);
+                    rest = remaining;
+                }
+                [flag, remaining @ ..] if flag == "--all-hosted" && targets.is_none() => {
+                    use target::TargetPlatformFamily::{Linux, Macos, Windows};
+                    targets = Some(
+                        TargetProfile::ALL
+                            .into_iter()
+                            .filter(|profile| {
+                                matches!(profile.platform_family(), Linux | Macos | Windows)
+                            })
+                            .collect::<Vec<_>>(),
+                    );
                     rest = remaining;
                 }
                 [flag, name, remaining @ ..] if flag == "--profile" && profile.is_none() => {
@@ -47,8 +71,13 @@ impl Options {
             }
         }
         Ok(Self {
-            entry: PathBuf::from(entry),
-            target: TargetProfile::from_omega_target_name(target).map_err(|error| error.message)?,
+            entries: entries.iter().map(PathBuf::from).collect(),
+            targets: match targets {
+                Some(selected) => selected,
+                None => vec![
+                    TargetProfile::from_omega_target_name(None).map_err(|error| error.message)?,
+                ],
+            },
             profile,
             arguments: rest.to_vec(),
         })
@@ -64,59 +93,129 @@ impl Drop for Scratch {
 
 fn evaluate(root: &Path, options: Options) -> Result<(), String> {
     let root = root.canonicalize().map_err(|error| error.to_string())?;
-    let entry = root
-        .join(options.entry)
-        .canonicalize()
-        .map_err(|error| error.to_string())?;
-    if !entry.starts_with(root.join("source/subsystems")) || !entry.ends_with("build.omg") {
-        return Err("expected a build.omg under source/subsystems".into());
-    }
+    let entries = options
+        .entries
+        .iter()
+        .map(|path| {
+            let entry = root
+                .join(path)
+                .canonicalize()
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            if !entry.starts_with(root.join("source/subsystems")) || !entry.ends_with("build.omg") {
+                return Err(format!(
+                    "expected a build.omg under source/subsystems: {}",
+                    path.display()
+                ));
+            }
+            Ok(entry)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let path = std::env::temp_dir().join(format!("omega-boundary-{}", std::process::id()));
     std::fs::create_dir(&path).map_err(|error| error.to_string())?;
     let scratch = Scratch(path);
-    let snapshot = (options.profile.is_some() || !options.arguments.is_empty()).then(|| {
-        BuildSnapshotRequest::for_activation(false)
-            .with_invocation(options.profile, options.arguments)
-    });
-    let targets = [options.target];
-    let subjects = open_check_subjects(
-        &entry,
-        &targets,
-        true,
-        false,
-        &scratch.0,
-        RootBuildInputs {
-            snapshot,
-            ..Default::default()
-        },
-        &|_| Ok(()),
-    )
-    .map_err(messages)?;
+    let mut batch = (entries.len() > 1).then(OfflineCheckBatch::default);
     let mut violations = Vec::new();
-    let mut count = 0;
-    for subject in subjects {
-        count += 1;
-        let entry = subject.entry.strip_prefix(&root).unwrap_or(&subject.entry);
-        let result = subject
-            .products
-            .map_err(messages)
-            .and_then(|products| audit_subject(&root, products, options.target, &mut violations));
-        match result {
-            Ok(stats) => println!(
-                "Evaluated {} for {}. {stats}",
-                entry.display(),
-                options.target.target_name()
-            ),
-            Err(reason) => violations.push(format!("{}: {reason}", entry.display())),
+    let mut reused = 0;
+    for (index, entry) in entries.iter().enumerate() {
+        let directory = scratch.0.join(index.to_string());
+        std::fs::create_dir(&directory).map_err(|error| error.to_string())?;
+        let before = violations.len();
+        let prior = batch.as_ref().map_or(0, OfflineCheckBatch::reused_handoffs);
+        if let Err(reason) = audit_entry(
+            &root,
+            entry,
+            &options,
+            &directory,
+            batch.as_mut(),
+            &mut violations,
+        ) {
+            violations.push(format!("{}: {reason}", entry.display()));
+        }
+        if let Some(current) = &mut batch {
+            reused += current.reused_handoffs().saturating_sub(prior);
+            if violations.len() != before {
+                *current = OfflineCheckBatch::default();
+            }
         }
     }
-    if count == 0 {
-        return Err("Build produced no checkable subjects".into());
+    if batch.is_some() {
+        println!(
+            "Requested {} roots and {} targets. Reused {reused} dependency handoffs.",
+            entries.len(),
+            options.targets.len()
+        );
     }
     if !violations.is_empty() {
         violations.sort();
         violations.dedup();
         return Err(violations.join("\n"));
+    }
+    Ok(())
+}
+
+fn audit_entry(
+    root: &Path,
+    entry: &Path,
+    options: &Options,
+    directory: &Path,
+    batch: Option<&mut OfflineCheckBatch>,
+    violations: &mut Vec<String>,
+) -> Result<(), String> {
+    let snapshot = (options.profile.is_some() || !options.arguments.is_empty()).then(|| {
+        BuildSnapshotRequest::for_activation(false)
+            .with_invocation(options.profile.clone(), options.arguments.clone())
+    });
+    let inputs = RootBuildInputs {
+        snapshot,
+        ..Default::default()
+    };
+    let subjects: Box<dyn Iterator<Item = CheckSubject> + '_> = match batch {
+        Some(batch) => Box::new(
+            batch
+                .open(entry, &options.targets, directory, inputs, &|_| Ok(()))
+                .map_err(messages)?,
+        ),
+        None => Box::new(
+            open_check_subjects(
+                entry,
+                &options.targets,
+                true,
+                false,
+                directory,
+                inputs,
+                &|_| Ok(()),
+            )
+            .map_err(messages)?,
+        ),
+    };
+    let mut count = 0;
+    for subject in subjects {
+        count += 1;
+        let entry = subject.entry.strip_prefix(root).unwrap_or(&subject.entry);
+        let products = match subject.products {
+            Ok(products) => products,
+            Err(errors) => {
+                violations.push(format!("{}: {}", entry.display(), messages(errors)));
+                continue;
+            }
+        };
+        for &target in &options.targets {
+            let start = violations.len();
+            match audit_subject(root, &products, target, violations) {
+                Ok(stats) => println!(
+                    "Evaluated {} for {}. {stats}",
+                    entry.display(),
+                    target.target_name()
+                ),
+                Err(reason) => violations.push(reason),
+            }
+            for finding in &mut violations[start..] {
+                *finding = format!("{} [{}]: {finding}", entry.display(), target.target_name());
+            }
+        }
+    }
+    if count == 0 {
+        return Err("Build produced no checkable subjects".into());
     }
     Ok(())
 }
@@ -131,7 +230,7 @@ fn messages(errors: Vec<impl std::fmt::Display>) -> String {
 
 fn audit_subject(
     root: &Path,
-    products: package_manager::project::ProjectProducts,
+    products: &package_manager::project::ProjectProducts,
     target: TargetProfile,
     violations: &mut Vec<String>,
 ) -> Result<String, String> {
@@ -281,6 +380,151 @@ mod tests {
     use super::*;
     use crate::boundary::build_fixture;
     use std::fs;
+
+    #[test]
+    fn multi_root_options_keep_build_arguments_and_one_target_selection() {
+        let parsed = Options::parse(&[
+            "a/build.omg".into(),
+            "b/build.omg".into(),
+            "--all-hosted".into(),
+            "--profile".into(),
+            "release".into(),
+            "--".into(),
+            "--target".into(),
+            "app".into(),
+        ])
+        .unwrap();
+        assert_eq!(parsed.entries.len(), 2);
+        assert_eq!(
+            parsed.targets,
+            [
+                TargetProfile::LinuxArm64,
+                TargetProfile::LinuxX64,
+                TargetProfile::MacosArm64,
+                TargetProfile::MacosX64,
+                TargetProfile::WindowsX64,
+                TargetProfile::WindowsArm64
+            ]
+        );
+        assert_eq!(parsed.profile.as_deref(), Some("release"));
+        assert_eq!(parsed.arguments, ["--target", "app"]);
+        assert!(
+            Options::parse(&[
+                "a/build.omg".into(),
+                "--target".into(),
+                "linux_arm64".into(),
+                "--all-hosted".into()
+            ])
+            .is_err()
+        );
+        assert!(Options::parse(&["--all-hosted".into()]).is_err());
+    }
+
+    #[test]
+    fn overlapping_roots_keep_each_target_and_invalidate_changed_descendants() {
+        let path = std::env::temp_dir().join(format!("omega-audit-batch-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        let scratch = Scratch(path);
+        let root = scratch.0.canonicalize().unwrap();
+        let base = root.join("source/subsystems");
+        for (folder, name, paths) in [
+            ("interpreter/first", "first", vec!["../byte-sequences"]),
+            ("interpreter/second", "second", vec!["../byte-sequences"]),
+            (
+                "interpreter/byte-sequences",
+                "interpreter_byte_sequences",
+                vec!["../memory-extents"],
+            ),
+            (
+                "interpreter/memory-extents",
+                "interpreter_memory_extents",
+                vec![],
+            ),
+            ("compiler/source-to-psi", "compiler_source_to_psi", vec![]),
+        ] {
+            let folder = base.join(folder);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("build.omg"), build_fixture(name, &paths)).unwrap();
+        }
+        let leaf = base.join("interpreter/memory-extents/build.omg");
+        let original = fs::read_to_string(&leaf).unwrap();
+        let targets = [TargetProfile::LinuxX64, TargetProfile::LinuxArm64];
+        let mut batch = OfflineCheckBatch::default();
+        for (step, (name, source, hits)) in [
+            ("first", original.clone(), 0),
+            ("second", original.clone(), 4),
+            ("second", format!("\n{original}"), 0),
+            (
+                "second",
+                build_fixture(
+                    "interpreter_memory_extents",
+                    &["../../compiler/source-to-psi"],
+                ),
+                0,
+            ),
+            ("second", original, 4),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            fs::write(&leaf, source).unwrap();
+            let entry = base.join(format!("interpreter/{name}/build.omg"));
+            let independent_directory = root.join(format!("independent-{step}"));
+            let shared_directory = root.join(format!("batch-{step}"));
+            let before = batch.reused_handoffs();
+            let actual = batch
+                .open(
+                    &entry,
+                    &targets,
+                    &shared_directory,
+                    RootBuildInputs::default(),
+                    &|_| Ok(()),
+                )
+                .unwrap()
+                .next()
+                .unwrap()
+                .products
+                .unwrap();
+            assert_eq!(batch.reused_handoffs() - before, hits, "{step}");
+            for target in targets {
+                let standalone = independent_directory.join(target.target_name());
+                let expected = open_check_subjects(
+                    &entry,
+                    &[target],
+                    true,
+                    false,
+                    &standalone,
+                    RootBuildInputs::default(),
+                    &|_| Ok(()),
+                )
+                .unwrap()
+                .next()
+                .unwrap()
+                .products
+                .unwrap();
+                let mut independent = Vec::new();
+                let mut shared = Vec::new();
+                let control = audit_subject(&root, &expected, target, &mut independent).unwrap();
+                assert_eq!(
+                    audit_subject(&root, &actual, target, &mut shared).unwrap(),
+                    control
+                );
+                assert!(
+                    actual.select(target).unwrap().package_inputs().unwrap()
+                        == expected.select(target).unwrap().package_inputs().unwrap()
+                );
+                assert_eq!(shared, independent);
+                if step == 3 {
+                    assert!(shared.iter().any(|finding| {
+                        finding.contains("forbidden build.omg path dependency")
+                            && finding.contains("compiler/source-to-psi")
+                    }));
+                } else {
+                    assert!(shared.is_empty(), "{shared:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn executed_profile_selects_the_dependency_even_when_hidden_in_a_helper() {

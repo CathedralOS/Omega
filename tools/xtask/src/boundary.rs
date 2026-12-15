@@ -2227,7 +2227,7 @@ pub fn run(args: &[String]) -> Result<(), u8> {
         [flag] if flag == "--ownership" => true,
         _ => {
             eprintln!(
-                "usage: mbx xtask check-boundary [--ownership | --evaluate <build.omg> [--target <name>] [--profile <name>] [-- <build args>...]]"
+                "usage: mbx xtask check-boundary [--ownership | --evaluate <build.omg>... [--target <name> | --all-hosted] [--profile <name>] [-- <build args>...]]"
             );
             return Err(2);
         }
