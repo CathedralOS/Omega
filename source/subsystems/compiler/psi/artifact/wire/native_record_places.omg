@@ -7,6 +7,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/error.omg as codec;
+use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
 use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
@@ -219,6 +220,8 @@ public data Place [copy] {
 
 public data Locals {
     slots: [Place; 64];
+    roots: [u64; 64];
+    root_count: u64;
     cases: [CaseFields; 64];
     case_count: u64;
     ids: [u64; 64];
@@ -240,6 +243,7 @@ public machine declarations(
     locals.total = 0;
     locals.case_count = 0;
     locals.established = 0;
+    locals.root_count = 0;
     n.ok && locals.count <= locals.slots.length && read_places(bytes, pos, records, locals, 0, n.value as u64)
 }
 
@@ -503,10 +507,19 @@ public machine establish(
             invalid,
         _ -> {
             let row: Place = locals.slots[id - 1];
+            let top: u64 = locals.root_count;
             transition {
+                row.multiplicity == |tags|::MULTIPLICITY_AFFINE && top >= locals.roots.length -> invalid,
                 result.prefix.multiplicity != row.multiplicity || row.live || operation != row.producer || row.storage != result.prefix.structural_type ->
                     invalid,
                 _ -> {
+                    match row.multiplicity == |tags|::MULTIPLICITY_AFFINE && top < locals.roots.length {
+                        true -> {
+                            locals.roots[top] = id;
+                            locals.root_count = top + 1;
+                        },
+                        false -> {}
+                    };
                     locals.slots[id - 1].live = true;
                     locals.established = locals.established + 1;
                     locals.slots[id - 1]
@@ -563,4 +576,36 @@ public machine field_position(
             _ -> find(locals, field, identity, first, count, index + 1)
         }
     }
+}
+
+// A whole affine case without claims or cleanup code still needs its
+// exact DiscardRoot on return, in reverse establishment order.
+public machine return_cleanup(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @Locals,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        remaining > locals.roots.length -> false,
+        !discard_root(bytes, pos, locals.roots[remaining - 1]) -> false,
+        _ -> return_cleanup(bytes, pos, locals, remaining - 1)
+    }
+}
+
+machine discard_root(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    dest: u64
+) -> bool {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+    mutable action: |operands|::AffineCleanupAction;
+    mutable transfers: [|operands|::ClaimTransfer; 0];
+    mutable obligations: [u64; 0];
+    let status: u8 = |operands|::decode_affine_cleanup_action(@mutable reader, bytes, @mutable action, @mutable transfers[..], @mutable obligations[..]);
+    pos.offset = reader.offset;
+    status == |codec|::CODEC_OK && action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && action.subject.place == dest && dest != 0
 }

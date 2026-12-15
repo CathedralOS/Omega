@@ -453,7 +453,20 @@ public machine test_case_uses_only_the_selected_payload(
         ..
     };
     bufs.publish_input.machine_count = 1;
+    bufs.publish_input.block_exts[0] = |canonical_publish|::PublishedBlockExt {
+        block_slot: 0,
+        has_cleanup_override: true,
+        cleanup_count: 1,
+        ..
+    };
+    bufs.publish_input.block_ext_count = 1;
+    bufs.publish_input.machines[0].block_ext_count = 1;
+    bufs.publish_input.cleanup_actions[0] = |canonical_publish|::PublishedCleanupAction { tag: 1, place_id: 1, .. };
+    bufs.publish_input.cleanup_action_count = 1;
     require_ok(admit(bufs));
+    bufs.publish_input.block_exts[0].cleanup_count = 0;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.block_exts[0].cleanup_count = 1;
     bufs.publish_input.struct_ops[0].id_a = 3;
     require_ok(!admit_published(bufs, true));
     // Unknown cases fail at publication, before the native reader.

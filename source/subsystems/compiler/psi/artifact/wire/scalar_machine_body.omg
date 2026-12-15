@@ -1268,8 +1268,9 @@ machine read_blocks(
                             _ -> {
                                 let ok: bool = read_operations(locals, bytes, pos, ops, sites, row.id, body, arguments, end, start);
                                 mutable guards: CrashGuards = CrashGuards { .. };
-                                transition ok && read_exit(bytes, pos, arguments, body, @mutable row, @mutable guards) {
+                                transition ok && read_exit(locals, bytes, pos, arguments, body, @mutable row, @mutable guards) {
                                     true -> {
+                                        locals.root_count = 0;
                                         table.rows[index] = row;
                                         table.guards[index] = guards;
                                         table.count = index + 1;
@@ -1374,6 +1375,7 @@ machine read_crash_exit(
 }
 
 machine read_exit(
+    locals: @|local_records|::Locals,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     arguments: @mutable [u64],
@@ -1383,12 +1385,13 @@ machine read_exit(
 ) -> bool {
     let offset: u64 = pos.offset;
     transition offset < bytes.length && bytes[offset] == |terminator|::TAG_CRASH {
-        true -> read_crash_exit(bytes, pos, body, row, guards),
-        false -> read_ordinary_exit(bytes, pos, arguments, body, row)
+        true -> locals.root_count == 0 && read_crash_exit(bytes, pos, body, row, guards),
+        false -> read_ordinary_exit(locals, bytes, pos, arguments, body, row)
     }
 }
 
 machine read_ordinary_exit(
+    locals: @|local_records|::Locals,
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     arguments: @mutable [u64],
@@ -1399,14 +1402,15 @@ machine read_ordinary_exit(
     let head: |terminator|::TerminatorHead = decoded.head;
     pos.offset = decoded.offset;
     transition {
-        decoded.code != |terminator|::OK || head.list_count_a != 0 || head.list_count_b != 0 -> false,
+        decoded.code != |terminator|::OK || (head.list_count_a as u64) != locals.root_count || head.list_count_b != 0 -> false,
+        locals.root_count != 0 && head.tag != |terminator|::TAG_RETURN && head.tag != |terminator|::TAG_RETURN_UNIT -> false,
         head.tag == |terminator|::TAG_RETURN -> {
             row.exit = ScalarExit::Return { edge: head.primary_id, value: head.secondary_id };
-            byte_is(bytes, pos, 0)
+            |local_records|::return_cleanup(bytes, pos, locals, locals.root_count) && byte_is(bytes, pos, 0)
         },
         head.tag == |terminator|::TAG_RETURN_UNIT -> {
             row.exit = ScalarExit::ReturnUnit { edge: head.primary_id };
-            byte_is(bytes, pos, 0)
+            |local_records|::return_cleanup(bytes, pos, locals, locals.root_count) && byte_is(bytes, pos, 0)
         },
         head.tag == |terminator|::TAG_JUMP -> {
             let jump: ScalarSuccessor = read_successor(bytes, pos, arguments, body);
