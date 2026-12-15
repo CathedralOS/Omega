@@ -2725,7 +2725,7 @@ machine finish_expression_type(
                         },
                         |exprs|::ExpressionNode::Member { value } -> {
                             let raw_recv_ty: u32 = get_expr_type(typed, value.receiver);
-                            let recv_ty: u32 = deref_once_if_ref(@typed.pool, raw_recv_ty);
+                            let recv_ty: u32 = reference_carrier(@typed.pool, raw_recv_ty, |tside|::MAX_TYPES);
                             let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv_ty);
                             match {
                                 (recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY) && is_collection_length(source, @tables.expressions.path_text, value.member) ->
@@ -3629,7 +3629,7 @@ machine ranking_view(
         true -> {
             // Type lowering already erased constraints. Collection length
             // has the unsigned result type, while a field keeps its declared type.
-            let ty: u32 = reference_carrier(pool, subject, pool.count as u64);
+            let ty: u32 = reference_carrier(pool, subject, |tside|::MAX_TYPES);
             let kind: u8 = |tside|::type_kind(pool, ty);
             match {
                 kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY ->

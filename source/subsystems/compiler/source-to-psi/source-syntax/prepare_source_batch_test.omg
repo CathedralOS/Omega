@@ -286,6 +286,7 @@ public machine test_measure_body_diagnostics_precede_preparation()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap
 {
+    check_type("machine walk(xs: @[u8]) terminates by xs.Length {}", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
     check_type("data Counter { value: u64; } machine walk(c: Counter) terminates by c.missing {}", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
     check_type("data Counter { value: u64; } measure Bad(c: Counter) -> u64 { c.missing }", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
     check_type("measure Counter::Order lexicographic { value }", |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
@@ -331,7 +332,7 @@ public machine test_ranking_defaults_follow_the_typed_subject()
     let none: u32 = |catalog|::RANKING_VIEW_NULL;
 
     // No declaration interns the name of the builtin observation.
-    let source: @[u8] = "machine count(xs: @[u8]) terminates by xs.length {} machine slice(xs: @[u8]) terminates by xs {} machine fixed(xs: [u8; 4]) terminates by xs {} machine written(xs: @[u8]) terminates by xs -> Slice::Length {}";
+    let source: @[u8] = "machine count(xs: @@[u8]) terminates by xs.length {} machine slice(xs: @[u8]) terminates by xs {} machine fixed(xs: [u8; 4]) terminates by xs {} machine written(xs: @[u8]) terminates by xs -> Slice::Length {}";
     type_file(source, @mutable file, @mutable symbols, @mutable typed);
     expect(@symbols, @typed, "count", natural);
     expect(@symbols, @typed, "slice", collection);
