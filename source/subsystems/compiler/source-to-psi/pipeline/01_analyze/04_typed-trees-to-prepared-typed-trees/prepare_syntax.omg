@@ -89,17 +89,6 @@ public data ConstDeclEntry [copy] {
     const_symbol: u32;
 }
 
-public data TemplateCustodySummary [copy] {
-    has_witness: bool;
-    has_custody: bool;
-    witness_subject_count: u64;
-    custody_subject_count: u64;
-    witness_view_argument_count: u64;
-    custody_view_argument_count: u64;
-    witness_has_rank_range: bool;
-    custody_has_rank_range: bool;
-}
-
 public machine is_ok(
     prepared: @|pside|::PreparedSyntaxSideTable
 ) -> bool {
@@ -320,6 +309,7 @@ machine validate_generic_parameter_binders(
 // Validates that a generic template's interface is copyable and records canonical
 // template flags via `{stage04_template_copy_validation}` and `{stage04_specialization_index}`.
 machine validate_generic_machine_template(
+    typed: @|tside|::TypedSyntaxSideTable,
     declaration: |machines|::Machine,
     machine_symbol: u32,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
@@ -352,16 +342,20 @@ machine validate_generic_machine_template(
         true -> |pside|::set_sym_flag_bits(prepared, machine_symbol, |pside|::SYM_FLAG_COPYABLE | |pside|::SYM_FLAG_TEMPLATE_VALIDATED),
         false -> |pside|::set_sym_flag_bits(prepared, machine_symbol, |pside|::SYM_FLAG_TEMPLATE_VALIDATED)
     };
-    let has_ranking_subjects: bool = declaration.ranking_subjects.count > 0u32;
+    let owner: u64 = machine_symbol as u64;
+    let custody: |tside|::RankingExpressionCustody = match owner > 0 && owner <= typed.ranking_expression_custody.length {
+        true -> typed.ranking_expression_custody[owner - 1],
+        false -> |tside|::RankingExpressionCustody { .. }
+    };
     let custody_check: |copy_val|::RankingCustodyCheck = |copy_val|::RankingCustodyCheck {
-        has_witness: has_ranking_subjects,
-        has_custody: has_ranking_subjects,
+        has_witness: declaration.ranking_subjects.count != 0,
+        has_custody: custody.subjects.count != 0 || custody.view_arguments.count != 0 || custody.rank_range.arena_index != 0,
         witness_subject_count: declaration.ranking_subjects.count as u64,
-        custody_subject_count: declaration.ranking_subjects.count as u64,
+        custody_subject_count: custody.subjects.count as u64,
         witness_view_argument_count: declaration.ranking_view_arguments.count as u64,
-        custody_view_argument_count: declaration.ranking_view_arguments.count as u64,
+        custody_view_argument_count: custody.view_arguments.count as u64,
         witness_has_rank_range: declaration.ranking_range.arena_index != 0u32,
-        custody_has_rank_range: declaration.ranking_range.arena_index != 0u32
+        custody_has_rank_range: custody.rank_range.arena_index != 0u32
     };
     match |copy_val|::ranking_witness_custody_matches(custody_check) {
         false ->
@@ -369,36 +363,6 @@ machine validate_generic_machine_template(
         true -> {}
     };
     prepared.metrics.template_checks_count = increment_u32_saturating(prepared.metrics.template_checks_count);
-}
-
-// Explicit template ranking-witness custody validator wiring
-// `{stage04_template_copy_validation}::ranking_witness_custody_matches`.
-public machine prepare_template_custody_check(
-    template_symbol: u32,
-    custody: TemplateCustodySummary,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) {
-    transition !|pside|::is_ok(prepared) {
-        true -> {},
-        false -> {
-            let check_input: |copy_val|::RankingCustodyCheck = |copy_val|::RankingCustodyCheck {
-                has_witness: custody.has_witness,
-                has_custody: custody.has_custody,
-                witness_subject_count: custody.witness_subject_count,
-                custody_subject_count: custody.custody_subject_count,
-                witness_view_argument_count: custody.witness_view_argument_count,
-                custody_view_argument_count: custody.custody_view_argument_count,
-                witness_has_rank_range: custody.witness_has_rank_range,
-                custody_has_rank_range: custody.custody_has_rank_range
-            };
-            match |copy_val|::ranking_witness_custody_matches(check_input) {
-                true -> {
-                    prepared.metrics.template_checks_count = increment_u32_saturating(prepared.metrics.template_checks_count);
-                },
-                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_TEMPLATE_INVALID, 0u64, 0u64, template_symbol)
-            }
-        }
-    }
 }
 
 // Assigns contiguous 0-based field slot indices for a `DataDefinition` and records
@@ -693,6 +657,7 @@ machine validate_nested_child_binders(
 public machine prepare_machine_spec(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     declaration: |machines|::Machine,
     machine_sym: u32,
     decl_index: u32,
@@ -755,7 +720,7 @@ public machine prepare_machine_spec(
                                     let key_hash: u64 = compute_specialization_key_hash(machine_sym, @empty_type_args[..]);
                                     |pside|::set_spec_hash(prepared, spec_id, key_hash);
                                 },
-                                true -> validate_generic_machine_template(declaration, machine_sym, prepared)
+                                true -> validate_generic_machine_template(typed, declaration, machine_sym, prepared)
                             };
                             mutable stack: MachinePrepStack;
                             stack.length = 0u64;
@@ -768,7 +733,7 @@ public machine prepare_machine_spec(
                                 @mutable stack,
                                 prepared
                             );
-                            drain_nested(tables, resolved, @root_binders, root_binder_count, @mutable stack, prepared, 512u64);
+                            drain_nested(tables, resolved, typed, @root_binders, root_binder_count, @mutable stack, prepared, 512u64);
                         }
                     };
                 }
@@ -779,6 +744,7 @@ public machine prepare_machine_spec(
     machine drain_nested(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
         enclosing_binders: @[|copy_val|::SymbolKey; MAX_TEMPLATE_BINDERS],
         enclosing_count: u64,
         stack: @mutable MachinePrepStack,
@@ -847,7 +813,7 @@ public machine prepare_machine_spec(
                                                 let key_hash: u64 = compute_specialization_key_hash(item.machine_sym, @empty_type_args[..]);
                                                 |pside|::set_spec_hash(prepared, spec_id, key_hash);
                                             },
-                                            true -> validate_generic_machine_template(nested_decl, item.machine_sym, prepared)
+                                            true -> validate_generic_machine_template(typed, nested_decl, item.machine_sym, prepared)
                                         };
                                         enqueue_nested_specs(
                                             tables,
@@ -867,7 +833,7 @@ public machine prepare_machine_spec(
                     },
                     false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32)
                 };
-                drain_nested(tables, resolved, enclosing_binders, enclosing_count, stack, prepared, fuel - 1u64)
+                drain_nested(tables, resolved, typed, enclosing_binders, enclosing_count, stack, prepared, fuel - 1u64)
             }
         }
     }

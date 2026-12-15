@@ -28,6 +28,7 @@ machine require_ok(
     condition: bool
 )
     crashes? Trap
+    ensures condition
 {
     transition condition {
         true -> {},
@@ -720,7 +721,7 @@ public machine test_call_site_binding_arity_and_runtime_merge()
     |prep|::init_prepared_side_table(@mutable prepared);
 
     let target_decl: |machines|::Machine = |machines|::Machine { parameters: make_span(0u64, 2u64), .. };
-    |prep|::prepare_machine_spec(@tables, @resolved, target_decl, target_sym, 0u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, target_decl, target_sym, 0u32, @mutable prepared);
     let target_spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, target_sym);
     require_ok(target_spec != |pside|::SPEC_NONE && |pside|::get_spec_hash(@prepared, target_spec) != 0u64);
 
@@ -765,7 +766,7 @@ public machine test_call_site_binding_arity_and_runtime_merge()
 
     // Negative twin 2: unresolved call target fails closed with PREP_REFUSAL_UNRESOLVED_CALL_TARGET.
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_machine_spec(@tables, @resolved, target_decl, target_sym, 0u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, target_decl, target_sym, 0u32, @mutable prepared);
     let unresolved_caller: |machines|::Machine = |machines|::Machine { statements: make_span(3u64, 1u64), .. };
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, unresolved_caller, caller_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
@@ -829,6 +830,8 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
         properties: |decl|::DataProperties { multiplicity: |semantics|::MULTIPLICITY_AFFINE },
         ..
     };
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
     let template_decl: |machines|::Machine = |machines|::Machine {
         generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 1u64), .. },
         parameters: make_span(0u64, 1u64),
@@ -839,7 +842,7 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_data_layout(@tables, @resolved, copy_data_decl, copy_data_sym, @mutable prepared);
     |prep|::prepare_data_layout(@tables, @resolved, affine_data_decl, affine_data_sym, @mutable prepared);
-    |prep|::prepare_machine_spec(@tables, @resolved, template_decl, template_sym, 2u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, template_decl, template_sym, 2u32, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(|pside|::has_sym_flag_bits(@prepared, template_sym, |pside|::SYM_FLAG_COPYABLE | |pside|::SYM_FLAG_TEMPLATE_VALIDATED));
 
@@ -854,23 +857,6 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
     require_ok(spec_u64 != |pside|::SPEC_NONE && spec_u64 != spec_first);
     require_ok(|pside|::get_spec_hash(@prepared, spec_first) != |pside|::get_spec_hash(@prepared, spec_u64));
 
-    // Positive: matching ranking witness/custody metadata succeeds.
-    |prep|::prepare_template_custody_check(
-        template_sym,
-        |prep|::TemplateCustodySummary {
-            has_witness: true,
-            has_custody: true,
-            witness_subject_count: 1u64,
-            custody_subject_count: 1u64,
-            witness_view_argument_count: 0u64,
-            custody_view_argument_count: 0u64,
-            witness_has_rank_range: false,
-            custody_has_rank_range: false
-        },
-        @mutable prepared
-    );
-    require_ok(|prep|::is_ok(@prepared));
-
     // Negative twin 1: affine data passed to `[copy]` generic parameter fails closed with PREP_REFUSAL_COPY_CONSTRAINT.
     let affine_args: [u32; 1] = [affine_data_sym];
     let bad_copy_spec: u32 = |prep|::prepare_generic_specialization(@tables, @resolved, template_decl, template_sym, 2u32, @affine_args[..], @mutable prepared);
@@ -878,7 +864,7 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
 
     // Negative twin 2: static argument arity mismatch fails closed with PREP_REFUSAL_STATIC_ARITY_MISMATCH.
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_machine_spec(@tables, @resolved, template_decl, template_sym, 2u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, template_decl, template_sym, 2u32, @mutable prepared);
     let two_args: [u32; 2] = [u64_sym, u64_sym];
     _ = |prep|::prepare_generic_specialization(@tables, @resolved, template_decl, template_sym, 2u32, @two_args[..], @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH);
@@ -890,28 +876,32 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
         service_reach_is_installation_bound: true,
         ..
     };
-    |prep|::prepare_machine_spec(@tables, @resolved, non_copyable_decl, template_sym, 2u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, non_copyable_decl, template_sym, 2u32, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && !|pside|::has_sym_flag_bits(@prepared, template_sym, |pside|::SYM_FLAG_COPYABLE));
     _ = |prep|::prepare_generic_specialization(@tables, @resolved, non_copyable_decl, template_sym, 2u32, @u64_args[..], @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_TEMPLATE_INVALID);
 
-    // Negative twin 4: mismatched ranking witness/custody fails closed with PREP_REFUSAL_TEMPLATE_INVALID.
+    // Validate the same template with missing, mismatched and then matching typed inputs.
+    let ranked: |machines|::Machine = |machines|::Machine {
+        generics: template_decl.generics,
+        parameters: template_decl.parameters,
+        ranking_subjects: make_span(0, 2),
+        ..
+    };
+    require_ok(template_sym != 0 && (template_sym as u64) <= typed.ranking_expression_custody.length);
+    let slot: u64 = (template_sym - 1) as u64;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_template_custody_check(
-        template_sym,
-        |prep|::TemplateCustodySummary {
-            has_witness: true,
-            has_custody: true,
-            witness_subject_count: 2u64,
-            custody_subject_count: 1u64,
-            witness_view_argument_count: 0u64,
-            custody_view_argument_count: 0u64,
-            witness_has_rank_range: false,
-            custody_has_rank_range: false
-        },
-        @mutable prepared
-    );
-    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_TEMPLATE_INVALID);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, ranked, template_sym, 2, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_TEMPLATE_INVALID && prepared.refusal.related_symbol == template_sym);
+    typed.ranking_expression_custody[slot].subjects = make_span(0, 1);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, ranked, template_sym, 2, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_TEMPLATE_INVALID);
+    typed.ranking_expression_custody[slot].subjects = ranked.ranking_subjects;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, ranked, template_sym, 2, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    |tside|::init_typed_side_table(@mutable typed);
 
     // Negative twin 5: nested non-type binder outside enclosing binders fails closed with PREP_REFUSAL_TEMPLATE_INVALID.
     |prep|::init_prepared_side_table(@mutable prepared);
@@ -925,7 +915,7 @@ public machine test_generic_specialization_copy_bounds_and_template_validation()
         nested_machines: make_span(0u64, 1u64),
         ..
     };
-    |prep|::prepare_machine_spec(@tables, @resolved, outer_with_nested, template_sym, 2u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, outer_with_nested, template_sym, 2u32, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_TEMPLATE_INVALID);
 }
 
@@ -1392,7 +1382,7 @@ public machine test_prepare_syntax_fail_closed_spans_and_non_const_initializers(
     // 5. Negative twin: non-empty Machine.nested_machines with zero start arena_index fails closed.
     |prep|::init_prepared_side_table(@mutable prepared);
     let bad_nested: |machines|::Machine = |machines|::Machine { nested_machines: bad_span, .. };
-    |prep|::prepare_machine_spec(@tables, @resolved, bad_nested, fn_sym, 2u32, @mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, bad_nested, fn_sym, 2u32, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_INVALID_HANDLE);
 
     // 6. Negative twin: non-empty Machine.statements with zero start arena_index fails closed.

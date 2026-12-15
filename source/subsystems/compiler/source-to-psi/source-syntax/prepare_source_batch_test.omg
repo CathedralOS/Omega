@@ -285,6 +285,7 @@ public machine test_measure_body_diagnostics_precede_preparation()
     satisfies PrepareSourceBatchTests::run
     crashes? Trap
 {
+    check_type("data Counter { value: u64; } machine walk(c: Counter) terminates by c.missing {}", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
     check_type("data Counter { value: u64; } measure Bad(c: Counter) -> u64 { c.missing }", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
     check_type("measure Counter::Order lexicographic { value }", |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
     check_type("const Wrong: bool = 1u64;", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
@@ -315,4 +316,102 @@ public machine test_measure_body_diagnostics_precede_preparation()
             false -> {}
         }
     }
+}
+
+public machine test_ranking_expressions_follow_their_machine_and_page()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "machine walk<T>(c: Counter) terminates by c.value -> Rank {}data Counter { value: u64; } machine Rank() { machine child(flag: bool) terminates by flag {} }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 60), file(1, 60, 95)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..60],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    let field: u32 = |side|::find_child_by_name_and_kind(
+        @symbols,
+        bindings[1].root_syms[0],
+        |side|::lookup_name_id(@symbols.names, "value"),
+        |side|::KIND_FIELD
+    );
+    check(field != 0 && output[0].member_fields[1] == field);
+    check(output[0].expr_types[1] == |types|::TYPE_U64 && output[1].expr_types[0] == |types|::TYPE_BOOL);
+    let walk: u64 = bindings[0].root_syms[0] as u64;
+    let rank: u32 = bindings[1].root_syms[1];
+    let child: u64 = |side|::find_child_by_name_and_kind(@symbols, rank, |side|::lookup_name_id(@symbols.names, "child"), |side|::KIND_STATE) as u64;
+    check(walk > 0 && walk <= typed.ranking_expression_custody.length);
+    check(child > 0 && child <= typed.ranking_expression_custody.length);
+    check(typed.ranking_expression_custody[walk - 1].subjects.count == 1 && typed.ranking_expression_custody[child - 1].subjects.count == 1);
+    match typed.ranking_expression_custody[walk - 1].view {
+        |side|::RankingViewSelection::Declaration { symbol } -> check(symbol == rank),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(typed.ranking_expression_custody[child - 1].view in |side|::RankingViewSelection::Unresolved);
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable facts: [|prepare|::PreparedPage; 2];
+    check(|prepare|::prepare_with_entry(
+        @pages[0].parsed.roots,
+        @bindings[0],
+        @pages[1..],
+        @bindings[1..],
+        @output[..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable prepared,
+        @mutable facts[..]
+    ) in |prepare|::ModuleResult::Complete);
+}
+
+public machine test_ranking_arguments_and_bounds_reach_template_validation()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine walk<T>(i: u64, limit: u64) terminates by (i, limit) -> Order(limit, i) in i..=limit {}";
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let walk: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "walk"), |side|::NS_VALUE);
+    check(walk > 0 && (walk as u64) <= typed.ranking_expression_custody.length);
+    let slot: u64 = (walk - 1) as u64;
+    let inputs: |types|::RankingExpressionCustody = typed.ranking_expression_custody[slot];
+    check(inputs.subjects.count == 2 && inputs.view_arguments.count == 2 && inputs.rank_range.arena_index == 7);
+    check(typed.expr_types[0] == |types|::TYPE_U64 && typed.expr_types[1] == |types|::TYPE_U64);
+    check(typed.expr_types[2] == |types|::TYPE_U64 && typed.expr_types[3] == |types|::TYPE_U64);
+    check(typed.expr_types[4] == |types|::TYPE_U64 && typed.expr_types[5] == |types|::TYPE_U64 && typed.expr_types[6] == |types|::TYPE_UNIT);
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    typed.ranking_expression_custody[slot].view_arguments.count = 1;
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    check(prepared.refusal.kind == |prep|::PREP_REFUSAL_TEMPLATE_INVALID && prepared.refusal.related_symbol == walk);
+    typed.ranking_expression_custody[slot] = inputs;
+    typed.ranking_expression_custody[slot].rank_range.arena_index = 0;
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+    check(prepared.refusal.kind == |prep|::PREP_REFUSAL_TEMPLATE_INVALID && prepared.refusal.related_symbol == walk);
+    file.roots.tables.expressions.expression_handles[2].generation = 2;
+    |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+    check(typed.ranking_expression_custody[slot].subjects.count == 0);
 }
