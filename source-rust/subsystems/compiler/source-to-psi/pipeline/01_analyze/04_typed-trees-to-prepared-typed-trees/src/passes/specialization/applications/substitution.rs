@@ -194,71 +194,19 @@ pub(super) fn substitute_values(
     for (handle, value) in named {
         value.materialize_into(program, handle)?;
     }
-    if projection_candidates.is_empty() {
-        return Ok(());
-    }
-    // Fold field (`Setting.minimum`) and index (`Setting[1]`) projections over
-    // materialized literals so contracts and bodies see projected values directly.
-    let mut projections = Vec::new();
-    loop {
-        projections.clear();
-        for (slot, &handle) in projection_candidates.iter().enumerate() {
-            let projected = match program.expression_table.expression(handle) {
-                ExpressionNode::Member(member) => {
-                    let ExpressionNode::StructLiteral(literal) =
-                        program.expression_table.expression(member.receiver)
-                    else {
-                        continue;
-                    };
-                    if literal.case_symbol.is_some() {
-                        continue;
-                    }
-                    let field_symbol = member.selection.field_symbol();
-                    let field_name = member.member.as_str();
-                    program
-                        .expression_table
-                        .struct_fields(literal.fields)
-                        .iter()
-                        .find(|field| {
-                            (field_symbol.is_valid() && field.field_symbol == field_symbol)
-                                || (!field_name.is_empty() && field.name.as_str() == field_name)
-                        })
-                        .map(|field| field.value)
-                }
-                ExpressionNode::Indexed(indexed) => {
-                    let ExpressionNode::ArrayLiteral(elements) =
-                        program.expression_table.expression(indexed.collection)
-                    else {
-                        continue;
-                    };
-                    let ExpressionNode::Integer(literal) =
-                        program.expression_table.expression(indexed.index)
-                    else {
-                        continue;
-                    };
-                    literal
-                        .value_u64()
-                        .and_then(|value| usize::try_from(value).ok())
-                        .and_then(|index| {
-                            program
-                                .expression_table
-                                .expression_handles(*elements)
-                                .get(index)
-                                .copied()
-                        })
-                }
-                _ => None,
+    // A field or element can itself be a projection. Keep only the handles
+    // that still need another pass, including receivers waiting on a later row.
+    while !projection_candidates.is_empty() {
+        let mut changed = false;
+        projection_candidates.retain(|&handle| {
+            let Some(projected) = literal_projection(program, handle) else {
+                return true;
             };
-            if let Some(projected_value) = projected {
-                projections.push((slot, handle, projected_value));
+            if projected == handle {
+                return true;
             }
-        }
-        if projections.is_empty() {
-            break;
-        }
-        for &(slot, handle, projected_value) in &projections {
             program.finalize_folded_builtin_index(handle);
-            let copied = program.expression_table.copy_graph(None, projected_value);
+            let copied = program.expression_table.copy_graph(None, projected);
             let plan = program
                 .expression_table
                 .resolved_domain_cast(copied.root)
@@ -272,16 +220,54 @@ pub(super) fn substitute_values(
                     .expression_table
                     .set_resolved_domain_cast(handle, plan);
             }
-            if !remains_projection {
-                projection_candidates[slot] = ExpressionHandle::invalid();
-            }
-        }
-        projection_candidates.retain(|handle| handle.is_valid());
-        if projection_candidates.is_empty() {
+            changed = true;
+            remains_projection
+        });
+        if !changed {
             break;
         }
     }
     Ok(())
+}
+
+fn literal_projection(program: &TypedTrees, handle: ExpressionHandle) -> Option<ExpressionHandle> {
+    use crate::source_state::expression::MemberSelection;
+
+    let table = &program.expression_table;
+    match table.expression(handle) {
+        ExpressionNode::Member(member) => {
+            let ExpressionNode::StructLiteral(literal) = table.expression(member.receiver) else {
+                return None;
+            };
+            if literal.case_symbol.is_some() {
+                return None;
+            }
+            let fields = table.struct_fields(literal.fields);
+            // Only an unresolved member can still use its written name.
+            let field = match member.selection {
+                MemberSelection::Field(symbol) if symbol.is_valid() => {
+                    fields.iter().find(|field| field.field_symbol == symbol)
+                }
+                MemberSelection::Unresolved if !member.member.as_str().is_empty() => fields
+                    .iter()
+                    .find(|field| field.name.as_str() == member.member.as_str()),
+                _ => None,
+            };
+            field.map(|field| field.value)
+        }
+        ExpressionNode::Indexed(indexed) => {
+            let ExpressionNode::ArrayLiteral(elements) = table.expression(indexed.collection)
+            else {
+                return None;
+            };
+            let ExpressionNode::Integer(literal) = table.expression(indexed.index) else {
+                return None;
+            };
+            let index = usize::try_from(literal.value_u64()?).ok()?;
+            table.expression_handles(*elements).get(index).copied()
+        }
+        _ => None,
+    }
 }
 
 /// Evaluates closed `ConstExpression` type references written since `type_start`

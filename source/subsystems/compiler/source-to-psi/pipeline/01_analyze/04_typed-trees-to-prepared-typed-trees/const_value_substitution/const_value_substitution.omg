@@ -314,71 +314,76 @@ machine find_struct_field_loop(
     }
 }
 
+// Slot zero is a valid expression. The end of the live slice denotes a miss.
+machine literal_projection(
+    expressions: @[ExprNodeRow],
+    expression_index: u64,
+    struct_fields: @[StructFieldRow],
+    array_elements: @[u64]
+) -> u64
+    requires expression_index < expressions.length
+{
+    let node: ExprNodeRow = expressions[expression_index];
+    match {
+        node.kind == EXPR_KIND_MEMBER && node.field_symbol != 0 && node.receiver_index < expressions.length -> {
+            let receiver: ExprNodeRow = expressions[node.receiver_index];
+            match receiver.kind == EXPR_KIND_STRUCT_LITERAL && !receiver.has_case_symbol && receiver.child_offset <= struct_fields.length && receiver.child_count <= struct_fields.length - receiver.child_offset {
+                false -> expressions.length,
+                true -> {
+                    let matched_slot: u64 = find_struct_field_loop(struct_fields, receiver.child_offset, receiver.child_count, 0, node.field_symbol);
+                    match matched_slot < receiver.child_count {
+                        false -> expressions.length,
+                        true -> struct_fields[receiver.child_offset + matched_slot].value_expr_index
+                    }
+                }
+            }
+        },
+        node.kind == EXPR_KIND_INDEXED && node.receiver_index < expressions.length && node.index_expr_index < expressions.length -> {
+            let collection: ExprNodeRow = expressions[node.receiver_index];
+            let index_node: ExprNodeRow = expressions[node.index_expr_index];
+            match collection.kind == EXPR_KIND_ARRAY_LITERAL && index_node.kind == EXPR_KIND_INTEGER && collection.child_offset <= array_elements.length
+                    && collection.child_count <= array_elements.length - collection.child_offset && index_node.integer_value < collection.child_count {
+                false -> expressions.length,
+                true -> array_elements[collection.child_offset + index_node.integer_value]
+            }
+        },
+        _ -> expressions.length
+    }
+}
+
+data ProjectionPass [copy] {
+    folded: u64;
+    pending: bool;
+}
+
 machine fold_projections_single_pass_loop(
     expressions: @mutable [ExprNodeRow],
-    expression_count: u64,
     scan_end: u64,
     expression_index: u64,
     struct_fields: @[StructFieldRow],
     array_elements: @[u64],
-    folded_in_pass: u64
-) -> u64
-    requires expression_index <= scan_end, scan_end <= expression_count, expression_count <= expressions.length
+    progress: ProjectionPass
+) -> ProjectionPass
+    requires expression_index <= scan_end, scan_end <= expressions.length
     terminates by scan_end - expression_index
 {
     transition expression_index < scan_end {
-        false -> folded_in_pass,
+        false -> progress,
         true -> {
-            let node: ExprNodeRow = expressions[expression_index];
-            let folded_this: bool = match {
-                node.kind == EXPR_KIND_MEMBER && node.receiver_index < expression_count -> {
-                    let receiver: ExprNodeRow = expressions[node.receiver_index];
-                    match receiver.kind == EXPR_KIND_STRUCT_LITERAL && !receiver.has_case_symbol && receiver.child_offset <= struct_fields.length
-                            && receiver.child_count <= struct_fields.length - receiver.child_offset {
-                        false -> false,
-                        true -> {
-                            let matched_slot: u64 = find_struct_field_loop(struct_fields, receiver.child_offset, receiver.child_count, 0u64, node.field_symbol);
-                            match matched_slot < receiver.child_count {
-                                false -> false,
-                                true -> {
-                                    let projected_expr: u64 = struct_fields[receiver.child_offset + matched_slot].value_expr_index;
-                                    match projected_expr < expression_count && projected_expr < expressions.length {
-                                        true -> {
-                                            expressions[expression_index] = expressions[projected_expr];
-                                            true
-                                        },
-                                        false -> false
-                                    }
-                                }
-                            }
-                        }
-                    }
+            let projected: u64 = literal_projection(@expressions[..], expression_index, struct_fields, array_elements);
+            let folded: u64 = match projected < expressions.length && projected != expression_index {
+                true -> {
+                    expressions[expression_index] = expressions[projected];
+                    progress.folded +| 1
                 },
-                node.kind == EXPR_KIND_INDEXED && node.receiver_index < expression_count && node.index_expr_index < expression_count -> {
-                    let collection: ExprNodeRow = expressions[node.receiver_index];
-                    let index_node: ExprNodeRow = expressions[node.index_expr_index];
-                    match collection.kind == EXPR_KIND_ARRAY_LITERAL && index_node.kind == EXPR_KIND_INTEGER && collection.child_offset <= array_elements.length
-                            && collection.child_count <= array_elements.length - collection.child_offset && index_node.integer_value < collection.child_count {
-                        false -> false,
-                        true -> {
-                            let projected_expr: u64 = array_elements[collection.child_offset + index_node.integer_value];
-                            match projected_expr < expression_count && projected_expr < expressions.length {
-                                true -> {
-                                    expressions[expression_index] = expressions[projected_expr];
-                                    true
-                                },
-                                false -> false
-                            }
-                        }
-                    }
-                },
-                _ -> false
+                false -> progress.folded
             };
-            let next_folded: u64 = match folded_this && folded_in_pass < 1000000000u64 {
-                true -> folded_in_pass + 1u64,
-                false -> folded_in_pass
+            let kind: u8 = expressions[expression_index].kind;
+            let next: ProjectionPass = ProjectionPass {
+                folded: folded,
+                pending: progress.pending || kind == EXPR_KIND_MEMBER || kind == EXPR_KIND_INDEXED
             };
-            fold_projections_single_pass_loop(expressions, expression_count, scan_end, expression_index + 1u64, struct_fields, array_elements, next_folded)
+            fold_projections_single_pass_loop(expressions, scan_end, expression_index + 1, struct_fields, array_elements, next)
         }
     }
 }
@@ -387,7 +392,6 @@ machine fold_projections_fixpoint_loop(
     expressions: @mutable [ExprNodeRow],
     scan_start: u64,
     scan_end: u64,
-    expression_count: u64,
     struct_fields: @[StructFieldRow],
     array_elements: @[u64],
     replaced_name_count: u64,
@@ -395,59 +399,32 @@ machine fold_projections_fixpoint_loop(
     passes_run: u64,
     passes_remaining: u64
 ) -> ValueSubstitutionSummary
-    requires scan_start <= scan_end, scan_end <= expression_count, expression_count <= expressions.length
+    requires scan_start <= scan_end, scan_end <= expressions.length
     terminates by passes_remaining
 {
-    transition passes_remaining > 0u64 {
+    let progress: ProjectionPass = fold_projections_single_pass_loop(expressions, scan_end, scan_start, struct_fields, array_elements, ProjectionPass { .. });
+    let next_total: u64 = total_folded +| progress.folded;
+    let next_passes: u64 = passes_run +| 1;
+    transition progress.pending && progress.folded != 0 && passes_remaining > 1 {
         false ->
             ValueSubstitutionSummary {
                 replaced_name_count: replaced_name_count,
                 had_projections: true,
-                folded_projection_count: total_folded,
-                folding_passes: passes_run
+                folded_projection_count: next_total,
+                folding_passes: next_passes
             },
-        true -> {
-            let folded_this_pass: u64 = fold_projections_single_pass_loop(
+        true ->
+            fold_projections_fixpoint_loop(
                 expressions,
-                expression_count,
-                scan_end,
                 scan_start,
+                scan_end,
                 struct_fields,
                 array_elements,
-                0u64
-            );
-            let next_passes: u64 = match passes_run < 1000000000u64 {
-                true -> passes_run + 1u64,
-                false -> passes_run
-            };
-            match folded_this_pass == 0u64 {
-                true ->
-                    ValueSubstitutionSummary {
-                        replaced_name_count: replaced_name_count,
-                        had_projections: true,
-                        folded_projection_count: total_folded,
-                        folding_passes: next_passes
-                    },
-                false -> {
-                    let next_total: u64 = match total_folded <= 1000000000u64 && folded_this_pass <= 1000000000u64 {
-                        true -> total_folded + folded_this_pass,
-                        false -> total_folded
-                    };
-                    fold_projections_fixpoint_loop(
-                        expressions,
-                        scan_start,
-                        scan_end,
-                        expression_count,
-                        struct_fields,
-                        array_elements,
-                        replaced_name_count,
-                        next_total,
-                        next_passes,
-                        passes_remaining - 1u64
-                    )
-                }
-            }
-        }
+                replaced_name_count,
+                next_total,
+                next_passes,
+                passes_remaining - 1
+            )
     }
 }
 
@@ -496,18 +473,19 @@ public machine substitute_values_and_fold_projections(
                         folded_projection_count: 0u64,
                         folding_passes: 0u64
                     },
+                // A projected value may itself refer to rows before expression_start.
+                // Allow the full chain, but only rewrite the copied projections.
                 true ->
                     fold_projections_fixpoint_loop(
-                        expressions,
+                        @mutable expressions[..expression_count],
                         after_names.first_projection,
                         after_names.last_projection_end,
-                        expression_count,
                         struct_fields,
                         array_elements,
                         after_names.replaced_name_count,
                         0u64,
                         0u64,
-                        expression_count - expression_start
+                        expression_count
                     )
             }
         }
