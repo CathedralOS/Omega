@@ -1874,6 +1874,27 @@ public machine test_whole_representation_requires_shared_view(
     require_ok(is_malformed(run_whole_representation(bufs, 1u64, 1u64, 79u8, 2u8, 4u64)));
 }
 
+public machine test_view_path_segment_tags(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 1u64);
+    let pair: |st|::PathKey = |st|::path_append(field, |st|::SEG_KIND_INDEX, 1u64);
+    let four: |st|::PathKey = |st|::path_concat_loop(pair, pair, 0u64);
+    let eight: |st|::PathKey = |st|::path_concat_loop(four, four, 0u64);
+    let seven: |st|::PathKey = |st|::path_concat_loop(|st|::path_concat_loop(four, pair, 0u64), field, 0u64);
+    require_ok(eight.len == 8u8);
+    require_ok(|st|::path_equal(eight, |st|::path_append(seven, |st|::SEG_KIND_INDEX, 1u64)));
+    let other: |st|::PathKey = |st|::path_append(seven, |st|::SEG_KIND_FIELD, 1u64);
+    require_ok(!|st|::path_equal(eight, other));
+    bufs.vm.cell_count = 0u64;
+    require_ok(|st|::cell_set(@mutable bufs.vm, 1u64, eight, |vals|::u8_val(42u8)));
+    require_ok(!|st|::cell_get(@bufs.vm, 1u64, other).found);
+}
+
 machine write_scalar_types(
     bufs: @mutable EngineTestBufs,
     writer: @mutable |wire|::WireWriter,
@@ -2030,6 +2051,10 @@ public machine test_scalar_representation_reads(
 {
     require_ok(is_complete_unit(run_scalar_representation(bufs, false, scalar_u8_type(), 6u64, scalar_u8_type())));
     require_ok(bufs.vm.scalar_vals[5u64].lo == 8u64 && bufs.vm.scalar_vals[6u64].lo == 0xabu64);
+    let bytes: |st|::PlaceBinding = bufs.vm.place_bindings[1u64];
+    require_ok(|st|::stage_place_bytes_to_out(@bufs.semantic[..], @mutable bufs.vm, bytes, false));
+    require_ok(bufs.vm.out_len == 8u64 && bufs.vm.out_buf[0u64] == 0x67u8 && bufs.vm.out_buf[7u64] == 0x89u8);
+    require_ok(!|st|::write_place_byte_at(@mutable bufs.vm, bytes, 0u64, 0u8));
     require_ok(is_complete_unit(run_scalar_representation(bufs, true, scalar_u16_type(), 0u64, scalar_u16_type())));
     require_ok(bufs.vm.scalar_vals[5u64].lo == 2u64 && bufs.vm.scalar_vals[6u64].lo == 0xcdefu64);
     require_ok(is_complete_unit(run_scalar_representation(bufs, true, scalar_u16_type(), 1u64, scalar_u16_type())));
