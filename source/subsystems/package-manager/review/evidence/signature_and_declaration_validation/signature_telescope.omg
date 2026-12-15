@@ -103,8 +103,7 @@ public machine matches_normalized_lifetime_partition(
                                     true -> {
                                         first_seen[next_fresh] = arg;
                                     },
-                                    false -> {
-                                    }
+                                    false -> {}
                                 };
                                 match next_fresh == 18446744073709551615u64 {
                                     true -> false,
@@ -263,7 +262,11 @@ public machine lookup_static_kind(
                 let idx: u64 = fb + local;
                 match idx < binders.length {
                     false -> 0u8,
-                    true -> binders[idx]
+                    true ->
+                        match binders[idx] <= 5u8 {
+                            true -> binders[idx],
+                            false -> 0u8
+                        }
                 }
             }
         }

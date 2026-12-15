@@ -176,15 +176,22 @@ machine read_u16_le(
     c: @mutable RecCursor,
     out: @mutable u16
 ) -> u8 {
+    let saved_pos: u64 = c.pos;
     mutable b0: u8 = 0u8;
     mutable b1: u8 = 0u8;
     let s0: u8 = read_u8(c, @mutable b0);
     match s0 != REC_OK {
-        true -> s0,
+        true -> {
+            c.pos = saved_pos;
+            s0
+        },
         false -> {
             let s1: u8 = read_u8(c, @mutable b1);
             match s1 != REC_OK {
-                true -> s1,
+                true -> {
+                    c.pos = saved_pos;
+                    s1
+                },
                 false -> {
                     $out = (b0 as u16) | (((b1 as u16) & 0xffu16) << 8u16);
                     REC_OK
@@ -198,15 +205,22 @@ machine read_u32_le(
     c: @mutable RecCursor,
     out: @mutable u32
 ) -> u8 {
+    let saved_pos: u64 = c.pos;
     mutable lo: u16 = 0u16;
     mutable hi: u16 = 0u16;
     let s0: u8 = read_u16_le(c, @mutable lo);
     match s0 != REC_OK {
-        true -> s0,
+        true -> {
+            c.pos = saved_pos;
+            s0
+        },
         false -> {
             let s1: u8 = read_u16_le(c, @mutable hi);
             match s1 != REC_OK {
-                true -> s1,
+                true -> {
+                    c.pos = saved_pos;
+                    s1
+                },
                 false -> {
                     $out = (lo as u32) | (((hi as u32) & 0xffffu32) << 16u32);
                     REC_OK
@@ -220,15 +234,22 @@ machine read_u64_le(
     c: @mutable RecCursor,
     out: @mutable u64
 ) -> u8 {
+    let saved_pos: u64 = c.pos;
     mutable lo: u32 = 0u32;
     mutable hi: u32 = 0u32;
     let s0: u8 = read_u32_le(c, @mutable lo);
     match s0 != REC_OK {
-        true -> s0,
+        true -> {
+            c.pos = saved_pos;
+            s0
+        },
         false -> {
             let s1: u8 = read_u32_le(c, @mutable hi);
             match s1 != REC_OK {
-                true -> s1,
+                true -> {
+                    c.pos = saved_pos;
+                    s1
+                },
                 false -> {
                     $out = (lo as u64) | (((hi as u64) & 0xffffffffu64) << 32u64);
                     REC_OK
@@ -278,14 +299,30 @@ machine decode_canonical_mask_loop(
 public machine decode_terminal_disposition(
     c: @mutable RecCursor
 ) -> MaskResult {
+    let saved_pos: u64 = c.pos;
     mutable count: u64 = 0u64;
     let st: u8 = read_u64_le(c, @mutable count);
     match st != REC_OK {
-        true -> MaskResult { status: st, mask: 0u16, count: 0u64 },
+        true -> {
+            c.pos = saved_pos;
+            MaskResult { status: st, mask: 0u16, count: 0u64 }
+        },
         false ->
             match count >(AUTH_CLASS_COUNT as u64) {
-                true -> MaskResult { status: REC_NON_CANONICAL, mask: 0u16, count: 0u64 },
-                false -> decode_canonical_mask_loop(c, count, AUTH_CLASS_COUNT, false, 0u8, 0u16, count)
+                true -> {
+                    c.pos = saved_pos;
+                    MaskResult { status: REC_NON_CANONICAL, mask: 0u16, count: 0u64 }
+                },
+                false -> {
+                    let res: MaskResult = decode_canonical_mask_loop(c, count, AUTH_CLASS_COUNT, false, 0u8, 0u16, count);
+                    match res.status != REC_OK {
+                        true -> {
+                            c.pos = saved_pos;
+                            res
+                        },
+                        false -> res
+                    }
+                }
             }
     }
 }
@@ -294,14 +331,30 @@ public machine decode_terminal_disposition(
 public machine decode_state_set(
     c: @mutable RecCursor
 ) -> MaskResult {
+    let saved_pos: u64 = c.pos;
     mutable count: u64 = 0u64;
     let st: u8 = read_u64_le(c, @mutable count);
     match st != REC_OK {
-        true -> MaskResult { status: st, mask: 0u16, count: 0u64 },
+        true -> {
+            c.pos = saved_pos;
+            MaskResult { status: st, mask: 0u16, count: 0u64 }
+        },
         false ->
             match count >(MACHINE_STATE_COUNT as u64) {
-                true -> MaskResult { status: REC_NON_CANONICAL, mask: 0u16, count: 0u64 },
-                false -> decode_canonical_mask_loop(c, count, MACHINE_STATE_COUNT, false, 0u8, 0u16, count)
+                true -> {
+                    c.pos = saved_pos;
+                    MaskResult { status: REC_NON_CANONICAL, mask: 0u16, count: 0u64 }
+                },
+                false -> {
+                    let res: MaskResult = decode_canonical_mask_loop(c, count, MACHINE_STATE_COUNT, false, 0u8, 0u16, count);
+                    match res.status != REC_OK {
+                        true -> {
+                            c.pos = saved_pos;
+                            res
+                        },
+                        false -> res
+                    }
+                }
             }
     }
 }
@@ -311,13 +364,20 @@ public machine decode_calling_policy(
     c: @mutable RecCursor,
     out: @mutable u8
 ) -> u8 {
+    let saved_pos: u64 = c.pos;
     mutable tag: u8 = 0u8;
     let st: u8 = read_u8(c, @mutable tag);
     match st != REC_OK {
-        true -> st,
+        true -> {
+            c.pos = saved_pos;
+            st
+        },
         false ->
             match tag > POLICY_WASM_CANONICAL_ABI {
-                true -> REC_INVALID_TAG,
+                true -> {
+                    c.pos = saved_pos;
+                    REC_INVALID_TAG
+                },
                 false -> {
                     $out = tag;
                     REC_OK
@@ -330,10 +390,14 @@ public machine decode_calling_policy(
 public machine decode_register(
     c: @mutable RecCursor
 ) -> RegisterValue {
+    let saved_pos: u64 = c.pos;
     mutable tag: u8 = 0u8;
     let st: u8 = read_u8(c, @mutable tag);
     match st != REC_OK {
-        true -> RegisterValue { status: st, kind: 0u8, index: 0u8 },
+        true -> {
+            c.pos = saved_pos;
+            RegisterValue { status: st, kind: 0u8, index: 0u8 }
+        },
         false ->
             match tag <= 15u8 {
                 true -> RegisterValue { status: REC_OK, kind: tag, index: 0u8 },
@@ -342,9 +406,18 @@ public machine decode_register(
                         true -> {
                             mutable idx: u8 = 0u8;
                             let s1: u8 = read_u8(c, @mutable idx);
-                            RegisterValue { status: s1, kind: tag, index: idx }
+                            match s1 != REC_OK {
+                                true -> {
+                                    c.pos = saved_pos;
+                                    RegisterValue { status: s1, kind: 0u8, index: 0u8 }
+                                },
+                                false -> RegisterValue { status: REC_OK, kind: tag, index: idx }
+                            }
                         },
-                        false -> RegisterValue { status: REC_INVALID_TAG, kind: 0u8, index: 0u8 }
+                        false -> {
+                            c.pos = saved_pos;
+                            RegisterValue { status: REC_INVALID_TAG, kind: 0u8, index: 0u8 }
+                        }
                     }
             }
     }
@@ -354,16 +427,20 @@ public machine decode_register(
 public machine decode_entry_control(
     c: @mutable RecCursor
 ) -> EntryControlValue {
+    let saved_pos: u64 = c.pos;
     mutable tag: u8 = 0u8;
     let st: u8 = read_u8(c, @mutable tag);
     match st != REC_OK {
-        true -> EntryControlValue {
+        true -> {
+            c.pos = saved_pos;
+            EntryControlValue {
                 status: st,
                 kind: 0u8,
                 reg_kind: 0u8,
                 reg_index: 0u8,
                 immediate: 0u16
-            },
+            }
+        },
         false ->
             match tag {
                 0u8 -> EntryControlValue {
@@ -376,22 +453,37 @@ public machine decode_entry_control(
                 1u8 -> {
                     let r: RegisterValue = decode_register(c);
                     match r.status != REC_OK {
-                        true -> EntryControlValue {
+                        true -> {
+                            c.pos = saved_pos;
+                            EntryControlValue {
                                 status: r.status,
                                 kind: 0u8,
                                 reg_kind: 0u8,
                                 reg_index: 0u8,
                                 immediate: 0u16
-                            },
+                            }
+                        },
                         false -> {
                             mutable imm: u16 = 0u16;
                             let s1: u8 = read_u16_le(c, @mutable imm);
-                            EntryControlValue {
-                                status: s1,
-                                kind: ENTRY_SUPERVISOR_CALL,
-                                reg_kind: r.kind,
-                                reg_index: r.index,
-                                immediate: imm
+                            match s1 != REC_OK {
+                                true -> {
+                                    c.pos = saved_pos;
+                                    EntryControlValue {
+                                        status: s1,
+                                        kind: 0u8,
+                                        reg_kind: 0u8,
+                                        reg_index: 0u8,
+                                        immediate: 0u16
+                                    }
+                                },
+                                false -> EntryControlValue {
+                                        status: REC_OK,
+                                        kind: ENTRY_SUPERVISOR_CALL,
+                                        reg_kind: r.kind,
+                                        reg_index: r.index,
+                                        immediate: imm
+                                    }
                             }
                         }
                     }
@@ -403,23 +495,25 @@ public machine decode_entry_control(
                         reg_index: 0u8,
                         immediate: 0u16
                     },
-                _ -> EntryControlValue {
+                _ -> {
+                    c.pos = saved_pos;
+                    EntryControlValue {
                         status: REC_INVALID_TAG,
                         kind: 0u8,
                         reg_kind: 0u8,
                         reg_index: 0u8,
                         immediate: 0u16
                     }
+                }
             }
     }
 }
 
-// 1:1 port of `physical_calling_policy.rs::state_plan`.
-public machine decode_state_plan(
-    c: @mutable RecCursor
+machine empty_state_plan_error(
+    status: u8
 ) -> StatePlanValue {
-    let err: StatePlanValue = StatePlanValue {
-        status: REC_INVALID_TAG,
+    StatePlanValue {
+        status: status,
         regime_kind: 0u8,
         exception_level: 0u8,
         interrupted_mask: 0u16,
@@ -430,27 +524,27 @@ public machine decode_state_plan(
         stack_class: 0u16,
         preemption_kind: 0u8,
         max_depth: 0u16
-    };
+    }
+}
+
+// 1:1 port of `physical_calling_policy.rs::state_plan`.
+public machine decode_state_plan(
+    c: @mutable RecCursor
+) -> StatePlanValue {
+    let saved_pos: u64 = c.pos;
     mutable regime: u8 = 0u8;
     let s0: u8 = read_u8(c, @mutable regime);
     match s0 != REC_OK {
-        true ->
-            StatePlanValue {
-                status: s0,
-                regime_kind: 0u8,
-                exception_level: 0u8,
-                interrupted_mask: 0u16,
-                saved_mask: 0u16,
-                restored_mask: 0u16,
-                transitive_mask: 0u16,
-                stack_kind: 0u8,
-                stack_class: 0u16,
-                preemption_kind: 0u8,
-                max_depth: 0u16
-            },
+        true -> {
+            c.pos = saved_pos;
+            empty_state_plan_error(s0)
+        },
         false ->
             match regime > 3u8 {
-                true -> err,
+                true -> {
+                    c.pos = saved_pos;
+                    empty_state_plan_error(REC_INVALID_TAG)
+                },
                 false -> {
                     mutable el: u8 = 0u8;
                     let s_el: u8 = match regime == 1u8 {
@@ -458,20 +552,10 @@ public machine decode_state_plan(
                         false -> REC_OK
                     };
                     match s_el != REC_OK {
-                        true ->
-                            StatePlanValue {
-                                status: s_el,
-                                regime_kind: 0u8,
-                                exception_level: 0u8,
-                                interrupted_mask: 0u16,
-                                saved_mask: 0u16,
-                                restored_mask: 0u16,
-                                transitive_mask: 0u16,
-                                stack_kind: 0u8,
-                                stack_class: 0u16,
-                                preemption_kind: 0u8,
-                                max_depth: 0u16
-                            },
+                        true -> {
+                            c.pos = saved_pos;
+                            empty_state_plan_error(s_el)
+                        },
                         false -> {
                             let m0: MaskResult = decode_state_set(c);
                             let m1: MaskResult = match m0.status == REC_OK {
@@ -487,20 +571,10 @@ public machine decode_state_plan(
                                 false -> m2
                             };
                             match m3.status != REC_OK {
-                                true ->
-                                    StatePlanValue {
-                                        status: m3.status,
-                                        regime_kind: 0u8,
-                                        exception_level: 0u8,
-                                        interrupted_mask: 0u16,
-                                        saved_mask: 0u16,
-                                        restored_mask: 0u16,
-                                        transitive_mask: 0u16,
-                                        stack_kind: 0u8,
-                                        stack_class: 0u16,
-                                        preemption_kind: 0u8,
-                                        max_depth: 0u16
-                                    },
+                                true -> {
+                                    c.pos = saved_pos;
+                                    empty_state_plan_error(m3.status)
+                                },
                                 false -> {
                                     mutable sk: u8 = 0u8;
                                     let s_sk: u8 = read_u8(c, @mutable sk);
@@ -535,18 +609,25 @@ public machine decode_state_plan(
                                                     }
                                             }
                                     };
-                                    StatePlanValue {
-                                        status: s_dp,
-                                        regime_kind: regime,
-                                        exception_level: el,
-                                        interrupted_mask: m0.mask,
-                                        saved_mask: m1.mask,
-                                        restored_mask: m2.mask,
-                                        transitive_mask: m3.mask,
-                                        stack_kind: sk,
-                                        stack_class: s_cls,
-                                        preemption_kind: pk,
-                                        max_depth: depth
+                                    match s_dp != REC_OK {
+                                        true -> {
+                                            c.pos = saved_pos;
+                                            empty_state_plan_error(s_dp)
+                                        },
+                                        false ->
+                                            StatePlanValue {
+                                                status: REC_OK,
+                                                regime_kind: regime,
+                                                exception_level: el,
+                                                interrupted_mask: m0.mask,
+                                                saved_mask: m1.mask,
+                                                restored_mask: m2.mask,
+                                                transitive_mask: m3.mask,
+                                                stack_kind: sk,
+                                                stack_class: s_cls,
+                                                preemption_kind: pk,
+                                                max_depth: depth
+                                            }
                                     }
                                 }
                             }
@@ -557,31 +638,37 @@ public machine decode_state_plan(
     }
 }
 
+machine empty_value_shape_error(
+    status: u8
+) -> ValueShapeValue {
+    ValueShapeValue {
+        status: status,
+        class_tag: 0u8,
+        aux_a: 0u8,
+        aux_b: 0u8,
+        byte_size: 0u32,
+        alignment: 0u16
+    }
+}
+
 // 1:1 port of `physical_calling_policy.rs::value_placement` shape decoder (preserving IntegerAggregate = 6).
 public machine decode_value_shape(
     c: @mutable RecCursor
 ) -> ValueShapeValue {
+    let saved_pos: u64 = c.pos;
     mutable cls: u8 = 0u8;
     let s0: u8 = read_u8(c, @mutable cls);
     match s0 != REC_OK {
-        true -> ValueShapeValue {
-                status: s0,
-                class_tag: 0u8,
-                aux_a: 0u8,
-                aux_b: 0u8,
-                byte_size: 0u32,
-                alignment: 0u16
-            },
+        true -> {
+            c.pos = saved_pos;
+            empty_value_shape_error(s0)
+        },
         false ->
             match cls > VAL_CLASS_INTEGER_AGGREGATE {
-                true -> ValueShapeValue {
-                        status: REC_INVALID_TAG,
-                        class_tag: 0u8,
-                        aux_a: 0u8,
-                        aux_b: 0u8,
-                        byte_size: 0u32,
-                        alignment: 0u16
-                    },
+                true -> {
+                    c.pos = saved_pos;
+                    empty_value_shape_error(REC_INVALID_TAG)
+                },
                 false -> {
                     mutable aux_a: u8 = 0u8;
                     mutable aux_b: u8 = 0u8;
@@ -617,16 +704,39 @@ public machine decode_value_shape(
                         true -> read_u16_le(c, @mutable al),
                         false -> s1
                     };
-                    ValueShapeValue {
-                        status: s2,
-                        class_tag: cls,
-                        aux_a: aux_a,
-                        aux_b: aux_b,
-                        byte_size: bs,
-                        alignment: al
+                    match s2 != REC_OK {
+                        true -> {
+                            c.pos = saved_pos;
+                            empty_value_shape_error(s2)
+                        },
+                        false -> ValueShapeValue {
+                                status: REC_OK,
+                                class_tag: cls,
+                                aux_a: aux_a,
+                                aux_b: aux_b,
+                                byte_size: bs,
+                                alignment: al
+                            }
                     }
                 }
             }
+    }
+}
+
+machine intrinsic_finish(
+    c: @mutable RecCursor,
+    saved_pos: u64,
+    st: u8,
+    tag: u8,
+    op: u8,
+    aux: u8
+) -> IntrinsicTagResult {
+    match st != REC_OK {
+        true -> {
+            c.pos = saved_pos;
+            IntrinsicTagResult { status: st, tag: 0u8, op: 0u8, aux: 0u8 }
+        },
+        false -> IntrinsicTagResult { status: REC_OK, tag: tag, op: op, aux: aux }
     }
 }
 
@@ -634,12 +744,19 @@ public machine decode_value_shape(
 public machine decode_intrinsic_tag_op(
     c: @mutable RecCursor
 ) -> IntrinsicTagResult {
+    let saved_pos: u64 = c.pos;
     mutable tag: u8 = 0u8;
     let s0: u8 = read_u8(c, @mutable tag);
     match s0 != REC_OK {
-        true -> IntrinsicTagResult { status: s0, tag: 0u8, op: 0u8, aux: 0u8 },
+        true -> intrinsic_finish(c, saved_pos, s0, 0u8, 0u8, 0u8),
         false ->
             match tag {
+                0u8 -> {
+                    // BuiltinFunction(ordinal: u16)
+                    mutable ord: u16 = 0u16;
+                    let s1: u8 = read_u16_le(c, @mutable ord);
+                    intrinsic_finish(c, saved_pos, s1, tag, (ord & 0xffu16) as u8, ((ord >> 8u16) & 0xffu16) as u8)
+                },
                 1u8 -> {
                     // NamedFloatNegation(float_format: 0..=1)
                     mutable fmt: u8 = 0u8;
@@ -652,7 +769,31 @@ public machine decode_intrinsic_tag_op(
                                 false -> REC_OK
                             }
                     };
-                    IntrinsicTagResult { status: st, tag: tag, op: fmt, aux: 0u8 }
+                    intrinsic_finish(c, saved_pos, st, tag, fmt, 0u8)
+                },
+                2u8 -> {
+                    // NamedFloatConversion { source: 0..=13, target: 0..=13, domain: 0..=3 }
+                    mutable src_ty: u8 = 0u8;
+                    mutable dst_ty: u8 = 0u8;
+                    mutable domain: u8 = 0u8;
+                    let s1: u8 = read_u8(c, @mutable src_ty);
+                    let s2: u8 = match s1 == REC_OK {
+                        true -> read_u8(c, @mutable dst_ty),
+                        false -> s1
+                    };
+                    let s3: u8 = match s2 == REC_OK {
+                        true -> read_u8(c, @mutable domain),
+                        false -> s2
+                    };
+                    let st: u8 = match s3 != REC_OK {
+                        true -> s3,
+                        false ->
+                            match src_ty >= 14u8 || dst_ty >= 14u8 || domain > 3u8 {
+                                true -> REC_INVALID_TAG,
+                                false -> REC_OK
+                            }
+                    };
+                    intrinsic_finish(c, saved_pos, st, tag, domain, dst_ty)
                 },
                 3u8 -> {
                     // PrimitiveFloatBinary { operation: 0..=9, format: 0..=1 }
@@ -671,7 +812,35 @@ public machine decode_intrinsic_tag_op(
                                 false -> REC_OK
                             }
                     };
-                    IntrinsicTagResult { status: st, tag: tag, op: op, aux: fmt }
+                    intrinsic_finish(c, saved_pos, st, tag, op, fmt)
+                },
+                11u8 -> {
+                    // SegmentReload(code: 0..=1)
+                    mutable code: u8 = 0u8;
+                    let s1: u8 = read_u8(c, @mutable code);
+                    let st: u8 = match s1 != REC_OK {
+                        true -> s1,
+                        false ->
+                            match code > 1u8 {
+                                true -> REC_INVALID_TAG,
+                                false -> REC_OK
+                            }
+                    };
+                    intrinsic_finish(c, saved_pos, st, tag, code, 0u8)
+                },
+                12u8 -> {
+                    // SegmentRead(code: 0..=5)
+                    mutable code: u8 = 0u8;
+                    let s1: u8 = read_u8(c, @mutable code);
+                    let st: u8 = match s1 != REC_OK {
+                        true -> s1,
+                        false ->
+                            match code > 5u8 {
+                                true -> REC_INVALID_TAG,
+                                false -> REC_OK
+                            }
+                    };
+                    intrinsic_finish(c, saved_pos, st, tag, code, 0u8)
                 },
                 14u8 -> {
                     // StaticInterrupt(code: 0..=4) - O(1) range check matching ALL.get(code).
@@ -685,7 +854,7 @@ public machine decode_intrinsic_tag_op(
                                 false -> REC_OK
                             }
                     };
-                    IntrinsicTagResult { status: st, tag: tag, op: code, aux: 0u8 }
+                    intrinsic_finish(c, saved_pos, st, tag, code, 0u8)
                 },
                 15u8 -> {
                     // AccessLifecycle(op: 0..=3)
@@ -699,7 +868,21 @@ public machine decode_intrinsic_tag_op(
                                 false -> REC_OK
                             }
                     };
-                    IntrinsicTagResult { status: st, tag: tag, op: op, aux: 0u8 }
+                    intrinsic_finish(c, saved_pos, st, tag, op, 0u8)
+                },
+                16u8 -> {
+                    // AccessorScalarAccess(op: 0..=3)
+                    mutable op: u8 = 0u8;
+                    let s1: u8 = read_u8(c, @mutable op);
+                    let st: u8 = match s1 != REC_OK {
+                        true -> s1,
+                        false ->
+                            match op > 3u8 {
+                                true -> REC_INVALID_TAG,
+                                false -> REC_OK
+                            }
+                    };
+                    intrinsic_finish(c, saved_pos, st, tag, op, 0u8)
                 },
                 17u8 -> {
                     // PrimitiveIntegerComparison { operation: 0..=5, numeric_tag: non-float (0..=11) }
@@ -718,12 +901,13 @@ public machine decode_intrinsic_tag_op(
                                 false -> REC_OK
                             }
                     };
-                    IntrinsicTagResult { status: st, tag: tag, op: op, aux: num_tag }
+                    intrinsic_finish(c, saved_pos, st, tag, op, num_tag)
                 },
                 _ ->
-                    match tag <= INTR_PRIMITIVE_INTEGER_COMPARISON {
+                    match tag == INTR_HOSTED_EXIT_I32 || tag == INTR_HOSTED_WRITE_BYTE_I32 || tag == INTR_PROGRAM_IMAGE_RETAINED_SUFFIX || tag == INTR_PROGRAM_STORAGE_ENTRY
+                            || tag == INTR_TASK_REGISTER_ACTIVATE || tag == INTR_TASK_REGISTER_READ || tag == INTR_EMPTY_RUN_RELEASE {
                         true -> IntrinsicTagResult { status: REC_OK, tag: tag, op: 0u8, aux: 0u8 },
-                        false -> IntrinsicTagResult { status: REC_INVALID_TAG, tag: 0u8, op: 0u8, aux: 0u8 }
+                        false -> intrinsic_finish(c, saved_pos, REC_INVALID_TAG, 0u8, 0u8, 0u8)
                     }
             }
     }

@@ -48,26 +48,18 @@ public machine validate_boundary_realization(
                 false ->
                     match plan.first_row > rows.length || rows.length - plan.first_row < plan.row_count {
                         true -> 3u8,
-                        false -> {
-                            let found: u64 = binary_search_row(rows, plan.first_row, plan.row_count, entry.operator_owner_id, entry.requirement_path_id);
-                            match found >= rows.length {
+                        false ->
+                            match !rows_strictly_sorted(rows, plan.first_row, plan.row_count) {
                                 true -> 3u8,
                                 false -> {
-                                    let row: ProviderRowKey = rows[found];
-                                    match entry.real_kind == 0u8 {
-                                        true ->
-                                            match entry.app_kind != 0u8 {
-                                                true -> 4u8,
-                                                false ->
-                                                    match row.binding_kind != 1u8 || row.realization_decl_id != entry.decl_id || row.intrinsic_exec_id != 0u32 {
-                                                        true -> 5u8,
-                                                        false -> 0u8
-                                                    }
-                                            },
-                                        false ->
-                                            match entry.real_kind == 1u8 {
+                                    let found: u64 = binary_search_row(rows, plan.first_row, plan.row_count, entry.operator_owner_id, entry.requirement_path_id);
+                                    match found >= rows.length {
+                                        true -> 3u8,
+                                        false -> {
+                                            let row: ProviderRowKey = rows[found];
+                                            match entry.real_kind == 0u8 {
                                                 true ->
-                                                    match entry.app_kind != 1u8 {
+                                                    match entry.app_kind != 0u8 {
                                                         true -> 4u8,
                                                         false ->
                                                             match row.binding_kind != 1u8 || row.realization_decl_id != entry.decl_id || row.intrinsic_exec_id != 0u32 {
@@ -76,16 +68,73 @@ public machine validate_boundary_realization(
                                                             }
                                                     },
                                                 false ->
-                                                    match entry.app_kind != 0u8 || row.binding_kind != 2u8 || row.intrinsic_exec_id != entry.intrinsic_exec_id {
-                                                        true -> 5u8,
-                                                        false -> 0u8
+                                                    match entry.real_kind == 1u8 {
+                                                        true ->
+                                                            match entry.app_kind != 1u8 {
+                                                                true -> 4u8,
+                                                                false ->
+                                                                    match row.binding_kind != 1u8 || row.realization_decl_id != entry.decl_id
+                                                                            || row.intrinsic_exec_id != 0u32 {
+                                                                        true -> 5u8,
+                                                                        false -> 0u8
+                                                                    }
+                                                            },
+                                                        false ->
+                                                            match entry.real_kind != 2u8 || entry.app_kind != 0u8 {
+                                                                true -> 4u8,
+                                                                false ->
+                                                                    match row.binding_kind != 2u8 || row.intrinsic_exec_id != entry.intrinsic_exec_id {
+                                                                        true -> 5u8,
+                                                                        false -> 0u8
+                                                                    }
+                                                            }
                                                     }
                                             }
+                                        }
                                     }
                                 }
                             }
+                    }
+            }
+        }
+    }
+
+    machine rows_strictly_sorted(
+        rows: @[ProviderRowKey],
+        base: u64,
+        count: u64
+    ) -> bool
+        requires base <= rows.length
+        requires count <= rows.length - base
+    {
+        step(rows, base, base + count)
+
+        machine step(
+            rows: @[ProviderRowKey],
+            idx: u64,
+            end: u64
+        ) -> bool
+            requires idx <= end
+            requires end <= rows.length
+            terminates by end - idx
+        {
+            transition idx < end {
+                false -> true,
+                true -> {
+                    let next: u64 = idx + 1u64;
+                    match next < end {
+                        false -> true,
+                        true -> {
+                            let a: ProviderRowKey = rows[idx];
+                            let b: ProviderRowKey = rows[next];
+                            let strictly_less: bool = a.owner_id < b.owner_id || (a.owner_id == b.owner_id && a.path_id < b.path_id);
+                            match strictly_less {
+                                false -> false,
+                                true -> step(rows, next, end)
+                            }
                         }
                     }
+                }
             }
         }
     }
@@ -163,7 +212,127 @@ public machine validate_projected_returned_borrows(
     has_return_type: bool,
     scratch: @mutable [u32]
 ) -> u8 {
-    walk(origins, result_path_ids, structural_param_count, has_return_type, scratch, 0u64, false, false, false, false, 0u64)
+    let pre_err: u8 = precheck(origins, result_path_ids, structural_param_count, has_return_type, scratch.length, 0u64, false, false, 0u64);
+    match pre_err != 0u8 {
+        true -> pre_err,
+        false -> walk(origins, result_path_ids, structural_param_count, has_return_type, scratch, 0u64, false, false, false, false, 0u64)
+    }
+
+    machine check_strictly_ordered_ro(
+        src: @[u32],
+        start: u64,
+        count: u64
+    ) -> u8
+        requires start <= src.length
+        requires count <= src.length - start
+    {
+        step(src, start, start + count, false, 0u32, false)
+
+        machine step(
+            src: @[u32],
+            src_idx: u64,
+            src_end: u64,
+            has_prev: bool,
+            prev: u32,
+            saw_empty: bool
+        ) -> u8
+            requires src_idx <= src_end
+            requires src_end <= src.length
+            terminates by src_end - src_idx
+        {
+            transition src_idx < src_end {
+                false ->
+                    match saw_empty {
+                        true -> 1u8,
+                        false -> 0u8
+                    },
+                true -> {
+                    let val: u32 = src[src_idx];
+                    match has_prev && val <= prev {
+                        true -> 2u8,
+                        false -> step(src, src_idx + 1u64, src_end, true, val, saw_empty || (val == 0u32))
+                    }
+                }
+            }
+        }
+    }
+
+    machine precheck(
+        origins: @[BorrowOriginEntry],
+        result_path_ids: @[u32],
+        structural_param_count: u64,
+        has_return_type: bool,
+        scratch_cap: u64,
+        scratch_len: u64,
+        has_root: bool,
+        has_empty_proj: bool,
+        idx: u64
+    ) -> u8
+        requires idx <= origins.length
+        requires scratch_len <= scratch_cap
+        terminates by origins.length - idx
+    {
+        transition idx < origins.length {
+            false ->
+                match scratch_len > 0u64 && has_root && has_empty_proj {
+                    true -> 3u8,
+                    false -> 0u8
+                },
+            true -> {
+                let o: BorrowOriginEntry = origins[idx];
+                match o.kind == 0u8 {
+                    true ->
+                        match (o.param_index as u64) >= structural_param_count {
+                            true -> 1u8,
+                            false ->
+                                precheck(
+                                    origins,
+                                    result_path_ids,
+                                    structural_param_count,
+                                    has_return_type,
+                                    scratch_cap,
+                                    scratch_len,
+                                    true,
+                                    has_empty_proj,
+                                    idx + 1u64
+                                )
+                        },
+                    false ->
+                        match o.kind != 1u8 || !has_return_type || o.result_count == 0u64 || o.first_result > result_path_ids.length || result_path_ids.length - o.first_result < o.result_count {
+                            true -> 2u8,
+                            false ->
+                                match scratch_cap - scratch_len < o.result_count {
+                                    true -> 5u8,
+                                    false -> {
+                                        let res_flag: u8 = check_strictly_ordered_ro(result_path_ids, o.first_result, o.result_count);
+                                        match res_flag == 2u8 {
+                                            true -> 2u8,
+                                            false -> {
+                                                let next_empty: bool = has_empty_proj || (res_flag == 1u8);
+                                                match has_root && next_empty {
+                                                    true -> 3u8,
+                                                    false ->
+                                                        precheck(
+                                                            origins,
+                                                            result_path_ids,
+                                                            structural_param_count,
+                                                            has_return_type,
+                                                            scratch_cap,
+                                                            scratch_len + o.result_count,
+                                                            has_root,
+                                                            next_empty,
+                                                            idx + 1u64
+                                                        )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
 
     machine walk(
         origins: @[BorrowOriginEntry],
@@ -222,7 +391,7 @@ public machine validate_projected_returned_borrows(
                                 )
                         },
                     false ->
-                        match !has_return_type || o.result_count == 0u64 || o.first_result > result_path_ids.length || result_path_ids.length - o.first_result < o.result_count {
+                        match o.kind != 1u8 || !has_return_type || o.result_count == 0u64 || o.first_result > result_path_ids.length || result_path_ids.length - o.first_result < o.result_count {
                             true -> 2u8,
                             false ->
                                 match scratch.length - scratch_len < o.result_count {
@@ -343,8 +512,7 @@ public machine validate_projected_returned_borrows(
             terminates by len - i
         {
             transition i < len {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     let key: u32 = buf[i];
                     insert_down(buf, i, key);
