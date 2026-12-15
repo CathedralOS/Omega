@@ -106,6 +106,7 @@ data OmegaEntryBoundKind {
     case OffsetOrder(shift: i32);
     case FieldVariableSum(relation: OmegaSumRelation);
     case ModuloEqual(divisor: i32, remainder: i32);
+    case ConditionalOrder(flag_slot: i32, flag_want: i32, bound_strict: i32);
     case NoNul;
 }
 
@@ -4616,8 +4617,8 @@ machine OmegaScalarCompiler::emit_transition_target(@mutable self, row_index: i3
 }
 
 // Sum patterns retain exact declaration identity. Coverage is checked
-// for every case, while source order determines the first selected arm. Even
-// arms following a wildcard still have their patterns and targets checked.
+// for every case after all arm targets finish so nested transitions on the
+// same sum declaration cannot clobber outer coverage marks.
 machine OmegaScalarCompiler::check_case_transition(
     @mutable self, source: @[u8], owner: i32, state_index: i32,
     first: i32, last: i32, declaration: i32
@@ -4625,18 +4626,8 @@ machine OmegaScalarCompiler::check_case_transition(
     let subject: i32 = self.parser.transition_statements[self.parser.statements[
         self.parser.machine_states[self.local_state_row(state_index)].first_statement + first].item_index].subject;
     transition self.check_case_subject(source, owner, state_index, first, subject, 100000 + declaration) {
-        1 -> clear(0)
+        1 -> arm(first, 0)
         _ -> return 0
-    }
-    machine clear(offset: i32) {
-        transition offset < self.parser.data_items[declaration].case_count {
-            true -> clear_case(offset, self.parser.data_items[declaration].first_case + offset)
-            _ -> arm(first, 0)
-        }
-    }
-    machine clear_case(offset: i32, slot: i32) {
-        self.case_coverage[slot] = 0;
-        transition true { true -> clear(offset + 1) }
     }
     machine arm(cursor: i32, wildcard: i32) {
         transition cursor < last {
@@ -4648,28 +4639,32 @@ machine OmegaScalarCompiler::check_case_transition(
     machine row(cursor: i32, wildcard: i32, row_index: i32) {
         let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
         transition row.guard.kind {
-            OmegaTransitionGuardKind::Always -> target(cursor, 1, row_index)
+            OmegaTransitionGuardKind::Always -> always_arm(cursor, row_index)
             OmegaTransitionGuardKind::Path -> path(cursor, wildcard, row_index, row)
             OmegaTransitionGuardKind::Destructure -> path(cursor, wildcard, row_index, row)
             _ -> unsupported(row.guard.start)
         }
     }
+    machine always_arm(cursor: i32, row_index: i32) {
+        self.case_guard_ordinals[row_index] = -1;
+        transition true { true -> target(cursor, 1, row_index, self.pattern_scope) }
+    }
     machine path(cursor: i32, wildcard: i32, row_index: i32, row: OmegaTransitionStatementSyntax) {
+        let outer_scope: i32 = self.pattern_scope;
         let slot: i32 = self.check_named_case(source, state_index, first, row.subject, declaration, row.guard);
-        transition slot >= 0 { true -> retain(cursor, wildcard, row_index, slot) _ -> return 0 }
+        transition slot >= 0 { true -> retain(cursor, wildcard, row_index, slot, outer_scope) _ -> return 0 }
     }
-    machine retain(cursor: i32, wildcard: i32, row_index: i32, slot: i32) {
+    machine retain(cursor: i32, wildcard: i32, row_index: i32, slot: i32, outer_scope: i32) {
         self.case_guard_ordinals[row_index] = slot - self.parser.data_items[declaration].first_case;
-        self.case_coverage[slot] = 1;
-        transition true { true -> target(cursor, wildcard, row_index) }
+        transition true { true -> target(cursor, wildcard, row_index, outer_scope) }
     }
-    machine target(cursor: i32, wildcard: i32, row_index: i32) {
+    machine target(cursor: i32, wildcard: i32, row_index: i32, outer_scope: i32) {
         // Every target terminates this activation. A sibling starts with the
         // effects already incurred by the subject and preceding statements.
         let entry_effects: i32 = self.call_effects.count;
         let checked: i32 = self.check_transition_target(source, owner, state_index, first, row_index);
         self.call_effects.rewind_arm(entry_effects);
-        self.pattern_scope = 0;
+        self.pattern_scope = outer_scope;
         transition checked {
             1 -> arm(self.next_transition_offset(state_index, cursor), wildcard)
             _ -> return 0
@@ -4678,8 +4673,36 @@ machine OmegaScalarCompiler::check_case_transition(
     machine coverage(wildcard: i32) {
         transition wildcard {
             1 -> return 1
+            _ -> clear(0)
+        }
+    }
+    machine clear(offset: i32) {
+        transition offset < self.parser.data_items[declaration].case_count {
+            true -> clear_case(offset, self.parser.data_items[declaration].first_case + offset)
+            _ -> mark_arms(first)
+        }
+    }
+    machine clear_case(offset: i32, slot: i32) {
+        self.case_coverage[slot] = 0;
+        transition true { true -> clear(offset + 1) }
+    }
+    machine mark_arms(cursor: i32) {
+        transition cursor < last {
+            true -> mark_arm(cursor, self.parser.statements[
+                self.parser.machine_states[self.local_state_row(state_index)].first_statement + cursor].item_index)
             _ -> covered(0)
         }
+    }
+    machine mark_arm(cursor: i32, row_index: i32) {
+        let ordinal: i32 = self.case_guard_ordinals[row_index];
+        transition ordinal >= 0 {
+            true -> mark_slot(cursor, self.parser.data_items[declaration].first_case + ordinal)
+            _ -> mark_arms(self.next_transition_offset(state_index, cursor))
+        }
+    }
+    machine mark_slot(cursor: i32, slot: i32) {
+        self.case_coverage[slot] = 1;
+        transition true { true -> mark_arms(self.next_transition_offset(state_index, cursor)) }
     }
     machine covered(offset: i32) {
         transition offset < self.parser.data_items[declaration].case_count {

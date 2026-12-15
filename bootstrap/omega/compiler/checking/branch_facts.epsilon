@@ -39,8 +39,25 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
     }
     machine path() {
         transition self.cell_types[98304 + expression] == 1 {
-            true -> return self.stable_boolean_initializer(state, expression) >= 0
+            true -> bool_place()
             _ -> scalar()
+        }
+    }
+    machine bool_place() {
+        transition self.stable_boolean_initializer(state, expression) >= 0 {
+            true -> return 1
+            _ -> bool_cell()
+        }
+    }
+    machine bool_cell() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Place -> return ((self.place_fields[expression] < 0) &&
+                (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) &&
+                (self.immutable_bool_cell(state, self.place_roots[expression]) == 1)) ||
+                ((self.place_fields[expression] >= 0) && (self.place_offsets[expression] >= 0) &&
+                 (self.immutable_record_field_cell(state, self.place_roots[expression],
+                     self.place_offsets[expression], self.place_fields[expression], 1) == 1))
+            _ -> return 0
         }
     }
     machine scalar() {
@@ -646,7 +663,7 @@ machine OmegaScalarCompiler::immutable_record_field_cell(
     @mutable self, state: i32, root: i32, offset: i32, field: i32, kind: i32
 ) -> i32 {
     transition (field >= 0) && (offset >= 0) &&
-        ((omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0)) {
+        ((kind == 1) || (omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0)) {
         true -> storage(self.state_first_parameter(state), self.state_parameter_count(state))
         _ -> return 0
     }
@@ -665,7 +682,23 @@ machine OmegaScalarCompiler::immutable_record_field_cell(
     }
 }
 
-// An immutable by-value integer, immutable record field, or slice descriptor
+machine OmegaScalarCompiler::immutable_bool_cell(@mutable self, state: i32, root: i32) -> i32 {
+    let first: i32 = self.state_first_parameter(state);
+    transition (root >= first) && (root < first + self.state_parameter_count(state)) {
+        true -> return (self.parameter_types[root] == 1) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)
+        _ -> local()
+    }
+    machine local() {
+        transition (root >= 65536) && (root < 81920) {
+            true -> return (self.cell_types[root] == 1) &&
+                (self.parser.local_data_statements[root - 65536].is_mutable == 0)
+            _ -> return 0
+        }
+    }
+}
+
+// An immutable by-value integer/bool, immutable record field, or slice descriptor
 // length retains a learned bound across enclosing statement matches. A mutable
 // or borrowed place retains an enclosing arm's bound only while no intervening
 // write or call overlaps it.
@@ -674,7 +707,9 @@ machine OmegaScalarCompiler::statement_arm_goal(
     goal: OmegaGuardGoal
 ) -> i32 {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
-    let immutable: i32 = ((field < 0) && (offset == 0) && (self.immutable_integer_cell(state, root, kind) == 1)) ||
+    let immutable: i32 = ((field < 0) && (offset == 0) &&
+            ((self.immutable_integer_cell(state, root, kind) == 1) ||
+             ((kind == 1) && (self.immutable_bool_cell(state, root) == 1)))) ||
         (self.immutable_record_field_cell(state, root, offset, field, kind) == 1) ||
         (self.immutable_slice_length_cell(state, root, offset, field) == 1);
     return self.statement_arm_walk(state, body.first_statement, body.statement_count, immutable,

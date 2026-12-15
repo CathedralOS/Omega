@@ -15656,6 +15656,238 @@ def diff_floor_carrier_ne_span_sum_slice_borrows_and_mut_slice_read_cases():
     )
 
 
+def nested_case_coverage_conditional_contracts_and_match_order_cases():
+    """PR #95: nested same-enum case coverage isolation, conditional entry/exit
+    contracts (`!flag || x </<= limit`), conditional result-field strictness for
+    indexing and `+ 1u64`, and MatchExpr left operands in scalar order proofs."""
+    from compiler_cases import application_packet
+    pos_src = (
+        rb"data Mode [copy] { case A; case B; case C; case D; }" + b"\n"
+        + rb"data Hit [copy] { found: bool; index: u64; }" + b"\n"
+        + rb"// 1. Nested exhaustive transition on the same enum declaration" + b"\n"
+        + rb"machine mode_covers(a: Mode, b: Mode) -> u8 {" + b"\n"
+        + rb"    transition a {" + b"\n"
+        + rb"        Mode::A -> 1u8," + b"\n"
+        + rb"        Mode::B -> { transition b { Mode::B -> 2u8, _ -> 3u8 } }," + b"\n"
+        + rb"        Mode::C -> { transition b { Mode::A -> 4u8, _ -> 5u8 } }," + b"\n"
+        + rb"        Mode::D -> { transition b { Mode::D -> 6u8, _ -> 7u8 } }" + b"\n"
+        + rb"    }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"// 2 & 3. Conditional requires + conditional ensures across recursion and caller" + b"\n"
+        + rb"machine find_last(bytes: @[u8], idx: u64, found: bool, last_pos: u64, target: u8) -> Hit" + b"\n"
+        + rb"    requires idx <= bytes.length" + b"\n"
+        + rb"    requires !found || last_pos < bytes.length" + b"\n"
+        + rb"    ensures !result.found || result.index < bytes.length" + b"\n"
+        + rb"    terminates by bytes.length - idx" + b"\n"
+        + rb"{" + b"\n"
+        + rb"    match idx < bytes.length {" + b"\n"
+        + rb"        false -> Hit { found: found, index: last_pos }," + b"\n"
+        + rb"        true -> match bytes[idx] == target {" + b"\n"
+        + rb"            true -> find_last(bytes, idx + 1u64, true, idx, target)," + b"\n"
+        + rb"            false -> find_last(bytes, idx + 1u64, found, last_pos, target)" + b"\n"
+        + rb"        }" + b"\n"
+        + rb"    }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"machine slice_tail_len(bytes: @[u8], start: u64) -> u64 requires start <= bytes.length { bytes.length - start }" + b"\n"
+        + rb"machine lookup_after(bytes: @[u8], target: u8) -> u8 {" + b"\n"
+        + rb"    let hit: Hit = find_last(bytes, 0u64, false, 0u64, target);" + b"\n"
+        + rb"    let byte_at: u8 = match !hit.found { true -> 0u8, false -> bytes[hit.index] };" + b"\n"
+        + rb"    let rem: u64 = match hit.found { false -> 0u64, true -> slice_tail_len(bytes, hit.index + 1u64) };" + b"\n"
+        + rb"    match byte_at == 10u8 && rem == 2u64 { true -> 10u8, false -> 0u8 }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"// 3b. Scalar conditional requires (`!ok || x <= limit`)" + b"\n"
+        + rb"machine check_scalar(ok: bool, x: u64, limit: u64) -> u64 requires !ok || x <= limit {" + b"\n"
+        + rb"    match ok { true -> limit - x, false -> 0u64 }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"machine relay_scalar(ok: bool, x: u64, limit: u64) -> u64 requires !ok || x <= limit {" + b"\n"
+        + rb"    check_scalar(ok, x, limit)" + b"\n"
+        + rb"}" + b"\n"
+        + rb"// 4. MatchExpr left operand in prove_actual_scalar_order" + b"\n"
+        + rb"machine need_le(pos: u64, count: u64) -> u64 requires pos <= count { count - pos }" + b"\n"
+        + rb"machine match_order(count: u64, flag: bool) -> u64 {" + b"\n"
+        + rb"    match count == 0u64 {" + b"\n"
+        + rb"        true -> 0u64," + b"\n"
+        + rb"        false -> {" + b"\n"
+        + rb"            let last: u64 = count - 1u64;" + b"\n"
+        + rb"            let pos: u64 = match flag {" + b"\n"
+        + rb"                true -> 0u64," + b"\n"
+        + rb"                false -> match last == 1u64 { true -> 1u64, false -> last }" + b"\n"
+        + rb"            };" + b"\n"
+        + rb"            need_le(pos, count)" + b"\n"
+        + rb"        }" + b"\n"
+        + rb"    }" + b"\n"
+        + rb"}" + b"\n"
+        + rb"machine main() -> u8 reaches none {" + b"\n"
+        + rb"    let m1: u8 = mode_covers(Mode::B, Mode::B);" + b"\n"
+        + rb"    let m2: u8 = mode_covers(Mode::D, Mode::D);" + b"\n"
+        + rb"    let arr: [u8; 4] = [1u8, 10u8, 2u8, 3u8];" + b"\n"
+        + rb"    let a: u8 = lookup_after(@arr[0u64..4u64], 10u8);" + b"\n"
+        + rb"    let b: u64 = relay_scalar(false, 99u64, 5u64);" + b"\n"
+        + rb"    let c: u64 = relay_scalar(true, 3u64, 15u64);" + b"\n"
+        + rb"    let d: u64 = match_order(2u64, false);" + b"\n"
+        + rb"    // m1=2, m2=6, a=10, b=0, c=12, d=1 -> m1+m2+a=18; b==0 && c==12 && d==1 => 42" + b"\n"
+        + rb"    match m1 == 2u8 && m2 == 6u8 && a == 10u8 && b == 0u64 && c == 12u64 && d == 1u64 {" + b"\n"
+        + rb"        true -> 42u8," + b"\n"
+        + rb"        false -> 1u8" + b"\n"
+        + rb"    }" + b"\n"
+        + rb"}"
+    )
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[len(pkt) - arena_len:]
+        off = arena.index(marker)
+        return (name, pkt, (code, off))
+
+    neg_cases = [
+        neg_case(
+            "nested-case-missing-outer-arm-refused",
+            rb"data Mode [copy] { case A; case B; case C; case D; }" + b"\n"
+            + rb"machine bad(a: Mode, b: Mode) -> u8 {" + b"\n"
+            + rb"    transition a {" + b"\n"
+            + rb"        Mode::A -> 1u8," + b"\n"
+            + rb"        Mode::B -> { transition b { Mode::D -> 2u8, _ -> 3u8 } }," + b"\n"
+            + rb"        Mode::C -> 4u8" + b"\n"
+            + rb"    }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            1,
+            b"-> 1u8,",
+        ),
+        neg_case(
+            "cond-ensures-recursive-wrong-slice-refused",
+            rb"data Hit [copy] { found: bool; index: u64; }" + b"\n"
+            + rb"machine helper(other: @[u8]) -> Hit ensures !result.found || result.index < other.length {" + b"\n"
+            + rb"    Hit { found: false, index: 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine bad(bytes: @[u8], other: @[u8]) -> Hit ensures !result.found || result.index < bytes.length {" + b"\n"
+            + rb"    helper(other)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"ensures !result.found || result.index < bytes.length",
+        ),
+        neg_case(
+            "cond-ensures-unguarded-index-refused",
+            rb"data Hit [copy] { found: bool; index: u64; }" + b"\n"
+            + rb"machine find(bytes: @[u8]) -> Hit ensures !result.found || result.index < bytes.length {" + b"\n"
+            + rb"    Hit { found: false, index: 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine bad(bytes: @[u8]) -> u8 {" + b"\n"
+            + rb"    let hit: Hit = find(bytes);" + b"\n"
+            + rb"    bytes[hit.index]" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bytes[hit.index]",
+        ),
+        neg_case(
+            "cond-ensures-wrong-polarity-index-refused",
+            rb"data Hit [copy] { found: bool; index: u64; }" + b"\n"
+            + rb"machine find(bytes: @[u8]) -> Hit ensures !result.found || result.index < bytes.length {" + b"\n"
+            + rb"    Hit { found: false, index: 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine bad(bytes: @[u8]) -> u8 {" + b"\n"
+            + rb"    let hit: Hit = find(bytes);" + b"\n"
+            + rb"    match hit.found { false -> bytes[hit.index], true -> 0u8 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bytes[hit.index]",
+        ),
+        neg_case(
+            "cond-ensures-wrong-polarity-add-refused",
+            rb"data Hit [copy] { found: bool; index: u64; }" + b"\n"
+            + rb"machine find(bytes: @[u8]) -> Hit ensures !result.found || result.index < bytes.length {" + b"\n"
+            + rb"    Hit { found: false, index: 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine bad(bytes: @[u8]) -> u64 {" + b"\n"
+            + rb"    let hit: Hit = find(bytes);" + b"\n"
+            + rb"    match hit.found { false -> hit.index + 1u64, true -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ 1u64",
+        ),
+        neg_case(
+            "cond-ensures-mut-local-refused",
+            rb"data Hit [copy] { found: bool; index: u64; }" + b"\n"
+            + rb"machine find(bytes: @[u8]) -> Hit ensures !result.found || result.index < bytes.length {" + b"\n"
+            + rb"    Hit { found: false, index: 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine bad(bytes: @[u8]) -> u8 {" + b"\n"
+            + rb"    mutable hit: Hit = find(bytes);" + b"\n"
+            + rb"    match hit.found { true -> bytes[hit.index], false -> 0u8 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bytes[hit.index]",
+        ),
+        neg_case(
+            "cond-requires-true-unproved-refused",
+            rb"machine callee(bytes: @[u8], found: bool, pos: u64) -> u8 requires !found || pos < bytes.length {" + b"\n"
+            + rb"    match found { true -> bytes[pos], false -> 0u8 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine bad(bytes: @[u8], pos: u64) -> u8 {" + b"\n"
+            + rb"    callee(bytes, true, pos)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"callee(bytes, true, pos)",
+        ),
+        neg_case(
+            "cond-requires-body-unguarded-refused",
+            rb"machine bad(bytes: @[u8], found: bool, pos: u64) -> u8 requires !found || pos < bytes.length {" + b"\n"
+            + rb"    bytes[pos]" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bytes[pos]",
+        ),
+        neg_case(
+            "cond-requires-body-wrong-polarity-refused",
+            rb"machine bad(bytes: @[u8], found: bool, pos: u64) -> u8 requires !found || pos < bytes.length {" + b"\n"
+            + rb"    match found { false -> bytes[pos], true -> 0u8 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bytes[pos]",
+        ),
+        neg_case(
+            "cond-requires-scalar-unproved-refused",
+            rb"machine callee(ok: bool, x: u64, limit: u64) -> u64 requires !ok || x <= limit {" + b"\n"
+            + rb"    match ok { true -> limit - x, false -> 0u64 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine bad(x: u64, limit: u64) -> u64 {" + b"\n"
+            + rb"    callee(true, x, limit)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"callee(true, x, limit)",
+        ),
+        neg_case(
+            "match-left-arm-exceeds-limit-refused",
+            rb"machine need_le(pos: u64, count: u64) -> u64 requires pos <= count { count - pos }" + b"\n"
+            + rb"machine bad(count: u64, extra: u64, flag: bool) -> u64 {" + b"\n"
+            + rb"    let pos: u64 = match flag { true -> 0u64, false -> extra };" + b"\n"
+            + rb"    need_le(pos, count)" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_le(pos, count)",
+        ),
+    ]
+
+    return (
+        [
+            ("nested-case-coverage-conditional-contracts-and-match-order",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -15941,6 +16173,9 @@ if __name__ == "__main__":
     df_pr94_pos, df_pr94_neg = diff_floor_carrier_ne_span_sum_slice_borrows_and_mut_slice_read_cases()
     programs.extend(df_pr94_pos)
     refusals.extend(df_pr94_neg)
+    nc_pr95_pos, nc_pr95_neg = nested_case_coverage_conditional_contracts_and_match_order_cases()
+    programs.extend(nc_pr95_pos)
+    refusals.extend(nc_pr95_neg)
     run_cases(__doc__, programs, refusals)
 
 

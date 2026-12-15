@@ -55,6 +55,24 @@ machine OmegaScalarCompiler::derived_below_max(
             OmegaCheckedValueKind::ExactWordArithmetic -> midpoint_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
             OmegaCheckedValueKind::WidthBoundArithmetic -> midpoint_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
             OmegaCheckedValueKind::Call -> call_below_max(origin)
+            OmegaCheckedValueKind::Place -> place_field_below_max(origin)
+            _ -> return 0
+        }
+    }
+    machine place_field_below_max(origin: i32) {
+        let root: i32 = self.place_roots[origin];
+        let fld: i32 = self.place_fields[origin];
+        transition (low == 1) && (self.cell_types[98304 + origin] == 64) &&
+            (root >= 65536) && (root < 81920) && (fld >= 0) &&
+            (self.place_indirect[origin] == 0) && (self.place_offsets[origin] == self.field_offsets[fld]) {
+            true -> place_field_init(root, fld, self.parser.local_data_statements[root - 65536])
+            _ -> return 0
+        }
+    }
+    machine place_field_init(root: i32, fld: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) {
+            true -> return self.prove_local_struct_field_strict_below_max(state_index, before, root,
+                lrow.initial_value, fld, self.value_guard.condition, self.value_guard.truth, 8)
             _ -> return 0
         }
     }

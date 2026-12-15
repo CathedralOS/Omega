@@ -36,6 +36,7 @@ data OmegaGuardGoal {
     case SliceTermReverse(state: i32, term: i32, slice: i32, slice_offset: i32, bindings: OmegaEquationBindings, width: i32);
     case IndexNotLength(state: i32, index: i32, slice: i32);
     case PlaceNotEqualWord(root: i32, offset: i32, low: i32, high: i32);
+    case PlaceBool(root: i32, offset: i32, want: i32);
 }
 
 machine OmegaScalarCompiler::guard_goal_depth(@mutable self, goal: OmegaGuardGoal) -> i32 {
@@ -183,8 +184,22 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
     // while immutable conjuncts such as `idx < 32` remain usable.
     machine snapshot() {
         transition self.cell_types[98304 + expression] == 1 {
-            true -> unfold(self.immutable_value_source(expression))
+            true -> place_bool()
             _ -> return 0
+        }
+    }
+    machine place_bool() {
+        transition goal {
+            OmegaGuardGoal::PlaceBool{root, offset, want} -> place_bool_match(root, offset, want)
+            _ -> unfold(self.immutable_value_source(expression))
+        }
+    }
+    machine place_bool_match(root: i32, offset: i32, want: i32) {
+        transition (truth == want) && (self.guard_place(expression, root, offset) == 1) &&
+            ((stable_only == 0) ||
+             ((self.value_states[expression] >= 0) && (self.stable_predicate(self.value_states[expression], expression) == 1))) {
+            true -> return 1
+            _ -> unfold(self.immutable_value_source(expression))
         }
     }
     machine unfold(origin: i32) {
@@ -249,6 +264,27 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
         transition truth { 1 -> compare(row.right, row.left, 0) _ -> compare(row.left, row.right, 1) }
     }
     machine equality(row: OmegaBinaryExpressionSyntax, matched: i32) {
+        transition goal {
+            OmegaGuardGoal::PlaceBool{root, offset, want} -> equality_bool(row, matched, root, offset, want)
+            _ -> equality_non_bool(row, matched)
+        }
+    }
+    machine equality_bool(row: OmegaBinaryExpressionSyntax, matched: i32, root: i32, offset: i32, want: i32) {
+        transition matched == want {
+            true -> equality_bool_lit(row, root, offset, 1)
+            _ -> equality_bool_lit(row, root, offset, 0)
+        }
+    }
+    machine equality_bool_lit(row: OmegaBinaryExpressionSyntax, root: i32, offset: i32, expect: i32) {
+        transition ((stable_only == 0) ||
+                ((self.value_states[expression] >= 0) && (self.stable_predicate(self.value_states[expression], expression) == 1))) &&
+            (((self.guard_place(row.left, root, offset) == 1) && (self.is_bool_literal(row.right, expect) == 1)) ||
+             ((self.guard_place(row.right, root, offset) == 1) && (self.is_bool_literal(row.left, expect) == 1))) {
+            true -> return 1
+            _ -> return 0
+        }
+    }
+    machine equality_non_bool(row: OmegaBinaryExpressionSyntax, matched: i32) {
         transition matched { 1 -> equal_sides(row) _ -> inequality_goal(row) }
     }
     machine inequality_goal(row: OmegaBinaryExpressionSyntax) {
