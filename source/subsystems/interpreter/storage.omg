@@ -218,6 +218,8 @@ public data InterpreterState {
 
     byte_fields: [ByteFieldCell; 256];
     byte_field_count: u64;
+    // Nonzero only for a retained immutable element sequence supplied at entry.
+    initial_sequence_root: u64;
 
     byte_arena: [u8; 524288];
     byte_arena_used: u64;

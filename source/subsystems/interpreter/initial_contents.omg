@@ -143,6 +143,7 @@ public machine stage_byte_sequence_field(
                     vm.byte_arena_used = start + backing.length;
                     vm.byte_field_count = count + 1 + spans.length;
                     vm.next_root_id = sequence.root_id;
+                    vm.initial_sequence_root = sequence.root_id;
                     true
                 }
             }
