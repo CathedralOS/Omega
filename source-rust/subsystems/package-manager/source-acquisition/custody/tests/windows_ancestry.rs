@@ -40,7 +40,7 @@ fn windows_ancestry_rejects_replaced_child_after_classification() {
     let child = root.join("child");
     std::fs::create_dir_all(&child).unwrap();
     let parent = open_absolute_directory_nofollow(&root).unwrap();
-    let classified = std::fs::symlink_metadata(&child).unwrap();
+    let classified = crate::source_acquisition::custody::tree::classify_path(&child).unwrap();
     std::fs::rename(&child, root.join("old-child")).unwrap();
     std::fs::create_dir(&child).unwrap();
     let error = retain_verified_windows_cache_ancestor(
@@ -90,7 +90,7 @@ fn windows_ancestry_rejects_child_from_a_different_parent() {
     std::fs::rename(&parent_path, &original_parent).unwrap();
     let parent = open_absolute_directory_nofollow(&original_parent).unwrap();
     std::fs::create_dir_all(&child_path).unwrap();
-    let classified = std::fs::symlink_metadata(&child_path).unwrap();
+    let classified = crate::source_acquisition::custody::tree::classify_path(&child_path).unwrap();
     let error = retain_verified_windows_cache_ancestor(
         StorageCustodyKind::Git,
         &child_path,

@@ -558,9 +558,20 @@ restore with zero recompilation).
 
 ### Checksum-capable mbx setup
 
-`.cargo/config.toml` passes `-Zchecksum-hash-algorithm=blake3` to rustc so Cargo
-detects byte edits even when file size and mtime match. Official mbx 1.29.2 and
-1.30.0 do not model that flag and bypass the shared cache.
+Omega pins stable Rust 1.100.1. Use the exact mbx version in
+`tools/mbx-version`. Plain stable Cargo relies on timestamps and can miss edits
+that preserve both file size and modification time. When switching from an older
+stable build made without the qualified wrapper, start with an empty target
+directory so each unit gets a content dependency.
+
+The `.cargo/mbx-content` file enables content checks for this workspace. The
+wrapper reads rustc's dependency list after compilation or cache restoration,
+records the input paths under the target directory, and adds a per-unit
+`env-dep` digest to Cargo's dependency information. The next invocation hashes
+the inputs again before Cargo decides which units to reuse. The marker also
+lists extra inputs read by each build script. Update it when a build script
+starts watching another file or directory. On filesystems without a reliable
+change token, mbx checks the bytes before accepting a cached digest.
 
 `tools/mbx-version` pins the qualified build. Both `tools/agent_setup.sh` and
 warm-build containers run `tools/xtask/bootstrap-mbx.sh`, verifying the bootstrap
@@ -569,7 +580,8 @@ and applying `tools/xtask/mbx-checksum.patch` (preserving the flag, dep-info
 checksums, build-script watch checks, and bypassing shared caching on weak
 filesystems like Linux NFS) followed by `tools/xtask/mbx-host-ceiling.patch`
 (enforcing the host CPU ceiling in
-[host build budget](build_slot.md#the-host-cpu-ceiling)).
+[host build budget](build_slot.md#the-host-cpu-ceiling)), then
+`tools/xtask/mbx-stable.patch` for stable Cargo content tracking.
 
 The installer builds with opt-level 3, no LTO, 16 codegen units, unwind, and
 stripped symbols, caching the binary under
@@ -589,8 +601,8 @@ host with:
 bash tools/xtask/check-mbx-checksum.sh /absolute/path/to/mbx NEW_OUTPUT_DIRECTORY
 ```
 
-It primes an isolated store, deletes probe outputs to force a cache hit, changes
-an included constant from 1 to 2 while restoring exact file size and nanosecond
+It primes an isolated store, deletes probe outputs to force a cache hit,
+checks that an unchanged build stays fresh, then changes an included constant from 1 to 2 while restoring exact file size and nanosecond
 mtime, and requires rustc to rebuild via checksum freshness and print 2. Never
 disable content fingerprints or strip checksum flags for cache hits.
 

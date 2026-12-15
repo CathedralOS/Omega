@@ -1,0 +1,5 @@
+{
+  "bounded-process": ["source-rust/foundation/bounded-process/src/linux_trampoline/main.rs"],
+  "compiler-identity": ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "source-rust", "source/library", ".cargo"],
+  "language-core": ["source/library/core"]
+}

@@ -417,6 +417,12 @@ pub mod fs {
 
         #[cfg(windows)]
         #[must_use]
+        pub fn file_attributes(&self) -> u32 {
+            self.0.file_attributes()
+        }
+
+        #[cfg(windows)]
+        #[must_use]
         pub fn volume_serial_number(&self) -> Option<u32> {
             self.0.volume_serial_number()
         }

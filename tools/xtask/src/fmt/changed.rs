@@ -1,9 +1,9 @@
 //! Check the lines introduced since a Git base, including local edits to those lines.
 use super::{Invocation, Metadata};
-use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
     let output = Command::new("git")
@@ -43,41 +43,72 @@ fn changed_ranges(diff: &str) -> Result<Vec<[usize; 2]>, String> {
         .collect()
 }
 
-#[derive(Deserialize)]
-struct FileReport {
-    name: String,
-    mismatches: Vec<Mismatch>,
-}
-
-#[derive(Deserialize)]
-struct Mismatch {
-    original_begin_line: usize,
-    original_end_line: usize,
-    original: String,
-    expected: String,
-}
-
-/// Compare complete formatting against the ranges in the original source. Passing
-/// partial syntax to rustfmt's --file-lines can change an untouched enum header.
-pub(super) fn report(output: &[u8], ranges: &[[usize; 2]]) -> Result<bool, String> {
-    let reports: Vec<FileReport> = serde_json::from_slice(output)
-        .map_err(|error| format!("invalid rustfmt JSON report: {error}"))?;
+/// Format the entire file, then intersect formatting hunks with the edited
+/// lines. Put the original on the right so both diffs use its line numbers.
+pub(super) fn report(output: &[u8], path: &Path, ranges: &[[usize; 2]]) -> Result<bool, String> {
+    let original = std::fs::read(path).map_err(|error| error.to_string())?;
+    if original == output {
+        return Ok(true);
+    }
+    let mut child = Command::new("git")
+        .args([
+            "diff",
+            "--no-index",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--color=never",
+            "--ignore-cr-at-eol",
+            "--unified=0",
+            "--inter-hunk-context=0",
+            "--",
+            "-",
+        ])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let written = child.stdin.take().unwrap().write_all(output);
+    let diff = child
+        .wait_with_output()
+        .map_err(|error| error.to_string())?;
+    written.map_err(|error| error.to_string())?;
+    match diff.status.code() {
+        Some(0) => return Ok(true),
+        Some(1) => {}
+        _ => return Err(String::from_utf8_lossy(&diff.stderr).into_owned()),
+    }
+    let text = String::from_utf8_lossy(&diff.stdout);
+    let hunks = changed_ranges(&text)?;
+    if hunks.is_empty() {
+        return Err(format!(
+            "cannot locate formatting differences in {}",
+            path.display()
+        ));
+    }
     let mut clean = true;
-    for file in reports {
-        for mismatch in file.mismatches {
-            let first = mismatch.original_begin_line;
-            let last = mismatch.original_end_line.max(first);
-            if ranges
+    let mut show = false;
+    let mut hunks = hunks.into_iter();
+    for line in text.lines() {
+        if line.starts_with("@@ ") {
+            let [first, last] = hunks.next().unwrap();
+            show = ranges
                 .iter()
-                .any(|[start, end]| *start <= last && first <= *end)
-            {
-                eprintln!(
-                    "Diff in {}:{first}:\n-{}\n+{}",
-                    file.name,
-                    mismatch.original.trim_end_matches('\n'),
-                    mismatch.expected.trim_end_matches('\n')
-                );
+                .any(|[start, end]| *start <= last && first <= *end);
+            if show {
                 clean = false;
+                eprintln!(
+                    "Diff in {}:{first} (- original, + formatted)",
+                    path.display()
+                );
+            }
+        } else if show {
+            if let Some(original) = line.strip_prefix('+') {
+                eprintln!("-{original}");
+            }
+            if let Some(formatted) = line.strip_prefix('-') {
+                eprintln!("+{formatted}");
             }
         }
     }
@@ -199,16 +230,16 @@ pub(super) fn invocations(
             let mut args = vec!["rustfmt".into(), "--edition".into(), (*edition).into()];
             args.extend_from_slice(passthrough);
             args.extend([
-                "--unstable-features".into(),
+                "--quiet".into(),
                 "--config".into(),
                 "skip_children=true".into(),
                 "--emit".into(),
-                "json".into(),
+                "stdout".into(),
                 filename.into(),
             ]);
             invocations.push(Invocation {
                 args,
-                changed_lines: Some(ranges.clone()),
+                changed_lines: Some((path.clone(), ranges.clone())),
             });
         }
     }

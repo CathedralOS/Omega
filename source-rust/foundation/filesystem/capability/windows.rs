@@ -571,7 +571,7 @@ impl PermissionsInner {
 pub(super) struct MetadataInner {
     file_type: FileTypeInner,
     len: u64,
-    readonly: bool,
+    attributes: u32,
     modified: Option<SystemTime>,
     volume_serial_number: Option<u32>,
     file_index: Option<u64>,
@@ -585,7 +585,7 @@ impl MetadataInner {
         Self {
             file_type: FileTypeInner::from_attributes(info.file_attributes),
             len,
-            readonly: info.file_attributes & FILE_ATTRIBUTE_READONLY != 0,
+            attributes: info.file_attributes,
             modified: filetime_to_system_time(info.last_write_time).ok(),
             volume_serial_number: Some(info.volume_serial_number),
             file_index: Some(file_index),
@@ -607,7 +607,7 @@ impl MetadataInner {
                 is_symlink: ft.is_symlink(),
             },
             len: metadata.len(),
-            readonly: metadata.permissions().readonly(),
+            attributes: std::os::windows::fs::MetadataExt::file_attributes(&metadata),
             modified: metadata.modified().ok(),
             volume_serial_number: None,
             file_index: None,
@@ -625,13 +625,17 @@ impl MetadataInner {
 
     pub(super) fn permissions(&self) -> PermissionsInner {
         PermissionsInner {
-            readonly: self.readonly,
+            readonly: self.attributes & FILE_ATTRIBUTE_READONLY != 0,
         }
     }
 
     pub(super) fn modified(&self) -> io::Result<SystemTime> {
         self.modified
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing modification time"))
+    }
+
+    pub(super) fn file_attributes(&self) -> u32 {
+        self.attributes
     }
 
     pub(super) fn volume_serial_number(&self) -> Option<u32> {

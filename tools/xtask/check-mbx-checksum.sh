@@ -36,12 +36,7 @@ version = 4
 name = "checksum_probe"
 version = "0.0.0"
 EOF
-cat > "$project/.cargo/config.toml" <<'EOF'
-[unstable]
-checksum-freshness = true
-[build]
-fingerprint = "content"
-EOF
+printf '%s\n' '{}' > "$project/.cargo/mbx-content"
 cat > "$project/src/main.rs" <<'EOF'
 include!("value.rs");
 fn main() {
@@ -74,7 +69,12 @@ if ! grep -Eq 'mbx\[cache\]: [1-9][0-9]* hits,' "$output/hit.log"; then
   exit 1
 fi
 # Keep restored dep-info and products: Cargo must detect the byte change using
-# the restored checksum comments, and mbx must not restore the old result.
+# the restored content dependency, and mbx must not restore the old result.
+"$mbx" build --locked < /dev/null > "$output/warm.log" 2>&1
+if grep -q 'Compiling checksum_probe' "$output/warm.log"; then
+  echo 'unchanged sources caused an unnecessary rebuild' >&2
+  exit 1
+fi
 printf 'const VALUE: u32 = 2;\n' > src/value.rs
 touch -r "$output/value-before.rs" src/value.rs
 "$binary" --metadata > "$output/metadata-after.txt"

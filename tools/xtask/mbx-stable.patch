@@ -1,0 +1,364 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 2bca019..58ca95b 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1443,7 +1443,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
+
+ [[package]]
+ name = "mbx"
+-version = "1.29.2-omega.3"
++version = "1.29.2-omega.4"
+ dependencies = [
+  "bytesize",
+  "cargo-config2",
+diff --git a/crates/mbx/Cargo.toml b/crates/mbx/Cargo.toml
+index 935beb4..4487af6 100644
+--- a/crates/mbx/Cargo.toml
++++ b/crates/mbx/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "mbx"
+-version = "1.29.2-omega.3"
++version = "1.29.2-omega.4"
+ description = "A build cache for Rust projects"
+ edition.workspace = true
+ rust-version.workspace = true
+diff --git a/crates/mbx/src/build_script.rs b/crates/mbx/src/build_script.rs
+index d19cbd8..7c4a432 100644
+--- a/crates/mbx/src/build_script.rs
++++ b/crates/mbx/src/build_script.rs
+@@ -1300,7 +1300,8 @@ fn compilation_file_digests(
+     let identified = paths
+         .into_iter()
+         .map(|path| {
+-            let identity = FileIdentity::for_digest_cache(&path, &std::fs::metadata(&path)?)?;
++            let identity = FileIdentity::for_digest_cache(&path, &std::fs::metadata(&path)?)?
++                .filter(|id| id.changed.is_some() || !crate::freshness::enabled());
+             Ok((path, identity))
+         })
+         .collect::<Result<Vec<_>>>()?;
+diff --git a/crates/mbx/src/cli/cargo.rs b/crates/mbx/src/cli/cargo.rs
+index 9ac012a..c07fa9c 100644
+--- a/crates/mbx/src/cli/cargo.rs
++++ b/crates/mbx/src/cli/cargo.rs
+@@ -603,6 +603,7 @@ fn cargo_with_settings_bypass_log_and_roots(
+         if settings.plain_output {
+             environment.insert("CARGO_TERM_PROGRESS_WHEN".into(), "never".into());
+         }
++        crate::freshness::prepare(&roots.workspace_root, &roots.target_dir, &mut environment)?;
+         super::launch::record_overlay(&mut environment)?;
+         // Placement must affect this Cargo invocation, not the environment
+         // inherited by tests and build scripts. Their nested Cargo builds
+diff --git a/crates/mbx/src/freshness.rs b/crates/mbx/src/freshness.rs
+new file mode 100644
+index 0000000..4729422
+--- /dev/null
++++ b/crates/mbx/src/freshness.rs
+@@ -0,0 +1,185 @@
++//! Supply Cargo with an ordinary tracked environment dependency per local
++//! compiler unit. The input list is rustc's own dependency rule, including
++//! include! files. A missing manifest removes the variable, forcing a rebuild.
++use eyre::{Result, ensure};
++use mbx_cache_rustc::RustcDepInfo;
++use sha2::{Digest, Sha256};
++use std::{
++    collections::BTreeMap,
++    ffi::OsString,
++    fs,
++    io::Write,
++    path::{Path, PathBuf},
++};
++
++const ROOT: &str = "MBX_OMEGA_WORKSPACE";
++const DIRECTORY: &str = "MBX_OMEGA_DEP_DIR";
++
++pub(crate) fn enabled() -> bool {
++    std::env::var_os(DIRECTORY).is_some()
++}
++
++// Build scripts also read data files that do not occur in their own dep-info.
++// Each opted-in package names those additional workspace paths in the marker.
++fn hash_input(hash: &mut Sha256, file: &Path) -> Result<()> {
++    let path = file.as_os_str().as_encoded_bytes();
++    hash.update((path.len() as u64).to_le_bytes());
++    hash.update(path);
++    let metadata = fs::symlink_metadata(file)?;
++    if metadata.is_dir() {
++        hash.update([1]);
++        let mut children = fs::read_dir(file)?
++            .map(|e| e.map(|e| e.path()))
++            .collect::<std::io::Result<Vec<_>>>()?;
++        children.sort_unstable();
++        for child in children {
++            if child
++                .file_name()
++                .is_some_and(|name| name == ".git" || name == "_recycling")
++            {
++                continue;
++            }
++            hash_input(hash, &child)?;
++        }
++        hash.update([2]);
++    } else {
++        ensure!(
++            metadata.is_file(),
++            "unsupported compiler input {}",
++            file.display()
++        );
++        hash.update([0]);
++        hash.update(metadata.len().to_le_bytes());
++        let mut input = fs::File::open(file)?;
++        let mut buf = [0_u8; 16384];
++        let mut size = 0u64;
++        loop {
++            let n = std::io::Read::read(&mut input, &mut buf)?;
++            if n == 0 {
++                break;
++            }
++            hash.update(&buf[..n]);
++            size += n as u64;
++        }
++        ensure!(
++            size == metadata.len(),
++            "input size changed while hashing {}",
++            file.display()
++        );
++    }
++    Ok(())
++}
++
++fn digest(files: &[PathBuf]) -> Result<String> {
++    let mut hash = Sha256::new();
++    for file in files {
++        hash_input(&mut hash, file)?;
++    }
++    Ok(hex::encode(hash.finalize()))
++}
++
++pub(crate) fn prepare(
++    root: &Path,
++    target: &Path,
++    env: &mut BTreeMap<String, String>,
++) -> Result<()> {
++    if !root.join(".cargo/mbx-content").is_file() {
++        return Ok(());
++    }
++    serde_json::from_slice::<BTreeMap<String, Vec<PathBuf>>>(&fs::read(
++        root.join(".cargo/mbx-content"),
++    )?)?;
++    let dir = target.join(".mbx-content-v1");
++    fs::create_dir_all(&dir)?;
++    env.insert(ROOT.into(), root.to_string_lossy().into_owned());
++    env.insert(DIRECTORY.into(), dir.to_string_lossy().into_owned());
++    for item in fs::read_dir(&dir)? {
++        let path = item?.path();
++        let Some(unit) = path.file_stem().and_then(|name| name.to_str()) else {
++            continue;
++        };
++        if path.extension().is_none_or(|x| x != "json")
++            || !unit.bytes().all(|b| b.is_ascii_hexdigit())
++        {
++            continue;
++        }
++        if let Ok(data) = fs::read(&path)
++            && let Ok(files) = serde_json::from_slice::<Vec<PathBuf>>(&data)
++            && let Ok(value) = digest(&files)
++        {
++            env.insert(format!("MBX_INPUT_{unit}"), value);
++        }
++    }
++    Ok(())
++}
++
++fn replace(path: &Path, data: &[u8]) -> Result<()> {
++    let mut temp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
++    temp.write_all(data)?;
++    temp.persist(path)?;
++    Ok(())
++}
++
++pub(crate) fn record(args: &[OsString]) -> Result<()> {
++    let Some(directory) = std::env::var_os(DIRECTORY) else {
++        return Ok(());
++    };
++    let Some(name) = crate::session::crate_name_argument(args) else {
++        return Ok(());
++    };
++    let Some(out) = args
++        .windows(2)
++        .find(|a| a[0] == "--out-dir")
++        .map(|a| PathBuf::from(&a[1]))
++    else {
++        return Ok(());
++    };
++    let Some(unit) = crate::unit_graph::rustc_unit(args, None).0 else {
++        return Ok(());
++    };
++    let Some(manifest) = std::env::var_os("CARGO_MANIFEST_DIR") else {
++        return Ok(());
++    };
++    let cwd = std::env::current_dir()?;
++    let root = PathBuf::from(
++        std::env::var_os(ROOT)
++            .ok_or_else(|| eyre::eyre!("missing workspace for content tracking"))?,
++    );
++    if !Path::new(&manifest).starts_with(&root) {
++        return Ok(());
++    }
++    let suffix = crate::unit_graph::codegen_options(args)
++        .filter_map(|arg| arg.strip_prefix("extra-filename="))
++        .last()
++        .unwrap_or("");
++    let dep = out.join(format!("{name}{suffix}.d"));
++    if !dep.is_file()
++        && !args
++            .iter()
++            .any(|a| a.to_string_lossy().contains("dep-info"))
++    {
++        return Ok(());
++    }
++    let mut text =
++        fs::read_to_string(&dep).map_err(|error| eyre::eyre!("{}: {error}", dep.display()))?;
++    let info = RustcDepInfo::parse(&text)?;
++    let mut files: Vec<_> = info.files.iter().map(|f| cwd.join(f)).collect();
++    if crate::session::is_cargo_build_script(&name) {
++        let marker = root.join(".cargo/mbx-content");
++        let watches: BTreeMap<String, Vec<PathBuf>> = serde_json::from_slice(&fs::read(&marker)?)?;
++        files.push(marker);
++        if let Some(paths) = watches.get(&std::env::var("CARGO_PKG_NAME")?) {
++            files.extend(paths.iter().map(|p| root.join(p)));
++        }
++    }
++    ensure!(
++        !files.is_empty(),
++        "missing source inputs in {}",
++        dep.display()
++    );
++    let value = digest(&files)?;
++    let registry = PathBuf::from(directory).join(format!("{unit}.json"));
++    replace(&registry, &serde_json::to_vec(&files)?)?;
++    text.push_str(&format!("\n# env-dep:MBX_INPUT_{unit}={value}\n"));
++    replace(&dep, text.as_bytes())
++}
+diff --git a/crates/mbx/src/lib.rs b/crates/mbx/src/lib.rs
+index 61c52b2..c57d1f6 100644
+--- a/crates/mbx/src/lib.rs
++++ b/crates/mbx/src/lib.rs
+@@ -63,6 +63,7 @@ mod build_script;
+ mod cc;
+ mod digest_ledger;
+ mod disk_usage;
++mod freshness;
+ mod incremental;
+ mod linker;
+ mod managed_linker;
+diff --git a/crates/mbx/src/materialize.rs b/crates/mbx/src/materialize.rs
+index 713ecc8..f411d2e 100644
+--- a/crates/mbx/src/materialize.rs
++++ b/crates/mbx/src/materialize.rs
+@@ -1041,6 +1041,9 @@ pub(crate) fn exit_code(status: ExitStatus) -> ExitCode {
+
+ #[cfg(windows)]
+ pub(crate) fn exit_code(status: ExitStatus) -> ExitCode {
++    if status.success() {
++        return ExitCode::SUCCESS;
++    }
+     // ExitProcess skips Rust destructors, including the invocation timer.
+     crate::phase_timing::finish();
+     // SAFETY: this process is only a compiler wrapper and must preserve the
+diff --git a/crates/mbx/src/rustc.rs b/crates/mbx/src/rustc.rs
+index cd020e2..7f373bc 100644
+--- a/crates/mbx/src/rustc.rs
++++ b/crates/mbx/src/rustc.rs
+@@ -2870,7 +2870,7 @@ struct ActionCandidates {
+
+ impl ActionCandidates {
+     fn build(compilation: &Compilation<'_>, context: ActionContext) -> Result<Self> {
+-        if compilation.invocation.uses_checksum_hashing() {
++        if compilation.invocation.uses_checksum_hashing() || crate::freshness::enabled() {
+             // The build-script signature covers a watched tree, not just the
+             // stdout file named by its synthetic action input. Re-read it.
+             if let Some(inputs) = &compilation.portable.build_script_inputs {
+@@ -2880,8 +2880,26 @@ impl ActionCandidates {
+             // discovery. Refuse it before either predicted or dep-info keys
+             // can restore or publish a result. rustc then runs uncached.
+             for input in &context.inputs {
++                if compilation
++                    .portable
++                    .build_script_inputs
++                    .as_ref()
++                    .is_some_and(|inputs| inputs.input == *input)
++                {
++                    // Verified above against its watched files, not stdout's bytes.
++                    continue;
++                }
+                 let metadata = std::fs::metadata(&input.path)?;
+                 let identity = FileIdentity::for_digest_cache(&input.path, &metadata)?;
++                if !compilation.invocation.uses_checksum_hashing()
++                    && identity.as_ref().is_none_or(|id| id.changed.is_none())
++                    && input.path.is_file()
++                    && CacheDigest::blake3_file(&input.path)? == input.digest
++                {
++                    // On Windows the ledger may have only size and mtime. Check
++                    // the bytes directly before accepting the cached key.
++                    continue;
++                }
+                 require_checksum_input_identity(&input.path, identity.as_ref())?;
+             }
+         }
+diff --git a/crates/mbx/src/session.rs b/crates/mbx/src/session.rs
+index 072631e..644eac9 100644
+--- a/crates/mbx/src/session.rs
++++ b/crates/mbx/src/session.rs
+@@ -1823,6 +1823,16 @@ pub fn run_rustc_shim() -> ExitCode {
+     let out_dir = std::env::var_os("OUT_DIR").map(PathBuf::from);
+     let (unit_id, dependencies) = crate::unit_graph::rustc_unit(&described, out_dir.as_deref());
+     crate::phase_timing::identify(unit_id, dependencies);
++    let finish = |status: ExitCode| {
++        if status == ExitCode::SUCCESS
++            && !is_compiler_query(&described)
++            && let Err(error) = crate::freshness::record(&described)
++        {
++            report_shim_error(&format!("cannot record compiler inputs: {error:#}"));
++            return ExitCode::FAILURE;
++        }
++        status
++    };
+     let mut bypassed = false;
+     if std::env::var_os(PREVIOUS_RUSTC_WRAPPER_ENV).is_none()
+         && (!is_workspace_wrapper || cacheable_workspace_wrapper)
+@@ -1833,7 +1843,7 @@ pub fn run_rustc_shim() -> ExitCode {
+         // must still be passed to the driver when it executes, but it is not a
+         // source input and must not be handed to the rustc argument parser.
+         match crate::rustc::compile(&rustc, compiler_arguments, wrapper_argument) {
+-            Ok(exit_code) => return exit_code,
++            Ok(exit_code) => return finish(exit_code),
+             Err(error) => {
+                 record_bypass(&error);
+                 bypassed = true;
+@@ -1847,13 +1857,13 @@ pub fn run_rustc_shim() -> ExitCode {
+         record_workspace_wrapper_bypass(&rustc);
+     }
+
+-    run_transparent_rustc(
++    finish(run_transparent_rustc(
+         rustc,
+         arguments,
+         &described,
+         bypassed,
+         opaque_workspace_wrapper,
+-    )
++    ))
+ }
+
+ /// Explicit Cargo targets must not affect host build scripts or proc macros.
+@@ -2167,6 +2177,9 @@ fn run_transparent_rustc(
+                     crate_name.as_deref(),
+                     duration_ns(started.elapsed()),
+                 );
++                if exit_code == 0 {
++                    return ExitCode::SUCCESS;
++                }
+                 // ExitProcess skips Rust destructors, including the timer.
+                 crate::phase_timing::finish();
+                 // SAFETY: This process is only a transparent compiler wrapper.

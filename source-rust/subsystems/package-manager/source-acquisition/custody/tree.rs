@@ -12,7 +12,25 @@ entry (`CACHE_CUSTODY_ENTRY_LIMIT`), depth (`CACHE_CUSTODY_DEPTH_LIMIT`), and
 logical resident byte ceilings across the entire cache tree.
 */
 
-use super::lock::same_std_and_capability_file_identity;
+use super::lock::same_classified_file_identity;
+use super::platform::ClassifiedMetadata;
+
+#[cfg(not(windows))]
+use std::fs::symlink_metadata as classify_path;
+
+#[cfg(windows)]
+pub(super) fn classify_path(path: &std::path::Path) -> std::io::Result<ClassifiedMetadata> {
+    // Read identity from the same handle that classifies the leaf, including
+    // reparse points. Opening a directory requires backup semantics.
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let file = std::fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    CapabilityMetadata::from_file(&file)
+}
 #[cfg(windows)]
 use super::platform::retain_verified_windows_cache_ancestor;
 #[cfg(unix)]
@@ -135,7 +153,7 @@ pub(crate) fn verify_cache_custody_root(
     kind: StorageCustodyKind,
 ) -> Result<(), SourceResolveError> {
     verify_cache_ancestry(kind, root)?;
-    let metadata = std::fs::symlink_metadata(root).at(root)?;
+    let metadata = classify_path(root).at(root)?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err(cache_custody_invalid(
             kind,
@@ -190,8 +208,8 @@ pub(crate) fn verify_retained_cache_child_custody_root(
 fn classify_retained_cache_directory(
     kind: StorageCustodyKind,
     root: &Path,
-) -> Result<std::fs::Metadata, SourceResolveError> {
-    let metadata = std::fs::symlink_metadata(root).at(root)?;
+) -> Result<ClassifiedMetadata, SourceResolveError> {
+    let metadata = classify_path(root).at(root)?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err(cache_custody_invalid(
             kind,
@@ -206,13 +224,13 @@ fn classify_retained_cache_directory(
 fn verify_retained_cache_directory(
     kind: StorageCustodyKind,
     root: &Path,
-    metadata: &std::fs::Metadata,
+    metadata: &ClassifiedMetadata,
     named: &CapabilityDirectory,
     retained: &CapabilityDirectory,
     replaced: &'static str,
 ) -> Result<(), SourceResolveError> {
     let opened = named.dir_metadata().at(root)?;
-    if !opened.is_dir() || !same_std_and_capability_file_identity(metadata, &opened) {
+    if !opened.is_dir() || !same_classified_file_identity(metadata, &opened) {
         return Err(cache_custody_invalid(
             kind,
             root,
@@ -235,7 +253,7 @@ fn verify_cache_ancestry(kind: StorageCustodyKind, root: &Path) -> Result<(), So
     let ancestors: Vec<&Path> = root.ancestors().skip(1).collect();
     let mut verified_parent: Option<CapabilityDirectory> = None;
     for ancestor in ancestors.into_iter().rev() {
-        let metadata = std::fs::symlink_metadata(ancestor).at(ancestor)?;
+        let metadata = classify_path(ancestor).at(ancestor)?;
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(cache_custody_invalid(
                 kind,
@@ -273,7 +291,7 @@ fn verify_cache_ancestry(kind: StorageCustodyKind, root: &Path) -> Result<(), So
     let ancestors: Vec<&Path> = root.ancestors().collect();
     let mut verified_parent: Option<CapabilityDirectory> = None;
     for ancestor in ancestors.into_iter().rev() {
-        let metadata = std::fs::symlink_metadata(ancestor).at(ancestor)?;
+        let metadata = classify_path(ancestor).at(ancestor)?;
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             return Err(cache_custody_invalid(
                 kind,

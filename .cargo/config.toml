@@ -18,18 +18,3 @@ rustflags = ["-C", "target-cpu=x86-64-v3"]
 # plain rustup install does not have; `rust-lld` is the copy every toolchain ships.
 [target.'cfg(all(target_os = "windows", target_env = "msvc"))']
 rustflags = ["-C", "linker-flavor=lld-link", "-C", "linker=rust-lld"]
-
-# Keep compiler builds and xtask commands on the same checksum freshness mode.
-# Changing that mode invalidates Cargo unit fingerprints even when their source
-# is unchanged, needlessly rebuilding shared dependencies.
-[unstable]
-checksum-freshness = true
-profile-rustflags = true
-
-# Reuse generic functions emitted by dependencies across the compiler's stage
-# crates. The profile flag combines with the target flags above.
-[profile.release]
-rustflags = ["-Zshare-generics=yes"]
-
-[build]
-fingerprint = "content"

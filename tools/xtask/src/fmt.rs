@@ -18,9 +18,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+type ChangedLines = (PathBuf, Vec<[usize; 2]>);
+
 struct Invocation {
     args: Vec<String>,
-    changed_lines: Option<Vec<[usize; 2]>>,
+    changed_lines: Option<ChangedLines>,
 }
 
 const ARGV_BUDGET: usize = 24_000;
@@ -237,8 +239,8 @@ pub fn run(args: &[String]) -> Result<(), u8> {
     Ok(())
 }
 
-fn succeeded((mut child, changed): (std::process::Child, Option<Vec<[usize; 2]>>)) -> bool {
-    let Some(ranges) = changed else {
+fn succeeded((mut child, changed): (std::process::Child, Option<ChangedLines>)) -> bool {
+    let Some((path, ranges)) = changed else {
         return child.wait().is_ok_and(|status| status.success());
     };
     let result = child
@@ -246,7 +248,7 @@ fn succeeded((mut child, changed): (std::process::Child, Option<Vec<[usize; 2]>>
         .map_err(|error| error.to_string())
         .and_then(|output| {
             if output.status.success() {
-                changed::report(&output.stdout, &ranges)
+                changed::report(&output.stdout, &path, &ranges)
             } else {
                 Err(format!("rustfmt exited with {}", output.status))
             }
