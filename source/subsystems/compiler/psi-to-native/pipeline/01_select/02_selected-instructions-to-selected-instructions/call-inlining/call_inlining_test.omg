@@ -252,6 +252,24 @@ public machine test_split_call_site_provenance()
     bad_call.edge_count = 1;
     bad_call.edges[0] = 55;
     require_true(!|bsp|::split_call_site_provenance(@bad_call).valid);
+
+    // Negative twin: non-tail call carrying edge provenance with zero work/obligations is also rejected.
+    mutable bad_empty_call: |bsp|::CallSiteProvenanceInput;
+    bad_empty_call.call_operation_id = 12;
+    bad_empty_call.has_tail_return_edge = false;
+    bad_empty_call.edge_count = 1;
+    bad_empty_call.edges[0] = 55;
+    require_true(!|bsp|::split_call_site_provenance(@bad_empty_call).valid);
+
+    // Negative twin: TailCall settling tail_return_edge_id that is NOT claimed in input.edges is rejected.
+    mutable unclaimed_tail_exit: |bsp|::CallSiteProvenanceInput;
+    unclaimed_tail_exit.call_operation_id = 7;
+    unclaimed_tail_exit.has_tail_return_edge = true;
+    unclaimed_tail_exit.tail_return_edge_id = 99;
+    unclaimed_tail_exit.edge_count = 0;
+    unclaimed_tail_exit.work_count = 1;
+    unclaimed_tail_exit.work[0] = |bsp|::WorkSettlementRow { site_kind: |bsp|::WORK_SITE_EDGE, site_id: 99, work_units: 2 };
+    require_true(!|bsp|::split_call_site_provenance(@unclaimed_tail_exit).valid);
 }
 
 public machine test_cfg_cleanup_edge_transfer_and_threading()
@@ -324,6 +342,11 @@ public machine test_cfg_cleanup_edge_transfer_and_threading()
     has_ft[3] = true;
     require_true(!|cfg|::can_thread_fallthrough_edge(0, 3, 0, 0, @ft_next, @has_ft, 4, 1));
     require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 1, @ft_next, @has_ft, 4, 1));
+    // Under-bounded fallthrough_edge_count (0 while chain 3 -> 0 is active) fails closed.
+    require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next, @has_ft, 4, 0));
+    // Corrupt out-of-bounds active fallthrough target fails closed.
+    ft_next[3] = 99;
+    require_true(!|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next, @has_ft, 4, 1));
     has_ft[3] = false;
     require_true(|cfg|::can_thread_fallthrough_edge(1, 3, 0, 0, @ft_next, @has_ft, 4, 0));
 }
@@ -357,6 +380,11 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
     ft_next[2] = 0;
     has_ft[2] = true;
     require_true(!|cfg|::can_merge_single_predecessor_pair(@merge, @ft_next, @has_ft, 3, 1));
+
+    // Out-of-bounds b2_fallthrough_index fails closed.
+    mutable bad_ft_merge: |cfg|::SinglePredMergeCandidate = merge;
+    bad_ft_merge.b2_fallthrough_index = 99;
+    require_true(!|cfg|::can_merge_single_predecessor_pair(@bad_ft_merge, @ft_next, @has_ft, 3, 1));
 
     // 2. IEEE-754 float minmax diamond classification.
     mutable diamond: |cfg|::FloatMinMaxDiamondInput;
