@@ -196,13 +196,25 @@ machine mentions_parameter_width_step(
                                                             }
                                                         },
                                                         false ->
-                                                            match top_idx + 1u64 < stack.length {
-                                                                true -> {
-                                                                    stack[top_idx] = n.left;
-                                                                    stack[top_idx + 1u64] = n.right;
-                                                                    mentions_parameter_width_step(nodes, len, binders, stack, top_idx + 2u64, visited, next_rem)
-                                                                },
-                                                                false -> false
+                                                            match n.kind == WT_ADD || n.kind == WT_SUB {
+                                                                false -> mentions_parameter_width_step(nodes, len, binders, stack, top_idx, visited, next_rem),
+                                                                true ->
+                                                                    match top_idx + 1u64 < stack.length {
+                                                                        true -> {
+                                                                            stack[top_idx] = n.left;
+                                                                            stack[top_idx + 1u64] = n.right;
+                                                                            mentions_parameter_width_step(
+                                                                                nodes,
+                                                                                len,
+                                                                                binders,
+                                                                                stack,
+                                                                                top_idx + 2u64,
+                                                                                visited,
+                                                                                next_rem
+                                                                            )
+                                                                        },
+                                                                        false -> false
+                                                                    }
                                                             }
                                                     }
                                             }
@@ -299,39 +311,49 @@ public machine carrier_endpoint_bound(
     width_param: u64,
     direction: u8
 ) -> WidthLinearBound {
-    match is_signed {
-        false ->
-            match direction == DIR_UPPER {
-                true -> WidthLinearBound {
-                        ok: true,
-                        power_coeff: 1i64,
-                        power_is_half: false,
-                        width_param: width_param,
-                        const_offset: -1i64
-                    },
-                false -> WidthLinearBound {
-                        ok: true,
-                        power_coeff: 0i64,
-                        power_is_half: false,
-                        width_param: NO_WIDTH_PARAM,
-                        const_offset: 0i64
-                    }
+    match direction == DIR_UPPER || direction == DIR_LOWER {
+        false -> WidthLinearBound {
+                ok: false,
+                power_coeff: 0i64,
+                power_is_half: false,
+                width_param: NO_WIDTH_PARAM,
+                const_offset: 0i64
             },
         true ->
-            match direction == DIR_UPPER {
-                true -> WidthLinearBound {
-                        ok: true,
-                        power_coeff: 1i64,
-                        power_is_half: true,
-                        width_param: width_param,
-                        const_offset: -1i64
+            match is_signed {
+                false ->
+                    match direction == DIR_UPPER {
+                        true -> WidthLinearBound {
+                                ok: true,
+                                power_coeff: 1i64,
+                                power_is_half: false,
+                                width_param: width_param,
+                                const_offset: -1i64
+                            },
+                        false -> WidthLinearBound {
+                                ok: true,
+                                power_coeff: 0i64,
+                                power_is_half: false,
+                                width_param: NO_WIDTH_PARAM,
+                                const_offset: 0i64
+                            }
                     },
-                false -> WidthLinearBound {
-                        ok: true,
-                        power_coeff: -1i64,
-                        power_is_half: true,
-                        width_param: width_param,
-                        const_offset: 0i64
+                true ->
+                    match direction == DIR_UPPER {
+                        true -> WidthLinearBound {
+                                ok: true,
+                                power_coeff: 1i64,
+                                power_is_half: true,
+                                width_param: width_param,
+                                const_offset: -1i64
+                            },
+                        false -> WidthLinearBound {
+                                ok: true,
+                                power_coeff: -1i64,
+                                power_is_half: true,
+                                width_param: width_param,
+                                const_offset: 0i64
+                            }
                     }
             }
     }

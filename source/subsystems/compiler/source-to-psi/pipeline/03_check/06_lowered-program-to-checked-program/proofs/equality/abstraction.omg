@@ -278,7 +278,8 @@ machine eq_shifted_step(
                                                                                         }
                                                                                     },
                                                                                 false ->
-                                                                                    match top_idx + 1u64 < stack.length && pair.local_binders < 4611686018427387903u64 {
+                                                                                    match t.kind == TERM_LAMBDA && top_idx + 1u64 < stack.length
+                                                                                            && pair.local_binders < 4611686018427387903u64 {
                                                                                         false -> false,
                                                                                         true -> {
                                                                                             // TERM_LAMBDA: domain at same local_binders, body under +1 local binder
@@ -618,7 +619,7 @@ machine shift_term_step(
                                                         }
                                                     },
                                                 false ->
-                                                    match rp < results.length {
+                                                    match (cur.kind == TERM_CONST || cur.kind == TERM_TWO) && rp < results.length {
                                                         false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
                                                         true -> {
                                                             results[rp] = frame.node;
@@ -844,7 +845,7 @@ machine abstract_subterm_step(
                                                         }
                                                     },
                                                 false ->
-                                                    match rp < results.length {
+                                                    match (cur.kind == TERM_CONST || cur.kind == TERM_VAR || cur.kind == TERM_TWO) && rp < results.length {
                                                         false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
                                                         true -> {
                                                             results[rp] = frame.node;

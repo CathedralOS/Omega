@@ -847,4 +847,49 @@ public machine test_reach_beyond_rules_fails_closed_on_overflow_and_oob()
         @mutable tstack_ok[..],
         @mutable tiny_pending[..]
     ));
+
+    // 5. Unknown operation code (> OP_SAT_REM) must classify as unbounded and beyond_rules (true).
+    assert_true(|rch|::unbounded_operation(99u64));
+    let unknown_terms: [|rch|::TermDef; 2] = [
+        |rch|::TermDef {
+            op: |rch|::OP_VALUE,
+            is_fixed_non_address: true,
+            is_signed: false,
+            lhs_term: |rch|::INVALID_VAL,
+            rhs_term: |rch|::INVALID_VAL,
+            value_or_lit: 0u64,
+            wrapping_within_carrier: false,
+            rhs_is_fixed: false,
+            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
+            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+        },
+        |rch|::TermDef {
+            op: 99u64,
+            is_fixed_non_address: true,
+            is_signed: false,
+            lhs_term: 0u64,
+            rhs_term: |rch|::INVALID_VAL,
+            value_or_lit: 0u64,
+            wrapping_within_carrier: false,
+            rhs_is_fixed: false,
+            rhs_lower_sign: |rch|::SIGN_UNKNOWN,
+            rhs_upper_sign: |rch|::SIGN_UNKNOWN
+        }
+    ];
+    let unknown_defs: [|rch|::ValueDefinition; 1] = [|rch|::ValueDefinition { subject_value: 2u64, rhs_term: 1u64, from_axiom: false }];
+    assert_true(|rch|::beyond_rules(
+        @goal_v2[..],
+        1u64,
+        @unknown_defs[..],
+        1u64,
+        @unknown_terms[..],
+        2u64,
+        @values[..],
+        @empty_uses[..],
+        0u64,
+        @mutable within_ok[..],
+        @mutable seen[..],
+        @mutable tstack_ok[..],
+        @mutable pending_ok[..]
+    ));
 }

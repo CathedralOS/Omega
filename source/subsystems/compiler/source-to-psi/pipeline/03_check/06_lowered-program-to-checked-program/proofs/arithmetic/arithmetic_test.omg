@@ -229,3 +229,21 @@ public machine test_quotient_remainder_and_multiple_divisibility()
     assert_true(!|rg|::polynomial_remainder_is_zero(@coeffs[..], 24i64, -1i64));
     assert_true(!|rg|::polynomial_remainder_is_zero(@coeffs[..], 24i64, 0i64));
 }
+
+public machine test_widths_fail_closed_on_unknown_tags()
+    satisfies ArithmeticTests::run
+    crashes? Trap
+{
+    // Unknown direction tag (> DIR_LOWER) must return ok: false for both unsigned and signed carriers.
+    assert_true(!|wd|::carrier_endpoint_bound(false, 10u64, 99u8).ok);
+    assert_true(!|wd|::carrier_endpoint_bound(true, 10u64, 99u8).ok);
+
+    // Unknown WidthTermNode kind (> WT_SHIFT_LEFT) must not traverse stale left/right child indices.
+    mutable nodes: [|wd|::WidthTermNode; 4];
+    nodes[0u64] = mk_param_val(20u64, false, true, 0u64);
+    nodes[1u64] = mk_lit(1i64);
+    nodes[2u64] = mk_bin(99u8, 0u64, 1u64);
+    let binders: [u64; 1] = [10u64];
+    assert_true(|wd|::mentions_parameter_width(@nodes[..], 3u64, 0u64, @binders[..]));
+    assert_true(!|wd|::mentions_parameter_width(@nodes[..], 3u64, 2u64, @binders[..]));
+}
