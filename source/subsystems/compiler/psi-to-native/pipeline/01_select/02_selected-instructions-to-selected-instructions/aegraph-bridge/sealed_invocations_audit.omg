@@ -260,7 +260,7 @@ public machine validate_sealed_chunk_frame(
                     let remaining_bytes: u64 = expected_byte_length - current_offset;
                     match remaining_bytes < 4096u64 {
                         true ->
-                            match chunk_hex_len == (remaining_bytes +% remaining_bytes) {
+                            match (chunk_hex_len as u128) == (remaining_bytes as u128) + (remaining_bytes as u128) {
                                 true -> SEALED_STATUS_OK,
                                 false -> SEALED_STATUS_WRONG_CHUNK_SIZE
                             },
@@ -871,10 +871,8 @@ public machine push_validated_scope(
                 true -> {
                     let roots_start: u64 = workspace.roots_pool_len;
                     let roots_end: u64 = copy_u64_into_pool_loop(roots, 0u64, roots.length, @mutable workspace.roots_pool[..], roots_start);
-                    workspace.roots_pool_len = roots_end;
                     let reached_start: u64 = workspace.reached_pool_len;
                     let reached_end: u64 = copy_u64_into_pool_loop(reached, 0u64, reached.length, @mutable workspace.reached_pool[..], reached_start);
-                    workspace.reached_pool_len = reached_end;
                     let inv_start: u64 = workspace.invocations_pool_len;
                     mutable scalar_len: u64 = workspace.scalar_args_pool_len;
                     mutable selected_len: u64 = workspace.selected_pool_len;
@@ -894,6 +892,8 @@ public machine push_validated_scope(
                     match copy_status != SEALED_STATUS_OK {
                         true -> copy_status,
                         false -> {
+                            workspace.roots_pool_len = roots_end;
+                            workspace.reached_pool_len = reached_end;
                             workspace.invocations_pool_len = inv_start + invocations.length;
                             workspace.scalar_args_pool_len = scalar_len;
                             workspace.selected_pool_len = selected_len;
@@ -1034,19 +1034,41 @@ machine slices_equal_u64(
     }
 }
 
+data SumSlotsResult [copy] {
+    ok: bool;
+    total: u64;
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> SumSlotsResult {
+    let sum: u128 = (a as u128) + (b as u128);
+    match sum <= 18446744073709551615u128 {
+        true -> SumSlotsResult { ok: true, total: sum as u64 },
+        false -> SumSlotsResult { ok: false, total: 0u64 }
+    }
+}
+
 machine sum_scope_scalar_slots_loop(
     invocations: @[SealedInvocationRow],
     row_cursor: u64,
     row_end: u64,
     running_slots: u64
-) -> u64
+) -> SumSlotsResult
     requires row_cursor <= row_end
     requires row_end <= invocations.length
     terminates by row_end - row_cursor
 {
     match row_cursor >= row_end {
-        true -> running_slots,
-        false -> sum_scope_scalar_slots_loop(invocations, row_cursor + 1u64, row_end, running_slots +% invocations[row_cursor].scalar_args_count)
+        true -> SumSlotsResult { ok: true, total: running_slots },
+        false -> {
+            let next: SumSlotsResult = checked_add_u64(running_slots, invocations[row_cursor].scalar_args_count);
+            match next.ok {
+                false -> SumSlotsResult { ok: false, total: 0u64 },
+                true -> sum_scope_scalar_slots_loop(invocations, row_cursor + 1u64, row_end, next.total)
+            }
+        }
     }
 }
 
@@ -1079,38 +1101,53 @@ public machine record_reach_header(
                                     match !inv_end_ok {
                                         true -> SEALED_STATUS_CAPACITY_EXCEEDED,
                                         false -> {
-                                            let expected_slots: u64 = sum_scope_scalar_slots_loop(
+                                            let slot_sum: SumSlotsResult = sum_scope_scalar_slots_loop(
                                                 @workspace.invocations_pool[..],
                                                 scope.invocations_start,
                                                 scope.invocations_start + scope.invocations_count,
                                                 0u64
                                             );
-                                            match reported_slot_count != expected_slots {
-                                                true -> SEALED_STATUS_WRONG_SLOT_COUNT,
-                                                false ->
-                                                    match !slices_equal_u64(@workspace.roots_pool[..], scope.roots_start, scope.roots_count, reported_roots) {
-                                                        true -> SEALED_STATUS_WRONG_ROOTS,
+                                            match !slot_sum.ok {
+                                                true -> SEALED_STATUS_CAPACITY_EXCEEDED,
+                                                false -> {
+                                                    let expected_slots: u64 = slot_sum.total;
+                                                    match reported_slot_count != expected_slots {
+                                                        true -> SEALED_STATUS_WRONG_SLOT_COUNT,
                                                         false ->
                                                             match !slices_equal_u64(
-                                                                    @workspace.reached_pool[..],
-                                                                    scope.reached_start,
-                                                                    scope.reached_count,
-                                                                    reported_reached
+                                                                    @workspace.roots_pool[..],
+                                                                    scope.roots_start,
+                                                                    scope.roots_count,
+                                                                    reported_roots
                                                                 ) {
-                                                                true -> SEALED_STATUS_WRONG_REACHED,
-                                                                false -> {
-                                                                    workspace.scopes[top_slot].started = true;
-                                                                    workspace.checked_slots = workspace.checked_slots +% expected_slots;
-                                                                    match scope.next_invocation_index == scope.invocations_count {
-                                                                        true -> {
-                                                                            workspace.scope_depth = top_slot;
-                                                                        },
-                                                                        false -> {}
-                                                                    };
-                                                                    SEALED_STATUS_OK
-                                                                }
+                                                                true -> SEALED_STATUS_WRONG_ROOTS,
+                                                                false ->
+                                                                    match !slices_equal_u64(
+                                                                            @workspace.reached_pool[..],
+                                                                            scope.reached_start,
+                                                                            scope.reached_count,
+                                                                            reported_reached
+                                                                        ) {
+                                                                        true -> SEALED_STATUS_WRONG_REACHED,
+                                                                        false ->
+                                                                            match workspace.checked_slots > 18446744073709551615u64 - expected_slots {
+                                                                                true -> SEALED_STATUS_CAPACITY_EXCEEDED,
+                                                                                false -> {
+                                                                                    workspace.scopes[top_slot].started = true;
+                                                                                    workspace.checked_slots = workspace.checked_slots + expected_slots;
+                                                                                    match scope.next_invocation_index == scope.invocations_count {
+                                                                                        true -> {
+                                                                                            workspace.scope_depth = top_slot;
+                                                                                        },
+                                                                                        false -> {}
+                                                                                    };
+                                                                                    SEALED_STATUS_OK
+                                                                                }
+                                                                            }
+                                                                    }
                                                             }
                                                     }
+                                                }
                                             }
                                         }
                                     }
@@ -1183,22 +1220,27 @@ public machine record_invocation_row(
                                                                     match !fields_match {
                                                                         true -> SEALED_STATUS_WRONG_INVOCATION_FIELD,
                                                                         false -> {
-                                                                            match !expected_row.targets_are_resolved {
-                                                                                true -> {
-                                                                                    workspace.unresolved_calls = workspace.unresolved_calls +% 1u64;
-                                                                                },
-                                                                                false -> {}
+                                                                            let next_checked: SumSlotsResult = checked_add_u64(workspace.checked_calls, 1u64);
+                                                                            let next_unresolved: SumSlotsResult = match !expected_row.targets_are_resolved {
+                                                                                true -> checked_add_u64(workspace.unresolved_calls, 1u64),
+                                                                                false -> SumSlotsResult { ok: true, total: workspace.unresolved_calls }
                                                                             };
-                                                                            let next_index: u64 = scope.next_invocation_index + 1u64;
-                                                                            workspace.scopes[top_slot].next_invocation_index = next_index;
-                                                                            workspace.checked_calls = workspace.checked_calls +% 1u64;
-                                                                            match next_index == scope.invocations_count {
-                                                                                true -> {
-                                                                                    workspace.scope_depth = top_slot;
-                                                                                },
-                                                                                false -> {}
-                                                                            };
-                                                                            SEALED_STATUS_OK
+                                                                            match !next_checked.ok || !next_unresolved.ok {
+                                                                                true -> SEALED_STATUS_CAPACITY_EXCEEDED,
+                                                                                false -> {
+                                                                                    workspace.unresolved_calls = next_unresolved.total;
+                                                                                    let next_index: u64 = scope.next_invocation_index + 1u64;
+                                                                                    workspace.scopes[top_slot].next_invocation_index = next_index;
+                                                                                    workspace.checked_calls = next_checked.total;
+                                                                                    match next_index == scope.invocations_count {
+                                                                                        true -> {
+                                                                                            workspace.scope_depth = top_slot;
+                                                                                        },
+                                                                                        false -> {}
+                                                                                    };
+                                                                                    SEALED_STATUS_OK
+                                                                                }
+                                                                            }
                                                                         }
                                                                     }
                                                                 }

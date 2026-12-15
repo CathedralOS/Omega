@@ -172,71 +172,54 @@ machine scan_class_inputs_loop(
     op0_class: @mutable u32,
     op1_class: @mutable u32
 ) -> u8
-    requires offset <= len
+    requires start <= actions.length && len <= actions.length - start && offset <= len
     terminates by len - offset
 {
     transition offset >= len {
         true -> CORR_STATUS_OK,
         false -> {
-            let idx: u64 = start +% offset;
-            match idx >= actions.length {
-                true -> CORR_STATUS_MISSING_BINARY_CLASS,
+            let idx: u64 = start + offset;
+            let act: BinaryGraphAction = actions[idx];
+            match act.op_kind != BIN_OP_INPUT || act.latency != 0u32 {
+                true ->
+                    scan_class_inputs_loop(actions, start, len, offset + 1u64, class_idx, first_reg, second_reg, leaf_regs, leaf_cursor, op0_class, op1_class),
                 false -> {
-                    let act: BinaryGraphAction = actions[idx];
-                    match act.op_kind != BIN_OP_INPUT || act.latency != 0u32 {
-                        true ->
-                            scan_class_inputs_loop(
-                                actions,
-                                start,
-                                len,
-                                offset + 1u64,
-                                class_idx,
-                                first_reg,
-                                second_reg,
-                                leaf_regs,
-                                leaf_cursor,
-                                op0_class,
-                                op1_class
-                            ),
-                        false -> {
-                            let lc: u64 = $leaf_cursor;
-                            match lc >= leaf_regs.length {
-                                true -> CORR_STATUS_MISSING_BINARY_INPUT,
-                                false ->
-                                    match !act.has_bytes || act.encoded_bytes != 0u32 {
-                                        true -> CORR_STATUS_BAD_BINARY_INPUT_PRICE,
-                                        false -> {
-                                            let src: u32 = leaf_regs[lc];
-                                            $leaf_cursor = lc + 1u64;
-                                            match src == first_reg {
-                                                true -> {
-                                                    $op0_class = class_idx;
-                                                },
-                                                false -> {}
-                                            };
-                                            match src == second_reg {
-                                                true -> {
-                                                    $op1_class = class_idx;
-                                                },
-                                                false -> {}
-                                            };
-                                            scan_class_inputs_loop(
-                                                actions,
-                                                start,
-                                                len,
-                                                offset + 1u64,
-                                                class_idx,
-                                                first_reg,
-                                                second_reg,
-                                                leaf_regs,
-                                                leaf_cursor,
-                                                op0_class,
-                                                op1_class
-                                            )
-                                        }
-                                    }
+                    let lc: u64 = $leaf_cursor;
+                    match lc >= leaf_regs.length {
+                        true -> CORR_STATUS_MISSING_BINARY_INPUT,
+                        false ->
+                            match !act.has_bytes || act.encoded_bytes != 0u32 {
+                                true -> CORR_STATUS_BAD_BINARY_INPUT_PRICE,
+                                false -> {
+                                    let src: u32 = leaf_regs[lc];
+                                    $leaf_cursor = lc + 1u64;
+                                    match src == first_reg {
+                                        true -> {
+                                            $op0_class = class_idx;
+                                        },
+                                        false -> {}
+                                    };
+                                    match src == second_reg {
+                                        true -> {
+                                            $op1_class = class_idx;
+                                        },
+                                        false -> {}
+                                    };
+                                    scan_class_inputs_loop(
+                                        actions,
+                                        start,
+                                        len,
+                                        offset + 1u64,
+                                        class_idx,
+                                        first_reg,
+                                        second_reg,
+                                        leaf_regs,
+                                        leaf_cursor,
+                                        op0_class,
+                                        op1_class
+                                    )
+                                }
                             }
-                        }
                     }
                 }
             }
@@ -265,23 +248,40 @@ machine scan_all_classes_inputs_loop(
                 true -> CORR_STATUS_CAPACITY_EXCEEDED,
                 false -> {
                     let cls: BinaryGraphClass = classes[cursor];
-                    let s: u8 = scan_class_inputs_loop(
-                        actions,
-                        cls.actions_start as u64,
-                        cls.actions_len as u64,
-                        0u64,
-                        cursor as u32,
-                        first_reg,
-                        second_reg,
-                        leaf_regs,
-                        leaf_cursor,
-                        op0_class,
-                        op1_class
-                    );
-                    match s != CORR_STATUS_OK {
-                        true -> s,
-                        false ->
-                            scan_all_classes_inputs_loop(classes, actions, cursor + 1u64, first_reg, second_reg, leaf_regs, leaf_cursor, op0_class, op1_class)
+                    let start: u64 = cls.actions_start as u64;
+                    let len: u64 = cls.actions_len as u64;
+                    match start > actions.length || len > actions.length - start {
+                        true -> CORR_STATUS_MISSING_BINARY_CLASS,
+                        false -> {
+                            let s: u8 = scan_class_inputs_loop(
+                                actions,
+                                start,
+                                len,
+                                0u64,
+                                cursor as u32,
+                                first_reg,
+                                second_reg,
+                                leaf_regs,
+                                leaf_cursor,
+                                op0_class,
+                                op1_class
+                            );
+                            match s != CORR_STATUS_OK {
+                                true -> s,
+                                false ->
+                                    scan_all_classes_inputs_loop(
+                                        classes,
+                                        actions,
+                                        cursor + 1u64,
+                                        first_reg,
+                                        second_reg,
+                                        leaf_regs,
+                                        leaf_cursor,
+                                        op0_class,
+                                        op1_class
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -318,7 +318,7 @@ machine check_root_binary_choices_loop(
     expected_price: u32,
     found_flag: @mutable bool
 ) -> u8
-    requires offset <= len
+    requires start <= actions.length && len <= actions.length - start && offset <= len
     terminates by len - offset
 {
     transition offset >= len {
@@ -328,14 +328,26 @@ machine check_root_binary_choices_loop(
                 false -> CORR_STATUS_MISSING_BINARY_CHOICE
             },
         false -> {
-            let idx: u64 = start +% offset;
-            match idx >= actions.length {
-                true -> CORR_STATUS_MISSING_BINARY_CLASS,
-                false -> {
-                    let act: BinaryGraphAction = actions[idx];
-                    let direct_match: bool = act.child_count == 2u8 && act.child0 == left_cls && act.child1 == right_cls;
-                    let commuted_match: bool = op_kind != BIN_OP_SUB && act.child_count == 2u8 && act.child0 == right_cls && act.child1 == left_cls;
-                    match !direct_match && !commuted_match {
+            let idx: u64 = start + offset;
+            let act: BinaryGraphAction = actions[idx];
+            let direct_match: bool = act.child_count == 2u8 && act.child0 == left_cls && act.child1 == right_cls;
+            let commuted_match: bool = op_kind != BIN_OP_SUB && act.child_count == 2u8 && act.child0 == right_cls && act.child1 == left_cls;
+            match !direct_match && !commuted_match {
+                true ->
+                    check_root_binary_choices_loop(
+                        actions,
+                        start,
+                        len,
+                        offset + 1u64,
+                        op_kind,
+                        left_cls,
+                        right_cls,
+                        expected_weight,
+                        expected_price,
+                        found_flag
+                    ),
+                false ->
+                    match act.op_kind != op_kind {
                         true ->
                             check_root_binary_choices_loop(
                                 actions,
@@ -350,8 +362,10 @@ machine check_root_binary_choices_loop(
                                 found_flag
                             ),
                         false ->
-                            match act.op_kind != op_kind {
-                                true ->
+                            match act.latency != expected_weight || !act.has_bytes || act.encoded_bytes != expected_price {
+                                true -> CORR_STATUS_BAD_BINARY_ACTION_COST,
+                                false -> {
+                                    $found_flag = true;
                                     check_root_binary_choices_loop(
                                         actions,
                                         start,
@@ -363,29 +377,10 @@ machine check_root_binary_choices_loop(
                                         expected_weight,
                                         expected_price,
                                         found_flag
-                                    ),
-                                false ->
-                                    match act.latency != expected_weight || !act.has_bytes || act.encoded_bytes != expected_price {
-                                        true -> CORR_STATUS_BAD_BINARY_ACTION_COST,
-                                        false -> {
-                                            $found_flag = true;
-                                            check_root_binary_choices_loop(
-                                                actions,
-                                                start,
-                                                len,
-                                                offset + 1u64,
-                                                op_kind,
-                                                left_cls,
-                                                right_cls,
-                                                expected_weight,
-                                                expected_price,
-                                                found_flag
-                                            )
-                                        }
-                                    }
+                                    )
+                                }
                             }
                     }
-                }
             }
         }
     }
@@ -457,19 +452,26 @@ public machine check_binary_region_choice(
                                                                                 true -> CORR_STATUS_MISSING_BINARY_CLASS,
                                                                                 false -> {
                                                                                     let cls: BinaryGraphClass = classes[root_idx];
-                                                                                    mutable found_flag: bool = false;
-                                                                                    check_root_binary_choices_loop(
-                                                                                        actions,
-                                                                                        cls.actions_start as u64,
-                                                                                        cls.actions_len as u64,
-                                                                                        0u64,
-                                                                                        row.op_kind,
-                                                                                        op0_cls,
-                                                                                        op1_cls,
-                                                                                        binary_weight(row.op_kind),
-                                                                                        price,
-                                                                                        @mutable found_flag
-                                                                                    )
+                                                                                    let start: u64 = cls.actions_start as u64;
+                                                                                    let len: u64 = cls.actions_len as u64;
+                                                                                    match start > actions.length || len > actions.length - start {
+                                                                                        true -> CORR_STATUS_MISSING_BINARY_CLASS,
+                                                                                        false -> {
+                                                                                            mutable found_flag: bool = false;
+                                                                                            check_root_binary_choices_loop(
+                                                                                                actions,
+                                                                                                start,
+                                                                                                len,
+                                                                                                0u64,
+                                                                                                row.op_kind,
+                                                                                                op0_cls,
+                                                                                                op1_cls,
+                                                                                                binary_weight(row.op_kind),
+                                                                                                price,
+                                                                                                @mutable found_flag
+                                                                                            )
+                                                                                        }
+                                                                                    }
                                                                                 }
                                                                             }
                                                                         }
@@ -546,8 +548,8 @@ machine exact_fact_matches(
     observed: ExactFact,
     swap_args: bool
 ) -> bool {
-    let header_ok: bool = expected.obligation_id == observed.obligation_id && expected.digest0 == observed.digest0 && expected.digest1 == observed.digest1
-        && expected.digest2 == observed.digest2 && expected.digest3 == observed.digest3 && expected.op_kind == observed.op_kind;
+    let header_ok: bool = expected.op_kind <= FACT_OP_MUL && expected.obligation_id == observed.obligation_id && expected.digest0 == observed.digest0
+        && expected.digest1 == observed.digest1 && expected.digest2 == observed.digest2 && expected.digest3 == observed.digest3 && expected.op_kind == observed.op_kind;
     match !header_ok {
         true -> false,
         false ->
@@ -643,9 +645,15 @@ machine compare_exact_facts_loop(
                             let swapped: u64 = find_unconsumed_fact_loop(alg_ws, incoming, consumed, obs, true, 0u64);
                             match swapped < incoming.length && swapped < consumed.length {
                                 true -> {
-                                    consumed[swapped] = 1u8;
-                                    $commuted = $commuted +% 1u64;
-                                    compare_exact_facts_loop(alg_ws, incoming, retained, consumed, cursor + 1u64, commuted)
+                                    let cur_commuted: u64 = $commuted;
+                                    match cur_commuted == 18446744073709551615u64 {
+                                        true -> CORR_STATUS_CAPACITY_EXCEEDED,
+                                        false -> {
+                                            consumed[swapped] = 1u8;
+                                            $commuted = cur_commuted + 1u64;
+                                            compare_exact_facts_loop(alg_ws, incoming, retained, consumed, cursor + 1u64, commuted)
+                                        }
+                                    }
                                 },
                                 false -> CORR_STATUS_FACT_MISMATCH
                             }
@@ -699,7 +707,9 @@ public data SinglePackedSpec [copy] {
 
 machine single_packed_spec(
     row: SinglePackedRow
-) -> SinglePackedSpec {
+) -> SinglePackedSpec
+    ensures result.max_child <= 2u64
+{
     let same_reads: bool = row.read_count == 2u8 && row.read0 == row.read1;
     match row.op_kind == SPACK_VEC_ZERO && row.read_count == 0u8 {
         true ->
@@ -989,7 +999,7 @@ public machine verify_single_packed_instruction(
                                                             match cutoffs.length != external_leaves.length || !all_zero_u64_loop(cutoffs, 0u64) {
                                                                 true -> CORR_STATUS_PACKED_INPUT_CUTOFF,
                                                                 false -> {
-                                                                    let expect_classes: u64 = 1u64 +% spec.max_child;
+                                                                    let expect_classes: u64 = 1u64 + spec.max_child;
                                                                     let shape_ok: bool = forms.length == expect_classes && picks.length == expect_classes
                                                                         && all_zero_u32_loop(picks, 0u64) && roots.length == 1u64 && roots[0u64] == 0u32;
                                                                     match !shape_ok {
