@@ -54,7 +54,7 @@ public machine append_installed_target(
             );
             transition binding in |vocabulary|::Binding::Bound {
                 false -> false,
-                true -> append_projection(slot, generation, workspace.surface.selection, @workspace.names, input)
+                true -> append_projection(slot, generation, workspace.surface.selection, @workspace.names, @workspace.helpers.policy, input)
             }
         }
     }
@@ -65,6 +65,7 @@ machine append_projection(
     generation: u32,
     selected: |frontend|::Selection,
     names: @|identity|::Names,
+    policy: @|plans|::PolicyBody,
     input: @mutable |publisher|::CanonicalPublishInput
 ) -> bool {
     let declaration: u64 = names.declaration.length;
@@ -74,6 +75,7 @@ machine append_projection(
         |frontend|::Selection::Selected { source_id, physical_source_digest,.. } ->
             match {
                 generation == 0 || names.generation != generation || names.source_id != source_id as u64 -> false,
+                slot.owner != |targets|::PROFILE_UEFI_X64 && !|plans|::forwards_to(policy, names.realization, names.plan.helper, names.source_id) -> false,
                 declaration > names.declaration.bytes.length || application > names.application.bytes.length || surface > names.service.bytes.length -> false,
                 _ ->
                     |publisher|::append_toolchain_entry(

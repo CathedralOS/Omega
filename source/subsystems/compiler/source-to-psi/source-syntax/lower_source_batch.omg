@@ -118,6 +118,75 @@ machine emit(
     }
 }
 
+public data Forwarder {
+    facts: |pside|::PreparedSyntaxSideTable;
+    program: |lpir|::LoweredProgram;
+}
+
+public machine clear_forwarder(
+    body: @mutable Forwarder
+) {
+    |stage05|::init_lowered_program(@mutable body.program);
+}
+
+// entry_realization appends exactly one implementation after the original
+// declarations. Start the ordinary machine pass at that last root. Its
+// helper belongs to the same specialization table but is not its body.
+public machine lower_forwarder(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    entry: @|resolve|::ResolvedPage,
+    root: u64,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    body: @mutable Forwarder
+) -> bool {
+    let used: u64 = parsed.tokens.decoded_byte_len;
+    let count: u64 = parsed.roots.count;
+    transition {
+        root >= count || count > parsed.roots.items.length || count - root != 1 || root >= entry.root_syms.length -> false,
+        used > parsed.tokens.decoded_bytes.length || parsed.roots.tables.text.count != 1 || entry.generation == 0 -> false,
+        parsed.roots.tables.text.sources[0].generation != entry.generation || (parsed.roots.tables.text.sources[0].text_len as u64) != source.length -> false,
+        _ -> {
+            emit(
+                Pass::Machines,
+                source,
+                @parsed.tokens.decoded_bytes[..used],
+                @parsed.roots,
+                @entry.root_syms[..],
+                resolved,
+                typed,
+                @body.facts,
+                @mutable body.program,
+                root
+            );
+            |lpir|::is_ok(@body.program) && body.program.machine_count == 1 && body.program.machines[0].sym_id == entry.root_syms[root]
+        }
+    }
+}
+
+public machine returns_call_to(
+    body: @Forwarder,
+    owner: u32,
+    helper: u32
+) -> bool {
+    let program: @|lpir|::LoweredProgram = @body.program;
+    let result: u64 = program.blocks[0].term_val_a as u64;
+    transition {
+        !|lpir|::is_ok(program) || program.machine_count != 1 || program.machines[0].sym_id != owner -> false,
+        program.machines[0].param_count != 1 || program.arg_count != 1 -> false,
+        program.block_count != 1 || program.blocks[0].terminator_kind != |lpir|::TERM_RETURN -> false,
+        result == 0 || result > program.inst_count as u64 || result > program.insts.length -> false,
+        _ -> {
+            let provider: u32 = |pside|::find_monomorphic_spec(@body.facts.specs, owner);
+            let callee: u32 = |pside|::find_monomorphic_spec(@body.facts.specs, helper);
+            let call: |lpir|::LoweredInst = program.insts[result - 1];
+            provider != |pside|::SPEC_NONE && provider != callee && callee != |pside|::SPEC_NONE && program.machines[0].spec_id == provider && call.op == |lpir|::OP_CALL
+                && call.arg_a == callee
+        }
+    }
+}
+
 public machine lower_prepared_file(
     source: @[u8],
     parsed: @|syntax|::ParsedText,

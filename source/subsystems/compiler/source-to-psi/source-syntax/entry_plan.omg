@@ -5,6 +5,7 @@ use source-syntax/source_syntax.omg as syntax;
 use source-syntax/resolve_source_batch.omg as bindings;
 use source-syntax/type_source_batch.omg as pages;
 use source-syntax/prepare_source_batch.omg as preparation;
+use source-syntax/lower_source_batch.omg as lowering;
 use {syntax_trees_text}/identifiers.omg as ids;
 use source-syntax/entry_realization.omg as realized;
 use source-syntax/entry_candidates.omg as candidates;
@@ -483,14 +484,32 @@ machine callee(
 // Keep the selected helper page alive with its module. Nested declarations
 // use indices in this page, independent of the entry and calling pages.
 public data Shapes {
+    policy: PolicyBody;
     binding: |bindings|::ResolvedPage;
     types: |pages|::TypedPage;
     parsed: |syntax|::ParsedText;
 }
 
+// The lowered provider still calls a module-local specialization. Its
+// helper closure and ABI storage have to be supplied before publication.
+public data PolicyBody {
+    source_id: u64;
+    generation: u32;
+    lowered: |lowering|::Forwarder;
+}
+
+machine clear_policy(
+    body: @mutable PolicyBody
+) {
+    body.source_id = 0;
+    body.generation = 0;
+    |lowering|::clear_forwarder(@mutable body.lowered);
+}
+
 public machine clear_shapes(
     page: @mutable Shapes
 ) {
+    clear_policy(@mutable page.policy);
     page.binding = |bindings|::ResolvedPage { .. };
     page.types = |pages|::TypedPage { .. };
     |parser|::clear(@mutable page.parsed.roots);
@@ -556,7 +575,7 @@ public machine bind_shapes(
                                     |types|::extend_typed_side_table(@workspace.symbols, typed, first);
                                     let ready: bool = type_shapes(source, page, @mutable workspace.symbols, typed);
                                     ready && resolve_provider_helper(entry_source, @workspace.page.roots, plan, @mutable workspace.symbols, typed)
-                                        && prepare_policy(entry.source_id, generation, plan, typed, workspace, page)
+                                        && prepare_policy(entry_source, entry.source_id, generation, plan, typed, workspace, page)
                                 }
                             }
                         }
@@ -799,13 +818,15 @@ machine resolve_provider_helper(
 // The provider and the imported helper page can reuse a call index. Only a
 // closed specialization on the provider page may satisfy the plan slot.
 public machine prepare_policy(
+    source: @[u8],
     source_id: u64,
     generation: u32,
     plan: Plan,
     typed: @mutable |typed|::TypedSyntaxSideTable,
     workspace: @mutable |candidates|::Workspace,
-    helpers: @Shapes
+    helpers: @mutable Shapes
 ) -> bool {
+    clear_policy(@mutable helpers.policy);
     let root: u64 = plan.realization_index;
     let declaration: |machines|::Machine = machine_at(@workspace.page.roots, root);
     let site: |rel|::PageHandle = single_call(@workspace.page.roots, declaration);
@@ -826,7 +847,7 @@ public machine prepare_policy(
             provider.generation = generation;
             provider.module_scope = entry.module_scope;
             |pages|::save_page(typed, @mutable provider);
-            |preparation|::prepare_forwarding_call(
+            let ready: bool = |preparation|::prepare_forwarding_call(
                 @workspace.page.roots,
                 @entry,
                 @provider,
@@ -837,8 +858,33 @@ public machine prepare_policy(
                 typed,
                 plan.root_syms[root],
                 plan.helper,
-                site
-            )
+                site,
+                @mutable helpers.policy.lowered.facts
+            );
+            transition ready && |lowering|::lower_forwarder(source, @workspace.page, @entry, root, @workspace.symbols, typed, @mutable helpers.policy.lowered) {
+                false -> false,
+                true -> {
+                    helpers.policy.source_id = source_id;
+                    helpers.policy.generation = generation;
+                    true
+                }
+            }
         }
     }
+}
+
+// read/invocations/calling.rs retains the implementation of the selected
+// policy, independently of the application entry. Follow the lowered
+// return value to its callee in this provider's own specialization table.
+public machine forwards_to(
+    body: @PolicyBody,
+    owner: |realized|::Realization,
+    helper: u32,
+    source_id: u64
+) -> bool {
+    body.source_id == source_id && body.generation != 0 && body.generation == owner.generation && |lowering|::returns_call_to(
+        @body.lowered,
+        owner.machine,
+        helper
+    )
 }

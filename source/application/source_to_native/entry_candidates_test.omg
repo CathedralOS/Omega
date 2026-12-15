@@ -105,9 +105,44 @@ public machine physical_slot_and_storage_parent(
             crash Trap;
         }
     };
-    require_true(!|plans|::prepare_policy(storage.names.source_id, 6, wrong, @mutable surface.types, @mutable storage.workspace, @storage.shapes));
-    require_true(!|plans|::prepare_policy(storage.names.source_id, 7, storage.names.plan, @mutable surface.types, @mutable storage.workspace, @storage.shapes));
-    require_true(|plans|::prepare_policy(storage.names.source_id, 6, storage.names.plan, @mutable surface.types, @mutable storage.workspace, @storage.shapes));
+    let source_start: u64 = storage.sources.files[0].source.offset;
+    let size: u64 = storage.sources.files[0].source.length;
+    match source_start <= storage.bytes.length && size <= storage.bytes.length - source_start {
+        true -> {
+            let source: @[u8] = @storage.bytes[source_start..source_start + size];
+            require_true(!|plans|::prepare_policy(
+                source,
+                storage.names.source_id,
+                6,
+                wrong,
+                @mutable surface.types,
+                @mutable storage.workspace,
+                @mutable storage.shapes
+            ));
+            require_true(!|plans|::prepare_policy(
+                source,
+                storage.names.source_id,
+                7,
+                storage.names.plan,
+                @mutable surface.types,
+                @mutable storage.workspace,
+                @mutable storage.shapes
+            ));
+            require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, storage.names.plan.helper, storage.names.source_id));
+            require_true(|plans|::prepare_policy(
+                source,
+                storage.names.source_id,
+                6,
+                storage.names.plan,
+                @mutable surface.types,
+                @mutable storage.workspace,
+                @mutable storage.shapes
+            ));
+        },
+        false -> {
+            crash Trap;
+        }
+    };
     check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
     check_surface(@storage.names.service, 4648, "b550ee80395cc44e6a61e7be8b7e52776ea4f7a61de9cb7ee8b0dc2be292e408");
     require_true(storage.names.methods.count == 2);
@@ -855,6 +890,8 @@ machine check_plan(
     let table: @|symbols|::ResolvedSyntaxSideTable = @storage.workspace.symbols;
     let scope: u32 = storage.names.plan.scope;
     let target: u32 = storage.names.plan.helper;
+    require_true(|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, target, storage.names.source_id));
+    require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, storage.names.realization.machine, storage.names.source_id));
     let machine_type: u32 = storage.names.plan.machine_type;
     let result: u32 = |typed|::type_data_c(@typed.pool, machine_type);
     let argument: u32 = parameter(@typed.pool, machine_type, result);
@@ -870,6 +907,8 @@ machine check_plan(
     let name: u32 = |symbols|::lookup_name_id(@table.names, "hosted_entry_integer_shape");
     let integer_shape: u32 = |symbols|::lookup_lexical(table, shape_scope, name, |symbols|::NS_VALUE);
     require_true(named(table, integer_shape as u64, shape_scope, "hosted_entry_integer_shape"));
+    require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, integer_shape, storage.names.source_id));
+    require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, target, storage.shapes.binding.source_id));
     let nested: u32 = |symbols|::lookup_lexical(table, integer_shape, |symbols|::lookup_name_id(@table.names, "integer"), |symbols|::NS_VALUE);
     require_true(named(table, nested as u64, integer_shape, "integer"));
     require_true(storage.shapes.types.source_id == storage.shapes.binding.source_id && storage.shapes.types.generation == storage.shapes.binding.generation);
