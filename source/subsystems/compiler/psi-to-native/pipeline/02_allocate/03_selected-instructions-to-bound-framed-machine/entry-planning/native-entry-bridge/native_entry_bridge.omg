@@ -420,6 +420,7 @@ machine alloc_snapshots_step(
 }
 
 machine alloc_preserved_step(
+    arch: u64,
     reg_id: u64,
     internal_writes_mask: u64,
     protocol_preserved_mask: u64,
@@ -438,11 +439,13 @@ machine alloc_preserved_step(
         true -> {
             let bit: u64 = 1u64 << reg_id;
             let written: bool = (internal_writes_mask & bit) != 0u64;
-            let need_save: bool = written && reg_id != |pr|::REG_X86_RSP && ((protocol_preserved_mask & bit) != 0u64 || ((inbound_clobbers_mask & bit) == 0u64
+            let is_x86_rsp: bool = arch == |pr|::ARCH_X86_64 && reg_id == |pr|::REG_X86_RSP;
+            let need_save: bool = written && !is_x86_rsp && ((protocol_preserved_mask & bit) != 0u64 || ((inbound_clobbers_mask & bit) == 0u64
                 && (result_output_mask & bit) == 0u64));
             match need_save {
                 false ->
                     alloc_preserved_step(
+                        arch,
                         reg_id + 1u64,
                         internal_writes_mask,
                         protocol_preserved_mask,
@@ -490,6 +493,7 @@ machine alloc_preserved_step(
                                         true -> {
                                             preserved_out[count] = PreservedSlot { reg_id: reg_id, offset: aligned.value, byte_size: bsize_u8 };
                                             alloc_preserved_step(
+                                                arch,
                                                 reg_id + 1u64,
                                                 internal_writes_mask,
                                                 protocol_preserved_mask,
@@ -626,7 +630,7 @@ public machine plan_native_entry_bridge(
                     match pscan.status == |pr|::NEB_OK {
                         false -> fail_plan(pscan.status),
                         true -> {
-                            match req.internal_has_result != req.inbound_has_result {
+                            match req.has_result != req.internal_has_result || req.internal_has_result != req.inbound_has_result {
                                 true -> fail_plan(|pr|::NEB_UNSUPPORTED_VALUE_TRANSPORT),
                                 false -> {
                                     let res_tv: |pr|::TransportValidationResult = match req.internal_has_result {
@@ -750,6 +754,7 @@ machine plan_ordinary_tail(
                                     };
                                     mutable preserved: [PreservedSlot; 64];
                                     let pr_res: PreservedScanResult = alloc_preserved_step(
+                                        req.arch,
                                         0u64,
                                         internal_writes,
                                         proto.preserved_registers_mask,
@@ -1113,45 +1118,50 @@ public machine plan_installed_interrupt_entry_bridge(
         true -> {
             match plan.protocol_kind == |pr|::PROTO_FATAL {
                 true -> plan_installed_fatal_entry_bridge(req, plan, src_param, dst_param, join, param_count, ops_out),
-                false -> {
-                    let proto: |pr|::EntryProtocolResult = |pr|::select_entry_protocol(
-                        req.arch,
-                        req.inbound_control,
-                        req.inbound_stack_align,
-                        req.inbound_has_result,
-                        req.inbound_state,
-                        req.internal_ordinary_clobbers,
-                        req.body_footprint
-                    );
-                    match proto.status == |pr|::NEB_OK {
-                        false -> fail_plan(proto.status),
+                false ->
+                    match plan.protocol_kind == |pr|::PROTO_ACTIVE {
+                        false -> fail_plan(|pr|::NEB_INVALID_INSTALLED_GEOMETRY),
                         true -> {
-                            let bad_state: bool = req.arch != |pr|::ARCH_X86_64 || req.inbound_control != |pr|::CTRL_INTERRUPT_RETURN || req.internal_control != |pr|::CTRL_CALL_RETURN
-                                || req.internal_arch != |pr|::ARCH_X86_64 || req.inbound_arch != |pr|::ARCH_X86_64 || req.internal_stack_align != 16u16
-                                || req.inbound_state.stack_kind != |pr|::STACK_DEDICATED || req.inbound_state.preemption != |pr|::PREEMPT_MASKED;
-                            match bad_state {
-                                true -> fail_plan(|pr|::NEB_UNSUPPORTED_INTERRUPT_STATE),
-                                false -> {
-                                    let bad_sig: bool = param_count != 1u64 || req.internal_has_result || req.inbound_has_result || req.internal_has_callbacks
-                                        || req.inbound_has_callbacks || join.inbound_ordinal != 0u32 || join.scalar_codec != 0u64 || src_param.byte_size != |pr|::ACK_BYTES
-                                        || src_param.alignment != |pr|::ACK_ALIGNMENT || |pr|::is_borrowed_class(src_param.class_kind) || |pr|::is_borrowed_class(dst_param.class_kind)
-                                        || (dst_param.reg_mask & 18446744069414584320u64) != 0u64;
-                                    match bad_sig {
-                                        true -> fail_plan(|pr|::NEB_UNSUPPORTED_INSTALLED_SIG),
+                            let proto: |pr|::EntryProtocolResult = |pr|::select_entry_protocol(
+                                req.arch,
+                                req.inbound_control,
+                                req.inbound_stack_align,
+                                req.inbound_has_result,
+                                req.inbound_state,
+                                req.internal_ordinary_clobbers,
+                                req.body_footprint
+                            );
+                            match proto.status == |pr|::NEB_OK {
+                                false -> fail_plan(proto.status),
+                                true -> {
+                                    let bad_state: bool = req.arch != |pr|::ARCH_X86_64 || req.inbound_control != |pr|::CTRL_INTERRUPT_RETURN
+                                        || req.internal_control != |pr|::CTRL_CALL_RETURN || req.internal_arch != |pr|::ARCH_X86_64 || req.inbound_arch != |pr|::ARCH_X86_64
+                                        || req.internal_stack_align != 16u16 || req.inbound_state.stack_kind != |pr|::STACK_DEDICATED || req.inbound_state.preemption != |pr|::PREEMPT_MASKED;
+                                    match bad_state {
+                                        true -> fail_plan(|pr|::NEB_UNSUPPORTED_INTERRUPT_STATE),
                                         false -> {
-                                            let tv: |pr|::TransportValidationResult = |pr|::validate_value_transport(src_param, dst_param, 0u64);
-                                            match tv.status == |pr|::NEB_OK {
-                                                false -> fail_plan(tv.status),
-                                                true -> {
-                                                    let scr: |pr|::ScratchPairResult = |pr|::select_scratch_pair(
-                                                        |pr|::ARCH_X86_64,
-                                                        dst_param.reg_mask,
-                                                        65535u64,
-                                                        true
-                                                    );
-                                                    match scr.ok && req.stack_commit_granule != 0u64 {
-                                                        false -> fail_plan(|pr|::NEB_NO_UNOCCUPIED_SCRATCH),
-                                                        true -> plan_installed_active_body(req, plan, dst_param, scr, ops_out)
+                                            let bad_sig: bool = param_count != 1u64 || req.internal_has_result || req.inbound_has_result || req.internal_has_callbacks
+                                                || req.inbound_has_callbacks || join.inbound_ordinal != 0u32 || join.scalar_codec != 0u64 || src_param.byte_size != |pr|::ACK_BYTES
+                                                || src_param.alignment != |pr|::ACK_ALIGNMENT || |pr|::is_borrowed_class(src_param.class_kind)
+                                                || |pr|::is_borrowed_class(dst_param.class_kind) || (dst_param.reg_mask & 18446744069414584320u64) != 0u64;
+                                            match bad_sig {
+                                                true -> fail_plan(|pr|::NEB_UNSUPPORTED_INSTALLED_SIG),
+                                                false -> {
+                                                    let tv: |pr|::TransportValidationResult = |pr|::validate_value_transport(src_param, dst_param, 0u64);
+                                                    match tv.status == |pr|::NEB_OK {
+                                                        false -> fail_plan(tv.status),
+                                                        true -> {
+                                                            let scr: |pr|::ScratchPairResult = |pr|::select_scratch_pair(
+                                                                |pr|::ARCH_X86_64,
+                                                                dst_param.reg_mask,
+                                                                65535u64,
+                                                                true
+                                                            );
+                                                            match scr.ok && req.stack_commit_granule != 0u64 {
+                                                                false -> fail_plan(|pr|::NEB_NO_UNOCCUPIED_SCRATCH),
+                                                                true -> plan_installed_active_body(req, plan, dst_param, scr, ops_out)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1161,7 +1171,6 @@ public machine plan_installed_interrupt_entry_bridge(
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -1204,7 +1213,8 @@ machine plan_installed_active_body(
                                         true -> {
                                             let fb2: |pr|::CheckedU32 = |pr|::checked_add_u32(fb1.value, local_bytes);
                                             let gap_ok: bool = plan.root_slot_from_top >= plan.hardware_frame_bytes && ((plan.root_slot_from_top as u64) - (plan.hardware_frame_bytes as u64)) <= 255u64;
-                                            match fb2.ok && gap_ok && plan.frame_kind != |pr|::FRAME_OPAQUE_FATAL {
+                                            let frame_ok: bool = plan.frame_kind == |pr|::FRAME_NO_ERROR_CODE || plan.frame_kind == |pr|::FRAME_ERROR_CODE;
+                                            match fb2.ok && gap_ok && frame_ok {
                                                 false -> fail_plan(|pr|::NEB_INVALID_INSTALLED_GEOMETRY),
                                                 true -> {
                                                     let gap: u32 = ((plan.root_slot_from_top as u64) - (plan.hardware_frame_bytes as u64)) as u32;
@@ -1403,7 +1413,7 @@ public machine plan_installed_fatal_entry_bridge(
     param_count: u64,
     ops_out: @mutable [BridgeOpRow]
 ) -> BridgePlanResult {
-    match plan.canonical_geometry && plan.protocol_kind == |pr|::PROTO_FATAL {
+    match plan.canonical_geometry && plan.protocol_kind == |pr|::PROTO_FATAL && plan.frame_kind == |pr|::FRAME_OPAQUE_FATAL && req.stack_commit_granule != 0u64 {
         false -> fail_plan(|pr|::NEB_INVALID_INSTALLED_GEOMETRY),
         true -> {
             let fstatus: u64 = |pr|::validate_fatal_entry_protocol(req.inbound_stack_align, req.inbound_has_result, req.inbound_state, req.body_footprint);

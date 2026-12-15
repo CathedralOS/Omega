@@ -271,8 +271,8 @@ machine validate_callbacks_loop(
                     match arch == ARCH_X86_64 && cb.encoding_kind == CB_ENC_X86_REL32 {
                         true -> {
                             let p_off: u64 = cb.patch_row_offset as u64;
-                            transition cursor <= MAX_U64 - 3u64 && p_off == cursor + 3u64 && p_off <= MAX_U64 - 4u64 && p_off + 4u64 <= mat_end
-                                    && p_off + 4u64 <= bytes.length {
+                            transition cb.destination_kind <= CB_DEST_OUTGOING_STACK && cursor <= MAX_U64 - 3u64 && p_off == cursor + 3u64 && p_off <= MAX_U64 - 4u64
+                                    && p_off + 4u64 <= mat_end && p_off + 4u64 <= bytes.length {
                                 true ->
                                     match read_le_u32(bytes, p_off) == 0u32 {
                                         true -> validate_callbacks_loop(arch, bytes, opcode_row_offset, callbacks, idx + 1u64, mat_end),
@@ -286,8 +286,9 @@ machine validate_callbacks_loop(
                                 true -> {
                                     let p_off: u64 = cb.patch_row_offset as u64;
                                     let pageoff: u64 = cb.page_offset_patch_row_offset as u64;
-                                    transition cb.destination_kind != CB_DEST_OUTGOING_STACK && p_off == cursor && cursor <= MAX_U64 - 8u64 && pageoff == cursor + 4u64
-                                            && cursor + 8u64 <= mat_end && cursor + 8u64 <= bytes.length {
+                                    let valid_arm_dest: bool = cb.destination_kind == CB_DEST_REGISTER || cb.destination_kind == CB_DEST_RECORD_FIELD;
+                                    transition valid_arm_dest && p_off == cursor && cursor <= MAX_U64 - 8u64 && pageoff == cursor + 4u64 && cursor + 8u64 <= mat_end
+                                            && cursor + 8u64 <= bytes.length {
                                         true -> {
                                             let page_word: u32 = read_le_u32(bytes, cursor);
                                             let off_word: u32 = read_le_u32(bytes, cursor + 4u64);
@@ -320,7 +321,8 @@ public machine validate_foreign_fixup(
     fixup: ForeignFixupCheck,
     callbacks: @[CallbackMaterializationRow]
 ) -> u8 {
-    match !fixup.is_foreign_op || (fixup.state == FOR_STATE_FIXED_ACTIVATION && callbacks.length > 0u64) || fixup.boundary != fixup.expected_boundary
+    let valid_state: bool = fixup.state == FOR_STATE_IMPORT || fixup.state == FOR_STATE_FIXED_ACTIVATION;
+    match !fixup.is_foreign_op || !valid_state || (fixup.state == FOR_STATE_FIXED_ACTIVATION && callbacks.length > 0u64) || fixup.boundary != fixup.expected_boundary
             || fixup.ordinal != fixup.expected_ordinal || fixup.addend != 0i64 {
         true -> OL_ERR_UNEXPECTED,
         _ -> {
@@ -351,9 +353,9 @@ public machine validate_foreign_fixup(
     }
 }
 
-// 1:1 port of x86_fallthrough::elide (single function pass with work budget enforcement).
-machine elide_blocks_loop(
-    blocks: @mutable [FallthroughBlock],
+// Read-only preflight pass verifying budget and malformed-branch conditions before mutating blocks.
+machine preflight_elide_blocks_loop(
+    blocks: @[FallthroughBlock],
     idx: u64,
     budget: WorkBudget,
     usage: WorkUsage,
@@ -376,16 +378,12 @@ machine elide_blocks_loop(
                         commits: usage.commits
                     };
                     match next_evals > budget.rule_evaluations {
-                        true -> ElideResult {
-                                error: OL_ERR_BUDGET_EVALS,
-                                usage: u1,
-                                needs_reflow: needs_reflow
-                            },
+                        true -> ElideResult { error: OL_ERR_BUDGET_EVALS, usage: u1, needs_reflow: false },
                         _ -> {
                             let next_id: u32 = blocks[idx].block_id;
                             let prev: FallthroughBlock = blocks[idx - 1u64];
                             match !prev.has_last_jump || prev.jump_bytes_len == 0u64 || prev.jump_target_block != next_id {
-                                true -> elide_blocks_loop(blocks, idx + 1u64, budget, u1, needs_reflow),
+                                true -> preflight_elide_blocks_loop(blocks, idx + 1u64, budget, u1, needs_reflow),
                                 _ -> {
                                     transition u1.candidates < MAX_U64 {
                                         true -> {
@@ -400,14 +398,14 @@ machine elide_blocks_loop(
                                                 true -> ElideResult {
                                                         error: OL_ERR_BUDGET_CANDIDATES,
                                                         usage: u2,
-                                                        needs_reflow: needs_reflow
+                                                        needs_reflow: false
                                                     },
                                                 _ ->
                                                     match !prev.form_matches || prev.jump_displacement != 0i64 || !prev.effects_match || !prev.read_target_matches {
                                                         true -> ElideResult {
                                                                 error: OL_ERR_MALFORMED_BRANCH,
                                                                 usage: u2,
-                                                                needs_reflow: needs_reflow
+                                                                needs_reflow: false
                                                             },
                                                         _ -> {
                                                             transition u2.commits < MAX_U64 {
@@ -420,32 +418,11 @@ machine elide_blocks_loop(
                                                                         commits: next_comm
                                                                     };
                                                                     match next_comm > budget.commits {
-                                                                        true ->
-                                                                            ElideResult {
-                                                                                error: OL_ERR_BUDGET_COMMITS,
-                                                                                usage: u3,
-                                                                                needs_reflow: needs_reflow
-                                                                            },
-                                                                        _ -> {
-                                                                            blocks[idx - 1u64] = FallthroughBlock {
-                                                                                block_id: prev.block_id,
-                                                                                has_last_jump: prev.has_last_jump,
-                                                                                jump_bytes_len: 0u64,
-                                                                                jump_target_block: prev.jump_target_block,
-                                                                                jump_displacement: prev.jump_displacement,
-                                                                                form_matches: prev.form_matches,
-                                                                                effects_match: prev.effects_match,
-                                                                                read_target_matches: prev.read_target_matches
-                                                                            };
-                                                                            elide_blocks_loop(blocks, idx + 1u64, budget, u3, true)
-                                                                        }
+                                                                        true -> ElideResult { error: OL_ERR_BUDGET_COMMITS, usage: u3, needs_reflow: false },
+                                                                        _ -> preflight_elide_blocks_loop(blocks, idx + 1u64, budget, u3, true)
                                                                     }
                                                                 },
-                                                                _ -> ElideResult {
-                                                                        error: OL_ERR_BUDGET_COMMITS,
-                                                                        usage: u2,
-                                                                        needs_reflow: needs_reflow
-                                                                    }
+                                                                _ -> ElideResult { error: OL_ERR_BUDGET_COMMITS, usage: u2, needs_reflow: false }
                                                             }
                                                         }
                                                     }
@@ -454,7 +431,7 @@ machine elide_blocks_loop(
                                         _ -> ElideResult {
                                                 error: OL_ERR_BUDGET_CANDIDATES,
                                                 usage: u1,
-                                                needs_reflow: needs_reflow
+                                                needs_reflow: false
                                             }
                                     }
                                 }
@@ -465,11 +442,45 @@ machine elide_blocks_loop(
                 _ -> ElideResult {
                         error: OL_ERR_BUDGET_EVALS,
                         usage: usage,
-                        needs_reflow: needs_reflow
+                        needs_reflow: false
                     }
             }
         },
         _ -> ElideResult { error: OL_OK, usage: usage, needs_reflow: needs_reflow }
+    }
+}
+
+machine commit_elide_blocks_loop(
+    blocks: @mutable [FallthroughBlock],
+    idx: u64
+)
+    requires idx >= 1u64 && idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    transition idx < blocks.length {
+        true -> {
+            let next_id: u32 = blocks[idx].block_id;
+            let prev: FallthroughBlock = blocks[idx - 1u64];
+            match !prev.has_last_jump || prev.jump_bytes_len == 0u64 || prev.jump_target_block != next_id {
+                true -> {},
+                _ -> {
+                    blocks[idx - 1u64] = FallthroughBlock {
+                        block_id: prev.block_id,
+                        has_last_jump: prev.has_last_jump,
+                        jump_bytes_len: 0u64,
+                        jump_target_block: prev.jump_target_block,
+                        jump_displacement: prev.jump_displacement,
+                        form_matches: prev.form_matches,
+                        effects_match: prev.effects_match,
+                        read_target_matches: prev.read_target_matches
+                    };
+                }
+            };
+            commit_elide_blocks_loop(blocks, idx + 1u64)
+        },
+        _ -> {}
     }
 }
 
@@ -485,6 +496,15 @@ public machine elide_fallthrough_jumps(
     };
     transition blocks.length <= 1u64 {
         true -> ElideResult { error: OL_OK, usage: init, needs_reflow: false },
-        _ -> elide_blocks_loop(blocks, 1u64, budget, init, false)
+        _ -> {
+            let pre: ElideResult = preflight_elide_blocks_loop(@blocks[..], 1u64, budget, init, false);
+            match pre.error != OL_OK {
+                true -> pre,
+                _ -> {
+                    commit_elide_blocks_loop(blocks, 1u64);
+                    pre
+                }
+            }
+        }
     }
 }
