@@ -33,6 +33,13 @@ proves 6P² = (d + 1)G + R with G and R natural. Thus every extension
 changes the squared value by at most 6 / (d + 1). Taking d = 6k makes
 this less than 1 / k for any positive k.
 
+`exponential_samples` packs the squared sum at depth 6k for each index k.
+`packed_positive` checks its denominator. For positive indices m and n,
+`packed_regular` bounds the distance by 1/m + 1/n. Both samples extend to
+depth 6m + 6n. The rational triangle inequality combines the two extension
+bounds. These pointwise proofs check the sequence used by the real-number
+interface. Packaging them as universal evidence for `Real` remains open.
+
 The upper sum counts term 16 twice. The proof machine `bounded` establishes by induction
 that the denominator equals the tail numerator plus a natural remainder. With factor
 equal to the index, initial gap 8704 − 2 × index, stride 512 and unit 1, the successive

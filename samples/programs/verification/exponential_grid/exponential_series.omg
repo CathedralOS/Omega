@@ -1,6 +1,7 @@
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/math/cauchy.omg;
+use {omega}/language/core/math/rational_bounds.omg;
 use {omega}/language/core/math/int.omg;
 use {omega}/language/core/math/rat.omg;
 
@@ -1163,4 +1164,150 @@ public machine sample_positive(
     ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, partial_sum(argument, depth).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, squared_partial_sum(argument, depth).den), |nat|::Nat::Zero)
 {
     bottom_positive(depth, argument.factor, argument.gap);
+}
+
+// Six terms per precision unit absorb the factor six in the square bound.
+machine sample_depth(
+    precision: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ -> (|nat|::add(triple(precision), triple(precision)))
+    }
+}
+public machine exponential_sample(
+    argument: Argument,
+    precision: |nat|::Nat
+) -> |rat|::Rat {
+    transition {
+        _ -> (squared_partial_sum(argument, sample_depth(precision)))
+    }
+}
+
+machine squared_fraction(
+    top: |nat|::Nat,
+    bottom: |nat|::Nat
+) -> |rat|::Rat {
+    |rat|::Rat {
+        num: |int|::IntPair { pos: square(top), neg: |nat|::Nat::Zero },
+        den: square(bottom)
+    }
+}
+machine six_times(
+    value: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(value, sample_depth(|nat|::Nat::Succ { prev: |nat|::Nat::Zero })), sample_depth(value))
+{
+    |nat|::mul_comm(value, sample_depth(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }));
+    |nat|::add_zero_right(value);
+}
+machine scale_growth(
+    product: |nat|::Nat,
+    precision: |nat|::Nat,
+    growth: |nat|::Nat,
+    reserve: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(sample_depth(product), |nat|::add(|nat|::add(|nat|::mul(sample_depth(precision), growth), growth), reserve))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(product, sample_depth(|nat|::Nat::Succ { prev: |nat|::Nat::Zero })), |nat|::add(|nat|::mul(|nat|::mul(precision, growth), sample_depth(|nat|::Nat::Succ { prev: |nat|::Nat::Zero })), |nat|::add(growth, reserve)))
+{
+    six_times(product);
+    six_times(|nat|::mul(precision, growth));
+}
+machine square_distance(
+    first_top: |nat|::Nat,
+    first_bottom: |nat|::Nat,
+    last_top: |nat|::Nat,
+    last_bottom: |nat|::Nat,
+    precision: |nat|::Nat,
+    growth: |nat|::Nat,
+    reserve: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(square(|nat|::mul(last_top, first_bottom)), |nat|::add(square(|nat|::mul(first_top, last_bottom)), growth)), |proof|::Identity::<|nat|::Nat>(sample_depth(square(|nat|::mul(first_bottom, last_bottom))), |nat|::add(|nat|::add(|nat|::mul(sample_depth(precision), growth), growth), reserve))
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(squared_fraction(first_top, first_bottom), squared_fraction(last_top, last_bottom), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero)
+{
+    |nat|::add_zero_right(|nat|::mul(square(first_top), square(last_bottom)));
+    scale_growth(square(|nat|::mul(first_bottom, last_bottom)), precision, growth, reserve);
+    |rational_bounds|::growth_bound(
+        squared_fraction(first_top, first_bottom),
+        squared_fraction(last_top, last_bottom),
+        precision,
+        sample_depth(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }),
+        growth,
+        |nat|::add(growth, reserve)
+    );
+}
+machine extension_bound(
+    argument: Argument,
+    precision: |nat|::Nat,
+    more: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(exponential_sample(argument, precision), squared_partial_sum(argument, |nat|::add(sample_depth(precision), more)), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero)
+{
+    let depth: |nat|::Nat = sample_depth(precision);
+    let factor: |nat|::Nat = argument.factor;
+    let gap: |nat|::Nat = argument.gap;
+    let growth: |nat|::Nat = square_growth(depth, more, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
+    let reserve: |nat|::Nat = square_reserve(depth, more, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
+    squared_cauchy_bound(depth, more, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
+    square_distance(
+        sample_top(depth, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }),
+        sample_bottom(depth, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }),
+        sample_top(|nat|::add(depth, more), factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }),
+        sample_bottom(|nat|::add(depth, more), factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }),
+        precision,
+        growth,
+        reserve
+    );
+}
+
+// Compare both samples to the sum at the combined depth.
+public machine exponential_regular(
+    argument: Argument,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(exponential_sample(argument, first), exponential_sample(argument, second), |nat|::add(first, second), |nat|::mul(first, second)), |nat|::Nat::Zero)
+{
+    let depth: |nat|::Nat = |nat|::add(sample_depth(first), sample_depth(second));
+    extension_bound(argument, first, sample_depth(second));
+    extension_bound(argument, second, sample_depth(first));
+    |nat|::add_comm(sample_depth(second), sample_depth(first));
+    sample_positive(argument, depth);
+    |rational_bounds|::common_sample(
+        exponential_sample(argument, first),
+        squared_partial_sum(argument, depth),
+        exponential_sample(argument, second),
+        first,
+        second
+    );
+}
+
+public machine exponential_samples(
+    argument: Argument
+) -> |cauchy|::Samples {
+    let sequence: |cauchy|::Sequence<Argument, exponential_sample> = |cauchy|::Sequence { state: argument };
+    transition {
+        _ -> (|cauchy|::pack::<Argument, exponential_sample>(sequence))
+    }
+}
+
+public machine packed_positive(
+    argument: Argument,
+    precision: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |cauchy|::sample(exponential_samples(argument), precision).den), |nat|::Nat::Zero)
+{
+    sample_positive(argument, sample_depth(precision));
+}
+
+public machine packed_regular(
+    argument: Argument,
+    first: |nat|::Nat,
+    second: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(|cauchy|::sample(exponential_samples(argument), first), |cauchy|::sample(exponential_samples(argument), second), |nat|::add(first, second), |nat|::mul(first, second)), |nat|::Nat::Zero)
+{
+    exponential_regular(argument, first, second);
 }
