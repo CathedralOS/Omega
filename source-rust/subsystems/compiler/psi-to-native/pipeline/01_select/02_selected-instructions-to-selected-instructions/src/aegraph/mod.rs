@@ -611,7 +611,9 @@ pub(crate) fn optimize_function_aegraph_with_model(
             }
             #[cfg(feature = "dag-trial")]
             if let Some(control) = scratch.decision.as_ref() {
-                control.outcome(selected.as_ref().map(|(rows, _)| rows.as_slice()));
+                let chosen = selected.as_ref().map(|(rows, _)| rows.as_slice());
+                control.screen(model.arch, region_slice, chosen);
+                control.outcome(chosen);
             }
             previous_end = end;
             #[cfg(feature = "dag-bytes")]

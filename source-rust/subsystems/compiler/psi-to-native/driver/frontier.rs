@@ -62,7 +62,29 @@ pub(super) fn compare(
     keys: &str,
     probe: impl Fn() -> ResearchResult<(FinishedNativeImage, RetainedStageInputs)>,
 ) -> ResearchResult<(GraphComparison, Measurement)> {
-    let mut sites = keys.split(',').collect::<Vec<_>>();
+    let discovery = if keys == "screen" {
+        let screen = selected_rewrites::GraphScreen::begin().ok_or_else(|| {
+            vec![Diagnostic::error(
+                "graph screen requires an available worker pool",
+            )]
+        })?;
+        let (image, _) = probe()?;
+        let keys = screen
+            .finish()
+            .filter(|keys| !keys.is_empty())
+            .ok_or_else(|| {
+                vec![Diagnostic::error(
+                    "graph screen requires a priced, improving rewrite",
+                )]
+            })?;
+        Some((keys, Measurement::read(0, &image)?))
+    } else {
+        None
+    };
+    let mut sites = match &discovery {
+        Some((sites, _)) => sites.iter().map(String::as_str).collect::<Vec<_>>(),
+        None => keys.split(',').collect(),
+    };
     sites.sort_unstable();
     if !(1..=3).contains(&sites.len()) {
         return Err(vec![Diagnostic::error(
@@ -87,6 +109,15 @@ pub(super) fn compare(
             ))]);
         }
         let row = Measurement::read(mask, &image)?;
+        if mask == 0
+            && discovery
+                .as_ref()
+                .is_some_and(|(_, baseline)| baseline != &row)
+        {
+            return Err(vec![Diagnostic::error(
+                "graph screen did not reproduce the ordinary image",
+            )]);
+        }
         eprintln!("frontier measured {row:?}");
         rows.push(row);
     }

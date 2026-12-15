@@ -6,6 +6,8 @@ coalescing. Alignment can hide the resulting change or amplify it. The
 The optional graph frontier now chooses between complete emitted images
 from the same checked Psi input.
 
+Use the [automatic screen](screen.md) to nominate keys from ordinary selection.
+
 ## What the comparison guarantees
 
 Give the driver one to three accepted graph sites from an observation run.
