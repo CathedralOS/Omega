@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 // Parity and behavioral tests for `stage07_provider_supply`.
 // Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/provider_supply/tests.rs`
 // plus `choose_supply`, `explicit_build_requirements`, `unplanned_boundary`, and
@@ -19,8 +20,7 @@ machine require_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -216,8 +216,13 @@ public machine test_choose_supply_precedence_and_ties()
     require_true(tie_outcome.competing_count == 2u64);
 
     mutable competing_indices: [u64; 4];
-    let written: u64 = |res|::collect_competing_supplies(@competing_build[..], 4u64, tie_outcome.winning_authority, @mutable competing_indices[..]);
-    require_true(written == 2u64);
+    let written: |output|::OutputCounts = |res|::collect_competing_supplies(
+        @competing_build[..],
+        4u64,
+        tie_outcome.winning_authority,
+        @mutable competing_indices[..]
+    );
+    require_true(written.written_count == 2u64 && written.required_count == 2u64);
     require_true(competing_indices[0u64] == 1u64);
     require_true(competing_indices[1u64] == 3u64);
 }
@@ -443,7 +448,7 @@ public machine test_indexed_supply_resolution_and_ordering()
         2u64,
         true,
         linux_hash,
-        @mutable supply_scratch[..],
+        @mutable supply_scratch[..3],
         @mutable rows[0u64]
     );
     require_true(status_checked == |res|::RESOLVE_OK);
@@ -454,6 +459,25 @@ public machine test_indexed_supply_resolution_and_ordering()
     require_true(rows[0u64].realization_machine_id == 404u64);
 
     // Boundary 2: NativeBinding beats TargetDefault and stops walk (no machine realization).
+    rows[1u64].boundary_id = 99u64;
+    let short_status: u64 = |res|::resolve_requirement_supplies(
+        req_native,
+        @declarations[..],
+        3u64,
+        @checked_selections[..],
+        @checked_authorities[..],
+        2u64,
+        @empty_family[..],
+        @sorted_natives[..],
+        2u64,
+        @sorted_judged[..],
+        2u64,
+        true,
+        linux_hash,
+        @mutable supply_scratch[..1],
+        @mutable rows[1u64]
+    );
+    require_true(short_status == |res|::RESOLVE_ERR_CAPACITY && rows[1u64].boundary_id == 99u64);
     let status_native: u64 = |res|::resolve_requirement_supplies(
         req_native,
         @declarations[..],
@@ -468,7 +492,7 @@ public machine test_indexed_supply_resolution_and_ordering()
         2u64,
         true,
         linux_hash,
-        @mutable supply_scratch[..],
+        @mutable supply_scratch[..2],
         @mutable rows[1u64]
     );
     require_true(status_native == |res|::RESOLVE_OK);

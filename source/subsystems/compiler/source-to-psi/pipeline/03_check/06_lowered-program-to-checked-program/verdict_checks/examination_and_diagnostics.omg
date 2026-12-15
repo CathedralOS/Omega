@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 // Stage 06 verdict examination, affine ownership checking, accepted-closure
 // advisories & proof-callable acceptance, compilation verdict orchestration,
 // and structured diagnostic/refusal rendering & classification.
@@ -3809,32 +3810,31 @@ machine emit_impossible_arms_step(
     excluded_scratch: @mutable [SourceSpan],
     excluded_count: u64,
     emitted_out: @mutable [EmittedImpossibleArm],
-    emitted_count: u64
-) -> u64
+    counts: |output|::OutputCounts
+) -> |output|::OutputCounts
     requires branch_index <= branches.length
     requires excluded_count <= excluded_scratch.length
-    requires emitted_count <= emitted_out.length
-    ensures result <= emitted_out.length
+    requires counts.written_count <= emitted_out.length
+    ensures result.written_count <= emitted_out.length
     terminates by branches.length - branch_index
 {
     match branch_index < branches.length {
-        false -> emitted_count,
+        false -> counts,
         true -> {
             let branch: AuthoredBranchRow = branches[branch_index];
             let refutation: ImpossibleLookup = find_impossible_for_block_step(impossible, branch.block_id, 0u64);
             match refutation.found {
-                false -> emit_impossible_arms_step(branches, impossible, branch_index + 1u64, excluded_scratch, excluded_count, emitted_out, emitted_count),
+                false -> emit_impossible_arms_step(branches, impossible, branch_index + 1u64, excluded_scratch, excluded_count, emitted_out, counts),
                 true -> {
                     let arm_span: SourceSpan = origin_authored_span(branch.arm_origin);
                     let already_excluded: bool = arm_span.has_span && contains_span_step(excluded_scratch, excluded_count, arm_span, 0u64);
                     match already_excluded {
-                        true ->
-                            emit_impossible_arms_step(branches, impossible, branch_index + 1u64, excluded_scratch, excluded_count, emitted_out, emitted_count),
+                        true -> emit_impossible_arms_step(branches, impossible, branch_index + 1u64, excluded_scratch, excluded_count, emitted_out, counts),
                         false -> {
                             let next_excluded: u64 = append_unique_span(excluded_scratch, excluded_count, arm_span);
-                            let next_emitted: u64 = append_emitted_arm(
+                            let next_emitted: |output|::OutputCounts = append_emitted_arm(
                                 emitted_out,
-                                emitted_count,
+                                counts,
                                 EmittedImpossibleArm {
                                     branch_index: branch_index,
                                     impossible_index: refutation.impossible_index,
@@ -3853,19 +3853,19 @@ machine emit_impossible_arms_step(
 
 machine append_emitted_arm(
     emitted_out: @mutable [EmittedImpossibleArm],
-    count: u64,
+    counts: |output|::OutputCounts,
     entry: EmittedImpossibleArm
-) -> u64
-    requires count <= emitted_out.length
-    ensures result <= emitted_out.length
+) -> |output|::OutputCounts
+    requires counts.written_count <= emitted_out.length
+    ensures result.written_count <= emitted_out.length
 {
-    match count < emitted_out.length {
+    match counts.written_count < emitted_out.length {
         true -> {
-            emitted_out[count] = entry;
-            count + 1u64
+            emitted_out[counts.written_count] = entry;
         },
-        false -> count
-    }
+        false -> {}
+    };
+    |output|::include_row(counts, emitted_out.length)
 }
 
 // 1:1 port of `accepted.rs::impossible_authored_arms`:
@@ -3876,47 +3876,48 @@ public machine filter_impossible_authored_arms(
     impossible: @[ImpossibleArmRow],
     excluded_scratch: @mutable [SourceSpan],
     emitted_out: @mutable [EmittedImpossibleArm]
-) -> u64
-    ensures result <= emitted_out.length
+) -> |output|::OutputCounts
+    requires branches.length <= excluded_scratch.length
+    ensures result.written_count <= emitted_out.length
 {
     let excluded_count: u64 = collect_reachable_arm_spans_step(branches, impossible, 0u64, excluded_scratch, 0u64);
-    emit_impossible_arms_step(branches, impossible, 0u64, excluded_scratch, excluded_count, emitted_out, 0u64)
+    emit_impossible_arms_step(branches, impossible, 0u64, excluded_scratch, excluded_count, emitted_out, |output|::OutputCounts { .. })
 }
 
 machine append_advisory(
     advisories_out: @mutable [AdvisoryRecord],
-    written_count: u64,
+    counts: |output|::OutputCounts,
     record: AdvisoryRecord
-) -> u64
-    requires written_count <= advisories_out.length
-    ensures result <= advisories_out.length
+) -> |output|::OutputCounts
+    requires counts.written_count <= advisories_out.length
+    ensures result.written_count <= advisories_out.length
 {
-    match written_count < advisories_out.length {
+    match counts.written_count < advisories_out.length {
         true -> {
-            advisories_out[written_count] = record;
-            written_count + 1u64
+            advisories_out[counts.written_count] = record;
         },
-        false -> written_count
-    }
+        false -> {}
+    };
+    |output|::include_row(counts, advisories_out.length)
 }
 
 machine collect_unreachable_stmt_advisories_step(
     rows: @[UnreachableStmtRow],
     row_index: u64,
     advisories_out: @mutable [AdvisoryRecord],
-    written_count: u64
-) -> u64
-    requires row_index <= rows.length && written_count <= advisories_out.length
-    ensures result <= advisories_out.length
+    counts: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires row_index <= rows.length && counts.written_count <= advisories_out.length
+    ensures result.written_count <= advisories_out.length
     terminates by rows.length - row_index
 {
     match row_index < rows.length {
-        false -> written_count,
+        false -> counts,
         true -> {
             let row: UnreachableStmtRow = rows[row_index];
-            let after_warning: u64 = append_advisory(
+            let after_warning: |output|::OutputCounts = append_advisory(
                 advisories_out,
-                written_count,
+                counts,
                 AdvisoryRecord {
                     kind: ADVISORY_UNREACHABLE_STMT_WARNING,
                     severity: DIAG_SEVERITY_WARNING,
@@ -3925,7 +3926,7 @@ machine collect_unreachable_stmt_advisories_step(
                     premise_count: 0u64
                 }
             );
-            let after_note: u64 = append_advisory(
+            let after_note: |output|::OutputCounts = append_advisory(
                 advisories_out,
                 after_warning,
                 AdvisoryRecord {
@@ -3947,19 +3948,19 @@ machine collect_impossible_arm_advisories_step(
     arm_count: u64,
     row_index: u64,
     advisories_out: @mutable [AdvisoryRecord],
-    written_count: u64
-) -> u64
-    requires row_index <= arm_count && arm_count <= arms.length && written_count <= advisories_out.length
-    ensures result <= advisories_out.length
+    counts: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires row_index <= arm_count && arm_count <= arms.length && counts.written_count <= advisories_out.length
+    ensures result.written_count <= advisories_out.length
     terminates by arm_count - row_index
 {
     match row_index < arm_count {
-        false -> written_count,
+        false -> counts,
         true -> {
             let arm: EmittedImpossibleArm = arms[row_index];
-            let next_written: u64 = append_advisory(
+            let next_written: |output|::OutputCounts = append_advisory(
                 advisories_out,
-                written_count,
+                counts,
                 AdvisoryRecord {
                     kind: ADVISORY_IMPOSSIBLE_ARM_WARNING,
                     severity: DIAG_SEVERITY_WARNING,
@@ -3977,19 +3978,19 @@ machine collect_dead_wildcard_advisories_step(
     rows: @[DeadWildcardRow],
     row_index: u64,
     advisories_out: @mutable [AdvisoryRecord],
-    written_count: u64
-) -> u64
-    requires row_index <= rows.length && written_count <= advisories_out.length
-    ensures result <= advisories_out.length
+    counts: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires row_index <= rows.length && counts.written_count <= advisories_out.length
+    ensures result.written_count <= advisories_out.length
     terminates by rows.length - row_index
 {
     match row_index < rows.length {
-        false -> written_count,
+        false -> counts,
         true -> {
             let row: DeadWildcardRow = rows[row_index];
-            let next_written: u64 = append_advisory(
+            let next_written: |output|::OutputCounts = append_advisory(
                 advisories_out,
-                written_count,
+                counts,
                 AdvisoryRecord {
                     kind: ADVISORY_DEAD_WILDCARD_WARNING,
                     severity: DIAG_SEVERITY_WARNING,
@@ -4007,19 +4008,19 @@ machine collect_shadowed_pattern_advisories_step(
     rows: @[ShadowedPatternRow],
     row_index: u64,
     advisories_out: @mutable [AdvisoryRecord],
-    written_count: u64
-) -> u64
-    requires row_index <= rows.length && written_count <= advisories_out.length
-    ensures result <= advisories_out.length
+    counts: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires row_index <= rows.length && counts.written_count <= advisories_out.length
+    ensures result.written_count <= advisories_out.length
     terminates by rows.length - row_index
 {
     match row_index < rows.length {
-        false -> written_count,
+        false -> counts,
         true -> {
             let row: ShadowedPatternRow = rows[row_index];
-            let after_warning: u64 = append_advisory(
+            let after_warning: |output|::OutputCounts = append_advisory(
                 advisories_out,
-                written_count,
+                counts,
                 AdvisoryRecord {
                     kind: ADVISORY_SHADOWED_PATTERN_WARNING,
                     severity: DIAG_SEVERITY_WARNING,
@@ -4028,7 +4029,7 @@ machine collect_shadowed_pattern_advisories_step(
                     premise_count: 0u64
                 }
             );
-            let after_note: u64 = append_advisory(
+            let after_note: |output|::OutputCounts = append_advisory(
                 advisories_out,
                 after_warning,
                 AdvisoryRecord {
@@ -4053,13 +4054,20 @@ public machine collect_accepted_advisories(
     dead_wildcards: @[DeadWildcardRow],
     shadowed_patterns: @[ShadowedPatternRow],
     advisories_out: @mutable [AdvisoryRecord]
-) -> u64
+) -> |output|::OutputCounts
     requires emitted_arms_count <= emitted_arms.length
-    ensures result <= advisories_out.length
+    ensures result.written_count <= advisories_out.length
 {
-    let after_stmts: u64 = collect_unreachable_stmt_advisories_step(unreachable_stmts, 0u64, advisories_out, 0u64);
-    let after_arms: u64 = collect_impossible_arm_advisories_step(arms_machine, emitted_arms, emitted_arms_count, 0u64, advisories_out, after_stmts);
-    let after_wildcards: u64 = collect_dead_wildcard_advisories_step(dead_wildcards, 0u64, advisories_out, after_arms);
+    let after_stmts: |output|::OutputCounts = collect_unreachable_stmt_advisories_step(unreachable_stmts, 0u64, advisories_out, |output|::OutputCounts { .. });
+    let after_arms: |output|::OutputCounts = collect_impossible_arm_advisories_step(
+        arms_machine,
+        emitted_arms,
+        emitted_arms_count,
+        0u64,
+        advisories_out,
+        after_stmts
+    );
+    let after_wildcards: |output|::OutputCounts = collect_dead_wildcard_advisories_step(dead_wildcards, 0u64, advisories_out, after_arms);
     collect_shadowed_pattern_advisories_step(shadowed_patterns, 0u64, advisories_out, after_wildcards)
 }
 

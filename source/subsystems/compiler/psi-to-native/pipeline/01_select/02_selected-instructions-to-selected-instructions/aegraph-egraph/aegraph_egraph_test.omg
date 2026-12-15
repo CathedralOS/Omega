@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 use enode.omg as en;
 use egraph.omg as eg;
 use known_bits.omg as kb;
@@ -874,7 +875,7 @@ public machine test_extract_bits_periodic_ranges_and_entry_ranges(
             range: |eg|::range_none()
         }
     ];
-    let bound_count: u64 = |er|::collect_normalized_entry_ranges(
+    let bound_count_1: |output|::OutputCounts = |er|::collect_normalized_entry_ranges(
         true,
         @checked_params[..],
         2u64,
@@ -882,9 +883,31 @@ public machine test_extract_bits_periodic_ranges_and_entry_ranges(
         5u64,
         @entry_insts[..],
         3u64,
-        @mutable bindings[..]
+        @mutable bindings[..1]
     );
-    require_true(bound_count == 2u64);
+    require_true(bound_count_1.written_count == 1u64 && bound_count_1.required_count == 2u64);
+    let bound_count_2: |output|::OutputCounts = |er|::collect_normalized_entry_ranges(
+        true,
+        @checked_params[..],
+        2u64,
+        @vregs[..],
+        5u64,
+        @entry_insts[..],
+        3u64,
+        @mutable bindings[..2]
+    );
+    require_true(bound_count_2.written_count == 2u64 && bound_count_2.required_count == 2u64);
+    let bound_count_3: |output|::OutputCounts = |er|::collect_normalized_entry_ranges(
+        true,
+        @checked_params[..],
+        2u64,
+        @vregs[..],
+        5u64,
+        @entry_insts[..],
+        3u64,
+        @mutable bindings[..3]
+    );
+    require_true(bound_count_3.written_count == 2u64 && bound_count_3.required_count == 2u64);
     require_true(bindings[0u64].source_vreg_id == 0u32 && bindings[0u64].destination_vreg_id == 1u32 && bindings[0u64].range.max_v == 100i64);
     require_true(bindings[1u64].source_vreg_id == 2u32 && bindings[1u64].destination_vreg_id == 3u32 && bindings[1u64].range.min_v == -50i64);
 
@@ -1244,7 +1267,7 @@ public machine test_parameter_range_remapping_and_block_local_refinements(
         |er|::SelectedRegisterRange { vreg_id: 1u32, range: |eg|::range_new(0i64, 255i64) }
     ];
     mutable remapped: [|er|::SelectedRegisterRange; 4];
-    let count_ok: u64 = |er|::remap_selected_parameter_ranges(
+    let count_ok_0: |output|::OutputCounts = |er|::remap_selected_parameter_ranges(
         7u64,
         7u64,
         @before_vregs[..],
@@ -1253,15 +1276,40 @@ public machine test_parameter_range_remapping_and_block_local_refinements(
         1u64,
         @selected[..],
         2u64,
-        @mutable remapped[..]
+        @mutable remapped[..0]
     );
-    require_true(count_ok == 1u64 && remapped[0u64].vreg_id == 0u32 && remapped[0u64].range.has && remapped[0u64].range.min_v == 0i64 && remapped[0u64].range.max_v == 255i64);
+    require_true(count_ok_0.written_count == 0u64 && count_ok_0.required_count == 1u64);
+    let count_ok_1: |output|::OutputCounts = |er|::remap_selected_parameter_ranges(
+        7u64,
+        7u64,
+        @before_vregs[..],
+        2u64,
+        @after_vregs[..],
+        1u64,
+        @selected[..],
+        2u64,
+        @mutable remapped[..1]
+    );
+    require_true(count_ok_1.written_count == 1u64 && count_ok_1.required_count == 1u64);
+    let count_ok_2: |output|::OutputCounts = |er|::remap_selected_parameter_ranges(
+        7u64,
+        7u64,
+        @before_vregs[..],
+        2u64,
+        @after_vregs[..],
+        1u64,
+        @selected[..],
+        2u64,
+        @mutable remapped[..2]
+    );
+    require_true(count_ok_2.written_count == 1u64 && count_ok_2.required_count == 1u64);
+    require_true(remapped[0u64].vreg_id == 0u32 && remapped[0u64].range.has && remapped[0u64].range.min_v == 0i64 && remapped[0u64].range.max_v == 255i64);
 
     // Mismatched machine ID or changed source_value_id drops the range.
-    require_true(|er|::remap_selected_parameter_ranges(7u64, 8u64, @before_vregs[..], 2u64, @after_vregs[..], 1u64, @selected[..], 2u64, @mutable remapped[..]) == 0u64);
+    require_true(|er|::remap_selected_parameter_ranges(7u64, 8u64, @before_vregs[..], 2u64, @after_vregs[..], 1u64, @selected[..], 2u64, @mutable remapped[..]).written_count == 0u64);
     mutable bad_after: [|er|::VirtualRegisterSummary; 1] = after_vregs;
     bad_after[0u64].source_value_id = 99u64;
-    require_true(|er|::remap_selected_parameter_ranges(7u64, 7u64, @before_vregs[..], 2u64, @bad_after[..], 1u64, @selected[..], 2u64, @mutable remapped[..]) == 0u64);
+    require_true(|er|::remap_selected_parameter_ranges(7u64, 7u64, @before_vregs[..], 2u64, @bad_after[..], 1u64, @selected[..], 2u64, @mutable remapped[..]).written_count == 0u64);
 
     // 2. `#18130`: Block-local guard refinements narrow single-def registers, ignore multi-def registers,
     //    fail closed when saved_out is full, and restore in reverse order across repeated refinements.

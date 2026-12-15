@@ -7,6 +7,7 @@ every candidate root has been visited.
 1:1 Omega port of
 `source-rust/.../04_typed-trees-to-prepared-typed-trees/src/passes/specialization/applications/type_expressions.rs`.
 */
+use {compiler_checked_output}/counts.omg as output;
 
 public const TYPE_REF_OTHER: u8 = 0u8;
 public const TYPE_REF_CONST_EXPRESSION: u8 = 1u8;
@@ -39,7 +40,7 @@ public data TypeExpressionCallSite [copy] {
 public data TypeExpressionScanSummary [copy] {
     candidate_root_count: u64;
     occurrences_scanned: u64;
-    site_count: u64;
+    output_counts: |output|::OutputCounts;
 }
 
 machine clear_bool_flags_loop(
@@ -143,31 +144,36 @@ machine emit_root_generic_calls_loop(
     lexical_owner: u64,
     seen_calls: @mutable [bool],
     sites_out: @mutable [TypeExpressionCallSite],
-    site_count: u64
-) -> u64
+    site_count: |output|::OutputCounts
+) -> |output|::OutputCounts
     requires call_offset <= subtree_calls.length
     requires call_count <= subtree_calls.length - call_offset
     requires call_index <= call_count
-    requires site_count <= sites_out.length
-    ensures result <= sites_out.length
+    requires site_count.written_count <= sites_out.length
+    ensures result.written_count <= sites_out.length
     terminates by call_count - call_index
 {
     transition call_index < call_count {
         false -> site_count,
         true -> {
             let call_row: SubtreeCallRow = subtree_calls[call_offset + call_index];
-            let next_site_count: u64 = match call_row.has_machine_arguments && call_row.expression_handle < seen_calls.length && site_count < sites_out.length {
+            let next_site_count: |output|::OutputCounts = match call_row.has_machine_arguments && call_row.expression_handle < seen_calls.length {
                 false -> site_count,
                 true ->
                     match seen_calls[call_row.expression_handle] {
                         true -> site_count,
                         false -> {
                             seen_calls[call_row.expression_handle] = true;
-                            sites_out[site_count] = TypeExpressionCallSite {
-                                lexical_owner: lexical_owner,
-                                expression_handle: call_row.expression_handle
+                            match site_count.written_count < sites_out.length {
+                                true -> {
+                                    sites_out[site_count.written_count] = TypeExpressionCallSite {
+                                        lexical_owner: lexical_owner,
+                                        expression_handle: call_row.expression_handle
+                                    };
+                                },
+                                false -> {}
                             };
-                            site_count + 1u64
+                            |output|::include_row(site_count, sites_out.length)
                         }
                     }
             };
@@ -189,18 +195,18 @@ machine scan_authored_occurrences_loop(
     visited_count: u64,
     seen_calls: @mutable [bool],
     sites_out: @mutable [TypeExpressionCallSite],
-    site_count: u64
+    site_count: |output|::OutputCounts
 ) -> TypeExpressionScanSummary
     requires occurrence_index <= occurrence_count, occurrence_count <= occurrences.length
-    requires site_count <= sites_out.length
-    ensures result.site_count <= sites_out.length
+    requires site_count.written_count <= sites_out.length
+    ensures result.output_counts.written_count <= sites_out.length
     terminates by occurrence_count - occurrence_index
 {
     transition occurrence_index < occurrence_count && visited_count < expected_roots {
         false -> TypeExpressionScanSummary {
                 candidate_root_count: expected_roots,
                 occurrences_scanned: occurrence_index,
-                site_count: site_count
+                output_counts: site_count
             },
         true -> {
             let occurrence: TypeOccurrenceRow = occurrences[occurrence_index];
@@ -264,7 +270,7 @@ machine scan_authored_occurrences_loop(
                                 true -> {
                                     visited_roots[root_index] = true;
                                     let subtree: ConstRootSubtreeRow = root_subtrees[root_index];
-                                    let updated_sites: u64 = match subtree.call_offset <= subtree_calls.length && subtree.call_count <= subtree_calls.length - subtree.call_offset {
+                                    let updated_sites: |output|::OutputCounts = match subtree.call_offset <= subtree_calls.length && subtree.call_count <= subtree_calls.length - subtree.call_offset {
                                         true ->
                                             emit_root_generic_calls_loop(
                                                 subtree_calls,
@@ -322,7 +328,7 @@ public machine collect_type_expression_call_sites(
 ) -> TypeExpressionScanSummary
     requires type_reference_count <= type_references.length
     requires occurrence_count <= occurrences.length
-    ensures result.site_count <= sites_out.length
+    ensures result.output_counts.written_count <= sites_out.length
 {
     clear_bool_flags_loop(checked_roots, 0u64);
     clear_bool_flags_loop(candidate_roots, 0u64);
@@ -340,7 +346,7 @@ public machine collect_type_expression_call_sites(
         true -> TypeExpressionScanSummary {
                 candidate_root_count: 0u64,
                 occurrences_scanned: 0u64,
-                site_count: 0u64
+                output_counts: |output|::OutputCounts { .. }
             },
         false -> {
             clear_bool_flags_loop(checked_roots, 0u64);
@@ -358,7 +364,7 @@ public machine collect_type_expression_call_sites(
                 0u64,
                 seen_calls,
                 sites_out,
-                0u64
+                |output|::OutputCounts { .. }
             )
         }
     }

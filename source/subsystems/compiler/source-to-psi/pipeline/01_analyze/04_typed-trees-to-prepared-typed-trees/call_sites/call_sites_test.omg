@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 use call_sites.omg as sites;
 
 public data Trap {}
@@ -211,8 +212,14 @@ public machine test_finite_family_unwrap_cycles_and_site_collection()
         empty_site(),
         empty_site()
     ];
-    let after_body: u64 = |sites|::append_body_expression_sites(@expressions[..], 3u64, @type_nodes[..], @mutable sites_out[..], 0u64);
-    assert_true(after_body == 2u64);
+    let after_body: |output|::OutputCounts = |sites|::append_body_expression_sites(
+        @expressions[..],
+        3u64,
+        @type_nodes[..],
+        @mutable sites_out[..2],
+        |output|::OutputCounts { .. }
+    );
+    assert_true(after_body.written_count == 2u64 && after_body.required_count == 2u64);
     assert_true(sites_out[0u64].kind == |sites|::SITE_KIND_EXPRESSION && sites_out[0u64].handle == 100u64);
     assert_true(sites_out[1u64].kind == |sites|::SITE_KIND_MACHINE_VALUE && sites_out[1u64].handle == 101u64);
 
@@ -251,7 +258,7 @@ public machine test_finite_family_unwrap_cycles_and_site_collection()
         |sites|::PARAM_KIND_CONST_PRIMITIVE,
         |sites|::PARAM_KIND_OTHER
     ];
-    let after_clauses: u64 = |sites|::append_clause_sites(
+    let after_clauses: |output|::OutputCounts = |sites|::append_clause_sites(
         @expressions[..],
         4u64,
         @symbols[..],
@@ -261,7 +268,18 @@ public machine test_finite_family_unwrap_cycles_and_site_collection()
         @mutable sites_out[..],
         after_body
     );
-    assert_true(after_clauses == 3u64);
+    assert_true(after_clauses.written_count == 3u64 && after_clauses.required_count == 3u64);
+    let short_clauses: |output|::OutputCounts = |sites|::append_clause_sites(
+        @expressions[..],
+        4u64,
+        @symbols[..],
+        @machines[..],
+        2u64,
+        @param_kinds[..],
+        @mutable sites_out[..2],
+        after_body
+    );
+    assert_true(short_clauses.written_count == 2u64 && short_clauses.required_count == 3u64);
     assert_true(sites_out[2u64].kind == |sites|::SITE_KIND_EXPRESSION && sites_out[2u64].handle == 100u64);
 }
 

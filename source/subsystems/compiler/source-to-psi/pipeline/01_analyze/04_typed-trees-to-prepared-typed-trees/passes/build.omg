@@ -13,5 +13,6 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../../representations/typed-trees/native_locators_and_expression_spans" })
     );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/checked-output" }));
     _ = builder.tests.group::<|ptest|::Stage04PreparationPassesTests::run>();
 }

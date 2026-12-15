@@ -1,3 +1,4 @@
+use {compiler_checked_output}/counts.omg as output;
 // Stage 04 applied generic conformance root discovery, eligibility filtering,
 // and realizing-member copy deduplication mirroring
 // `passes/specialization/conformances/applied_conformances.rs`.
@@ -79,24 +80,29 @@ machine collect_span_roots_loop(
     offset: u64,
     type_refs: @[TypeRefSummary],
     output_roots: @mutable [CandidateConformanceRoot],
-    written_count: u64
-) -> u64
-    requires argument_start <= argument_indices.length, argument_count <= argument_indices.length - argument_start, offset <= argument_count, written_count <= output_roots.length
-    ensures result <= output_roots.length
+    counts: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires argument_start <= argument_indices.length, argument_count <= argument_indices.length - argument_start, offset <= argument_count, counts.written_count <= output_roots.length
+    ensures result.written_count <= output_roots.length
     terminates by argument_count - offset
 {
     transition offset < argument_count {
-        false -> written_count,
+        false -> counts,
         true -> {
             let occurrence_index: u64 = argument_indices[argument_start + offset];
-            let next_written: u64 = match is_candidate_conformance_occurrence(type_refs, occurrence_index) && written_count < output_roots.length {
-                false -> written_count,
+            let next_written: |output|::OutputCounts = match is_candidate_conformance_occurrence(type_refs, occurrence_index) {
+                false -> counts,
                 true -> {
-                    output_roots[written_count] = CandidateConformanceRoot {
-                        owner_symbol: owner_symbol,
-                        occurrence_index: occurrence_index
+                    match counts.written_count < output_roots.length {
+                        true -> {
+                            output_roots[counts.written_count] = CandidateConformanceRoot {
+                                owner_symbol: owner_symbol,
+                                occurrence_index: occurrence_index
+                            };
+                        },
+                        false -> {}
                     };
-                    written_count + 1u64
+                    |output|::include_row(counts, output_roots.length)
                 }
             };
             collect_span_roots_loop(owner_symbol, argument_indices, argument_start, argument_count, offset + 1u64, type_refs, output_roots, next_written)
@@ -110,18 +116,18 @@ machine collect_all_spans_loop(
     argument_indices: @[u64],
     type_refs: @[TypeRefSummary],
     output_roots: @mutable [CandidateConformanceRoot],
-    written_count: u64
-) -> u64
-    requires span_index <= spans.length, written_count <= output_roots.length
-    ensures result <= output_roots.length
+    counts: |output|::OutputCounts
+) -> |output|::OutputCounts
+    requires span_index <= spans.length, counts.written_count <= output_roots.length
+    ensures result.written_count <= output_roots.length
     terminates by spans.length - span_index
 {
     transition span_index < spans.length {
-        false -> written_count,
+        false -> counts,
         true -> {
             let span: OwnerArgumentSpan = spans[span_index];
-            let next_written: u64 = match span.argument_start <= argument_indices.length && span.argument_count <= argument_indices.length - span.argument_start {
-                false -> written_count,
+            let next_written: |output|::OutputCounts = match span.argument_start <= argument_indices.length && span.argument_count <= argument_indices.length - span.argument_start {
+                false -> counts,
                 true ->
                     collect_span_roots_loop(
                         span.owner_symbol,
@@ -131,7 +137,7 @@ machine collect_all_spans_loop(
                         0u64,
                         type_refs,
                         output_roots,
-                        written_count
+                        counts
                     )
             };
             collect_all_spans_loop(spans, span_index + 1u64, argument_indices, type_refs, output_roots, next_written)
@@ -146,10 +152,10 @@ public machine collect_declared_application_roots(
     argument_indices: @[u64],
     type_refs: @[TypeRefSummary],
     output_roots: @mutable [CandidateConformanceRoot]
-) -> u64
-    ensures result <= output_roots.length
+) -> |output|::OutputCounts
+    ensures result.written_count <= output_roots.length
 {
-    collect_all_spans_loop(spans, 0u64, argument_indices, type_refs, output_roots, 0u64)
+    collect_all_spans_loop(spans, 0u64, argument_indices, type_refs, output_roots, |output|::OutputCounts { .. })
 }
 
 machine lookup_copied_member_loop(
@@ -307,11 +313,11 @@ public machine collect_declared_application_roots_gated(
     argument_indices: @[u64],
     type_refs: @[TypeRefSummary],
     output_roots: @mutable [CandidateConformanceRoot]
-) -> u64
-    ensures result <= output_roots.length
+) -> |output|::OutputCounts
+    ensures result.written_count <= output_roots.length
 {
     match has_closeable_generic_conformance(conformances) {
-        false -> 0u64,
+        false -> |output|::OutputCounts { .. },
         true -> collect_declared_application_roots(spans, argument_indices, type_refs, output_roots)
     }
 }
