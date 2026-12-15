@@ -6,6 +6,17 @@ Canonical instructions for every coding agent in this repository. Agent-specific
 
 **Never work in the main checkout.** Acquire an isolated pool slot under `.agents/worktree/worker-N` via `mbx xtask worktree acquire <lane>-<topic>` before editing, building, or committing so the main checkout stays clean.
 
+**Start every new task at the latest `origin/main`.** After `mbx xtask worktree acquire` or `mbx xtask worktree begin`, run the following in the clean, detached worker before inspecting task code, editing or building. A restored build may point to an older commit. Keep the cache and update the source even if the warm-start message recommends staying behind.
+
+```bash
+git fetch origin main &&
+git merge-base --is-ancestor HEAD origin/main &&
+git merge --ff-only origin/main &&
+test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
+```
+
+If the fetch fails, resolve it before starting. If the worker has changes or commits outside main, preserve them and acquire a clean slot for the new task. Resume existing work on its own head.
+
 **Check `origin/main` before debugging out-of-scope failures.** Run `git fetch origin main` and `git log --oneline HEAD..origin/main` first; rebase if `main` already touched that area.
 
 **Stop runaway runs.** Never wait while a build or test balloons in memory or hangs. Kill it, diagnose the cause, and iterate on a small reproducer before re-running large suites.

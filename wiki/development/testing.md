@@ -537,13 +537,11 @@ preserving existing cached files). On commit `fd5aef2f7`, restore took 14 s,
 cutting primary build to 30 s (4 crates + `compiler` build script) and worker
 build to 5 s.
 
-Reuse holds only while compiler sources match the published commit (a
-`language-core` edit three commits later took 673 s). The hook therefore creates
-`.agents/worktree/worker-1` at the published commit, and
-`cargo xtask worktree acquire` hands it out there untouched (printing commits
-behind `origin/main`) so work keeps that base until a conflict or prerequisite
-requires updating, then lands via [squash-merge landing](landing.md). Released
-or moved slots reset to `origin/main`.
+The startup hook may restore `.agents/worktree/worker-1` at the published
+commit. After acquiring a slot, follow [AGENTS.md](../../AGENTS.md) to
+fast-forward to the latest `origin/main` and verify the worker head. Keep
+the restored cache. Changes to compiler inputs can still require a rebuild
+(a `language-core` edit three commits later took 673 s).
 
 Publication is manual from `omega-linux` when cloud sessions drift too far
 behind `main`:
