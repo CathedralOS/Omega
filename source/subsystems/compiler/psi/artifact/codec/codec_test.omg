@@ -4891,8 +4891,8 @@ public machine test_canonical_publish_structural_machines_and_ops(
         place_id: 15u64,
         kind: |places|::StructuralPlaceWire {
             tag: |places|::PLACE_OPERATION_RESULT,
-            id_a: 3u64,
-            id_b: 30u64,
+            id_a: 20u64,
+            id_b: 1u64,
             ..
         }
     };
@@ -5381,6 +5381,28 @@ public machine test_canonical_publish_structural_machines_and_ops(
     };
     require_ok(inspected_and_reported);
 
+    // Operation 20 establishes type 1 at place 15. A different producer,
+    // another declared type, or a matching place outside the owner cannot substitute.
+    bufs.input.structural_places[5].kind.id_a = 30;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_places[5].kind.id_a = 20;
+    bufs.input.structural_places[5].kind.id_b = 2;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_places[5].kind.id_b = 1;
+    bufs.input.struct_op_results[3].multiplicity = |decl_tags|::MULTIPLICITY_LINEAR;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.struct_op_results[3].multiplicity = |decl_tags|::MULTIPLICITY_AFFINE;
+
+    bufs.input.structural_places[9] = bufs.input.structural_places[5];
+    bufs.input.structural_places[9].place_id = 16;
+    bufs.input.structural_place_count = 10;
+    bufs.input.machines[1].structural_place_count = 3;
+    bufs.input.struct_op_results[3].place_id = 16;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.struct_op_results[3].place_id = 15;
+    bufs.input.machines[1].structural_place_count = 2;
+    bufs.input.structural_place_count = 9;
+
     // Negative twin 1: unknown attachment structural type ID fails closed.
     bufs.input.machines[0].attachment_type = 99u64;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
@@ -5556,8 +5578,8 @@ public machine test_canonical_publish_conditional_structural_edges(
         place_id: 11u64,
         kind: |places|::StructuralPlaceWire {
             tag: |places|::PLACE_OPERATION_RESULT,
-            id_a: 1u64,
-            id_b: 2u64,
+            id_a: 2u64,
+            id_b: 1u64,
             ..
         }
     };

@@ -5726,7 +5726,13 @@ machine validate_machine_effects_and_ranks(
                             array.shape_tag != |stype|::TAG_FIXED_ARRAY || leaf >= input.structural_type_count || leaf >= input.structural_types.length -> false,
                             _ -> {
                                 let element: PublishedStructuralTypeSpec = input.structural_types[leaf];
-                                let home: bool = array_home(input, result, op.id, owner.first_structural_place as u64, owner.structural_place_count as u64);
+                                let home: bool = operation_result_home(
+                                    input,
+                                    result,
+                                    op.id,
+                                    owner.first_structural_place as u64,
+                                    owner.structural_place_count as u64
+                                );
                                 let unrestricted: bool = result.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED;
                                 let multiplicity: u8 = match unrestricted {
                                     true -> |foundations|::MULT_UNRESTRICTED,
@@ -5760,7 +5766,7 @@ machine validate_machine_effects_and_ranks(
         }
     }
 
-    machine array_home(
+    machine operation_result_home(
         input: @CanonicalPublishInput,
         result: PublishedStructOpResult,
         producer: u64,
@@ -5775,7 +5781,7 @@ machine validate_machine_effects_and_ranks(
                 let place: PublishedStructuralPlace = input.structural_places[first];
                 transition place.place_id == result.place_id {
                     true -> place.kind.tag == |places|::PLACE_OPERATION_RESULT && place.kind.id_a == producer && place.kind.id_b == result.structural_type,
-                    false -> array_home(input, result, producer, first + 1, count - 1)
+                    false -> operation_result_home(input, result, producer, first + 1, count - 1)
                 }
             }
         }
@@ -5890,8 +5896,26 @@ machine validate_machine_effects_and_ranks(
                     false -> false,
                     true ->
                         match {
-                            sop.op_tag == |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL || sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_LOCAL ->
-                                sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL,
+                            sop.op_tag == |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
+                                // value_foundations.rs::validate_establish_zeroed_structural
+                                // requires a nonlinear result in this machine's own operation place.
+                                let index: u64 = sop.result_idx as u64;
+                                transition sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && index < input.struct_op_result_count {
+                                    false -> false,
+                                    true -> {
+                                        let result: PublishedStructOpResult = input.struct_op_results[index];
+                                        let owner: PublishedMachineSpec = input.machines[m_idx];
+                                        result.multiplicity != |decl_tags|::MULTIPLICITY_LINEAR && operation_result_home(
+                                            input,
+                                            result,
+                                            op.id,
+                                            owner.first_structural_place as u64,
+                                            owner.structural_place_count as u64
+                                        )
+                                    }
+                                }
+                            },
+                            sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_LOCAL -> sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL,
                             sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY ->
                                 validate_scalar_array(input, input.machines[m_idx], op, sop, first_op, preceding),
                             sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD ->
