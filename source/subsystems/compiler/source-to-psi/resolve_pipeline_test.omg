@@ -282,8 +282,10 @@ public machine test_membership_uses_the_operand_to_choose_a_domain()
     require_ok(|envelope|::parse_through_prepare_text(absent, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
     require_ok(workspace.typed.membership_domains[1] == 0);
     let borrowed: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: @A) -> bool { x in Point }";
-    require_ok(|envelope|::parse_through_prepare_text(borrowed, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
-    require_ok(workspace.resolved.expr_syms[1] == 0 && workspace.typed.membership_domains[1] != 0);
+    require_ok(|envelope|::parse_through_prepare_text(borrowed, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
+    let explicit: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: @A) -> bool { x in A::Point }";
+    require_ok(|envelope|::parse_through_prepare_text(explicit, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    require_ok(workspace.typed.membership_domains[1] != 0 && workspace.typed.membership_domains[1] == workspace.resolved.expr_syms[1]);
     let ambiguous: @[u8] = "data A {} data Alias = A; domain A::Point; domain Alias::Point; machine f(x: A) -> bool { x in Point }";
     match |envelope|::parse_through_prepare_text(ambiguous, @mutable workspace) {
         |envelope|::ParseThroughPrepareResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_DOMAIN_AMBIGUOUS),

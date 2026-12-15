@@ -1729,10 +1729,13 @@ machine type_domain_test(
     requires slot < tables.expressions.spans.length && slot < |tside|::MAX_EXPR_TYPES && slot < |rside|::MAX_EXPR_SYMS
 {
     let span: |rel|::SyntaxSpan = tables.expressions.spans[slot].span;
-    let subject: u32 = membership_carrier(@typed.pool, get_expr_type(typed, expression.value), |tside|::MAX_TYPES);
+    // Rust selects overloads on the declared operand type. A test of the
+    // chosen declaration may then read the value through a borrow.
+    let operand: u32 = get_expr_type(typed, expression.value);
+    let subject: u32 = membership_carrier(@typed.pool, operand, |tside|::MAX_TYPES);
     let arity: u32 = expression.domain_arguments.count;
     let selected: u32 = match resolved.expr_syms[slot] == 0 {
-        true -> late_membership_domain(source, tables, resolved, expression.domain, subject, arity, typed),
+        true -> late_membership_domain(source, tables, resolved, expression.domain, operand, arity, typed),
         false -> resolved.expr_syms[slot]
     };
     let expected: u32 = get_sym_type(typed, selected);
