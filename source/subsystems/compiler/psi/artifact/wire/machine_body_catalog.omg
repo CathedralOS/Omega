@@ -24,6 +24,8 @@ public data MachineBodyRow [copy] {
     machine_id: u64;
     assembly_target: u8;
     entry_block: u64;
+    structural_places_start: u64;
+    structural_places_end: u64;
     structural_place_count: u64;
     call_formation_count: u64;
     loan_completion_count: u64;
@@ -46,6 +48,8 @@ public machine zero_machine_body_row(
         machine_id: 0u64,
         assembly_target: 0u8,
         entry_block: 0u64,
+        structural_places_start: 0,
+        structural_places_end: 0,
         structural_place_count: 0u64,
         call_formation_count: 0u64,
         loan_completion_count: 0u64,
@@ -110,6 +114,8 @@ public machine decode_body_with_sites(
             out_row.machine_id = summary.machine_id;
             out_row.assembly_target = summary.assembly_target;
             out_row.entry_block = summary.entry_block;
+            out_row.structural_places_start = summary.structural_places_start;
+            out_row.structural_places_end = summary.structural_places_end;
             out_row.structural_place_count = summary.structural_place_count;
             out_row.call_formation_count = summary.call_formation_count;
             out_row.loan_completion_count = summary.loan_completion_count;
@@ -361,10 +367,12 @@ machine decode_machine_header_collections(
         true -> ranked_status,
         false -> {
             // Field 5: structural_places
+            summary.structural_places_start = reader.offset;
             let places_result: |wire|::ReadU64Result = decode_structural_places(reader, bytes);
             match places_result.status != |codec|::CODEC_OK {
                 true -> places_result.status,
                 false -> {
+                    summary.structural_places_end = reader.offset;
                     summary.structural_place_count = places_result.value;
                     // Field 6: block_entry_claims
                     let claims_status: u8 = decode_entry_claims(reader, bytes, keys, sites);
