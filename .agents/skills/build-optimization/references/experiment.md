@@ -63,6 +63,16 @@ test "$status" -eq 0 && test -s "$run/report.omanalysis"
 
 Read the status even if there are timings. For unchanged source correspondence, compare reports with `cmp "$baseline/report.omanalysis" "$candidate/report.omanalysis"`. Compare emitted Psi separately with identical emission options. For proof counts select the same Product on both sides. For refusals, verify the failing stage, reason, source span, exit code and absence of a new artifact. For a warm pair, prime each variant separately and retain its own cache while writing observations to fresh output directories.
 
+## Replay a populated cache
+
+Test each variant separately in a disposable checkout or fixture. Keep the input path fixed, start a fresh process for each observation and use a new output directory every time.
+
+1. Run accepted input A with an empty cache. Reopen that cache on A. Check the emitted bytes and proof counts. Record whether the expected stage actually hit the cache.
+2. Change one premise at the same path to make invalid input B. A same-length edit helps expose size-only checks. Establish B’s refusal using a separate empty cache, then run B against A’s populated cache. Require the same exit status, reason and location, with no new artifact.
+3. Restore A exactly and reopen the populated cache. Compare the result with cold A. Keep the invalidation test separate from timing trials.
+
+If a cache key repeats with different bytes, preserve both payloads before replay. Repeat the baseline with identical settings and empty caches. Compare the first differing section and replay both stores. A single-worker control can isolate scheduling effects. Report private storage variation separately from emitted Psi and checker behavior. A required byte mismatch fails even if both stores replay successfully. If no hit is established, reuse remains unverified.
+
 ## Decide
 
 Use the user's acceptance rule if supplied. Otherwise use these defaults for a strict performance claim.
