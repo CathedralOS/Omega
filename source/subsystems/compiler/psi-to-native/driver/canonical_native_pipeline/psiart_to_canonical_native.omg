@@ -13,6 +13,7 @@ use {psi_artifact_wire}/semantic_prefix.omg;
 use {psi_artifact_wire}/structural_operation_encode.omg as structural;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use zeroed_record_fields.omg as record_fields;
 use canonical_native_pipeline.omg as driver;
 
 public const BRIDGE_STAGE_DECODE: u8 = 10u8;
@@ -1111,6 +1112,8 @@ machine lower_one_scalar_op(
     op: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
     next_temp_vreg: u64,
+    locals: @mutable |record_fields|::LocalFields,
+    in_acyclic_entry: bool,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> ScalarOpEmitOutcome
     requires first_block <= |scalar_body|::MAX_BLOCKS
@@ -1124,6 +1127,14 @@ machine lower_one_scalar_op(
     let op_kind: u8 = op.kind;
     let mapped_result_type: u8 = map_scalar_type(op.result.scalar_type);
     match {
+        |scalar_body|::local_record_operation(op_kind) -> {
+            let step: |record_fields|::FieldStep = |record_fields|::lower(locals, op, in_acyclic_entry, dest_cursor, out_input);
+            ScalarOpEmitOutcome {
+                ok: step.ok,
+                next_dest: step.next_dest,
+                next_temp_vreg: next_temp_vreg
+            }
+        },
         op_kind == |scalar_body|::INTEGER_CONSTANT || op_kind == |scalar_body|::BOOLEAN_CONSTANT ->
             match dest_cursor < 64u64 {
                 false -> failed_scalar_op(dest_cursor, next_temp_vreg),
@@ -1396,6 +1407,8 @@ machine translate_scalar_ops(
     offset: u64,
     count: u64,
     next_temp_vreg: u64,
+    locals: @mutable |record_fields|::LocalFields,
+    in_acyclic_entry: bool,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> ScalarOpEmitOutcome
     requires first_block <= |scalar_body|::MAX_BLOCKS
@@ -1433,6 +1446,8 @@ machine translate_scalar_ops(
                 op,
                 dest_cursor,
                 next_temp_vreg,
+                locals,
+                in_acyclic_entry,
                 out_input
             );
             transition step.ok && step.next_dest >= dest_cursor && step.next_dest <= 64u64 {
@@ -1454,6 +1469,8 @@ machine translate_scalar_ops(
                         offset + 1u64,
                         count,
                         step.next_temp_vreg,
+                        locals,
+                        in_acyclic_entry,
                         out_input
                     )
             }
@@ -2243,6 +2260,7 @@ machine translate_blocks(
     op_cursor: u64,
     next_block_id: u64,
     next_temp_vreg: u64,
+    record_entry: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> BlockTranslationStatus
     requires machine_param_base <= 64u64
@@ -2280,6 +2298,7 @@ machine translate_blocks(
                     },
                 false -> {
                     let op_start: u64 = machine_op_base + local_op_start;
+                    mutable locals: |record_fields|::LocalFields;
                     let ops_out: ScalarOpEmitOutcome = translate_scalar_ops(
                         blocks_table,
                         first_block,
@@ -2296,6 +2315,8 @@ machine translate_blocks(
                         0u64,
                         op_count,
                         next_temp_vreg,
+                        @mutable locals,
+                        record_entry != 0u64 && blk.id == record_entry,
                         out_input
                     );
                     transition !ops_out.ok || ops_out.next_dest < op_cursor || ops_out.next_dest > 64u64 {
@@ -2363,6 +2384,7 @@ machine translate_blocks(
                                         lowered_exit.next_op_cursor,
                                         lowered_exit.next_block_id,
                                         lowered_exit.next_temp_vreg,
+                                        record_entry,
                                         out_input
                                     )
                                 }
@@ -2460,6 +2482,10 @@ machine translate_machines(
                                 op_cursor,
                                 max_ids.max_block_id + 1u64,
                                 max_ids.max_vreg_id + 1u64,
+                                match machine_summary.body.cyclic {
+                                    true -> 0u64,
+                                    false -> machine_summary.body.entry_block
+                                },
                                 out_input
                             );
                             transition !translated.ok || translated.total_blocks < block_cursor || translated.total_blocks > |abstract_ir|::MAX_ABSTRACT_BLOCKS
