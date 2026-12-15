@@ -106,12 +106,18 @@ machine find_sole_safe_consumer(
                     let uses_loaded: u8 = count_uses_of_register(mid, loaded_register);
                     match uses_loaded > 0u8 {
                         true ->
-                            match uses_loaded == 1u8 && !mid.has_fixed_or_tied && !mid.is_protected_foreign {
+                            match uses_loaded == 1u8 && !mid.has_fixed_or_tied && !mid.is_protected_foreign && !mid.reads_flags && !instruction_defines_register(
+                                    mid,
+                                    loaded_register
+                                ) {
                                 true -> probe_index,
                                 false -> instructions.length
                             },
                         false ->
-                            match !mid.is_trap_and_memory_free || instruction_defines_register(mid, base_register) {
+                            match !mid.is_trap_and_memory_free || instruction_defines_register(mid, base_register) || instruction_defines_register(
+                                    mid,
+                                    loaded_register
+                                ) {
                                 true -> instructions.length,
                                 false -> find_sole_safe_consumer(instructions, removed, loaded_register, base_register, probe_index + 1u64)
                             }
@@ -137,7 +143,7 @@ machine flags_only_unsigned_or_eq_after(
                 true -> flags_only_unsigned_or_eq_after(instructions, removed, terminator_kind, probe_index + 1u64),
                 false -> {
                     let after: X86MemAluInst = instructions[probe_index];
-                    match after.reads_flags && after.kind != INST_MAT_BOOL_EQ_OR_UNSIGNED {
+                    match after.kind == INST_MAT_BOOL_SIGNED || (after.reads_flags && after.kind != INST_MAT_BOOL_EQ_OR_UNSIGNED) {
                         true -> false,
                         false ->
                             match after.writes_or_clobbers_flags {
@@ -259,8 +265,9 @@ machine fold_x86_memory_alu_step(
                 true -> use_counts[loaded_u64],
                 false -> 0u8
             };
-            let load_eligible: bool = !already_removed && load_width != 0u8 && load.operand_count == 2u8 && !load.has_fixed_or_tied && !load.is_protected_foreign
-                && load.byte_offset <= I32_MAX_U32 && base != loaded && !base_multi && !loaded_multi && loaded_uses == 1u8;
+            let load_eligible: bool = !already_removed && load_width != 0u8 && load.operand_count == 2u8 && !load.defines_operand_0 && load.defines_operand_1
+                && !load.has_fixed_or_tied && !load.is_protected_foreign && load.byte_offset <= I32_MAX_U32 && base != loaded && !base_multi && !loaded_multi
+                && loaded_uses == 1u8;
 
             mutable next_cmp: u32 = cmp_mem_acc;
             mutable next_cmp_imm: u32 = cmp_mem_imm_acc;
@@ -272,7 +279,8 @@ machine fold_x86_memory_alu_step(
                     match use_index < instructions.length {
                         true -> {
                             let consumer: X86MemAluInst = instructions[use_index];
-                            match consumer.kind == INST_COMPARE_I64 && load_width == 8u8 && capabilities.has_cmp_mem_i64 && consumer.operand_count == 2u8 {
+                            match consumer.kind == INST_COMPARE_I64 && load_width == 8u8 && capabilities.has_cmp_mem_i64 && consumer.operand_count == 2u8
+                                    && !consumer.defines_operand_0 && !consumer.defines_operand_1 {
                                 true -> {
                                     let left_is_loaded: bool = consumer.operand_0 == loaded && consumer.operand_1 != loaded;
                                     let right_is_loaded: bool = consumer.operand_1 == loaded && consumer.operand_0 != loaded;
@@ -309,7 +317,8 @@ machine fold_x86_memory_alu_step(
                                     };
                                 },
                                 false -> {
-                                    match consumer.kind == INST_COMPARE_I64_IMM && capabilities.has_cmp_mem_i64_imm && consumer.operand_count == 1u8 {
+                                    match consumer.kind == INST_COMPARE_I64_IMM && capabilities.has_cmp_mem_i64_imm && consumer.operand_count == 1u8
+                                            && !consumer.defines_operand_0 && consumer.operand_0 == loaded {
                                         true -> {
                                             let can_fold_imm: bool = match load_width == 8u8 {
                                                 true -> consumer.immediate_fits_i32,
@@ -350,7 +359,8 @@ machine fold_x86_memory_alu_step(
                                             };
                                         },
                                         false -> {
-                                            match consumer.kind == INST_ADD_I64 && load_width == 8u8 && capabilities.has_add_mem_i64 && consumer.operand_count == 3u8 {
+                                            match consumer.kind == INST_ADD_I64 && load_width == 8u8 && capabilities.has_add_mem_i64 && consumer.operand_count == 3u8
+                                                    && !consumer.defines_operand_0 && !consumer.defines_operand_1 && consumer.defines_operand_2 {
                                                 true -> {
                                                     let flags_dead: bool = flags_provably_dead_after(
                                                         instructions,

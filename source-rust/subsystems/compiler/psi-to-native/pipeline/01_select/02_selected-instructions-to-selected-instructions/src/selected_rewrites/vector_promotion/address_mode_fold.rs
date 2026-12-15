@@ -2328,9 +2328,12 @@ fn fold_aarch64_common_base(
         return false;
     }
 
+    let has_settlements = !function.boundary_settlements.is_empty();
     let mut settled_blocks = StampSet::new();
-    for settlement in &function.boundary_settlements {
-        settled_blocks.insert(settlement.block.0);
+    if has_settlements {
+        for settlement in &function.boundary_settlements {
+            settled_blocks.insert(settlement.block.0);
+        }
     }
     let use_counts = cleanup::collect_vreg_use_counts(function);
     let mut next_inst = function
@@ -2349,7 +2352,7 @@ fn fold_aarch64_common_base(
 
     for block in &mut function.blocks {
         // Settlement positions are indexed within the original block.
-        if settled_blocks.contains(block.id.0) {
+        if has_settlements && settled_blocks.contains(block.id.0) {
             continue;
         }
         offsets.clear();
@@ -2456,7 +2459,10 @@ fn fold_aarch64_common_base(
             if !insertions.is_sorted_by_key(|(position, _)| *position) {
                 insertions.sort_unstable_by_key(|(position, _)| *position);
             }
-            let mut original = std::mem::take(&mut block.instructions).into_iter();
+            let merged_capacity = block.instructions.len() + insertions.len();
+            let original_vec =
+                std::mem::replace(&mut block.instructions, Vec::with_capacity(merged_capacity));
+            let mut original = original_vec.into_iter();
             let mut copied = 0;
             for (position, add) in insertions.drain(..) {
                 block

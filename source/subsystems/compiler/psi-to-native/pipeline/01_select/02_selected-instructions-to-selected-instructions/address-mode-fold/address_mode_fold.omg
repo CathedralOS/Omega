@@ -77,7 +77,7 @@ public machine in_frame_range(
     width: u32
 ) -> bool {
     let end64: u64 = (sum as u64) + (width as u64);
-    let within_size: bool = match has_slot_size {
+    let within_size: bool = width > 0u32 && match has_slot_size {
         true -> end64 <= (slot_size as u64),
         _ -> end64 <= (I32_MAX_U32 as u64)
     };
@@ -98,7 +98,7 @@ public machine frame_store8_admitted(
         true -> false,
         _ ->
             match arch == ARCH_X86_64 {
-                true -> slot_align <= 16u16,
+                true -> slot_align > 0u16 && slot_align <= 16u16,
                 _ -> arch == ARCH_AARCH64 && slot_align >= 8u16 && (sum % 8u32 == 0u32)
             }
     }
@@ -111,7 +111,7 @@ public machine indexed_shift_admitted(
     shift: u8
 ) -> bool {
     match arch == ARCH_X86_64 {
-        true -> shift <= 3u8,
+        true -> mem_kind <= MEM_PACKED_STORE_128 && shift <= 3u8,
         _ ->
             match arch == ARCH_AARCH64 {
                 true ->
@@ -162,7 +162,7 @@ public machine aarch64_pair_mate_bit(
 }
 
 // Mirrors rule 5 x86-64 indexed displacement accumulation:
-// `cur_disp + base_off + idx_delta * scale`, requiring exact i32 fit.
+// `cur_disp + base_off + idx_delta * scale`, requiring valid SIB scale and exact i32 fit.
 public machine compute_x86_indexed_disp(
     cur_disp: i32,
     base_off: u32,
@@ -171,9 +171,10 @@ public machine compute_x86_indexed_disp(
 ) -> DispFoldResult
     requires scale <= 8u8
 {
+    let valid_scale: bool = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
     let scaled: i64 = (idx_delta as i64) * (scale as i64);
     let total: i64 = (cur_disp as i64) + (base_off as i64) + scaled;
-    match total >= -2147483648i64 && total <= 2147483647i64 {
+    match valid_scale && total >= -2147483648i64 && total <= 2147483647i64 {
         true -> DispFoldResult { valid: true, disp: total as i32 },
         _ -> DispFoldResult { valid: false, disp: 0i32 }
     }
