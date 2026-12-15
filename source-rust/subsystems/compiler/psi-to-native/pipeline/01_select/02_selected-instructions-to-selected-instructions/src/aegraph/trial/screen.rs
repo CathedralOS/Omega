@@ -15,6 +15,7 @@ struct Candidate {
 
 #[derive(Debug, Default)]
 pub(super) struct Screen {
+    pub(super) chains: super::chain::Chains,
     eligible: usize,
     widest: Option<Candidate>,
     copies: Vec<Candidate>,
@@ -157,14 +158,22 @@ impl GraphScreen {
     }
 
     pub fn begin_with_capture(enabled: bool) -> Option<Self> {
-        Self::start(enabled, false)
+        Self::start(enabled, false, false)
     }
 
     pub fn begin_literal() -> Option<Self> {
-        Self::start(true, true)
+        Self::start(true, true, false)
     }
 
-    fn start(enabled: bool, diversify: bool) -> Option<Self> {
+    pub fn begin_chains() -> Option<Self> {
+        Self::start(true, true, true)
+    }
+
+    pub fn chain_keys(&self) -> Option<Vec<String>> {
+        Some(self.screen.lock().ok()?.chains.keys())
+    }
+
+    fn start(enabled: bool, diversify: bool, chains: bool) -> Option<Self> {
         let capture = enabled.then(|| Arc::new(Mutex::new(super::GraphReuse::default())));
         let screen = Arc::new(Mutex::new(Screen {
             diversify,
@@ -172,7 +181,7 @@ impl GraphScreen {
         }));
         let mut trial = Trial::parse("observe")?;
         trial.capture = capture.clone();
-        trial.mode = "screen".to_owned();
+        trial.mode = if chains { "chain-screen" } else { "screen" }.to_owned();
         trial.screen = Some(screen.clone());
         let scope = worker_budget::begin_experiment(Arc::new(trial))?;
         Some(Self {

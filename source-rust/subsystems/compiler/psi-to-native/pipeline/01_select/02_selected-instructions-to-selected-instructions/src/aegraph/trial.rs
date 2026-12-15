@@ -3,6 +3,7 @@
 use super::{Architecture, SelectedInstruction, TargetCostModel, byte_cost};
 
 use std::sync::{Arc, Mutex, OnceLock};
+mod chain;
 #[cfg(test)]
 mod context;
 pub(super) mod reuse;
@@ -13,6 +14,8 @@ pub use screen::GraphScreen;
 #[derive(Debug, Default)]
 struct Observation {
     vetoed: bool,
+    promotions: usize,
+    proposed: Option<Vec<SelectedInstruction>>,
     outcomes: usize,
     rewritten: bool,
 }
@@ -80,7 +83,10 @@ impl GraphComparison {
         observations.lock().is_ok_and(|rows| {
             rows.iter().enumerate().all(|(index, row)| {
                 let keep = self.trial.keep_mask & (1 << index) != 0;
-                row.outcomes == 1 && row.rewritten != keep && row.vetoed == keep
+                row.outcomes == 1
+                    && row.rewritten != keep
+                    && row.vetoed == keep
+                    && row.promotions == usize::from(self.trial.mode == "chain")
             })
         })
     }
@@ -225,7 +231,7 @@ impl Decision {
         input: &[SelectedInstruction],
         selected: Option<&[SelectedInstruction]>,
     ) {
-        if self.mode == "screen"
+        if matches!(self.mode.as_str(), "screen" | "chain-screen")
             && let Some(output) = selected
         {
             screen::observe(&self.key, arch, input, output);
@@ -235,7 +241,8 @@ impl Decision {
     pub(super) fn outcome(&self, selected: Option<&[SelectedInstruction]>) {
         record(&self.key, |row| {
             row.outcomes += 1;
-            row.rewritten = selected.is_some();
+            row.rewritten =
+                selected.is_some() && (self.mode != "chain" || row.proposed.as_deref() == selected);
         });
         eprintln!(
             "outcome {} {} {}",
@@ -253,12 +260,34 @@ impl Decision {
         improved: bool,
     ) -> bool {
         let local = original.len() == self.width;
-        let accepted = (improved && self.mode != "keep") || (local && self.mode == "alternative");
+        let before = byte_cost::sequence_bytes(arch, original);
+        let after = byte_cost::sequence_bytes(arch, replacement);
+        let mut promote = false;
+        if matches!(self.mode.as_str(), "chain-screen" | "chain")
+            && local
+            && !improved
+            && before.is_some()
+            && before == after
+            && chain::matches(original, replacement)
+        {
+            if self.mode == "chain" {
+                promote = true;
+                record(&self.key, |row| {
+                    row.promotions += 1;
+                    row.proposed = Some(replacement.to_vec());
+                });
+            } else if let Some(trial) = worker_budget::experiment::<Trial>()
+                && let Some(screen) = &trial.screen
+                && let Ok(mut screen) = screen.lock()
+            {
+                screen.chains.consider(&self.key);
+            }
+        }
+        let accepted =
+            promote || (improved && self.mode != "keep") || (local && self.mode == "alternative");
         if improved && !accepted {
             record(&self.key, |row| row.vetoed = true);
         }
-        let before = byte_cost::sequence_bytes(arch, original);
-        let after = byte_cost::sequence_bytes(arch, replacement);
         eprintln!(
             "decision {} {} {improved} {accepted} {before:?} {after:?} local={local} {} => {}",
             self.key,
