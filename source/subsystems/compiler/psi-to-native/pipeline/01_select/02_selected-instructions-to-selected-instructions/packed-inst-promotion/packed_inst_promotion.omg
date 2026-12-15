@@ -130,39 +130,43 @@ public machine can_promote_packed_keys(
     keys: PackedKeyAvailability,
     kind: u8
 ) -> bool {
-    match kind == PACKED_OP_CONCAT_U8X8 {
-        true -> keys.has_concat_u8x8_reg,
+    match kind > PACKED_OP_LOAD_I16X4_ZERO_EXTEND {
+        true -> false,
         false ->
-            match kind == PACKED_OP_WIDEN_ADD_U8X8_TO_I16X8 || kind == PACKED_OP_WIDEN_ADD_LOW_U8X16_TO_I16X8 || kind == PACKED_OP_WIDEN_ADD_HIGH_U8X16_TO_I16X8 {
-                true -> keys.has_abs_diff_i16x8_reg,
+            match kind == PACKED_OP_CONCAT_U8X8 {
+                true -> keys.has_concat_u8x8_reg,
                 false ->
-                    match kind == PACKED_OP_SHUFFLE_GENERAL_I16X8 {
-                        true -> keys.has_shuffle_general_i16x8_reg,
+                    match kind == PACKED_OP_WIDEN_ADD_U8X8_TO_I16X8 || kind == PACKED_OP_WIDEN_ADD_LOW_U8X16_TO_I16X8 || kind == PACKED_OP_WIDEN_ADD_HIGH_U8X16_TO_I16X8 {
+                        true -> keys.has_abs_diff_i16x8_reg,
                         false ->
-                            match kind == PACKED_OP_DEINTERLEAVE3_U8X16 {
-                                true -> keys.has_deinterleave3_u8x16_mem_to_regs,
+                            match kind == PACKED_OP_SHUFFLE_GENERAL_I16X8 {
+                                true -> keys.has_shuffle_general_i16x8_reg,
                                 false ->
-                                    match kind == PACKED_OP_DEINTERLEAVE4_U8X16 {
-                                        true -> keys.has_deinterleave4_u8x16_mem_to_regs,
+                                    match kind == PACKED_OP_DEINTERLEAVE3_U8X16 {
+                                        true -> keys.has_deinterleave3_u8x16_mem_to_regs,
                                         false ->
-                                            match kind == PACKED_OP_INTERLEAVE3_U8X16 {
-                                                true -> keys.has_interleave3_u8x16_regs_to_mem,
+                                            match kind == PACKED_OP_DEINTERLEAVE4_U8X16 {
+                                                true -> keys.has_deinterleave4_u8x16_mem_to_regs,
                                                 false ->
-                                                    match kind == PACKED_OP_INTERLEAVE4_U8X16 {
-                                                        true -> keys.has_interleave4_u8x16_regs_to_mem,
+                                                    match kind == PACKED_OP_INTERLEAVE3_U8X16 {
+                                                        true -> keys.has_interleave3_u8x16_regs_to_mem,
                                                         false ->
-                                                            match kind == PACKED_OP_INTERLEAVE4_U8X8 {
-                                                                true -> keys.has_interleave4_u8x8_regs_to_mem,
+                                                            match kind == PACKED_OP_INTERLEAVE4_U8X16 {
+                                                                true -> keys.has_interleave4_u8x16_regs_to_mem,
                                                                 false ->
-                                                                    match kind == PACKED_OP_MOVEMASK_U8X16 {
-                                                                        true -> keys.has_movemask_u8x16_reg,
+                                                                    match kind == PACKED_OP_INTERLEAVE4_U8X8 {
+                                                                        true -> keys.has_interleave4_u8x8_regs_to_mem,
                                                                         false ->
-                                                                            match kind == PACKED_OP_MOVEMASK_U32X4 {
-                                                                                true -> keys.has_movemask_u32x4_reg,
+                                                                            match kind == PACKED_OP_MOVEMASK_U8X16 {
+                                                                                true -> keys.has_movemask_u8x16_reg,
                                                                                 false ->
-                                                                                    match kind == PACKED_OP_MOVEMASK_U64X2 {
-                                                                                        true -> keys.has_movemask_u64x2_reg,
-                                                                                        false -> true
+                                                                                    match kind == PACKED_OP_MOVEMASK_U32X4 {
+                                                                                        true -> keys.has_movemask_u32x4_reg,
+                                                                                        false ->
+                                                                                            match kind == PACKED_OP_MOVEMASK_U64X2 {
+                                                                                                true -> keys.has_movemask_u64x2_reg,
+                                                                                                false -> true
+                                                                                            }
                                                                                     }
                                                                             }
                                                                     }
@@ -271,7 +275,7 @@ public machine match_bsl_fusion(
     first_vreg: u32,
     second_vreg: u32
 ) -> BslFusionMatch {
-    match has_bit_select_i16x8_reg {
+    match has_bit_select_i16x8_reg && first_vreg != second_vreg {
         false -> no_bsl_fusion(),
         true -> {
             let first_try: BslFusionMatch = try_match_bsl_pair(first_vreg, second_vreg, bit_and_origin, bit_andnot_origin);
@@ -312,7 +316,7 @@ public machine match_clmul_xor_fusion(
     first_vreg: u32,
     second_vreg: u32
 ) -> ClmulXorFusionMatch {
-    match has_clmul_xor_u64x2_reg {
+    match has_clmul_xor_u64x2_reg && first_vreg != second_vreg {
         false -> no_clmul_xor_fusion(),
         true -> {
             let first_try: ClmulXorFusionMatch = try_match_clmul_side(clmul_origin, first_vreg, second_vreg);
