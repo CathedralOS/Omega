@@ -797,6 +797,13 @@ impl<'p> Converter<'p, '_> {
                         .iter()
                         .map(|&argument| terms[argument as usize])
                         .collect();
+                    if self.program.mathematical_definition(member).is_some() {
+                        let entry = self.named_definition(id, member)?;
+                        let function = self.constant(entry);
+                        terms.push(self.signature.arena.apply_arguments(function, &operands));
+                        continue;
+                    }
+
                     // A field applied to a value is that component of it.
                     let field = match arguments.as_slice() {
                         &[value] => match values[value as usize].carrier {
