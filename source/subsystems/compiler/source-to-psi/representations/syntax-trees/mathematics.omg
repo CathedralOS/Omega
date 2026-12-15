@@ -1,5 +1,5 @@
 // Mathematical types share ordinary type and expression handles with the
-// rest of the file. Arrow and application children index this page.
+// rest of the file. Application arguments index the expression handle page.
 use identifiers.omg as ids;
 use relocation.omg as spans;
 
@@ -42,12 +42,10 @@ public data PrimitiveProposition [copy] {
 public data Counts [copy] {
     types: u32;
     parameters: u32;
-    arguments: u32;
 }
 
 public data Page {
     used: Counts;
     types: [TypeNode; 512];
     parameters: [Parameter; 256];
-    arguments: [|spans|::PageHandle; 512];
 }

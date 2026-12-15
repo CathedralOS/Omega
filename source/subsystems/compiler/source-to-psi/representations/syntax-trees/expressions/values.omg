@@ -133,9 +133,9 @@ public data ExpressionQualifier [copy] {
     alias: |rel|::SyntaxSpan;
 }
 
-// Array elements and call operands share one file-wide handle list.
 // Packed instruction selection uses over 4,900 operands in one file.
-public const EXPRESSION_HANDLE_CAPACITY: u64 = 5120u64;
+// Pool the 512 mathematical arguments with the 5,120 expression handles.
+public const EXPRESSION_HANDLE_CAPACITY: u64 = 5632u64;
 // Names, literals and operators also occupy nodes outside argument lists.
 // The saved Psi driver needs over 12,300 nodes and matching source spans.
 public const EXPRESSION_CAPACITY: u64 = 12544u64;

@@ -154,18 +154,20 @@ pub(crate) fn run<'tokens, 'source>(
     })
 }
 
-// Only lexicographic measures allow an empty list or a trailing comma.
+// Type applications and lexicographic measures allow an empty list.
+// Only lexicographic measures allow a trailing comma.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ListKind {
     Subject,
     Tuple,
     Computed,
     Lexicographic,
+    TypeApplication,
 }
 
 // Nested calls and arrays finish above the preceding operands. Keep the
 // final value local so a single operand needs no pending storage.
-pub(crate) fn parse_ranking_list<'tokens, 'source>(
+pub(crate) fn parse_expression_list<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     kind: ListKind,
@@ -176,28 +178,45 @@ pub(crate) fn parse_ranking_list<'tokens, 'source>(
             input.take_punctuation(PunctuationKind::LeftParen, "(")?,
             ExpressionContext::NoStructLiteral,
         ),
+        ListKind::TypeApplication => (
+            input.take_punctuation(PunctuationKind::LeftParen, "(")?,
+            ExpressionContext::Default,
+        ),
         ListKind::Computed | ListKind::Lexicographic => (
             input.take_punctuation(PunctuationKind::LeftBrace, "{")?,
             ExpressionContext::Default,
         ),
     };
-    if kind == ListKind::Lexicographic && input.at_punctuation(PunctuationKind::RightBrace) {
-        return Ok((
-            HandleSpan::empty(),
-            input.take_punctuation(PunctuationKind::RightBrace, "}")?,
-        ));
+    match kind {
+        ListKind::Lexicographic if input.at_punctuation(PunctuationKind::RightBrace) => {
+            return Ok((
+                HandleSpan::empty(),
+                input.take_punctuation(PunctuationKind::RightBrace, "}")?,
+            ));
+        }
+        ListKind::TypeApplication if input.at_punctuation(PunctuationKind::RightParen) => {
+            return Ok((
+                HandleSpan::empty(),
+                input.take_punctuation(PunctuationKind::RightParen, ")")?,
+            ));
+        }
+        _ => {}
     }
     with_machine(input, |machine| {
         loop {
             let (Parsed::Expression(value), mut rest) =
                 run_with_machine(machine, syntax_trees, input, Goal::Expression(context))?
             else {
-                unreachable!("a ranking operand is an expression");
+                unreachable!("an expression list contains only expressions");
             };
-            if matches!(kind, ListKind::Tuple | ListKind::Lexicographic)
-                && let Some(next) = rest.take_comma()?
+            if matches!(
+                kind,
+                ListKind::Tuple | ListKind::TypeApplication | ListKind::Lexicographic
+            ) && let Some(next) = rest.take_comma()?
             {
-                if kind == ListKind::Tuple || !next.at_punctuation(PunctuationKind::RightBrace) {
+                if kind != ListKind::Lexicographic
+                    || !next.at_punctuation(PunctuationKind::RightBrace)
+                {
                     machine.pending_values.push(value);
                     input = next;
                     continue;
@@ -206,7 +225,9 @@ pub(crate) fn parse_ranking_list<'tokens, 'source>(
             }
             let rest = match kind {
                 ListKind::Subject => rest,
-                ListKind::Tuple => rest.take_punctuation(PunctuationKind::RightParen, ")")?,
+                ListKind::Tuple | ListKind::TypeApplication => {
+                    rest.take_punctuation(PunctuationKind::RightParen, ")")?
+                }
                 ListKind::Computed | ListKind::Lexicographic => {
                     rest.take_punctuation(PunctuationKind::RightBrace, "}")?
                 }
