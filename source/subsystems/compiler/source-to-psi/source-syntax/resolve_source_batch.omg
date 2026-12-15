@@ -248,10 +248,12 @@ public data ResolvedPage {
     static_syms: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_syms: [u32; |rside|::MAX_TYPE_SYMS];
     local_syms: [u32; |rside|::MAX_LOCAL_SYMS];
+    result_owner: [u32; |rside|::MAX_EXPR_SYMS];
     expr_syms: [u32; |rside|::MAX_EXPR_SYMS];
     // The callee group includes private declarations. Restrict the
     // candidates on calls crossing a package instance boundary.
     call_routes: [|rside|::CallRoute; |rside|::MAX_EXPR_SYMS];
+    scalar_guarantee_owner: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
     fact_syms: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
 }
 
@@ -441,15 +443,19 @@ machine visit_page(
             binding.static_syms = resolved.static_syms;
             binding.type_syms = resolved.type_syms;
             binding.local_syms = resolved.local_syms;
+            binding.result_owner = resolved.result_owner;
             binding.expr_syms = resolved.expr_syms;
             binding.call_routes = resolved.call_routes;
+            binding.scalar_guarantee_owner = resolved.scalar_guarantee_owner;
             binding.fact_syms = resolved.fact_syms;
             let empty: ResolvedPage = ResolvedPage { .. };
             resolved.static_syms = empty.static_syms;
             resolved.type_syms = empty.type_syms;
             resolved.local_syms = empty.local_syms;
+            resolved.result_owner = empty.result_owner;
             resolved.expr_syms = empty.expr_syms;
             resolved.call_routes = empty.call_routes;
+            resolved.scalar_guarantee_owner = empty.scalar_guarantee_owner;
             resolved.fact_syms = empty.fact_syms;
             true
         }

@@ -404,8 +404,10 @@ public machine current_binding(
         static_syms: resolved.static_syms,
         type_syms: resolved.type_syms,
         local_syms: resolved.local_syms,
+        result_owner: resolved.result_owner,
         expr_syms: resolved.expr_syms,
         call_routes: resolved.call_routes,
+        scalar_guarantee_owner: resolved.scalar_guarantee_owner,
         fact_syms: resolved.fact_syms,
         ..
     }
@@ -419,8 +421,10 @@ public machine load_binding(
     resolved.static_syms = binding.static_syms;
     resolved.type_syms = binding.type_syms;
     resolved.local_syms = binding.local_syms;
+    resolved.result_owner = binding.result_owner;
     resolved.expr_syms = binding.expr_syms;
     resolved.call_routes = binding.call_routes;
+    resolved.scalar_guarantee_owner = binding.scalar_guarantee_owner;
     resolved.fact_syms = binding.fact_syms;
 }
 
