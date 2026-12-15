@@ -3,6 +3,7 @@
 
 use type_declarations.omg;
 use policy_casts.omg;
+use policy_operators.omg;
 use field_types.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
@@ -2840,9 +2841,11 @@ machine finish_expression_type(
                                         },
                                         false -> |tside|::unify_types(@typed.pool, left_ty, right_ty)
                                     };
-                                    match |tside|::is_numeric_type(@typed.pool, unified) {
-                                        true -> unified,
-                                        false -> {
+                                    let selected: u32 = |policy_operators|::select(expression, left_ty, right_ty, slot, typed);
+                                    match {
+                                        selected != 0 -> selected,
+                                        |tside|::is_numeric_type(@typed.pool, unified) -> unified,
+                                        _ -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left_ty, right_ty);
                                             |tside|::TYPE_NONE
                                         }
