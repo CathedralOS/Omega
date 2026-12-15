@@ -2,6 +2,7 @@ use {psi_access_capabilities}/capabilities.omg;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/integer_types.omg as integers;
 use static_path.omg as sp;
+use primitive_place.omg as place;
 use structural_window.omg as sw;
 use record_field_and_storage.omg as rfs;
 
@@ -78,6 +79,126 @@ machine runtime_index_selection_test()
             _ -> false
         }
     }
+}
+
+machine measured_root_length_cannot_cross_an_operation()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+{
+    let count: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 64);
+    let path: [|sp|::PathSegment; 1] = [|sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 4, b: 10 }];
+    let selected: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 1 };
+    let length: |place|::LengthOperation = |place|::LengthOperation {
+        operand: |place|::LengthOperand::View { access: |capabilities|::StructuralAccess::SharedBorrow },
+        place: 2,
+        result: 5,
+        result_type: count,
+        ..
+    };
+    let ops: [|place|::LengthOperation; 2] = [
+        length,
+        |place|::LengthOperation { operand: |place|::LengthOperand::Other, .. }
+    ];
+    expect(
+        match |place|::measured_index_goal(@ops[..1], @path[..], 2, selected, 0, count) {
+            |place|::MeasuredIndexGoal::LessThan { index, length as measured, obligation } -> index == 4 && measured == 5 && obligation == 10,
+            _ -> false
+        }
+    );
+    expect(|place|::measured_index_goal(@ops[..], @path[..], 2, selected, 0, count) in |place|::MeasuredIndexGoal::MissingExtent);
+    expect(|place|::measured_index_goal(@ops[..0], @path[..], 2, selected, 0, count) in |place|::MeasuredIndexGoal::MissingExtent);
+}
+
+machine measured_index_tracks_the_selected_view()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+{
+    let count: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 64);
+    let wrong: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_SIGNED, 64);
+    let shared: |place|::LengthOperand = |place|::LengthOperand::View { access: |capabilities|::StructuralAccess::SharedBorrow };
+    let other: |place|::LengthOperand = |place|::LengthOperand::View { access: |capabilities|::StructuralAccess::MutableBorrow };
+    let root: u64 = 4294967301;
+    let value: u64 = 4294967302;
+    let index: u64 = 4294967303;
+    let segments: [|sp|::PathSegment; 6] = [
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 12, .. },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 5, b: 21 },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 12, .. },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 5, b: 31 },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: index, b: 32 },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 13, .. }
+    ];
+    let selected: |sp|::PathSpan = |sp|::PathSpan { start: 2, len: 3 };
+    let source: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 2 };
+    let first: |place|::LengthOperation = |place|::LengthOperation {
+        operand: shared,
+        place: root,
+        path: source,
+        result: value,
+        result_type: count
+    };
+    mutable ops: [|place|::LengthOperation; 2] = [first, first];
+    // A second length on a different root can intervene. Obligation IDs
+    // on the same earlier selector differ between the two operations.
+    ops[1].place = 5;
+    expect(
+        match |place|::measured_index_goal(@ops[..], @segments[..], root, selected, 0, count) {
+            |place|::MeasuredIndexGoal::LessThan { index as selector, length, obligation } -> selector == index && length == value && obligation == 32,
+            _ -> false
+        }
+    );
+    expect(|place|::measured_index_goal(@ops[..], @segments[..], root, selected, 0, wrong) in |place|::MeasuredIndexGoal::UnsupportedSelector);
+    expect(|place|::measured_index_goal(@ops[..], @segments[..], root, selected, 0, |integers|::int_type_address(64)) in |place|::MeasuredIndexGoal::UnsupportedSelector);
+    expect(|place|::measured_index_goal(@ops[..], @segments[..], root, selected, 0, zero_value::<|integers|::OptIntegerType>()) in |place|::MeasuredIndexGoal::MissingSelector);
+    expect(|place|::measured_index_goal(@ops[..], @segments[..4], root, selected, 0, count) in |place|::MeasuredIndexGoal::InvalidPath);
+    expect(|place|::measured_index_goal(@ops[..], @segments[..], root, source, 0, count) in |place|::MeasuredIndexGoal::MissingExtent);
+    ops[1].operand = |place|::LengthOperand::Other;
+    expect(|place|::measured_index_goal(@ops[..], @segments[..], root, selected, 0, count) in |place|::MeasuredIndexGoal::MissingExtent);
+    ops[1] = first;
+    ops[1].result = 99;
+    expect(|place|::preceding_collection_length(@ops[..], @segments[..], root, source, 0) == 99);
+    ops[1].result_type = wrong;
+    expect(|place|::preceding_collection_length(@ops[..], @segments[..], root, source, 0) == 0);
+    ops[1].operand = other;
+    expect(|place|::preceding_collection_length(@ops[..], @segments[..], root, source, 0) == value);
+    ops[0].operand = other;
+    expect(|place|::preceding_collection_length(@ops[..], @segments[..], root, source, 0) == 0);
+    ops[0] = first;
+    ops[0].path = |sp|::PathSpan { start: 5, len: 1 };
+    expect(|place|::preceding_collection_length(@ops[..], @segments[..], root, |sp|::PathSpan { start: 2, len: 1 }, 0) == 0);
+}
+
+machine byte_field_length_requires_the_exact_prefix_and_leaf()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+{
+    let count: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 64);
+    let field: u64 = 4294967300;
+    let source: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 1 };
+    let selected: |sp|::PathSpan = |sp|::PathSpan { start: 1, len: 3 };
+    mutable segments: [|sp|::PathSegment; 4] = [
+        |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 6, b: 4 },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 6, b: 5 },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 99, .. },
+        |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 8, b: 7 }
+    ];
+    let ops: [|place|::LengthOperation; 1] = [|place|::LengthOperation { operand: |place|::LengthOperand::ByteField { field: field }, place: 1, path: source, result: 12, result_type: count }];
+    expect(
+        match |place|::measured_index_goal(@ops[..], @segments[..], 1, selected, field, count) {
+            |place|::MeasuredIndexGoal::LessThan { index, length, obligation } -> index == 8 && length == 12 && obligation == 7,
+            _ -> false
+        }
+    );
+    expect(|place|::measured_index_goal(@ops[..], @segments[..], 1, selected, 99, count) in |place|::MeasuredIndexGoal::MissingExtent);
+    segments[1].a = 7;
+    expect(|place|::measured_index_goal(@ops[..], @segments[..], 1, selected, field, count) in |place|::MeasuredIndexGoal::MissingExtent);
+    segments[1].a = 6;
+    segments[2].kind = |sp|::SP_SEG_CASE;
+    expect(|place|::measured_index_goal(@ops[..], @segments[..], 1, selected, field, count) in |place|::MeasuredIndexGoal::MissingExtent);
+    segments[2].kind = |sp|::SP_SEG_FIELD;
+    segments[3].b = 0;
+    expect(|place|::measured_index_goal(@ops[..], @segments[..], 1, selected, field, count) in |place|::MeasuredIndexGoal::InvalidPath);
+    expect(|place|::measured_index_goal(@ops[..], @segments[..], 1, source, 0, count) in |place|::MeasuredIndexGoal::MissingExtent);
 }
 
 machine runtime_index_bounds_test()
