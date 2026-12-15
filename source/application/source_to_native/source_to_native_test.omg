@@ -1,0 +1,183 @@
+// End-to-end positive and negative twin tests compiling real Omega source text
+// through Stage 00-07 (`source-to-psi` canonical sealed `PSIART` v4) and
+// `psi-to-native/driver/saved_psi_to_native` into native executable images.
+
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as saved_psi;
+use source_to_native.omg as pipeline;
+
+public data SourceToNativeTestBuffers {
+    workspace: |pipeline|::SourceToNativeWorkspace;
+    image_output: [u8; 65536];
+}
+
+public data SourceToNativeTestFn = machine(buffers: @mutable SourceToNativeTestBuffers) crashes? Trap;
+
+public machine with_source_to_native_bufs<const Test: SourceToNativeTestFn>()
+    crashes? Trap
+{
+    mutable buffers: SourceToNativeTestBuffers;
+    Test(@mutable buffers);
+}
+
+public trait SourceToNativeTests {
+    machine run(
+        buffers: @mutable SourceToNativeTestBuffers
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_source_to_all_four_native_executables(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "const BASE: u64 = 10u64;\nconst BONUS: u64 = 32u64;\npublic machine main() -> u64 {\n    let total: u64 = BASE + BONUS;\n    total\n}\n";
+
+    // 1. Linux x86-64 ELF64 static executable.
+    let linux_x64: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(linux_x64.status == |pipeline|::STATUS_OK);
+    require_ok(linux_x64.psiart_byte_length > 0u64);
+    require_ok(linux_x64.entry_machine_id == 1u64);
+    require_ok(linux_x64.machine_count == 1u64);
+    require_ok(linux_x64.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(linux_x64.architecture == |target_profile_mod|::ARCH_X86_64);
+    require_ok(linux_x64.text_byte_length > 0u64);
+    require_ok(linux_x64.image_byte_length > 4096u64);
+    require_ok(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8 && buffers.image_output[3u64] == 70u8);
+
+    // 2. Linux ARM64 ELF64 static executable.
+    let linux_arm64: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(linux_arm64.status == |pipeline|::STATUS_OK);
+    require_ok(linux_arm64.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(linux_arm64.architecture == |target_profile_mod|::ARCH_AARCH64);
+    require_ok(linux_arm64.text_byte_length > 0u64);
+    require_ok(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8 && buffers.image_output[3u64] == 70u8);
+
+    // 3. Windows x86-64 PE64 executable.
+    let windows_x64: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(windows_x64.status == |pipeline|::STATUS_OK);
+    require_ok(windows_x64.object_format == |target_profile_mod|::FMT_COFF);
+    require_ok(windows_x64.architecture == |target_profile_mod|::ARCH_X86_64);
+    require_ok(windows_x64.text_byte_length > 0u64);
+    require_ok(buffers.image_output[0u64] == 77u8 && buffers.image_output[1u64] == 90u8);
+    require_ok(buffers.image_output[128u64] == 80u8 && buffers.image_output[129u64] == 69u8 && buffers.image_output[130u64] == 0u8 && buffers.image_output[131u64] == 0u8);
+
+    // 4. macOS ARM64 ad-hoc signed Mach-O executable.
+    let macos_arm64: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(macos_arm64.status == |pipeline|::STATUS_OK);
+    require_ok(macos_arm64.object_format == |target_profile_mod|::FMT_MACHO);
+    require_ok(macos_arm64.architecture == |target_profile_mod|::ARCH_AARCH64);
+    require_ok(macos_arm64.text_byte_length > 0u64);
+    require_ok(macos_arm64.image_byte_length > 16384u64);
+    require_ok(buffers.image_output[0u64] == 207u8 && buffers.image_output[1u64] == 250u8 && buffers.image_output[2u64] == 237u8 && buffers.image_output[3u64] == 254u8);
+}
+
+public machine test_source_with_scalar_operations_to_native(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public machine main() -> u64 {\n    let first: u64 = 19u64;\n    let second: u64 = 23u64;\n    first + second\n}\n";
+    let elf_res: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(elf_res.status == |pipeline|::STATUS_OK);
+    require_ok(elf_res.lowered_operation_count >= 3u64);
+    require_ok(elf_res.text_byte_length > 0u64);
+
+    let macho_res: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(macho_res.status == |pipeline|::STATUS_OK);
+    require_ok(macho_res.lowered_operation_count >= 3u64);
+    require_ok(macho_res.text_byte_length > 0u64);
+}
+
+public machine test_refuses_invalid_source_before_native_codegen(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let bad_type_source: @[u8] = "public machine main() -> u64 {\n    true\n}\n";
+    let bad_type_res: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        bad_type_source,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(bad_type_res.status == |pipeline|::STATUS_SOURCE_TO_PSI_FAILED);
+    require_ok(bad_type_res.image_byte_length == 0u64);
+
+    let bad_store_source: @[u8] = "public machine main() -> u64 {\n    let fixed: u64 = 1u64;\n    fixed = 2u64;\n    fixed\n}\n";
+    let bad_store_res: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        bad_store_source,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(bad_store_res.status == |pipeline|::STATUS_SOURCE_TO_PSI_FAILED);
+    require_ok(bad_store_res.image_byte_length == 0u64);
+}
+
+public machine test_refuses_unsupported_target_after_psi_publish(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public machine main() -> u64 {\n    42u64\n}\n";
+    let bad_target: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        99u8,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(bad_target.status == |pipeline|::STATUS_PSI_TO_NATIVE_FAILED);
+    require_ok(bad_target.psiart_byte_length > 0u64);
+    require_ok(bad_target.native_status == |saved_psi|::COMPILE_ERR_UNSUPPORTED_TARGET);
+    require_ok(bad_target.image_byte_length == 0u64);
+}
