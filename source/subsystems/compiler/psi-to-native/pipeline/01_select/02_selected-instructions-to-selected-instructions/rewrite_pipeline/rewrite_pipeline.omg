@@ -38,6 +38,9 @@ data ConstantTrackTable {
     has_const_flags: bool;
     const_cmp_lhs: u64;
     const_cmp_rhs: u64;
+    has_live_mat_bool: bool;
+    live_mat_bool_vreg: u64;
+    live_mat_bool_aux: u8;
     has_imm_def: [bool; 64];
     imm_def_opcode: [u8; 64];
     imm_def_src: [u64; 64];
@@ -1240,6 +1243,23 @@ machine eval_mat_bool_condition(
     }
 }
 
+machine invert_mat_bool_aux(
+    aux_kind: u8
+) -> u8 {
+    match aux_kind {
+        0u8 -> 5u8, // !EQ -> NE
+        1u8 -> 6u8, // !ILT -> IGE
+        2u8 -> 7u8, // !ULT -> UGE
+        3u8 -> 8u8, // !ILE -> IGT
+        4u8 -> 9u8, // !ULE -> UGT
+        5u8 -> 0u8, // !NE -> EQ
+        6u8 -> 1u8, // !IGE -> ILT
+        7u8 -> 2u8, // !UGE -> ULT
+        8u8 -> 3u8, // !IGT -> ILE
+        _ -> 4u8 // !UGT (9) -> ULE
+    }
+}
+
 machine branch_cond_to_mat_bool_aux(
     branch_cond_kind: u64,
     invert: bool
@@ -1545,6 +1565,7 @@ machine clear_constant_track(
     constants.has_const_flags = false;
     constants.const_cmp_lhs = 0u64;
     constants.const_cmp_rhs = 0u64;
+    constants.has_live_mat_bool = false;
     clear_loop(constants, 0u64);
 
     machine clear_loop(
@@ -2186,6 +2207,28 @@ machine rewrite_block_instructions_loop(
                                     program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                 },
                                 _ -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                    match !folded_in_step0 && constants.has_live_mat_bool && !program.instructions[cursor].writes_flags {
+                        true -> {
+                            let mb_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                            let is_xor_not: bool = mb_cand.opcode == |selected_ir|::SEL_OP_XOR_RI && mb_cand.immediate_value == 1u64 && mb_cand.source_left_vreg == constants.live_mat_bool_vreg;
+                            let is_sub_one_not: bool = mb_cand.opcode == |selected_ir|::SEL_OP_SUB_RR && mb_cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING
+                                && mb_cand.source_right_vreg == constants.live_mat_bool_vreg && mb_cand.source_left_vreg < MAX_REWRITE_VREGS && constants.known[mb_cand.source_left_vreg]
+                                && constants.values[mb_cand.source_left_vreg] == 1u64;
+                            match is_xor_not || is_sub_one_not {
+                                true -> {
+                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_MAT_BOOL;
+                                    program.instructions[cursor].source_left_vreg = 0u64;
+                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                    program.instructions[cursor].immediate_value = 0u64;
+                                    program.instructions[cursor].auxiliary_kind = invert_mat_bool_aux(constants.live_mat_bool_aux);
+                                    program.instructions[cursor].reads_flags = true;
+                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                },
+                                false -> {}
                             };
                         },
                         false -> {}
@@ -2974,6 +3017,17 @@ machine rewrite_block_instructions_loop(
                                 },
                                 _ -> {}
                             };
+                            match {
+                                final_inst.opcode == |selected_ir|::SEL_OP_MAT_BOOL -> {
+                                    constants.has_live_mat_bool = true;
+                                    constants.live_mat_bool_vreg = final_inst.destination_vreg;
+                                    constants.live_mat_bool_aux = final_inst.auxiliary_kind;
+                                },
+                                final_inst.opcode != |selected_ir|::SEL_OP_NOP -> {
+                                    constants.has_live_mat_bool = false;
+                                },
+                                _ -> {}
+                            };
                             rewrite_block_instructions_loop(
                                 program,
                                 addr_arch,
@@ -3076,7 +3130,49 @@ machine map_mat_bool_aux_to_branch_cond(
                 true -> 3u64, // !NE -> EQ
                 false -> 2u64 // NE
             },
+        6u8 ->
+            match invert_branch {
+                true -> 5u64, // !IGE -> ILT
+                false -> 7u64 // IGE
+            },
+        7u8 ->
+            match invert_branch {
+                true -> 4u64, // !UGE -> ULT
+                false -> 6u64 // UGE
+            },
+        8u8 ->
+            match invert_branch {
+                true -> 10u64, // !IGT -> ILE
+                false -> 11u64 // IGT
+            },
+        9u8 ->
+            match invert_branch {
+                true -> 8u64, // !UGT -> ULE
+                false -> 9u64 // UGT
+            },
         _ -> 0u64
+    }
+}
+
+machine prev_flag_writer_is_cmp(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    start_pos: u64,
+    remaining_len: u64
+) -> bool
+    requires start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && remaining_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start_pos
+    terminates by remaining_len
+{
+    transition remaining_len == 0u64 {
+        true -> false,
+        false -> {
+            let opc: u8 = program.instructions[start_pos + remaining_len - 1u64].opcode;
+            transition opc == |selected_ir|::SEL_OP_NOP || opc == |selected_ir|::SEL_OP_MAT_BOOL {
+                true -> prev_flag_writer_is_cmp(program, start_pos, remaining_len - 1u64),
+                false ->
+                    opc == |selected_ir|::SEL_OP_CMP_RR || opc == |selected_ir|::SEL_OP_CMP_RI || opc == |selected_ir|::SEL_OP_CMP_ZERO || opc == |selected_ir|::SEL_OP_TEST_RR
+                        || opc == |selected_ir|::SEL_OP_TEST_RI
+            }
+        }
     }
 }
 
@@ -3094,9 +3190,11 @@ machine try_fuse_trailing_cmp_mat_bool_branch(
         false -> false,
         true -> {
             let last_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[start_pos + cur_len - 1u64];
-            let prev_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[start_pos + cur_len - 2u64];
-            let is_cmp_pair: bool = last_inst.opcode == |selected_ir|::SEL_OP_MAT_BOOL && last_inst.destination_vreg == term.condition_vreg && (prev_inst.opcode == |selected_ir|::SEL_OP_CMP_RR
-                || prev_inst.opcode == |selected_ir|::SEL_OP_CMP_RI);
+            let is_cmp_pair: bool = last_inst.opcode == |selected_ir|::SEL_OP_MAT_BOOL && last_inst.destination_vreg == term.condition_vreg && prev_flag_writer_is_cmp(
+                program,
+                start_pos,
+                cur_len - 1u64
+            );
             match is_cmp_pair {
                 false -> false,
                 true -> {
