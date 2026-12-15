@@ -1051,9 +1051,19 @@ public machine error_message(
         Reason::Expression { issue } -> {
             transition issue {
                 |expressions|::ExpressionError::DuplicateArmBinding { name } -> {
-                    let a: u64 = |src|::append_bytes(out, 0, |expressions|::error_message(issue));
-                    let b: u64 = |src|::append_bytes(out, a, |text|::spelling(source, name));
-                    |src|::append_bytes(out, b, "` is introduced more than once in this arm")
+                    let prefix: u64 = |src|::append_bytes(out, 0, |expressions|::error_message(issue));
+                    let label: u64 = |src|::append_bytes(out, prefix, |text|::spelling(source, name));
+                    |src|::append_bytes(out, label, "` is introduced more than once in this arm")
+                },
+                |expressions|::ExpressionError::DuplicateProofSelector { name } -> {
+                    let prefix: u64 = |src|::append_bytes(out, 0, |expressions|::error_message(issue));
+                    let label: u64 = |src|::append_bytes(out, prefix, |text|::spelling(source, name));
+                    |src|::append_bytes(out, label, "` is bound more than once in this arm")
+                },
+                |expressions|::ExpressionError::DuplicateEvidenceTerm { name } -> {
+                    let prefix: u64 = |src|::append_bytes(out, 0, |expressions|::error_message(issue));
+                    let label: u64 = |src|::append_bytes(out, prefix, |text|::spelling(source, name));
+                    |src|::append_bytes(out, label, "` is bound more than once in this arm")
                 },
                 |expressions|::ExpressionError::CarrierEntry { kind } -> {
                     let sign: @[u8] = |semantics|::cast_entry_kind_sign(kind);

@@ -1,4 +1,7 @@
 use {omega_source}/source.omg as src;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use {psi_tokens}/keywords.omg;
+use {syntax_trees_text}/relocation.omg as spans;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/expressions/values.omg;
@@ -293,6 +296,84 @@ public machine test_named_transition_fields_and_tuple_scope()
                 crash Trap;
             }
         }
+    }
+}
+
+public machine test_transition_outcome_proof_selectors()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine inspect(result: Outcome) { transition result { Outcome::Success { payload; selected: local, shorthand, } -> payload, Outcome::Failure { ; selected } -> 0, Outcome::Empty { ; } -> 0 } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let page: @|flow|::DispatchPage = @file.roots.tables.statements.dispatches;
+    check(page.used.outcome_proof_selectors == 3 && page.used.patterns == 3);
+    let success: |spans|::PageHandleSpan = |flow|::dispatch_arm_proof_selectors(page.arms[0], @page.patterns[..3], 1u32);
+    let failure: |spans|::PageHandleSpan = |flow|::dispatch_arm_proof_selectors(page.arms[1], @page.patterns[..3], 1u32);
+    let empty: |spans|::PageHandleSpan = |flow|::dispatch_arm_proof_selectors(page.arms[2], @page.patterns[..3], 1u32);
+    check(success.start.arena_index == 1 && success.start.generation == 1 && success.count == 2);
+    check(failure.start.arena_index == 3 && failure.count == 1);
+    check(empty.start.arena_index == 0 && empty.count == 0);
+    check(page.outcome_proof_selectors[0].output_field.source_span.span.start == 83);
+    check(page.outcome_proof_selectors[0].binding.source_span.span.start == 93);
+    check(page.outcome_proof_selectors[1].output_field.source_span.span.start == 100);
+    check(page.outcome_proof_selectors[1].binding.source_span.span.start == 100);
+    check(page.outcome_proof_selectors[2].binding.source_span.span.start == 146);
+}
+
+public machine test_transition_proof_selector_errors_roll_back()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    rejected(
+        @mutable file,
+        "machine inspect() { transition result { Success { payload; first: local, second: local } -> {} } }",
+        "outcome evidence term `local` is bound more than once in this arm"
+    );
+    rejected(
+        @mutable file,
+        "machine inspect() { transition result { Success { payload; first: local, second: other, second: local } -> {} } }",
+        "outcome proof selector `second` is bound more than once in this arm"
+    );
+    rejected(
+        @mutable file,
+        "machine inspect() { transition result { Success { payload; first: _ } -> {} } }",
+        "omit an outcome proof selector instead of binding it to `_`"
+    );
+    rejected(
+        @mutable file,
+        "machine inspect() { transition result { Success { payload; first: payload } -> {} } }",
+        "pattern binding `payload` is introduced more than once in this arm"
+    );
+    rejected(
+        @mutable file,
+        "machine inspect() { transition (result, flag) { (Success { ; selected }, true) -> {} } }",
+        "outcome proof selectors are only allowed on a single exact result-case arm"
+    );
+    check(|syntax|::parse_text("machine inspect() { transition result { Success { ; first, second: } -> {} } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.statements.dispatches.used.outcome_proof_selectors == 0);
+    check(|syntax|::parse_text("machine inspect() { transition result { Success { ; first } -> {},, } }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.statements.dispatches.used.outcome_proof_selectors == 0);
+
+    machine rejected(
+        file: @mutable |syntax|::ParsedText,
+        source: @[u8],
+        message: @[u8]
+    )
+        crashes? Trap
+    {
+        match |syntax|::parse_text(source, file) {
+            |syntax|::ParseResult::Parse { error } -> {
+                mutable bytes: [u8; 128];
+                let size: u64 = |expected|::error_message(source, error, @mutable bytes[..]);
+                check(|keywords|::lexeme_equals(@bytes[..size], message));
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+        check(file.roots.tables.statements.dispatches.used.outcome_proof_selectors == 0);
     }
 }
 

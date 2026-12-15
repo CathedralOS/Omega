@@ -1755,25 +1755,26 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 } else {
                     (output_field.clone(), rest)
                 };
-                if proof_selectors.iter().any(|selector| {
-                    selector.output_field.as_str(syntax_trees) == output_field.as_str(syntax_trees)
-                }) {
-                    return Err(input.error_here(format!(
-                        "outcome proof selector `{}` is bound more than once in this arm",
-                        output_field.as_str(syntax_trees)
-                    )));
+                let output_name = output_field.as_str(syntax_trees);
+                let binding_name = binding.as_str(syntax_trees);
+                let mut repeated_binding = false;
+                for selector in &proof_selectors {
+                    // A repeated output takes precedence over a repeated local name.
+                    if selector.output_field.as_str(syntax_trees) == output_name {
+                        return Err(input.error_here(format!(
+                            "outcome proof selector `{output_name}` is bound more than once in this arm"
+                        )));
+                    }
+                    repeated_binding |= selector.binding.as_str(syntax_trees) == binding_name;
                 }
-                if binding.as_str(syntax_trees) == "_" {
+                if binding_name == "_" {
                     return Err(input.error_here(
                         "omit an outcome proof selector instead of binding it to `_`",
                     ));
                 }
-                if proof_selectors.iter().any(|selector| {
-                    selector.binding.as_str(syntax_trees) == binding.as_str(syntax_trees)
-                }) {
+                if repeated_binding {
                     return Err(input.error_here(format!(
-                        "outcome evidence term `{}` is bound more than once in this arm",
-                        binding.as_str(syntax_trees)
+                        "outcome evidence term `{binding_name}` is bound more than once in this arm"
                     )));
                 }
                 proof_selectors.push(TableOutcomeProofSelector {

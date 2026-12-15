@@ -26,6 +26,7 @@ public data TestField [copy] {
 
 public data Result [copy] {
     case Parsed(rest: |input|::ParserCursor);
+    case ProofSelectors(start: |input|::ParserCursor);
     case Test(field: TestField, start: |input|::ParserCursor);
     case Expected(code: u8, site: |input|::ParserCursor);
     case RetiredCase(site: |input|::ParserCursor);
@@ -59,7 +60,8 @@ machine fields(
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         code == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
-        code == |input|::PUNCT_SEMICOLON || remaining == 0 -> Result::Incomplete,
+        code == |input|::PUNCT_SEMICOLON -> Result::ProofSelectors { start: |input|::cursor_advance(stream, cursor) },
+        remaining == 0 -> Result::Incomplete,
         after_field && code != |input|::PUNCT_COMMA -> Result::Expected { code: |input|::PUNCT_RIGHT_BRACE, site: cursor },
         after_field -> fields(source, stream, |input|::cursor_advance(stream, cursor), pending, frame, first, false, remaining - 1),
         _ -> {
@@ -185,7 +187,7 @@ machine copy_fields(
             let ok: bool = match action {
                 |values|::MatchFieldAction::Bind { binding } -> {
                     let span: |rel|::SyntaxSpan = binding.source_span.span;
-                    span.end <= 4294967295 && span.start <= span.end && bind(
+                    span.end <= 4294967295 && span.start <= span.end && bind_name(
                         source,
                         bindings,
                         frame,
@@ -206,7 +208,7 @@ machine copy_fields(
 
 // Only bindings in this arm conflict. Syntax errors in the guard come
 // before duplicate-name diagnostics in patterns/rows.rs::into_pattern.
-machine bind(
+public machine bind_name(
     source: @[u8],
     pending: @mutable |arms|::Pending,
     frame: @mutable |arms|::Frame,
@@ -231,7 +233,8 @@ machine bind(
                         },
                         false -> {}
                     };
-                    |arms|::introduce(pending, name, saved, id)
+                    // Evidence names hide outer captures but have no projection.
+                    (saved.arena_index == 0 && base == 0) || |arms|::introduce(pending, name, saved, id)
                 }
             }
         }

@@ -878,6 +878,34 @@ fn outcome_proof_selectors_preserve_one_subject_and_the_same_arm_shape() {
 }
 
 #[test]
+fn outcome_proof_selectors_keep_field_and_binding_diagnostics_distinct() {
+    for (selectors, diagnostic) in [
+        (
+            "first: local, second: local",
+            "outcome evidence term `local` is bound more than once",
+        ),
+        (
+            "first: local, second: other, second: local",
+            "outcome proof selector `second` is bound more than once",
+        ),
+        (
+            "first: _",
+            "omit an outcome proof selector instead of binding it to `_`",
+        ),
+        (
+            "first: payload",
+            "pattern binding `payload` is introduced more than once in this arm",
+        ),
+    ] {
+        let source = format!(
+            "machine inspect(result: Outcome) {{ transition result {{ Outcome::Success {{ payload; {selectors} }} -> {{}} }} }}"
+        );
+        let error = crate::tests::parse_error(&source);
+        assert!(error.message.contains(diagnostic), "{}", error.message);
+    }
+}
+
+#[test]
 fn rejects_duplicate_and_defers_noncase_outcome_proof_selectors() {
     let error = crate::tests::parse_error(
         "machine inspect(result: Outcome) { transition result { Outcome::Success { ; selected: local, selected: other } -> {} } }",

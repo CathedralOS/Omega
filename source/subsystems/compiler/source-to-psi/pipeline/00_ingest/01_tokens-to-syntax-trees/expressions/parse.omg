@@ -65,6 +65,10 @@ public data ExpressionError [copy] {
     case MissingArrow;
     case PatternTail;
     case DuplicateArmBinding(name: |tokens|::TokenSpan);
+    case DuplicateProofSelector(name: |tokens|::TokenSpan);
+    case DuplicateEvidenceTerm(name: |tokens|::TokenSpan);
+    case OmittedProofBinding;
+    case TupleProofSelector;
     case RetiredCaseSelector;
     case GuardTail;
     case EmptyEvidence;
@@ -105,6 +109,10 @@ public machine error_message(
         ExpressionError::ExtraArmComma -> "expected an arm or `}` after `,`",
         ExpressionError::MissingArrow -> "expected `->`",
         ExpressionError::DuplicateArmBinding { .. } -> "pattern binding `",
+        ExpressionError::DuplicateProofSelector { .. } -> "outcome proof selector `",
+        ExpressionError::DuplicateEvidenceTerm { .. } -> "outcome evidence term `",
+        ExpressionError::OmittedProofBinding -> "omit an outcome proof selector instead of binding it to `_`",
+        ExpressionError::TupleProofSelector -> "outcome proof selectors are only allowed on a single exact result-case arm",
         ExpressionError::RetiredCaseSelector -> "the `case` pattern selector is retired; hold the sum in a record field and match that field instead",
         ExpressionError::PatternTail -> "expected `if` or `->` after this pattern",
         ExpressionError::GuardTail -> "expected the end of the row guard",
@@ -1781,6 +1789,7 @@ machine named_pattern(
                 result: ExpressionResult::Expected { code: code, site: site }
             },
         |named_fields|::Result::RetiredCase { site } -> refuse(ExpressionError::RetiredCaseSelector, site),
+        |named_fields|::Result::ProofSelectors { .. } -> Step::Stop { result: ExpressionResult::Incomplete },
         |named_fields|::Result::Incomplete -> Step::Stop { result: ExpressionResult::Incomplete }
     }
 }

@@ -74,6 +74,12 @@ public data DispatchCheckpoint [copy] {
     subjects: u32;
     arms: u32;
     patterns: u32;
+    outcome_proof_selectors: u32;
+}
+
+public data TableOutcomeProofSelector [copy] {
+    output_field: |ids|::Identifier;
+    binding: |ids|::Identifier;
 }
 
 // Dispatches from every machine share these pages. Count rows separately
@@ -85,6 +91,7 @@ public data DispatchPage {
     subjects: [|rel|::PageHandle; |values|::SUBJECT_CAPTURE_CAPACITY];
     arms: [DispatchArm; DISPATCH_CAPACITY];
     patterns: [DispatchPattern; DISPATCH_CAPACITY];
+    outcome_proof_selectors: [TableOutcomeProofSelector; DISPATCH_CAPACITY];
     used: DispatchCheckpoint;
 }
 
