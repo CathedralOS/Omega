@@ -139,6 +139,8 @@ pub(super) struct Observation {
     returned_unit: bool,
     explicit_native_exit: bool,
     signed_native_zero: bool,
+    // Why this host could not observe the full native exit status, if known.
+    exit_limitation: Option<String>,
     exit: Option<i32>,
     trap: Option<bool>,
     stdout: Vec<u8>,
@@ -202,6 +204,8 @@ impl Observation {
                 || (exit == Some(0) && process_exit_excluded),
             explicit_native_exit: fields.first() == Some(&"explicit-exit"),
             signed_native_zero: fields.first() == Some(&"signed-zero"),
+            exit_limitation: optional_bytes(&directory.join(EXIT_LIMITATION_FILE))?
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned()),
             exit,
             trap,
             stdout: execution::read_bounded(&directory.join("stdout"))?,
@@ -209,6 +213,17 @@ impl Observation {
             files: Default::default(),
         })
     }
+}
+
+/// Names the file beside `termination.tsv` that records why the host could
+/// not observe the full native exit status.
+const EXIT_LIMITATION_FILE: &str = "exit-limitation";
+
+fn limitation_suffix(native: &Observation) -> String {
+    native
+        .exit_limitation
+        .as_deref()
+        .map_or_else(String::new, |reason| format!(" ({reason})"))
 }
 
 fn native_trap(fields: &[&str]) -> Result<Option<bool>, String> {
@@ -252,12 +267,16 @@ fn agreement(native: &Observation, psi: &Observation) -> Result<(), String> {
             && native.exit == Some(code & 255)
         {
             return Err(format!(
-                "unavailable: native wait status {} exposes only the low byte of the process exit; Psi explicitly exited {code}",
-                code & 255
+                "unavailable: native wait status {} exposes only the low byte of the process exit; Psi explicitly exited {code}{}",
+                code & 255,
+                limitation_suffix(native)
             ));
         }
         if !psi.returned_unit && code == 0 && native.exit == Some(0) {
-            return Err("unavailable: native wait status 0 cannot distinguish explicit exit 0 from a unit return".into());
+            return Err(format!(
+                "unavailable: native wait status 0 cannot distinguish explicit exit 0 from a unit return{}",
+                limitation_suffix(native)
+            ));
         }
         if native.exit != Some(code) {
             return Err(format!(
@@ -340,13 +359,13 @@ fn run_artifact(
     let (artifact, report) = publication(scratch, &build, &report)?;
     let admission = report.process_exit.as_str();
     let expected_trap = report.trap.as_str();
-    let (output, explicit_exit, wasm_trapped) = if super::wasm::is_wasm_target(target) {
+    let (output, explicit_exit, wasm_trapped, limitation) = if super::wasm::is_wasm_target(target) {
         let (output, trapped) = super::wasm::run(&artifact, scratch, stdin, evidence, target)?;
-        (output, None, trapped)
+        (output, None, trapped, None)
     } else {
-        let (output, explicit) =
+        let (output, explicit, limitation) =
             process_exit::run(&artifact, scratch, stdin, evidence, &report, cli.fixture)?;
-        (output, explicit, false)
+        (output, explicit, false, limitation)
     };
     let status = bounded_process::BoundedProcessExitStatus::from(output.status);
     let termination = if wasm_trapped {
@@ -394,6 +413,10 @@ fn run_artifact(
                 directory.join("termination.tsv"),
                 format!("native\t{termination}\t{trap}\tprocess-exit-{admission}\n"),
             )
+        })
+        .and_then(|_| match limitation {
+            Some(reason) => fs::write(directory.join(EXIT_LIMITATION_FILE), reason),
+            None => Ok(()),
         })
         .map_err(|e| format!("{}: {e}", directory.display()))
 }
@@ -726,6 +749,21 @@ mod tests {
                 comparison.unwrap();
             }
         }
+        // A host that cannot attribute a libc exit still refuses; the verdict names why.
+        fs::write(
+            dir.join(EXIT_LIMITATION_FILE),
+            process_exit::UNTRACEABLE_FOREIGN_EXIT,
+        )
+        .unwrap();
+        let untraced = read("native", "native\texit\t0\tother\tprocess-exit-possible\n").unwrap();
+        let psi_exit_zero = read("psi", "psi\texit\t0\n").unwrap();
+        let refusal = agreement(&untraced, &psi_exit_zero).unwrap_err();
+        assert!(refusal.starts_with("unavailable: "), "{refusal}");
+        assert!(
+            refusal.contains("strace cannot print stack traces"),
+            "{refusal}"
+        );
+        fs::remove_file(dir.join(EXIT_LIMITATION_FILE)).unwrap();
         let signed_zero = read(
             "native",
             "native\tsigned-zero\tother\tprocess-exit-possible\n",

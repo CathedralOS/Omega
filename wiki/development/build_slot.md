@@ -185,6 +185,25 @@ while it ran.
   `C:\Users\jarod` was excluded; a checking run then dropped
   from 18 minutes to 6. A new Windows VM needs that exclusion, which is its
   owner's to add.
+- Linux sample comparison attributes a dynamically linked program's exit
+  inside libc through `strace -k` stack traces (see
+  [process_exit.rs](../../tools/xtask/src/samples/application/process_exit.rs)).
+  Ubuntu 24.04's arm64 `strace` 6.8-0ubuntu2 is built without stack-trace
+  support, so `omega-linux-arm64` reported every such exit as unavailable.
+  On 2026-12-15 the guest got a libunwind build in `/usr/local/bin`, which
+  precedes `/usr/bin` on its `PATH`. Use libunwind, like Ubuntu's x86-64
+  package: a libdw build prints a non-PIE image's frames as absolute
+  addresses minus one (`[0x4107f7]`), which the comparison does not accept as
+  the reported foreign exit return. A new Linux guest whose
+  `strace -qq -k -e trace=none -o /dev/null -- /bin/true` fails needs the same:
+
+  ```sh
+  sudo apt-get update && sudo apt-get install -y libunwind-dev gawk
+  curl -fsSLO https://github.com/strace/strace/releases/download/v6.8/strace-6.8.tar.xz
+  tar xf strace-6.8.tar.xz && cd strace-6.8
+  ./configure --prefix=/usr/local --with-libunwind --without-libdw --enable-mpers=no  # "stack tracing support... yes, using libunwind"
+  make -j"$(nproc)" && sudo make install
+  ```
 
 ## One hold for a whole chain
 

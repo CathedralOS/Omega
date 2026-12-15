@@ -33,6 +33,10 @@ struct LoadSegment {
     size: u64,
 }
 
+/// Why this host could not attribute a possible process exit. The comparison
+/// stays unavailable; the reason names the missing host capability.
+pub(super) const UNTRACEABLE_FOREIGN_EXIT: &str = "this host's strace cannot print stack traces (-k), so an exit inside libc cannot be attributed to the program's foreign exit call; install a strace built with libdw or libunwind";
+
 pub(super) fn run(
     artifact: &Path,
     scratch: &Path,
@@ -40,10 +44,11 @@ pub(super) fn run(
     evidence: &Path,
     report: &super::native_report::Publication,
     fixture: Option<&crate::samples::foreign_fixture::Fixture>,
-) -> Result<(Output, Option<ExitEvidence>), String> {
+) -> Result<(Output, Option<ExitEvidence>, Option<&'static str>), String> {
     #[cfg(target_os = "macos")]
     if report.process_exit == "possible" {
-        return super::super::darwin_exit::run(artifact, scratch, stdin, evidence, fixture);
+        return super::super::darwin_exit::run(artifact, scratch, stdin, evidence, fixture)
+            .map(|(output, evidence)| (output, evidence, None));
     }
     let address = |s: &str| u64::from_str_radix(s.strip_prefix("0x")?, 16).ok();
     let mut sites = ExitSites {
@@ -82,6 +87,11 @@ pub(super) fn run(
     ));
     let trace_foreign_returns =
         is_supported_linux && !sites.foreign_returns.is_empty() && can_trace_stack(evidence);
+    let limitation = (is_supported_linux
+        && sites.inline.is_empty()
+        && !sites.foreign_returns.is_empty()
+        && !trace_foreign_returns)
+        .then_some(UNTRACEABLE_FOREIGN_EXIT);
     if !is_supported_linux
         || (sites.inline.is_empty() && !trace_foreign_returns)
         || !can_trace(evidence)
@@ -95,7 +105,7 @@ pub(super) fn run(
             evidence,
             "run-native",
         )
-        .map(|output| (output, None));
+        .map(|output| (output, None, limitation));
     }
     let trace = evidence.join("native-process.trace");
     let mut strace = Command::new("strace");
@@ -130,7 +140,7 @@ pub(super) fn run(
     let bytes = execution::read_bounded(&trace)?;
     let trace = std::str::from_utf8(&bytes).map_err(|err| err.to_string())?;
     let code = observed_exit(trace, &sites, artifact, output.status.code())?;
-    Ok((output, code.map(ExitEvidence::Explicit)))
+    Ok((output, code.map(ExitEvidence::Explicit), None))
 }
 
 /// Read the `PT_LOAD` program headers of a little-endian ELF64 executable.
