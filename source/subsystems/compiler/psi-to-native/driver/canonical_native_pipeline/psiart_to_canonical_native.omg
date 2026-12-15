@@ -1128,7 +1128,7 @@ machine lower_one_scalar_op(
     let mapped_result_type: u8 = map_scalar_type(op.result.scalar_type);
     match {
         |scalar_body|::local_record_operation(op_kind) -> {
-            let step: |record_fields|::FieldStep = |record_fields|::lower(locals, op, mapped_result_type, in_acyclic_entry, dest_cursor, out_input);
+            let step: |record_fields|::FieldStep = |record_fields|::lower(arguments, locals, op, mapped_result_type, in_acyclic_entry, dest_cursor, out_input);
             ScalarOpEmitOutcome {
                 ok: step.ok,
                 next_dest: step.next_dest,

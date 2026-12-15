@@ -274,7 +274,31 @@ machine load_element(
     }
 }
 
+// For nonescaping records, each explicit initializer becomes the exact
+// reaching store for the corresponding field before any load is visible.
+machine initialize_record(
+    locals: @mutable LocalFields,
+    place: u64,
+    values: @[u64],
+    field: u64
+) -> bool
+    requires field <= values.length
+    terminates by values.length - field
+{
+    transition field == values.length {
+        true -> true,
+        false -> {
+            let index: u64 = field_index(locals, place, field, 0);
+            transition index < 64 && store_field(locals, index, values[field]) {
+                false -> false,
+                true -> initialize_record(locals, place, values, field + 1)
+            }
+        }
+    }
+}
+
 public machine lower(
+    arguments: @[u64; 64],
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
     result_type: u8,
@@ -285,7 +309,7 @@ public machine lower(
     let unit: bool = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     transition {
-        !in_acyclic_entry || op.left == 0u64 || op.argument_count != 0u64 || op.callee != 0u64 -> rejected,
+        !in_acyclic_entry || op.left == 0u64 || (op.argument_count != 0u64 && op.kind != |structural|::OP_ESTABLISH_RECORD) || op.callee != 0u64 -> rejected,
         op.left > locals.array_extents.length -> rejected,
         op.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED -> load_element(locals.array_extents[op.left - 1], op, result_type, dest, out_input),
         locals.array_extents[op.left - 1] != 0 -> rejected,
@@ -296,6 +320,18 @@ public machine lower(
                     locals.array_extents[op.left - 1] = op.right;
                     FieldStep { ok: true, next_dest: dest }
                 }
+            }
+        },
+        op.kind == |structural|::OP_ESTABLISH_RECORD -> {
+            let base: u64 = op.argument_start;
+            let count: u64 = op.argument_count;
+            transition {
+                !unit || op.right == 0 || count != op.constant || base > arguments.length || count > arguments.length - base -> rejected,
+                !establish(locals, op.left, count) -> rejected,
+                _ -> FieldStep {
+                        ok: initialize_record(locals, op.left, @arguments[base..base + count], 0),
+                        next_dest: dest
+                    }
             }
         },
         op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
