@@ -1504,7 +1504,28 @@ def check_resolution(
         assert run_alpha_native(tapes[0]) == (value, b""), case
 
 
+def verify_byte_casts(native: Path, rebuilt: Path) -> None:
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases/boolean_integer_casts"
+    packet = next(packet for name, packet, _, _ in fixture_rows(directory) if name == "unproved")
+    check_resolution(native, rebuilt, packet, 247, None, "unproved byte cast")
+
+    for bits in (32, 64):
+        for clause, status in (
+            ("", 247), ("requires n >= 0", 247), ("requires other <= 255", 247),
+            ("requires n <= 255", 0), ("requires n < 256", 0),
+            ("requires n <= 256", 247), ("requires n < 257", 247),
+            ("requires n <= 300 && n <= 255", 0),
+        ):
+            source = (
+                f"machine narrow(other:u{bits}, n:u{bits})->u8 {clause} {{ ((n) as u8) }} "
+                "machine main()->u8 { narrow(0, 42) }"
+            )
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            check_resolution(native, rebuilt, packet, status, None if status else 42, source)
+
+
 def verify_word_returns(native: Path, rebuilt: Path) -> None:
+    verify_byte_casts(native, rebuilt)
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
     for suite, names in (
         ("exact_wide_arithmetic", {
