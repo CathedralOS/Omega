@@ -574,57 +574,61 @@ machine execute_rows_loop(
                                                         false ->
                                                             match !row.has_bytes || row.encoded_bytes != expected_cost {
                                                                 true -> PREG_STATUS_WRONG_ROW_COST,
-                                                                false -> {
-                                                                    $total_cost = $total_cost +% expected_cost;
-                                                                    mutable term_idx: u32 = 0u32;
-                                                                    let i_s: u8 = intern_packed_term(ws, produced, @mutable term_idx);
-                                                                    match i_s != PREG_STATUS_OK {
-                                                                        true -> i_s,
+                                                                false ->
+                                                                    match expected_cost > 4294967295u32 - $total_cost {
+                                                                        true -> PREG_STATUS_CAPACITY_EXCEEDED,
                                                                         false -> {
-                                                                            let commit_ok: bool = match is_original {
-                                                                                true ->
-                                                                                    match ws.orig_state_count >= PREG_MAX_ITEMS {
-                                                                                        true -> false,
-                                                                                        false -> {
-                                                                                            let slot: u64 = ws.orig_state_count;
-                                                                                            ws.orig_state[slot] = PackedRegBinding {
-                                                                                                register_id: row.destination,
-                                                                                                term_index: term_idx
-                                                                                            };
-                                                                                            ws.orig_state_count = slot + 1u64;
-                                                                                            true
-                                                                                        }
-                                                                                    },
-                                                                                false ->
-                                                                                    match ws.ret_state_count >= PREG_MAX_ITEMS {
-                                                                                        true -> false,
-                                                                                        false -> {
-                                                                                            let slot: u64 = ws.ret_state_count;
-                                                                                            ws.ret_state[slot] = PackedRegBinding {
-                                                                                                register_id: row.destination,
-                                                                                                term_index: term_idx
-                                                                                            };
-                                                                                            ws.ret_state_count = slot + 1u64;
-                                                                                            true
-                                                                                        }
+                                                                            $total_cost = $total_cost + expected_cost;
+                                                                            mutable term_idx: u32 = 0u32;
+                                                                            let i_s: u8 = intern_packed_term(ws, produced, @mutable term_idx);
+                                                                            match i_s != PREG_STATUS_OK {
+                                                                                true -> i_s,
+                                                                                false -> {
+                                                                                    let commit_ok: bool = match is_original {
+                                                                                        true ->
+                                                                                            match ws.orig_state_count >= PREG_MAX_ITEMS {
+                                                                                                true -> false,
+                                                                                                false -> {
+                                                                                                    let slot: u64 = ws.orig_state_count;
+                                                                                                    ws.orig_state[slot] = PackedRegBinding {
+                                                                                                        register_id: row.destination,
+                                                                                                        term_index: term_idx
+                                                                                                    };
+                                                                                                    ws.orig_state_count = slot + 1u64;
+                                                                                                    true
+                                                                                                }
+                                                                                            },
+                                                                                        false ->
+                                                                                            match ws.ret_state_count >= PREG_MAX_ITEMS {
+                                                                                                true -> false,
+                                                                                                false -> {
+                                                                                                    let slot: u64 = ws.ret_state_count;
+                                                                                                    ws.ret_state[slot] = PackedRegBinding {
+                                                                                                        register_id: row.destination,
+                                                                                                        term_index: term_idx
+                                                                                                    };
+                                                                                                    ws.ret_state_count = slot + 1u64;
+                                                                                                    true
+                                                                                                }
+                                                                                            }
+                                                                                    };
+                                                                                    match !commit_ok {
+                                                                                        true -> PREG_STATUS_CAPACITY_EXCEEDED,
+                                                                                        false ->
+                                                                                            execute_rows_loop(
+                                                                                                rows,
+                                                                                                cursor + 1u64,
+                                                                                                is_original,
+                                                                                                is_x86,
+                                                                                                vector_bank,
+                                                                                                total_cost,
+                                                                                                ws
+                                                                                            )
                                                                                     }
-                                                                            };
-                                                                            match !commit_ok {
-                                                                                true -> PREG_STATUS_CAPACITY_EXCEEDED,
-                                                                                false ->
-                                                                                    execute_rows_loop(
-                                                                                        rows,
-                                                                                        cursor + 1u64,
-                                                                                        is_original,
-                                                                                        is_x86,
-                                                                                        vector_bank,
-                                                                                        total_cost,
-                                                                                        ws
-                                                                                    )
+                                                                                }
                                                                             }
                                                                         }
                                                                     }
-                                                                }
                                                             }
                                                     }
                                                 }
@@ -1744,14 +1748,16 @@ machine verify_generated_class_forms_loop(
 {
     transition offset >= len {
         true -> true,
-        false -> {
-            let g_idx: u64 = gen_start +% offset;
-            let p_idx: u64 = prop_start +% offset;
-            match g_idx >= gen_forms.length || p_idx >= prop_forms.length || !pforms_equal(gen_forms[g_idx], prop_forms[p_idx]) {
+        false ->
+            match gen_start > gen_forms.length || offset >= gen_forms.length - gen_start
+                    || prop_start > prop_forms.length || offset >= prop_forms.length - prop_start {
                 true -> false,
-                false -> verify_generated_class_forms_loop(gen_forms, gen_start, prop_forms, prop_start, len, offset + 1u64)
+                false ->
+                    match !pforms_equal(gen_forms[gen_start + offset], prop_forms[prop_start + offset]) {
+                        true -> false,
+                        false -> verify_generated_class_forms_loop(gen_forms, gen_start, prop_forms, prop_start, len, offset + 1u64)
+                    }
             }
-        }
     }
 }
 
