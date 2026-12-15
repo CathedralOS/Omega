@@ -7,6 +7,7 @@
 // - `passes/specialization/reflected_fields/reflected_fields.rs`
 
 use integer_families.omg as ifam;
+use quotients_and_propositions.omg as contracts;
 
 public const SYM_KIND_OTHER: u8 = 0u8;
 public const SYM_KIND_MACHINE: u8 = 1u8;
@@ -569,104 +570,13 @@ public machine entered_machine(
     }
 }
 
-machine seen_contains(
-    seen: @[u32],
-    seen_len: u64,
-    needle: u32
-) -> bool
-    requires seen_len <= seen.length
-{
-    scan(seen, seen_len, 0u64, needle)
-
-    machine scan(
-        seen: @[u32],
-        seen_len: u64,
-        idx: u64,
-        needle: u32
-    ) -> bool
-        requires idx <= seen_len && seen_len <= seen.length
-        terminates by seen_len - idx
-    {
-        transition idx < seen_len {
-            true ->
-                match seen[idx] == needle {
-                    true -> true,
-                    _ -> scan(seen, seen_len, idx + 1u64, needle)
-                },
-            _ -> false
-        }
-    }
-}
-
-// Fast-path stack-checked peel of `Constrained` wrappers to check whether
-// `carrier` names a finite callable family (mirrors `sites::is_finite_family_machine_value`).
 public machine is_finite_family_machine_value(
-    type_refs: @[|ifam|::TypeRefNode],
+    type_references: @[|ifam|::TypeRefNode],
     finite_contract_mask: u64,
     carrier: u32
 ) -> bool {
-    let c0: u64 = carrier as u64;
-    match c0 < type_refs.length {
-        false -> false,
-        _ -> {
-            let n0: |ifam|::TypeRefNode = type_refs[c0];
-            match n0.tag == |ifam|::TY_CALLABLE {
-                true -> bit_set(finite_contract_mask, n0.symbol),
-                _ ->
-                    match n0.tag == |ifam|::TY_CONSTRAINED {
-                        false -> false,
-                        _ -> {
-                            mutable seen: [u32; 8] = [carrier, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-                            peel(type_refs, finite_contract_mask, n0.inner_ref, @mutable seen[..], 1u64, 0u64)
-                        }
-                    }
-            }
-        }
-    }
-
-    machine peel(
-        type_refs: @[|ifam|::TypeRefNode],
-        finite_contract_mask: u64,
-        cur: u32,
-        seen: @mutable [u32],
-        seen_len: u64,
-        steps: u64
-    ) -> bool
-        requires seen_len <= seen.length && steps <= 8u64
-        terminates by 8u64 - steps
-    {
-        transition steps < 8u64 {
-            true -> {
-                let ci: u64 = cur as u64;
-                match ci < type_refs.length {
-                    false -> false,
-                    _ ->
-                        match seen_contains(seen, seen_len, cur) {
-                            true -> false,
-                            _ -> {
-                                let next_seen: u64 = match seen_len < seen.length {
-                                    true -> {
-                                        seen[seen_len] = cur;
-                                        seen_len + 1u64
-                                    },
-                                    _ -> seen_len
-                                };
-                                let node: |ifam|::TypeRefNode = type_refs[ci];
-                                match node.tag == |ifam|::TY_CALLABLE {
-                                    true -> bit_set(finite_contract_mask, node.symbol),
-                                    _ ->
-                                        match node.tag == |ifam|::TY_CONSTRAINED {
-                                            true -> peel(type_refs, finite_contract_mask, node.inner_ref, seen, next_seen, steps + 1u64),
-                                            _ -> false
-                                        }
-                                }
-                            }
-                        }
-                }
-            },
-            _ -> false
-        }
-    }
+    let resolved: |contracts|::CallableContractResult = |contracts|::resolve_callable_contract(type_references, carrier);
+    resolved.found && bit_set(finite_contract_mask, resolved.contract_handle)
 }
 
 public data ExprNodeRow [copy] {

@@ -786,65 +786,41 @@ public machine resolve_default_owner(
     }
 }
 
-// Peels `TY_CONSTRAINED` wrappers around a `MachineValue` carrier to locate its
-// underlying `TY_CALLABLE` runtime contract handle without cloning expression nodes.
-// Mirrors `passes/specialization/finite_families.rs::specialize_machine_value` 1:1.
-public machine resolve_callable_contract(
-    type_refs: @[|ifam|::TypeRefNode],
-    carrier: u32
-) -> CallableContractResult {
-    mutable seen: [u32; 32];
-    peel(type_refs, carrier, @mutable seen, 0u64)
-
-    machine seen_ref(
-        seen: @[u32; 32],
-        len: u64,
-        target: u32,
-        idx: u64
-    ) -> bool
-        requires len <= 32u64
-        requires idx <= len
-        terminates by len - idx
-    {
-        transition idx == len {
-            true -> false,
-            _ ->
-                match seen[idx] == target {
-                    true -> true,
-                    _ -> seen_ref(seen, len, target, idx + 1u64)
-                }
-        }
-    }
-
-    machine peel(
-        type_refs: @[|ifam|::TypeRefNode],
-        cur: u32,
-        seen: @mutable [u32; 32],
-        seen_len: u64
-    ) -> CallableContractResult
-        requires seen_len <= 32u64
-        terminates by 32u64 - seen_len
-    {
-        transition seen_len == 32u64 {
-            true -> CallableContractResult { found: false, contract_handle: 0u32 },
-            _ -> {
-                let ci: u64 = cur as u64;
-                match ci >= type_refs.length || seen_ref(seen, seen_len, cur, 0u64) {
-                    true -> CallableContractResult { found: false, contract_handle: 0u32 },
-                    _ -> {
-                        seen[seen_len] = cur;
-                        let tr: |ifam|::TypeRefNode = type_refs[ci];
-                        match tr.tag == |ifam|::TY_CONSTRAINED {
-                            true -> peel(type_refs, tr.inner_ref, seen, seen_len + 1u64),
-                            _ ->
-                                match tr.tag == |ifam|::TY_CALLABLE {
-                                    true -> CallableContractResult { found: true, contract_handle: tr.symbol },
-                                    _ -> CallableContractResult { found: false, contract_handle: 0u32 }
-                                }
-                        }
-                    }
-                }
+// A chain cannot visit more distinct types than the table holds.
+// Keep one checkpoint at power-of-two depths to catch short cycles early.
+machine peel_callable_loop(
+    nodes: @[|ifam|::TypeRefNode],
+    carrier: u32,
+    checkpoint: u32,
+    depth: u64
+) -> CallableContractResult
+    requires depth <= nodes.length
+    terminates by nodes.length - depth
+{
+    let position: u64 = carrier as u64;
+    transition depth < nodes.length && position < nodes.length {
+        false -> CallableContractResult { .. },
+        true -> {
+            let node: |ifam|::TypeRefNode = nodes[position];
+            match {
+                node.tag == |ifam|::TY_CALLABLE -> CallableContractResult { found: true, contract_handle: node.symbol },
+                node.tag == |ifam|::TY_CONSTRAINED && node.inner_ref != checkpoint -> {
+                    let next_depth: u64 = depth + 1u64;
+                    let next_checkpoint: u32 = match (next_depth & depth) == 0u64 {
+                        true -> node.inner_ref,
+                        false -> checkpoint
+                    };
+                    peel_callable_loop(nodes, node.inner_ref, next_checkpoint, next_depth)
+                },
+                _ -> CallableContractResult { .. }
             }
         }
     }
+}
+
+public machine resolve_callable_contract(
+    type_references: @[|ifam|::TypeRefNode],
+    carrier: u32
+) -> CallableContractResult {
+    peel_callable_loop(type_references, carrier, carrier, 0u64)
 }

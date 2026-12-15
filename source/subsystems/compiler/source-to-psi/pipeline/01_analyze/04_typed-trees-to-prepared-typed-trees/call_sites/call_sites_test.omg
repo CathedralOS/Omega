@@ -87,6 +87,47 @@ public machine test_entered_machine_and_applied_site_classification()
     assert_true(dispatched_same.valid && !dispatched_same.selected_otherwise);
 }
 
+machine fill_constrained_chain(
+    nodes: @mutable [|sites|::TypeReferenceEntry; 41],
+    position: u64
+)
+    requires position <= 40u64
+    terminates by 40u64 - position
+{
+    transition position < 40u64 {
+        true -> {
+            nodes[position] = |sites|::TypeReferenceEntry {
+                kind: |sites|::TYPE_NODE_CONSTRAINED,
+                base_type_index: position + 1u64,
+                ..
+            };
+            fill_constrained_chain(nodes, position + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_deep_finite_family_carrier()
+    satisfies Stage04CallSitesTests::run
+    crashes? Trap
+{
+    mutable nodes: [|sites|::TypeReferenceEntry; 41];
+    fill_constrained_chain(@mutable nodes, 0u64);
+    nodes[40] = |sites|::TypeReferenceEntry {
+        kind: |sites|::TYPE_NODE_CALLABLE,
+        is_finite_callable_family: true,
+        ..
+    };
+    assert_true(|sites|::is_finite_family_machine_value(@nodes[..], 0u64, true));
+    assert_true(!|sites|::is_finite_family_machine_value(@nodes[..40], 0u64, true));
+    nodes[40] = |sites|::TypeReferenceEntry {
+        kind: |sites|::TYPE_NODE_CONSTRAINED,
+        base_type_index: 35u64,
+        ..
+    };
+    assert_true(!|sites|::is_finite_family_machine_value(@nodes[..], 0u64, true));
+}
+
 public machine test_finite_family_unwrap_cycles_and_site_collection()
     satisfies Stage04CallSitesTests::run
     crashes? Trap
@@ -119,11 +160,12 @@ public machine test_finite_family_unwrap_cycles_and_site_collection()
             is_finite_callable_family: false
         }
     ];
-    mutable visited: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|sites|::is_finite_family_machine_value(@type_nodes[..], 1u64, true));
+    assert_true(!|sites|::is_finite_family_machine_value(@type_nodes[..], 2u64, true));
+    assert_true(!|sites|::is_finite_family_machine_value(@type_nodes[..], 4u64, true));
 
-    assert_true(|sites|::is_finite_family_machine_value(@type_nodes[..], 1u64, true, @mutable visited[..]));
-    assert_true(!|sites|::is_finite_family_machine_value(@type_nodes[..], 2u64, true, @mutable visited[..]));
-    assert_true(!|sites|::is_finite_family_machine_value(@type_nodes[..], 4u64, true, @mutable visited[..]));
+    assert_true(!|sites|::is_finite_family_machine_value(@type_nodes[..], 0u64, false));
+    assert_true(!|sites|::is_finite_family_machine_value(@type_nodes[..], 5u64, true));
 
     let expressions: [|sites|::ExpressionScanRow; 4] = [
         |sites|::ExpressionScanRow {
@@ -169,7 +211,7 @@ public machine test_finite_family_unwrap_cycles_and_site_collection()
         empty_site(),
         empty_site()
     ];
-    let after_body: u64 = |sites|::append_body_expression_sites(@expressions[..], 3u64, @type_nodes[..], @mutable visited[..], @mutable sites_out[..], 0u64);
+    let after_body: u64 = |sites|::append_body_expression_sites(@expressions[..], 3u64, @type_nodes[..], @mutable sites_out[..], 0u64);
     assert_true(after_body == 2u64);
     assert_true(sites_out[0u64].kind == |sites|::SITE_KIND_EXPRESSION && sites_out[0u64].handle == 100u64);
     assert_true(sites_out[1u64].kind == |sites|::SITE_KIND_MACHINE_VALUE && sites_out[1u64].handle == 101u64);

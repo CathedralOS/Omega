@@ -19,6 +19,40 @@ machine assert_true(
     }
 }
 
+machine fill_constrained_chain(
+    nodes: @mutable [|ff|::TypeRefEntry; 41],
+    position: u64
+)
+    requires position <= 40u64
+    terminates by 40u64 - position
+{
+    transition position < 40u64 {
+        true -> {
+            nodes[position] = |ff|::TypeRefEntry {
+                kind: |ff|::TY_NODE_CONSTRAINED,
+                payload: (position + 1u64) as u32,
+                ..
+            };
+            fill_constrained_chain(nodes, position + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_deep_callable_contract()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    mutable nodes: [|ff|::TypeRefEntry; 41];
+    fill_constrained_chain(@mutable nodes, 0u64);
+    nodes[40] = |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CALLABLE, payload: 42u32 };
+    let resolved: |ff|::CallableContractResult = |ff|::callable_contract_of(@nodes[..], 0u32);
+    assert_true(resolved.found && resolved.contract == 42u32);
+    assert_true(!|ff|::callable_contract_of(@nodes[..40], 0u32).found);
+    nodes[40] = |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 35u32 };
+    assert_true(!|ff|::callable_contract_of(@nodes[..], 0u32).found);
+}
+
 public machine test_contract_table_and_callable_peeling()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap

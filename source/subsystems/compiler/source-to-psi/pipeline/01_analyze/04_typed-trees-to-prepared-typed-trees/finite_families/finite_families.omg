@@ -190,63 +190,35 @@ public machine insert_lowered_identity(
     entry_count + 1u64
 }
 
-machine visited_contains_loop(
-    visited: @[u64],
-    visited_count: u64,
-    scan_index: u64,
-    target: u64
-) -> bool
-    requires visited_count <= visited.length
-    requires scan_index <= visited_count
-    terminates by visited_count - scan_index
-{
-    match scan_index < visited_count {
-        false -> false,
-        true ->
-            match visited[scan_index] == target {
-                true -> true,
-                false -> visited_contains_loop(visited, visited_count, scan_index + 1u64, target)
-            }
-    }
-}
-
+// A chain cannot visit more distinct types than the table holds.
+// Keep one checkpoint at power-of-two depths to catch short cycles early.
 machine unwrap_callable_contract_loop(
     nodes: @[TypeReferenceNodeRow],
     node_count: u64,
-    carrier_index: u64,
-    visited: @mutable [u64],
-    visited_count: u64,
-    steps_remaining: u64
+    carrier: u64,
+    checkpoint: u64,
+    depth: u64
 ) -> CallableContractLookup
-    requires node_count <= nodes.length
-    requires visited_count <= visited.length
-    terminates by steps_remaining
+    requires depth <= node_count, node_count <= nodes.length
+    terminates by node_count - depth
 {
-    match steps_remaining == 0u64 || carrier_index >= node_count {
-        true -> CallableContractLookup { found: false, contract_id: 0u64 },
-        false ->
-            match visited_contains_loop(visited, visited_count, 0u64, carrier_index) {
-                true -> CallableContractLookup { found: false, contract_id: 0u64 },
-                false -> {
-                    let next_visited_count: u64 = match visited_count < visited.length {
-                        true -> {
-                            visited[visited_count] = carrier_index;
-                            visited_count + 1u64
-                        },
-                        false -> visited_count
+    transition depth < node_count && carrier < node_count {
+        false -> CallableContractLookup { .. },
+        true -> {
+            let node: TypeReferenceNodeRow = nodes[carrier];
+            match {
+                node.kind == TYPE_REF_CALLABLE -> CallableContractLookup { found: true, contract_id: node.contract_id },
+                node.kind == TYPE_REF_CONSTRAINED && node.base_type_index != checkpoint -> {
+                    let next_depth: u64 = depth + 1u64;
+                    let next_checkpoint: u64 = match (next_depth & depth) == 0u64 {
+                        true -> node.base_type_index,
+                        false -> checkpoint
                     };
-                    let node: TypeReferenceNodeRow = nodes[carrier_index];
-                    match node.kind == TYPE_REF_CALLABLE {
-                        true -> CallableContractLookup { found: true, contract_id: node.contract_id },
-                        false ->
-                            match node.kind == TYPE_REF_CONSTRAINED {
-                                true ->
-                                    unwrap_callable_contract_loop(nodes, node_count, node.base_type_index, visited, next_visited_count, steps_remaining - 1u64),
-                                false -> CallableContractLookup { found: false, contract_id: 0u64 }
-                            }
-                    }
-                }
+                    unwrap_callable_contract_loop(nodes, node_count, node.base_type_index, next_checkpoint, next_depth)
+                },
+                _ -> CallableContractLookup { .. }
             }
+        }
     }
 }
 
@@ -257,8 +229,7 @@ public machine unwrap_callable_contract(
 ) -> CallableContractLookup
     requires node_count <= nodes.length
 {
-    mutable visited: [u64; 32];
-    unwrap_callable_contract_loop(nodes, node_count, carrier_index, @mutable visited[..], 0u64, node_count)
+    unwrap_callable_contract_loop(nodes, node_count, carrier_index, carrier_index, 0u64)
 }
 
 machine symbol_in_slice_loop(
