@@ -87,11 +87,6 @@ public data DefaultOwnerResult [copy] {
     requirement: u32;
 }
 
-public data CallableContractResult [copy] {
-    found: bool;
-    contract_handle: u32;
-}
-
 public machine generated_spec_empty(
 ) -> GeneratedSpecEntry {
     GeneratedSpecEntry {
@@ -793,17 +788,17 @@ machine peel_callable_loop(
     carrier: u32,
     checkpoint: u32,
     depth: u64
-) -> CallableContractResult
+) -> u32
     requires depth <= nodes.length
     terminates by nodes.length - depth
 {
     let position: u64 = carrier as u64;
     transition depth < nodes.length && position < nodes.length {
-        false -> CallableContractResult { .. },
+        false -> 0u32,
         true -> {
             let node: |ifam|::TypeRefNode = nodes[position];
             match {
-                node.tag == |ifam|::TY_CALLABLE -> CallableContractResult { found: true, contract_handle: node.symbol },
+                node.tag == |ifam|::TY_CALLABLE -> node.symbol,
                 node.tag == |ifam|::TY_CONSTRAINED && node.inner_ref != checkpoint -> {
                     let next_depth: u64 = depth + 1u64;
                     let next_checkpoint: u32 = match (next_depth & depth) == 0u64 {
@@ -812,7 +807,7 @@ machine peel_callable_loop(
                     };
                     peel_callable_loop(nodes, node.inner_ref, next_checkpoint, next_depth)
                 },
-                _ -> CallableContractResult { .. }
+                _ -> 0u32
             }
         }
     }
@@ -821,6 +816,6 @@ machine peel_callable_loop(
 public machine resolve_callable_contract(
     type_references: @[|ifam|::TypeRefNode],
     carrier: u32
-) -> CallableContractResult {
+) -> u32 {
     peel_callable_loop(type_references, carrier, carrier, 0u64)
 }
