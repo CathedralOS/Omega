@@ -498,6 +498,10 @@ def verify_expression_types(binary: Path, gen2: Path) -> None:
                   "call_statements", "match_results", "array_elements", "scalar_comparisons"):
         cases.extend((249, row) for row in fixture_rows(directory / suite))
     cases.extend((247, row) for row in fixture_rows(directory / "blocking_calls"))
+    # The uninhabited result uses a data predicate outside this parser.
+    cases.extend((250 if row[0] == "uninhabited-result-cycle" else 247, row)
+                 for row in fixture_rows(directory / "invocation_cycles"))
+    cases.extend((247, row) for row in fixture_rows(directory / "nested_calls") if "cycle" in row[0])
     for refusal, (name, packet, outcome, expected) in cases:
         for compiler in (binary, gen2):
             result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=30)
