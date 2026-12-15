@@ -426,3 +426,49 @@ public machine test_cleanup_cannot_override_an_alias_or_boundary()
     check(|syntax|::parse_text("data Ticket dropped by release {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 1);
 }
+
+public machine test_schema_numbers_do_not_shift_live_members()
+    satisfies DataTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "data R { retired #1; #0 retired: T; } data S { #90 case Sample(#1 x: T, retired #2); retired #2; #7 case Empty; }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.data_member_count == 3 && file.roots.tables.payload_field_count == 1);
+    check(file.roots.tables.retired_members.count == 2 && file.roots.tables.retired_members.values[1] == 2);
+    check(file.roots.tables.retired_payload_fields.count == 1 && file.roots.tables.retired_payload_fields.values[0] == 2);
+    match file.roots.tables.data_members[0] {
+        |decl|::DataMember::Field { value } -> {
+            check(value.identity.some && value.identity.value == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.data_members[1] {
+        |decl|::DataMember::Variant { identity, payload, retired,.. } -> {
+            check(identity.some && identity.value == 90 && payload.count == 1u32 && retired.count == 1u32);
+            check(file.roots.tables.payload_fields[0].identity.some && file.roots.tables.payload_fields[0].identity.value == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("data R { #18446744073709551615 case: T; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.retired_members.count == 0 && file.roots.tables.retired_payload_fields.count == 0);
+    check(|syntax|::parse_text("data S { #0 case A(#2 x: T); #1 case B(#2 y: T); }", @mutable file) in |syntax|::ParseResult::Complete);
+}
+
+public machine test_schema_refusals_rewind_both_scopes()
+    satisfies DataTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("data A { #0 x: T; y: T; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data A { #1 case A; #0x1 case B; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data A { retired #1; case A; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data A { #18446744073709551616 x: T; }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data A { retired #2; #0 case A(retired #0, #0 x: T); }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.tables.data_member_count == 0 && file.roots.tables.payload_field_count == 0);
+    check(file.roots.tables.retired_members.count == 0 && file.roots.tables.retired_payload_fields.count == 0);
+}
