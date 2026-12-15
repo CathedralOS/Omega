@@ -882,7 +882,7 @@ public machine test_computed_measure_keeps_signature_and_expression()
             check(declaration.parameter.arena_index == 1 && declaration.return_type.arena_index == 2);
             check(declaration.body.count == 1 && declaration.body.start.arena_index == 3);
             check((file.roots.tables.expressions.expression_handles[2].arena_index as u64) == file.roots.tables.expressions.count);
-            check(declaration.token_count + 2 == file.tokens.token_len);
+            check(file.tokens.token_len >= 2 && declaration.token_count == file.tokens.token_len - 2);
         },
         _ -> {
             crash Trap;
