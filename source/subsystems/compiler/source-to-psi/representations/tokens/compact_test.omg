@@ -231,3 +231,25 @@ public machine test_last_token_and_literal_slots(
     require_true(!|cm|::stream_finish_string_literal(@mutable bufs.stream, 400003u32, 0));
     require_true(bufs.stream.token_len == k && bufs.stream.decoded_len == k && bufs.stream.decoded_byte_len == bytes);
 }
+
+// A file can have few quoted tokens and a large decoded payload. Exercise
+// the previous-end lookup across the old 128 KiB boundary, including an
+// empty token, without building a large source string for the unit test.
+public machine test_literal_payload_offsets_across_large_strings(
+    bufs: @mutable CompactTestBufs
+)
+    satisfies CompactTests::run
+    crashes? Trap
+{
+    |cm|::stream_init(@mutable bufs.stream, 210008u32);
+    require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 0u32, 70000u64));
+    require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 70002u32, 70000u64));
+    require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 140004u32, 0u64));
+    require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 140006u32, 70000u64));
+    |cm|::stream_finish(@mutable bufs.stream);
+    let empty: |cm|::LiteralBytesSlice = |cm|::stream_literal_bytes(@bufs.stream, 2u64);
+    let last: |cm|::LiteralBytesSlice = |cm|::stream_literal_bytes(@bufs.stream, 3u64);
+    require_true(empty.found && empty.byte_start == 140000u32 && empty.byte_end == 140000u32);
+    require_true(last.found && last.byte_start == empty.byte_end && last.byte_end == 210000u32);
+    require_true(bufs.stream.token_len == 4 && bufs.stream.decoded_len == 4 && bufs.stream.decoded_byte_len == 210000);
+}
