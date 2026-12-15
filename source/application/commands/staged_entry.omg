@@ -64,22 +64,35 @@ machine resolve(
 {
     transition |bytes|::no_nul(parent) {
         false -> Preparation::Unavailable,
-        true ->
-            match blocks? |fs|::Filesystem::canonicalize(parent as + |paths|::Path, storage) {
-                |fs|::UnitResult::Error { kind } ->
-                    match kind {
-                        |fs|::ErrorKind::NotFound -> Preparation::MissingParent { parent_end: parent.length },
-                        _ -> Preparation::Unavailable
-                    },
-                |fs|::UnitResult::Ok -> {
-                    let end: u64 = terminated_length(storage, 0);
-                    transition {
-                        end == 0 || end >= storage.length -> Preparation::Unavailable,
-                        name.length == 0 -> Preparation::Outside { root_end: end },
-                        _ -> blocks? select_entry(storage, end, name, windows)
-                    }
-                }
+        true -> blocks? resolve_parent(parent, name, windows, storage)
+    }
+}
+
+machine resolve_parent(
+    parent: @[u8],
+    name: @[u8],
+    windows: bool,
+    storage: @mutable [u8]
+) -> Preparation
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(parent)
+{
+    match blocks? |fs|::Filesystem::canonicalize(parent as + |paths|::Path, storage) {
+        |fs|::UnitResult::Error { kind } ->
+            match kind {
+                |fs|::ErrorKind::NotFound -> Preparation::MissingParent { parent_end: parent.length },
+                _ -> Preparation::Unavailable
+            },
+        |fs|::UnitResult::Ok -> {
+            let end: u64 = terminated_length(storage, 0);
+            transition {
+                end == 0 || end >= storage.length -> Preparation::Unavailable,
+                name.length == 0 -> Preparation::Outside { root_end: end },
+                _ -> blocks? select_entry(storage, end, name, windows)
             }
+        }
     }
 }
 
@@ -132,8 +145,19 @@ machine metadata(
 {
     transition |bytes|::no_nul(path) {
         false -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput },
-        true -> blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path)
+        true -> blocks? query_metadata(path)
     }
+}
+
+machine query_metadata(
+    path: @[u8]
+) -> |fs|::MetadataResult
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path)
+{
+    blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path)
 }
 
 machine inspect(
