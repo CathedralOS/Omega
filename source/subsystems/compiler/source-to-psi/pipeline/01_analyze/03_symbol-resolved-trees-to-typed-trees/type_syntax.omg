@@ -4,6 +4,7 @@
 use type_declarations.omg;
 use policy_casts.omg;
 use policy_operators.omg;
+use projection_embeddings.omg as projections;
 use field_types.omg;
 use inferred_call_types.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
@@ -2864,6 +2865,7 @@ machine finish_expression_type(
                                     };
                                     let selected: u32 = |policy_operators|::select(expression, left_ty, right_ty, slot, typed);
                                     match {
+                                        |projections|::sum(typed, expression, left_ty, right_ty) -> left_ty,
                                         selected != 0 -> selected,
                                         |tside|::is_numeric_type(@typed.pool, unified) -> unified,
                                         _ -> {
@@ -2880,7 +2882,11 @@ machine finish_expression_type(
                                 true -> |policy_casts|::account(tables, expression, src_ty, slot, span_start, span_end, typed),
                                 false -> {
                                     let dst_ty: u32 = |type_declarations|::lower_type_reference(tables, resolved, expression.target_type, typed);
-                                    match src_ty == |tside|::TYPE_NONE || dst_ty == |tside|::TYPE_NONE || |tside|::type_kind(@typed.pool, src_ty) == |tside|::TY_KIND_POLICY_INTEGER {
+                                    let kind: u8 = |tside|::type_kind(@typed.pool, src_ty);
+                                    let invalid_proof: bool = kind == |tside|::TY_KIND_MATHEMATICAL_INTEGER && (typed.projection.machine_symbol == 0
+                                        || expression.form.tag != |semantics|::CAST_FORM_VALUE || !|projections|::is_natural(typed, dst_ty));
+                                    match src_ty == |tside|::TYPE_NONE || dst_ty == |tside|::TYPE_NONE || kind == |tside|::TY_KIND_POLICY_INTEGER
+                                            || invalid_proof {
                                         true -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, dst_ty, src_ty);
                                             |tside|::TYPE_NONE
@@ -2891,9 +2897,12 @@ machine finish_expression_type(
                             }
                         },
                         |exprs|::ExpressionNode::Call { value } -> {
-                            match |rside|::is_selection(resolved.call_routes[slot]) {
-                                true -> type_build_selection(@tables.expressions, resolved, value, slot, span_start, span_end, typed),
-                                false -> {
+                            match {
+                                |rside|::is_selection(resolved.call_routes[slot]) ->
+                                    type_build_selection(@tables.expressions, resolved, value, slot, span_start, span_end, typed),
+                                |projections|::selected(typed, resolved.expr_syms[slot]) ->
+                                    |projections|::embedding(tables, resolved, value, slot, span_start, span_end, typed),
+                                _ -> {
                                     let group: u32 = resolved.expr_syms[slot];
                                     let callee_sym: u32 = match |rside|::overloaded(resolved, group) {
                                         true -> select_direct_call(tables, resolved, group, value, slot, span_start, span_end, typed),
@@ -3177,7 +3186,10 @@ machine drain_expr_worklist(
                                                         },
                                                         _ -> {
                                                             push_expr_handle_span(tables, value.arguments, stack, typed);
-                                                            match |rside|::overloaded(resolved, resolved.expr_syms[slot]) {
+                                                            match |rside|::overloaded(resolved, resolved.expr_syms[slot]) || |projections|::selected(
+                                                                    typed,
+                                                                    resolved.expr_syms[slot]
+                                                                ) {
                                                                 true -> {},
                                                                 false -> push_expr_work(stack, WORK_EXPR_EXPAND, value.callee, 0u32, 0u32, typed)
                                                             };

@@ -19,6 +19,20 @@ public machine is_numeric_policy(
     is_core(bytes, file, |core_files|::BF_CORE_NUMERIC_POLICY)
 }
 
+public machine is_content(
+    bytes: @[u8],
+    file: |custody|::SourceFile
+) -> bool {
+    is_core(bytes, file, |core_files|::BF_CORE_CONTENT)
+}
+
+public machine is_nat(
+    bytes: @[u8],
+    file: |custody|::SourceFile
+) -> bool {
+    is_core(bytes, file, |core_files|::BF_CORE_NAT)
+}
+
 machine is_core(
     bytes: @[u8],
     file: |custody|::SourceFile,
@@ -62,6 +76,84 @@ machine is_core(
         expected: u8
     ) -> bool {
         let file: |core_files|::BundledFileResult = match expected {
+            |core_files|::BF_CORE_CONTENT -> {
+                // source_content_digest of source/library/core/memory/content.omg.
+                let digest: [u8; 32] = [
+                    215u8,
+                    128u8,
+                    157u8,
+                    24u8,
+                    228u8,
+                    101u8,
+                    36u8,
+                    186u8,
+                    167u8,
+                    196u8,
+                    191u8,
+                    165u8,
+                    139u8,
+                    202u8,
+                    231u8,
+                    120u8,
+                    238u8,
+                    199u8,
+                    173u8,
+                    255u8,
+                    32u8,
+                    192u8,
+                    252u8,
+                    141u8,
+                    135u8,
+                    128u8,
+                    0u8,
+                    47u8,
+                    168u8,
+                    104u8,
+                    88u8,
+                    169u8
+                ];
+                mutable enc: |dde|::DomainDigestEncoder;
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 1637, digest)
+            },
+            |core_files|::BF_CORE_NAT -> {
+                // source_content_digest of source/library/core/math/nat.omg.
+                let digest: [u8; 32] = [
+                    244u8,
+                    133u8,
+                    46u8,
+                    156u8,
+                    118u8,
+                    172u8,
+                    184u8,
+                    42u8,
+                    83u8,
+                    52u8,
+                    180u8,
+                    9u8,
+                    16u8,
+                    12u8,
+                    144u8,
+                    186u8,
+                    132u8,
+                    123u8,
+                    107u8,
+                    171u8,
+                    162u8,
+                    217u8,
+                    19u8,
+                    156u8,
+                    194u8,
+                    201u8,
+                    137u8,
+                    242u8,
+                    179u8,
+                    60u8,
+                    130u8,
+                    200u8
+                ];
+                mutable enc: |dde|::DomainDigestEncoder;
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 44374, digest)
+            },
             |core_files|::BF_CORE_NUMERIC_POLICY -> {
                 // source_content_digest of source/library/core/numeric/numeric_policy.omg.
                 let digest: [u8; 32] = [

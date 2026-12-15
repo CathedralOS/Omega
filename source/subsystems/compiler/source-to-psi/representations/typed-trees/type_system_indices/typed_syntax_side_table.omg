@@ -190,7 +190,18 @@ public data PolicyOperator [copy] {
     right: bool;
 }
 
+// Content and Nat are declaration identities from the selected toolchain
+// files. Only the current projection may interpret an embed as a proof term.
+public data ProjectionSymbols [copy] {
+    content: u32;
+    interval: u32;
+    natural: u32;
+    machine_symbol: u32;
+    embed: u32;
+}
+
 public data TypedSyntaxSideTable {
+    projection: ProjectionSymbols;
     policy_operators: [PolicyOperator; MAX_TYPED_SYMBOLS];
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
@@ -746,6 +757,7 @@ public machine append_type_arg(
 public machine init_typed_side_table(
     typed: @mutable TypedSyntaxSideTable
 ) {
+    typed.projection = ProjectionSymbols { .. };
     typed.policy_operators = zero_value::<[PolicyOperator; MAX_TYPED_SYMBOLS]>();
     typed.numeric_policy_modules = zero_value::<[bool; MAX_TYPED_SYMBOLS]>();
     typed.pool.count = 0u32;
