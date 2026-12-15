@@ -138,71 +138,111 @@ machine emit(
     }
 }
 
-public data Forwarder {
+public data PolicyProgram {
     facts: |pside|::PreparedSyntaxSideTable;
     program: |lpir|::LoweredProgram;
 }
 
-public machine clear_forwarder(
-    body: @mutable Forwarder
+public machine clear_policy(
+    body: @mutable PolicyProgram
 ) {
     |stage05|::init_lowered_program(@mutable body.program);
 }
 
-// entry_realization appends exactly one implementation after the original
-// declarations. Start the ordinary machine pass at that last root. Its
-// helper belongs to the same specialization table but is not its body.
-public machine lower_forwarder(
+// The provider and shared helper files contain machines over records
+// declared in the calling vocabulary. They share specialization ordinals,
+// but each machine pass must use its own resolved and prepared occurrences.
+public machine lower_policy(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
     entry: @|resolve|::ResolvedPage,
-    root: u64,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    typed: @|tside|::TypedSyntaxSideTable,
-    body: @mutable Forwarder
+    provider: @|typing|::TypedPage,
+    helper_source: @[u8],
+    helpers: @|syntax|::ParsedText,
+    imported: @|resolve|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    facts: @[|prepare|::PreparedPage; 2],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    body: @mutable PolicyProgram
 ) -> bool {
-    let used: u64 = parsed.tokens.decoded_byte_len;
-    let count: u64 = parsed.roots.count;
-    transition {
-        root >= count || count > parsed.roots.items.length || count - root != 1 || root >= entry.root_syms.length -> false,
-        used > parsed.tokens.decoded_bytes.length || parsed.roots.tables.text.count != 1 || entry.generation == 0 -> false,
-        parsed.roots.tables.text.sources[0].generation != entry.generation || (parsed.roots.tables.text.sources[0].text_len as u64) != source.length -> false,
-        _ -> {
-            emit(
-                Pass::Machines,
-                source,
-                @parsed.tokens.decoded_bytes[..used],
-                @parsed.roots,
-                @entry.root_syms[..],
-                resolved,
-                typed,
-                @body.facts,
-                @mutable body.program,
-                root
-            );
-            |lpir|::is_ok(@body.program) && body.program.machine_count == 1 && body.program.machines[0].sym_id == entry.root_syms[root]
-        }
-    }
+    clear_policy(body);
+    let first: ModuleResult = visit(Pass::Machines, source, parsed, entry, provider, @facts[0], resolved, typed, @mutable body.facts, @mutable body.program);
+    let result: ModuleResult = match first in ModuleResult::Complete {
+        false -> first,
+        true -> visit(Pass::Machines, helper_source, helpers, imported, types, @facts[1], resolved, typed, @mutable body.facts, @mutable body.program)
+    };
+    |typing|::load_binding(entry, resolved);
+    |typing|::load_page(provider, typed);
+    |prepare|::load_page(@facts[0], @mutable body.facts);
+    result in ModuleResult::Complete
 }
 
+// Specialization IDs refer to the shared prepared table. Machine IDs
+// instead address lowered bodies and need not follow preparation order.
 public machine returns_call_to(
-    body: @Forwarder,
+    body: @PolicyProgram,
     owner: u32,
     helper: u32
 ) -> bool {
     let program: @|lpir|::LoweredProgram = @body.program;
-    let result: u64 = program.blocks[0].term_val_a as u64;
+    let provider: u32 = |pside|::find_monomorphic_spec(@body.facts.specs, owner);
+    let callee: u32 = |pside|::find_monomorphic_spec(@body.facts.specs, helper);
+    let caller_id: u64 = |lpir|::find_machine_by_spec(program, provider) as u64;
+    let helper_id: u64 = |lpir|::find_machine_by_spec(program, callee) as u64;
     transition {
-        !|lpir|::is_ok(program) || program.machine_count != 1 || program.machines[0].sym_id != owner -> false,
-        program.machines[0].param_count != 1 || program.arg_count != 1 -> false,
-        program.block_count != 1 || program.blocks[0].terminator_kind != |lpir|::TERM_RETURN -> false,
-        result == 0 || result > program.inst_count as u64 || result > program.insts.length -> false,
+        !|lpir|::is_ok(program) || caller_id == 0 || caller_id == helper_id || caller_id > program.machines.length -> false,
+        helper_id == 0 || helper_id > program.machines.length || program.machines[helper_id - 1].sym_id != helper -> false,
         _ -> {
-            let provider: u32 = |pside|::find_monomorphic_spec(@body.facts.specs, owner);
-            let callee: u32 = |pside|::find_monomorphic_spec(@body.facts.specs, helper);
+            let forwarder: |lpir|::LoweredMachine = program.machines[caller_id - 1];
+            let target: |lpir|::LoweredMachine = program.machines[helper_id - 1];
+            let block: u64 = forwarder.block_start as u64;
+            transition {
+                forwarder.sym_id != owner || forwarder.param_count != 1 || target.param_count != 1 || forwarder.return_type != target.return_type -> false,
+                forwarder.block_count != 1 || block >= program.block_count as u64 || block >= program.blocks.length || (forwarder.entry_block as u64) != block + 1 ->
+                    false,
+                _ -> forwards_parameter(program, forwarder, program.blocks[block], callee)
+            }
+        }
+    }
+}
+
+machine forwards_parameter(
+    program: @|lpir|::LoweredProgram,
+    forwarder: |lpir|::LoweredMachine,
+    block: |lpir|::LoweredBlock,
+    callee: u32
+) -> bool {
+    let result: u64 = block.term_val_a as u64;
+    let first: u64 = block.inst_start as u64;
+    transition {
+        block.terminator_kind != |lpir|::TERM_RETURN || result <= first || result - first > block.inst_count as u64 -> false,
+        result > program.inst_count as u64 || result > program.insts.length -> false,
+        _ -> {
             let call: |lpir|::LoweredInst = program.insts[result - 1];
-            provider != |pside|::SPEC_NONE && provider != callee && callee != |pside|::SPEC_NONE && program.machines[0].spec_id == provider && call.op == |lpir|::OP_CALL
-                && call.arg_a == callee
+            let start: u64 = call.arg_b as u64;
+            transition {
+                call.op != |lpir|::OP_CALL || call.arg_a != callee || call.imm_u64 != 1 || call.type_id != forwarder.return_type -> false,
+                start >= program.args.length || start >= program.arg_count as u64 -> false,
+                _ -> forwarded_argument(program, program.args[start], first, result, forwarder.param_start)
+            }
+        }
+    }
+}
+
+machine forwarded_argument(
+    program: @|lpir|::LoweredProgram,
+    value_id: u32,
+    first: u64,
+    result_id: u64,
+    parameter_start: u32
+) -> bool {
+    let value: u64 = value_id as u64;
+    transition {
+        value == 0 || value > program.insts.length || value <= first || value >= result_id -> false,
+        _ -> {
+            let argument: |lpir|::LoweredInst = program.insts[value - 1];
+            (argument.op == |lpir|::OP_LOAD_LOCAL || argument.op == |lpir|::OP_PARAM) && (argument.arg_a as u64) == (parameter_start as u64) + 1
         }
     }
 }
