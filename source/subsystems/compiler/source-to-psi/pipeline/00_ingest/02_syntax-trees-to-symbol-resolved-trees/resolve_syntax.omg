@@ -862,23 +862,46 @@ machine index_single_machine(
                 true -> |lookup|::KIND_STATE,
                 false -> |lookup|::KIND_MACHINE
             };
-            let machine_sym: u32 = insert_unique_symbol(
-                resolved,
-                kind,
-                parent_symbol,
-                name_id,
-                NS_VALUE,
-                declaration.is_public,
-                decl_index,
-                leaf.source_span.span.start,
-                leaf.source_span.span.end
-            );
+            let ret: u64 = declaration.return_type.arena_index as u64;
+            let constrained: bool = ret > 0 && ret <= tables.type_references.nodes.length && tables.type_references.nodes[ret - 1] in |types|::TypeReferenceNode::Constrained;
+            let free: bool = !is_nested && parent_symbol == resolved.active_module && declaration.path.count == 1 && !declaration.spelling.found
+                && declaration.generics.type_parameters.count == 0 && !constrained && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED;
+            let prior: u32 = find_direct_child_in_namespace(resolved, parent_symbol, name_id, NS_VALUE);
+            let peer: bool = free && prior > 0 && (prior as u64) <= MAX_SYMBOLS && resolved.machine_overloads[(prior - 1) as u64].free && resolved.machine_name_spans[(prior - 1) as u64].source_id == leaf.source_span.source_id;
+            let machine_sym: u32 = match {
+                prior != SYMBOL_NONE && !peer -> {
+                    record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, leaf.source_span.span.start, leaf.source_span.span.end, prior, SYMBOL_NONE);
+                    SYMBOL_NONE
+                },
+                _ ->
+                    insert_symbol_raw(
+                        resolved,
+                        kind,
+                        parent_symbol,
+                        name_id,
+                        declaration.is_public,
+                        decl_index,
+                        leaf.source_span.span.start,
+                        leaf.source_span.span.end
+                    )
+            };
             transition machine_sym != SYMBOL_NONE && is_ok(resolved) {
                 false -> SYMBOL_NONE,
                 true -> {
                     match machine_sym > 0 && (machine_sym as u64) <= MAX_SYMBOLS && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
                         true -> {
                             resolved.machine_name_spans[(machine_sym - 1u32) as u64] = leaf.source_span;
+                            resolved.machine_overloads[(machine_sym - 1u32) as u64] = |rside|::MachineOverload {
+                                free: free,
+                                group: prior,
+                                parameters: declaration.parameters.start.arena_index
+                            };
+                            match prior > 0 && (prior as u64) <= MAX_SYMBOLS {
+                                true -> {
+                                    resolved.machine_overloads[(prior - 1) as u64].group = prior;
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     };
@@ -1439,19 +1462,9 @@ machine resolve_name_expression(
                     transition head_name == 0u32 || !is_ok(resolved) {
                         true -> SYMBOL_NONE,
                         false -> {
-                            let base_sym: u32 = lookup_lexical(resolved, scope_symbol, head_name, NS_VALUE | NS_TYPE);
+                            let base_sym: u32 = lookup_head(scope_symbol, head_name, head_ident.source_span.span, resolved);
                             transition base_sym == SYMBOL_NONE {
-                                true -> {
-                                    record_refusal(
-                                        resolved,
-                                        REFUSAL_UNDECLARED_IDENTIFIER,
-                                        head_ident.source_span.span.start,
-                                        head_ident.source_span.span.end,
-                                        0u32,
-                                        0u32
-                                    );
-                                    SYMBOL_NONE
-                                },
+                                true -> SYMBOL_NONE,
                                 false -> follow_members(source, tables, start_slot, 1u64, count, base_sym, resolved)
                             }
                         }
@@ -1464,16 +1477,29 @@ machine resolve_name_expression(
             transition name_id == 0u32 || !is_ok(resolved) {
                 true -> SYMBOL_NONE,
                 false -> {
-                    let base_sym: u32 = lookup_lexical(resolved, scope_symbol, name_id, NS_VALUE | NS_TYPE);
-                    transition base_sym == SYMBOL_NONE {
-                        true -> {
-                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, name.source_span.span.start, name.source_span.span.end, 0u32, 0u32);
-                            SYMBOL_NONE
-                        },
-                        false -> base_sym
-                    }
+                    lookup_head(scope_symbol, name_id, name.source_span.span, resolved)
                 }
             }
+        }
+    }
+
+    machine lookup_head(
+        scope: u32,
+        name: u32,
+        span: |rel|::SyntaxSpan,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) -> u32 {
+        let candidate: u32 = |rside|::lexical_candidate(resolved, scope, name, NS_VALUE | NS_TYPE);
+        transition {
+            |rside|::overloaded(resolved, candidate) -> {
+                record_refusal(resolved, REFUSAL_AMBIGUOUS_NAME, span.start, span.end, candidate, 0);
+                SYMBOL_NONE
+            },
+            candidate == SYMBOL_NONE -> {
+                record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0);
+                SYMBOL_NONE
+            },
+            _ -> candidate
         }
     }
 
