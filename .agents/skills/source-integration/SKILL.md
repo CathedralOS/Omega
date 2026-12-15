@@ -6,6 +6,17 @@ description: Use only when the user explicitly requests source-integration. Conn
 
 # Source integration
 
+## Work backwards from native output
+
+For reverse integration start at the last requested stage. Trace the actual
+CLI writer to its producer for each image format. Feed the same checked Psi
+to each applicable target and pair a successful image with a one-byte-short
+output slice. Check the specific refusal, zero published length and untouched
+output before moving upstream. Compare each format separately. A passing ELF
+case cannot establish that PE or Mach-O forwards the same failure. Keep the
+last passing consumer in the next batch and replace its input with the real
+upstream producer. Record cross-target byte checks separately from execution.
+
 ## Work one layer at a time
 
 Start with a real project on both commands. Use the [focused baseline](integration.md#focused-baseline)
