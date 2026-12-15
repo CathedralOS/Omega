@@ -1,0 +1,164 @@
+use {omega}/language/core/math/exponential.omg;
+use {omega}/language/core/math/exp_log.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+machine main()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    check_exp(-9223372036854775808, -13306513098, 1113944618219412280, 1113944618219412407);
+    check_exp(-24000000000, -35, 1297126352454287036, 1297126352454287163);
+    check_exp(-1000000000, -2, 1471517764685769223, 1471517764685769350);
+    check_exp(-693147181, -2, 1999999999119890556, 1999999999119890683);
+    check_exp(-1, -1, 1999999997999999937, 1999999998000000064);
+    check_exp(0, 0, 999999999999999937, 1000000000000000064);
+    check_exp(1, 0, 1000000000999999937, 1000000001000000064);
+    check_exp(123456000, 0, 1131400221837106351, 1131400221837106478);
+    check_exp(500000000, 0, 1648721270700128083, 1648721270700128210);
+    check_exp(693147180, 0, 1999999998880109318, 1999999998880109445);
+    check_exp(693147181, 1, 1000000000440054627, 1000000000440054754);
+    check_exp(1000000000, 1, 1359140914229522554, 1359140914229522681);
+    check_exp(2000000000, 2, 1847264024732662493, 1847264024732662620);
+    check_exp(3700000000, 5, 1263978261252105891, 1263978261252106018);
+    check_exp(24000000000, 34, 1541869838829354337, 1541869838829354464);
+    check_exp(9223372036854775807, 13306513097, 1795421392848869902, 1795421392848870029);
+    check_log(1, -20723265837);
+    check_log(2, -20030118656);
+    check_log(123456000, -2091870462);
+    check_log(500000000, -693147181);
+    check_log(999999999, -1);
+    check_log(1000000000, 0);
+    check_log(1000000001, 1);
+    check_log(2000000000, 693147181);
+    check_log(2718281828, 1000000000);
+    check_log(3700000000, 1308332820);
+    check_log(1000000000000000000, 20723265837);
+    check_log(2000000000000000000, 21416413018);
+    check_log(18446744073709551615, 23638153719);
+    check_grid(512);
+    check_rounded(-22000000000, 0);
+    check_rounded(-21000000000, 1);
+    check_rounded(-1000000000, 367879441);
+    check_rounded(-10000000, 990049834);
+    check_rounded(123456000, 1131400222);
+    check_rounded(3700000000, 40447304360);
+    check_between(23000000000, 9744803446248902600);
+    check_overflow(24000000000);
+    |console|::Console::write("exp and ln passed");
+    |console|::Console::write_byte(10);
+}
+
+machine check_exp(
+    argument: i64,
+    power: i64,
+    lower: u64,
+    upper: u64
+)
+    reaches |process_exit|::ProcessExit
+{
+    let value: |exp_log|::Scaled = |exp_log|::exp_billionths(argument);
+    transition {
+        value.power != power -> fail(),
+        value.coefficient < lower -> fail(),
+        value.coefficient > upper -> fail(),
+        _ -> done()
+    }
+}
+
+machine check_log(
+    value: u64,
+    expected: i64
+)
+    requires value > 0
+    reaches |process_exit|::ProcessExit
+{
+    let actual: i64 = |exp_log|::ln_billionths(value);
+    transition {
+        actual != expected -> fail(),
+        _ -> done()
+    }
+}
+
+machine done() {
+}
+machine fail()
+    reaches |process_exit|::ProcessExit
+{
+    |process_exit|::ProcessExit::exit_process(1);
+}
+
+machine check_grid(
+    index: u64
+)
+    requires index <= 512
+    terminates by index
+    reaches |process_exit|::ProcessExit
+{
+    check_rounded((index * 3906250) as i64, |exponential|::exp_q8_billionths(index));
+    transition {
+        index == 0 -> done(),
+        _ -> check_grid(index - 1)
+    }
+}
+
+machine check_rounded(
+    argument: i64,
+    expected: u64
+)
+    reaches |process_exit|::ProcessExit
+{
+    let rounded: |exp_log|::Billionths = |exp_log|::exp_rounded(argument);
+    transition rounded {
+        |exp_log|::Billionths::Rounded { value } -> compare(value, expected),
+        _ -> fail()
+    }
+    machine compare(
+        actual: u64,
+        reference: u64
+    )
+        reaches |process_exit|::ProcessExit
+    {
+        transition {
+            actual == reference -> done(),
+            _ -> fail()
+        }
+    }
+}
+
+machine check_between(
+    argument: i64,
+    expected: u64
+)
+    reaches |process_exit|::ProcessExit
+{
+    let rounded: |exp_log|::Billionths = |exp_log|::exp_rounded(argument);
+    transition rounded {
+        |exp_log|::Billionths::Between { lower, upper } -> contains (lower, upper, expected),
+        _ -> fail()
+    }
+    machine contains(
+        left: u64,
+        right: u64,
+        reference: u64
+    )
+        reaches |process_exit|::ProcessExit
+    {
+        transition {
+            left <= reference && reference <= right && left < right -> done(),
+            _ -> fail()
+        }
+    }
+}
+
+machine check_overflow(
+    argument: i64
+)
+    reaches |process_exit|::ProcessExit
+{
+    let rounded: |exp_log|::Billionths = |exp_log|::exp_rounded(argument);
+    transition rounded {
+        |exp_log|::Billionths::OutOfRange -> done(),
+        _ -> fail()
+    }
+}

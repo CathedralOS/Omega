@@ -1,0 +1,324 @@
+// exp(argument / 10^9) is approximately coefficient * 2^power / 10^18.
+// Keeping the exponent separate avoids overflow and underflow on the full
+// signed input domain. See samples/programs/verification/exp_log.
+public data Scaled {
+    coefficient: u64;
+    power: i64;
+}
+
+public machine exp_billionths(
+    argument: i64
+) -> Scaled
+    ensures result.coefficient >= 1000000000000000000, result.coefficient <= 3000000000000000000, result.power >= -14000000001, result.power <= 14000000000
+{
+    transition {
+        argument < 0 -> reduce(((0 - (argument + 1)) as u64) + 1, true),
+        _ -> reduce(argument as u64, false)
+    }
+}
+
+// Reduce the magnitude before rounding the remainder. The extra nine
+// digits keep the error in the multiple of ln(2) small even at i64::MIN.
+machine reduce(
+    magnitude: u64,
+    negative: bool
+) -> Scaled
+    requires magnitude <= 9223372036854775808
+    ensures result.coefficient >= 1000000000000000000, result.coefficient <= 3000000000000000000, result.power >= -14000000001, result.power <= 14000000000
+{
+    let whole: u64 = magnitude / 693147181;
+    let residual: u64 = (magnitude % 693147181) * 1000000000;
+    let correction: u64 = whole * 440054690 + whole * 582767878 / 1000000000;
+    let reduced: u64 = residual + correction;
+    let power: i64 = (whole + reduced / 693147180559945309) as i64;
+    let remainder: u64 = reduced % 693147180559945309;
+    transition {
+        negative -> Scaled {
+                coefficient: series(693147180559945309 - remainder),
+                power: 0 - power - 1
+            },
+        _ -> Scaled { coefficient: series(remainder), power: power }
+    }
+}
+
+machine product(
+    left: u64,
+    right: u64
+) -> u64
+    requires left <= 2500000000000000000, right <= 700000000000000000
+    ensures result <= 1750000000000000000
+{
+    let wide: u128 = (left as u128) * (right as u128);
+    transition {
+        _ -> ((wide / 1000000000000000000) as u64)
+    }
+}
+
+// Degree 20 on [0, ln 2]. Each stage rounds down once.
+machine series(
+    fraction: u64
+) -> u64
+    requires fraction <= 693147180559945310
+    ensures result >= 1000000000000000000, result <= 3000000000000000000
+{
+    let stage21: u64 = 1000000000000000000;
+    let stage20: u64 = 1000000000000000000 + product(stage21, fraction) / 20;
+    let stage19: u64 = 1000000000000000000 + product(stage20, fraction) / 19;
+    let stage18: u64 = 1000000000000000000 + product(stage19, fraction) / 18;
+    let stage17: u64 = 1000000000000000000 + product(stage18, fraction) / 17;
+    let stage16: u64 = 1000000000000000000 + product(stage17, fraction) / 16;
+    let stage15: u64 = 1000000000000000000 + product(stage16, fraction) / 15;
+    let stage14: u64 = 1000000000000000000 + product(stage15, fraction) / 14;
+    let stage13: u64 = 1000000000000000000 + product(stage14, fraction) / 13;
+    let stage12: u64 = 1000000000000000000 + product(stage13, fraction) / 12;
+    let stage11: u64 = 1000000000000000000 + product(stage12, fraction) / 11;
+    let stage10: u64 = 1000000000000000000 + product(stage11, fraction) / 10;
+    let stage9: u64 = 1000000000000000000 + product(stage10, fraction) / 9;
+    let stage8: u64 = 1000000000000000000 + product(stage9, fraction) / 8;
+    let stage7: u64 = 1000000000000000000 + product(stage8, fraction) / 7;
+    let stage6: u64 = 1000000000000000000 + product(stage7, fraction) / 6;
+    let stage5: u64 = 1000000000000000000 + product(stage6, fraction) / 5;
+    let stage4: u64 = 1000000000000000000 + product(stage5, fraction) / 4;
+    let stage3: u64 = 1000000000000000000 + product(stage4, fraction) / 3;
+    let stage2: u64 = 1000000000000000000 + product(stage3, fraction) / 2;
+    let stage1: u64 = 1000000000000000000 + product(stage2, fraction) / 1;
+    transition {
+        _ -> stage1
+    }
+}
+
+// Natural logarithm of value / 10^9, returned in billionths.
+public machine ln_billionths(
+    value: u64
+) -> i64
+    requires value > 0
+{
+    // Interpret the raw bits at scale 10^18 and add ln(10^9) at the end.
+    let offset: i64 = normalize(value) + 20723265836946411;
+    transition {
+        offset < 0 -> ((offset - 500000) / 1000000),
+        _ -> ((offset + 500000) / 1000000)
+    }
+}
+
+// Return a natural logarithm in quadrillionths for value / 10^18.
+machine normalize(
+    value: u64
+) -> i64
+    requires value > 0
+    ensures result >= -50000000000000000, result <= 6000000000000000
+{
+    transition {
+        value >= 16000000000000000000 -> (log_series(value / 16) + 2772588722239781),
+        value >= 8000000000000000000 -> (log_series(value / 8) + 2079441541679836),
+        value >= 4000000000000000000 -> (log_series(value / 4) + 1386294361119891),
+        value >= 2000000000000000000 -> (log_series(value / 2) + 693147180559945),
+        _ -> lift32(value)
+    }
+}
+
+machine lift32(
+    value: u64
+) -> i64
+    requires value >= 1, value < 2000000000000000000
+    ensures result >= -44100000000000000, result <= 2000000000000000
+{
+    transition {
+        value < 465661288 -> (lift16(value * 4294967296) - 22180709777918250),
+        _ -> lift16(value)
+    }
+}
+
+machine lift16(
+    value: u64
+) -> i64
+    requires value >= 465661288, value < 2000000000000000000
+    ensures result >= -21700000000000000, result <= 2000000000000000
+{
+    transition {
+        value < 30517578125000 -> (lift8(value * 65536) - 11090354888959125),
+        _ -> lift8(value)
+    }
+}
+
+machine lift8(
+    value: u64
+) -> i64
+    requires value >= 30517578125000, value < 2000000000000000000
+    ensures result >= -10500000000000000, result <= 2000000000000000
+{
+    transition {
+        value < 7812500000000000 -> (lift4(value * 256) - 5545177444479562),
+        _ -> lift4(value)
+    }
+}
+
+machine lift4(
+    value: u64
+) -> i64
+    requires value >= 7812500000000000, value < 2000000000000000000
+    ensures result >= -4900000000000000, result <= 2000000000000000
+{
+    transition {
+        value < 125000000000000000 -> (lift2(value * 16) - 2772588722239781),
+        _ -> lift2(value)
+    }
+}
+
+machine lift2(
+    value: u64
+) -> i64
+    requires value >= 125000000000000000, value < 2000000000000000000
+    ensures result >= -2100000000000000, result <= 2000000000000000
+{
+    transition {
+        value < 500000000000000000 -> (lift1(value * 4) - 1386294361119891),
+        _ -> lift1(value)
+    }
+}
+
+machine lift1(
+    value: u64
+) -> i64
+    requires value >= 500000000000000000, value < 2000000000000000000
+    ensures result >= -700000000000000, result <= 2000000000000000
+{
+    transition {
+        value < 1000000000000000000 -> (log_series(value * 2) - 693147180559945),
+        _ -> log_series(value)
+    }
+}
+
+machine log_product(
+    left: u64,
+    right: u64
+) -> u64
+    requires left <= 2000000000000000000, right <= 500000000000000000
+    ensures result <= 1000000000000000000
+{
+    let wide: u128 = (left as u128) * (right as u128);
+    transition {
+        _ -> ((wide / 1000000000000000000) as u64)
+    }
+}
+
+machine log_ratio(
+    difference: u64,
+    total: u64
+) -> u64
+    requires difference <= 1000000000000000000, total >= 2000000000000000000
+    ensures result <= 500000000000000000
+{
+    let scale: u64 = 1000000000000000000;
+    let numerator: u128 = (difference as u128) * (scale as u128);
+    // The numerator is at most 10^36 and the divisor at least 2*10^18.
+    // Apply the resulting upper bound before narrowing the variable quotient.
+    transition {
+        _ -> bounded_ratio(numerator / (total as u128))
+    }
+}
+
+machine bounded_ratio(
+    quotient: u128
+) -> u64
+    ensures result <= 500000000000000000
+{
+    transition {
+        quotient >= 500000000000000000 -> 500000000000000000,
+        _ -> (quotient as u64)
+    }
+}
+
+// ln(value) = 2 atanh((value - 1)/(value + 1)). After normalization
+// the argument is below 1/3. Retain odd powers through degree 39.
+machine log_series(
+    value: u64
+) -> i64
+    requires value >= 1000000000000000000, value < 2000000000000000000
+    ensures result >= 0, result <= 2000000000000000
+{
+    let ratio: u64 = log_ratio(value - 1000000000000000000, value + 1000000000000000000);
+    let squared: u64 = ((ratio as u128) * (ratio as u128) / 1000000000000000000) as u64;
+    let unit: u64 = 1000000000000000000;
+    let stage39: u64 = unit / 39;
+    let stage37: u64 = unit / 37 + log_product(stage39, squared);
+    let stage35: u64 = unit / 35 + log_product(stage37, squared);
+    let stage33: u64 = unit / 33 + log_product(stage35, squared);
+    let stage31: u64 = unit / 31 + log_product(stage33, squared);
+    let stage29: u64 = unit / 29 + log_product(stage31, squared);
+    let stage27: u64 = unit / 27 + log_product(stage29, squared);
+    let stage25: u64 = unit / 25 + log_product(stage27, squared);
+    let stage23: u64 = unit / 23 + log_product(stage25, squared);
+    let stage21: u64 = unit / 21 + log_product(stage23, squared);
+    let stage19: u64 = unit / 19 + log_product(stage21, squared);
+    let stage17: u64 = unit / 17 + log_product(stage19, squared);
+    let stage15: u64 = unit / 15 + log_product(stage17, squared);
+    let stage13: u64 = unit / 13 + log_product(stage15, squared);
+    let stage11: u64 = unit / 11 + log_product(stage13, squared);
+    let stage9: u64 = unit / 9 + log_product(stage11, squared);
+    let stage7: u64 = unit / 7 + log_product(stage9, squared);
+    let stage5: u64 = unit / 5 + log_product(stage7, squared);
+    let stage3: u64 = unit / 3 + log_product(stage5, squared);
+    let stage1: u64 = unit / 1 + log_product(stage3, squared);
+    transition {
+        _ -> ((log_product(stage1, ratio) / 500) as i64)
+    }
+}
+
+// Return one rounded integer only when both endpoints round to it.
+// Between reports the inclusive possible range. OutOfRange means the
+// enclosure cannot be represented in u64. The scaled API remains available.
+public data Billionths {
+    # 0 case Rounded(value: u64);
+    # 1 case Between(lower: u64, upper: u64);
+    # 2 case OutOfRange;
+}
+
+public machine exp_rounded(
+    argument: i64
+) -> Billionths {
+    let value: Scaled = exp_billionths(argument);
+    transition {
+        value.power >= 35 -> Billionths::OutOfRange,
+        value.power <= -33 -> Billionths::Rounded { value: 0 },
+        _ -> enclose(value.coefficient, value.power)
+    }
+}
+
+machine enclose(
+    coefficient: u64,
+    power: i64
+) -> Billionths
+    requires coefficient >= 1000000000000000000, coefficient <= 3000000000000000000, power >= -32, power <= 34
+{
+    let lower: u128 = rounded_endpoint(coefficient - 128, power);
+    let upper: u128 = rounded_endpoint(coefficient + 128, power);
+    transition {
+        upper > 18446744073709551615 -> Billionths::OutOfRange,
+        lower > 18446744073709551615 -> Billionths::OutOfRange,
+        lower == upper -> Billionths::Rounded { value: lower as u64 },
+        _ -> Billionths::Between { lower: lower as u64, upper: upper as u64 }
+    }
+}
+
+machine rounded_endpoint(
+    coefficient: u64,
+    power: i64
+) -> u128
+    requires power >= -32, power <= 34
+{
+    transition {
+        power < 0 -> round_product(coefficient >>((0 - power) as u64), 1),
+        _ -> round_product(coefficient, 1u64 << (power as u64))
+    }
+}
+
+machine round_product(
+    coefficient: u64,
+    multiplier: u64
+) -> u128 {
+    let wide: u128 = (coefficient as u128) * (multiplier as u128);
+    transition {
+        _ -> ((wide + 500000000) / 1000000000)
+    }
+}
