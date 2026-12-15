@@ -1016,6 +1016,15 @@ transports and unverified writers. The `foreign_pointers` count reports
 argument slots per original plan, checked at each visit and publication.
 This does not verify the referenced memory or the external implementation.
 
+A retained normalized foreign call must also return the boundary's
+declared integer result directly from a single block without cleanup.
+At each visit and at publication, trace the wrapper's return register
+back through every intervening copy to the unique call result. Check
+writer identities, source value and scalar type against sealed Psi.
+Relabeling every copy consistently must still fail if the original
+result differs. Other return shapes need their own evidence. This
+check covers selected registers before physical register allocation.
+
 The Omega bridge checks typed site, target, provider and ordered value
 rows with positive and mutated inputs. Raw trace decoding, substitution
 proofs and the full snapshot comparison here run in Rust.
