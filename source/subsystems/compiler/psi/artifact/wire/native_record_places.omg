@@ -234,6 +234,10 @@ public data Locals {
     vacant: u64;
     discard: u64;
     ordered: bool;
+    // A known whole case can be observed only along a straight-line
+    // prefix, while the single affine root remains live.
+    selected_case: u64;
+    closed: bool;
     total: u64;
 }
 
@@ -251,6 +255,8 @@ public machine declarations(
     locals.vacant = 0;
     locals.discard = 0;
     locals.ordered = false;
+    locals.selected_case = 0;
+    locals.closed = false;
     locals.root_count = 0;
     n.ok && locals.count <= locals.slots.length && read_places(bytes, pos, records, locals, 0, n.value as u64)
 }

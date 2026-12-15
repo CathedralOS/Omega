@@ -638,3 +638,39 @@ public machine test_owned_sum_move_requires_the_destination_cleanup(
     bufs.publish_input.struct_args[0].access = 1;
     require_ok(admit(bufs));
 }
+
+// Match the case identity, even when the other case has no fields
+// and its initial payload offset is the same.
+public machine test_local_sum_membership_requires_the_live_subject(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_case(bufs);
+    bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        id_a: 1,
+        id_b: 5,
+        ..
+    };
+    bufs.publish_input.struct_op_count = 2;
+    bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
+        id: 3,
+        result: |scalar_body|::ScalarValue { id: 2, scalar_type: |scalar_body|::boolean_type() },
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 1,
+        ..
+    };
+    bufs.publish_input.op_count = 3;
+    bufs.publish_input.blocks.rows[0].op_count = 3;
+    require_ok(admit(bufs));
+    bufs.publish_input.struct_ops[1].id_b = 3;
+    require_ok(admit(bufs));
+    bufs.publish_input.struct_ops[1].id_a = 2;
+    require_ok(!admit_published(bufs, true));
+    bufs.publish_input.struct_ops[1].id_a = 1;
+    bufs.publish_input.block_exts[0].cleanup_count = 0;
+    require_ok(!admit_published(bufs, true));
+}
