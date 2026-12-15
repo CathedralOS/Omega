@@ -188,6 +188,54 @@ fn unsigned_width(kind: &str) -> Option<u8> {
 }
 
 impl Input {
+    // The admitted foreign wrapper returns the scalar directly. Follow the
+    // selected register path independently of the source-value annotations.
+    pub(super) fn foreign_result(
+        &self,
+        declarations: &[&str],
+        call: usize,
+    ) -> Option<(u64, String)> {
+        if self.rows[call].writes.is_empty() {
+            return None;
+        }
+        assert_eq!(
+            self.blocks,
+            [0, self.rows.len()],
+            "foreign return requires one block"
+        );
+        let (terminator, writers) = self.rows[call..].split_last().unwrap();
+        assert!(terminator.kind.is_empty() && terminator.writes.is_empty());
+        let [mut register] = terminator.reads[..] else {
+            panic!("expected scalar return")
+        };
+        let mut result = None;
+        for (position, writer) in writers.iter().enumerate().rev() {
+            assert_eq!(writer.writes, [register], "redirected foreign return");
+            let target = &self.registers[register];
+            assert_eq!(target.definitions, 1, "ambiguous foreign result");
+            assert_eq!(target.producer, Some(call + position));
+            assert_eq!(target.class, 0);
+            let mut fields = declarations[register].split('~').skip(2);
+            let kind = fields.next().unwrap();
+            let value = fields.next().unwrap().strip_prefix(&format!("InstructionResult{{instruction:SelectedInstructionId({}),source_value:ValueId(",writer.id))
+                .expect("wrong foreign result writer").strip_suffix(")}").unwrap().parse::<u64>().unwrap();
+            let expected = result.get_or_insert_with(|| (value, kind.to_owned()));
+            assert_eq!(expected.0, value, "changed foreign result");
+            assert_eq!(expected.1, kind, "changed foreign result type");
+            if position != 0 {
+                assert_eq!(
+                    writer.kind, "CopyI64",
+                    "unverified foreign result operation"
+                );
+                let [source] = writer.reads[..] else {
+                    panic!("expected unary return copy")
+                };
+                register = source;
+            }
+        }
+        result
+    }
+
     pub(super) fn new(serial: usize, remaining: usize, roster: &str, stream: &str) -> Self {
         let mut parts = stream.split('!');
         let mut registers = Vec::new();
@@ -890,5 +938,35 @@ mod placement_tests {
             })
             .is_err()
         );
+    }
+}
+
+#[test]
+fn byte_foreign_return_follows_the_call_and_every_copy() {
+    let stream = "0~0~i64~InstructionResult{instruction:SelectedInstructionId(1),source_value:ValueId(8)}~None~None~;1~0~i64~InstructionResult{instruction:SelectedInstructionId(2),source_value:ValueId(8)}~None~None~;!NormalizedForeignCall{boundary:BoundaryMachineId(2),ordinal:0}~~0,~v8,;CopyI64~0,~1,~v8,;~1,~~v8,;!";
+    let check = |row: &str| {
+        let declarations = row
+            .split('!')
+            .next()
+            .unwrap()
+            .split_terminator(';')
+            .collect::<Vec<_>>();
+        let input = Input::new(0, 0, "i1.1,i2,t3,", row);
+        assert_eq!(
+            input.foreign_result(&declarations, 0),
+            Some((8, "i64".to_owned()))
+        );
+    };
+    check(stream);
+    for changed in [
+        stream.replace(";~1,~~", ";~0,~~"),
+        stream.replace("CopyI64~0,", "CopyI64~1,"),
+        stream.replace("CopyI64", "NegI64"),
+        stream.replacen("ValueId(8)", "ValueId(7)", 1),
+        stream.replace("InstructionId(1)", "InstructionId(2)"),
+        stream.replacen("i64", "i32", 1),
+        stream.replace("ValueId(8)", "ValueId(7)"),
+    ] {
+        assert!(std::panic::catch_unwind(|| check(&changed)).is_err());
     }
 }

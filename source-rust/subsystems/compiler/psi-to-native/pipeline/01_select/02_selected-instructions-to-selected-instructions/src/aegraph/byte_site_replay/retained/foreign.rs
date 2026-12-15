@@ -16,7 +16,12 @@ pub(super) struct Export {
 }
 
 impl Foreign {
-    pub(super) fn check_exports(&self, expected: &[Export]) {
+    pub(super) fn check_exports(&self, expected: &[Export], result: &(u64, String)) {
+        assert_eq!(
+            self.result.as_ref(),
+            Some(result),
+            "foreign return disagrees with Psi"
+        );
         assert_eq!(
             self.pointers.len(),
             expected.len(),
@@ -38,13 +43,42 @@ impl Call {
         invocation: &CallableInvocation,
         architecture: &str,
         abi: &str,
-    ) -> Vec<Export> {
+    ) -> (Vec<Export>, (u64, String)) {
         let declaration = module
             .boundary_machine(invocation.boundary.unwrap())
             .unwrap();
         assert!(declaration.has_valid_parameter_order());
         let (block, offset) = invocation.position;
-        let operation = &machine.block(&block).unwrap().operations[offset as usize];
+        assert_eq!(machine.entry, block);
+        assert_eq!(machine.blocks.len(), 1);
+        let body = machine.block(&block).unwrap();
+        let operation = &body.operations[offset as usize];
+        assert!(
+            declaration
+                .result
+                .matches_operation_result(&operation.result)
+        );
+        let result = operation
+            .result
+            .as_scalar()
+            .expect("expected scalar foreign result");
+        let terminal_psi::Terminator::Return {
+            value,
+            cleanup_actions,
+            ..
+        } = &body.terminator
+        else {
+            panic!("expected direct foreign return")
+        };
+        assert!(cleanup_actions.is_empty());
+        assert_eq!(
+            *value, result.id,
+            "wrapper does not return the foreign result"
+        );
+        let ScalarType::Integer(integer) = result.scalar_type else {
+            panic!("noninteger foreign result")
+        };
+        assert!(matches!(integer.bits(), Some(8 | 16 | 32 | 64)));
         let OperationKind::BoundaryCall {
             structural_arguments,
             ..
@@ -142,6 +176,12 @@ impl Call {
                 view,
             });
         }
-        exports
+        (
+            exports,
+            (
+                result.id.get(),
+                format!("{:?}", result.scalar_type).replace(' ', ""),
+            ),
+        )
     }
 }

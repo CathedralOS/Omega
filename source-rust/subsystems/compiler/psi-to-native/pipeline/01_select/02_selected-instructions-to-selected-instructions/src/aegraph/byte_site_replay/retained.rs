@@ -50,6 +50,7 @@ struct Call {
 
 #[derive(Debug, PartialEq, Eq)]
 struct Foreign {
+    result: Option<(u64, String)>,
     pointers: Vec<(usize, super::bindings::Pointer)>,
     serial: usize,
     caller: u64,
@@ -302,6 +303,7 @@ impl Audit {
                 arguments.push((index, value, kind.to_owned()));
             }
             self.foreign.push(Foreign {
+                result: input.foreign_result(&registers, position),
                 pointers,
                 serial,
                 caller,
@@ -485,7 +487,7 @@ impl Audit {
                     }
                 } else {
                     let abi = &self.abi(plan.serial, caller).placements;
-                    let exports = call.exports(
+                    let (exports, result) = call.exports(
                         module,
                         machine,
                         invocation,
@@ -509,7 +511,7 @@ impl Audit {
                             && plan.serial == plan.owner
                         {
                             self.check_foreign(call, visit.serial, operation, false)
-                                .check_exports(&exports);
+                                .check_exports(&exports, &result);
                             observed += 1;
                             visits += 1;
                         }
@@ -518,7 +520,7 @@ impl Audit {
                         assert_ne!(visits, 0, "no foreign visit");
                     } else {
                         self.check_foreign(call, plan.serial, operation, true)
-                            .check_exports(&exports);
+                            .check_exports(&exports, &result);
                         observed += 1;
                     }
                     foreign += 1;
