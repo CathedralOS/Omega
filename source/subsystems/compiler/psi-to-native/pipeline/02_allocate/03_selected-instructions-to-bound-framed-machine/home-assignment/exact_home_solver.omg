@@ -177,15 +177,15 @@ machine validate_all_domains_loop(
 }
 
 machine validate_edges_loop(
-    edges: @[SolverEdge; 128],
+    edges: @[SolverEdge],
     edge_len: u64,
     domain_count: u64,
     edge_index: u64
 ) -> bool
-    requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index
+    requires edge_len <= edges.length && edge_index <= edge_len
+    terminates by edge_len - edge_index
 {
-    match edge_index < edge_len && edge_index < MAX_SOLVER_EDGES {
+    match edge_index < edge_len {
         false -> true,
         true -> {
             let edge: SolverEdge = edges[edge_index];
@@ -206,9 +206,9 @@ public machine problem_is_valid(
     match counts_ok {
         false -> false,
         true ->
-            validate_all_domains_loop(problem, 0u64) && validate_edges_loop(@problem.interference, problem.interference_len, problem.domain_count, 0u64)
-                && validate_edges_loop(@problem.early, problem.early_len, problem.domain_count, 0u64) && validate_edges_loop(
-                @problem.copies,
+            validate_all_domains_loop(problem, 0u64) && validate_edges_loop(@problem.interference[..], problem.interference_len, problem.domain_count, 0u64)
+                && validate_edges_loop(@problem.early[..], problem.early_len, problem.domain_count, 0u64) && validate_edges_loop(
+                @problem.copies[..],
                 problem.copies_len,
                 problem.domain_count,
                 0u64
@@ -363,19 +363,19 @@ public machine score_homes(
     }
 }
 
-machine zero_u64_32_loop(
-    buf: @mutable [u64; 32],
+machine fill_u64_slice_loop(
+    buf: @mutable [u64],
     fill_value: u64,
     slot_index: u64
 ) -> u64
-    requires slot_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - slot_index
+    requires slot_index <= buf.length
+    terminates by buf.length - slot_index
 {
-    match slot_index < MAX_SOLVER_DOMAINS {
+    match slot_index < buf.length {
         false -> slot_index,
         true -> {
             buf[slot_index] = fill_value;
-            zero_u64_32_loop(buf, fill_value, slot_index + 1u64)
+            fill_u64_slice_loop(buf, fill_value, slot_index + 1u64)
         }
     }
 }
@@ -586,10 +586,10 @@ public machine mcs_treewidth_bounds(
     problem: @SolverProblem,
     workspace: @mutable ExactSolverWorkspace
 ) -> WidthResult {
-    _ = zero_u64_32_loop(@mutable workspace.adj_masks, 0u64, 0u64);
-    _ = zero_u64_32_loop(@mutable workspace.degrees, 0u64, 0u64);
-    _ = zero_u64_32_loop(@mutable workspace.ranks, UNRANKED_DOMAIN, 0u64);
-    _ = zero_u64_32_loop(@mutable workspace.selected_neighbors, 0u64, 0u64);
+    _ = fill_u64_slice_loop(@mutable workspace.adj_masks[..], 0u64, 0u64);
+    _ = fill_u64_slice_loop(@mutable workspace.degrees[..], 0u64, 0u64);
+    _ = fill_u64_slice_loop(@mutable workspace.ranks[..], UNRANKED_DOMAIN, 0u64);
+    _ = fill_u64_slice_loop(@mutable workspace.selected_neighbors[..], 0u64, 0u64);
     _ = build_mcs_adj_loop(problem, 0u64, workspace);
     _ = compute_mcs_degrees_loop(problem.domain_count, 0u64, workspace);
     mutable chordal: bool = true;
@@ -1308,10 +1308,10 @@ public machine solve_exact_homes(
                         trials: 0u64
                     },
                 false -> {
-                    _ = zero_u64_32_loop(@mutable workspace.earlier_disjoint_mask, 0u64, 0u64);
-                    _ = zero_u64_32_loop(@mutable workspace.earlier_overwrites_mask, 0u64, 0u64);
-                    _ = zero_u64_32_loop(@mutable workspace.earlier_overwritten_by_mask, 0u64, 0u64);
-                    _ = zero_u64_32_loop(@mutable workspace.assigned_homes, UNRANKED_DOMAIN, 0u64);
+                    _ = fill_u64_slice_loop(@mutable workspace.earlier_disjoint_mask[..], 0u64, 0u64);
+                    _ = fill_u64_slice_loop(@mutable workspace.earlier_overwrites_mask[..], 0u64, 0u64);
+                    _ = fill_u64_slice_loop(@mutable workspace.earlier_overwritten_by_mask[..], 0u64, 0u64);
+                    _ = fill_u64_slice_loop(@mutable workspace.assigned_homes[..], UNRANKED_DOMAIN, 0u64);
                     _ = init_order_domains_loop(problem.domain_count, 0u64, workspace);
                     _ = sort_order_domains_loop(problem, 0u64, workspace);
                     mutable cand_cursor: u64 = 0u64;
