@@ -1263,12 +1263,11 @@ machine apply_shifted_alu_fusion_to_block(
     scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u64
-    requires block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
-        && block_len <= 64u64
+    requires block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
 {
     let has_aarch64_shifted: bool = target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
-    match !has_aarch64_shifted || block_len < 2u64 {
+    // Fusion is optional. Larger blocks still use the selected instructions.
+    match !has_aarch64_shifted || block_len < 2u64 || block_len > scratch.shift_rows.length {
         true -> block_len,
         false -> {
             fill_shift_rows(out_selected, block_start, 0u64, block_len, scratch);

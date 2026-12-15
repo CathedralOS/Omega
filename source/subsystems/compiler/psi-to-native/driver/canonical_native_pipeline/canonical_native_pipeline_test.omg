@@ -368,10 +368,9 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
     require_ok(bad_profile.image_byte_length == 0u64);
 }
 
-public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipeline(
+machine seed_published_sum(
     bufs: @mutable CanonicalNativeTestBufs
 )
-    satisfies CanonicalNativePipelineTests::run
     crashes? Trap
 {
     // Publish a real canonical sealed PSIART v4 artifact: main() -> u64 { 19u64 +% 23u64 } (= 42).
@@ -475,6 +474,101 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
         ..
     };
     bufs.publish_input.machine_count = 1u64;
+}
+
+// The entry calls the helper, adds 23 and returns. The helper starts its
+// value numbering at one even though its operations start after the entry.
+machine compile_sum_with_helper(
+    bufs: @mutable CanonicalNativeTestBufs,
+    count: u64
+) -> |driver|::CanonicalNativeResult
+    requires count > 0 && count <= 64
+    crashes? Trap
+{
+    seed_published_sum(bufs);
+    let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::helper");
+    mutable helper: |canonical_publish|::PublishedMachineSpec = bufs.publish_input.machines[0];
+    helper.id = 2;
+    helper.name_start = name;
+    helper.name_len = 12;
+    helper.first_block = 1;
+    helper.result.id = count;
+    bufs.publish_input.machines[1] = helper;
+    bufs.publish_input.machine_count = 2;
+    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
+        id: 1,
+        first_op: 3,
+        op_count: count,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1, value: count },
+        ..
+    };
+    bufs.publish_input.blocks.count = 2;
+    bufs.publish_input.ops[3] = bufs.publish_input.ops[0];
+    bufs.publish_input.ops[0].kind = |scalar_body|::SCALAR_CALL;
+    bufs.publish_input.ops[0].constant = 0;
+    bufs.publish_input.ops[0].callee = 2;
+    add_terms(@mutable bufs.publish_input.ops[3..3 + count], 1);
+    bufs.publish_input.op_count = 3 + count;
+    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(published.ok && published.written > 0 && published.written <= bufs.psiart_bytes.length);
+    |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[..published.written],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    )
+
+    machine add_terms(
+        ops: @mutable [|scalar_body|::ScalarOperation],
+        index: u64
+    )
+        requires index <= ops.length
+        terminates by ops.length - index
+    {
+        transition index < ops.length {
+            true -> {
+                ops[index] = |scalar_body|::ScalarOperation {
+                    id: index + 1,
+                    result: |scalar_body|::ScalarValue {
+                        id: index + 1,
+                        scalar_type: |scalar_body|::unsigned_type(64u16)
+                    },
+                    kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+                    left: index,
+                    right: 1,
+                    ..
+                };
+                add_terms(ops, index + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_program_offsets_are_independent_of_machine_value_ids(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    let full: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, 63);
+    require_ok(full.admitted && full.machine_count == 2 && full.abstract_operation_count == 66 && full.image_byte_length > 0);
+    let over: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, 64);
+    require_ok(!over.admitted && over.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
+    require_ok(over.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE && over.refusal_site == 2 && over.image_byte_length == 0);
+}
+
+public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipeline(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    seed_published_sum(bufs);
 
     let pub_res: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,

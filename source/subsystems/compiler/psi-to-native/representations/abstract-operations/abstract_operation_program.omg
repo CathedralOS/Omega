@@ -94,7 +94,8 @@ public const ADMIT_REFUSAL_CAPACITY: u32 = 12u32;
 public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
 
 public const MAX_ABSTRACT_FUNCTIONS: u64 = 8u64;
-public const MAX_ABSTRACT_OPERATIONS: u64 = 64u64;
+// Instructions share a flat program table. Value identifiers restart in each function.
+public const MAX_ABSTRACT_OPERATIONS: u64 = MAX_ABSTRACT_FUNCTIONS * 64u64;
 public const MAX_ABSTRACT_BLOCKS: u64 = MAX_ABSTRACT_OPERATIONS;
 public const MAX_ABSTRACT_CALL_ARGS: u64 = 8u64;
 
@@ -216,7 +217,7 @@ public data AdmittedNativeInputProgram {
     operation_count: u64;
     functions: [AdmittedFunctionInput; 8];
     blocks: [AdmittedBlockInput; MAX_ABSTRACT_BLOCKS];
-    operations: [AdmittedOpInput; 64];
+    operations: [AdmittedOpInput; MAX_ABSTRACT_OPERATIONS];
 }
 
 public data AbstractFunctionEntry [copy] {
@@ -290,7 +291,7 @@ public data AbstractOperationProgram {
     operation_count: u64;
     functions: [AbstractFunctionEntry; 8];
     blocks: [AbstractBlockEntry; MAX_ABSTRACT_BLOCKS];
-    operations: [AbstractOperationEntry; 64];
+    operations: [AbstractOperationEntry; MAX_ABSTRACT_OPERATIONS];
     terminators: [AbstractTerminatorEntry; MAX_ABSTRACT_BLOCKS];
 }
 

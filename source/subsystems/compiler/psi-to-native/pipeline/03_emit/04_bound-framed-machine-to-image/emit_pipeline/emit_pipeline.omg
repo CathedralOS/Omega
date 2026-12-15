@@ -6740,7 +6740,7 @@ public machine emit_bound_program_to_image(
                             encoded_count: cursor.encoded_count
                         },
                     false -> {
-                        mutable events: [u8; 64];
+                        mutable events: [u8; |bound_ir|::MAX_BOUND_INSTRUCTIONS];
                         match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                             true -> x86_flag_events(@prog.instructions[istart..istart + ilen], @mutable events[..ilen], 0),
                             false -> {}
