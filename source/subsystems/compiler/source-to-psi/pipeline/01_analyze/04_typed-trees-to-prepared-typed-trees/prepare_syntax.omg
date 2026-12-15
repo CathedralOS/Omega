@@ -24,6 +24,7 @@
 //     direct index telescope verification, and applied-domain instantiation.
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -52,7 +53,7 @@ const WORKLIST_CAP: u64 = 512u64;
 const WORKLIST_FUEL: u64 = 8192u64;
 const MAX_U64: u64 = 18446744073709551615u64;
 const MAX_U32_U64: u64 = 4294967295u64;
-const MAX_I64_MAGNITUDE: u64 = 9223372036854775807u64;
+const MIN_I64_MAGNITUDE: u64 = 9223372036854775808u64;
 const MAX_SPEC_TYPE_ARGS: u64 = 16u64;
 const MAX_TEMPLATE_BINDERS: u64 = 32u64;
 const MAX_CONST_GROUP_SIZE: u64 = 64u64;
@@ -969,37 +970,99 @@ machine checked_shl_u64(
     }
 }
 
-// Nonnegative operands occupy one fewer value bit in a signed carrier.
-// An unlanded integer retains the evaluator's full u64 range.
-machine positive_limit(
+// Prepared integers hold nonnegative values in u64 and negative values in
+// i64. A landed operation constrains both operands and the result. Anonymous
+// operands keep the full prepared range until an actual destination is known.
+data IntegerRange [copy] {
+    positive: u64;
+    negative: u64;
+    anonymous: bool;
+}
+
+machine integer_range(
     typed: @|tside|::TypedSyntaxSideTable,
     type_id: u32
-) -> u64 {
-    transition |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_INT {
-        false -> MAX_U64,
-        true -> {
-            let width: u32 = |tside|::type_data_b(@typed.pool, type_id);
-            let unsigned_limit: u64 = match width > 0 && width < 64 {
-                true -> (1u64 << (width as u64)) - 1u64,
-                false -> MAX_U64
-            };
-            match |tside|::type_data_a(@typed.pool, type_id) == 1 {
-                true -> unsigned_limit >> 1u64,
-                false -> unsigned_limit
-            }
-        }
+) -> IntegerRange {
+    let kind: u8 = |tside|::type_kind(@typed.pool, type_id);
+    let width: u32 = |tside|::type_data_b(@typed.pool, type_id);
+    let mask: u64 = match kind == |tside|::TY_KIND_INT && width > 0 && width < 64 {
+        true -> (1u64 << (width as u64)) - 1u64,
+        false -> MAX_U64
+    };
+    match {
+        kind == |tside|::TY_KIND_UNTYPED_INT -> IntegerRange {
+                positive: MAX_U64,
+                negative: MIN_I64_MAGNITUDE,
+                anonymous: true
+            },
+        kind == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, type_id) == 1 ->
+            IntegerRange {
+                positive: mask >> 1,
+                negative: (mask >> 1) + 1,
+                anonymous: false
+            },
+        _ -> IntegerRange { positive: mask, negative: 0, anonymous: false }
     }
 }
 
-// Rust substituted_const_int folds only exact add, subtract and multiply.
-// Keep executable suffixes for Stage 05. A statically overflowing trap
-// still needs a crash route before it can be admitted.
+machine is_integer(
+    value: |pside|::ConstValue
+) -> bool {
+    value.kind == |pside|::CONST_UINT || value.kind == |pside|::CONST_INT
+}
+
+machine as_literal(
+    value: |pside|::ConstValue
+) -> |numbers|::IntegerLiteral {
+    match value.kind == |pside|::CONST_INT {
+        true -> |numbers|::int_lit_from_value(value.i64_val),
+        false -> |numbers|::IntegerLiteral { magnitude: value.u64_val, .. }
+    }
+}
+
+machine admits(
+    limits: IntegerRange,
+    value: |numbers|::IntegerLiteral
+) -> bool {
+    match value.negative {
+        true -> value.magnitude <= limits.negative,
+        false -> value.magnitude <= limits.positive
+    }
+}
+
+machine integer_result(
+    negative: bool,
+    magnitude: u64,
+    limits: IntegerRange,
+    policy: u8,
+    span_start: u64,
+    span_end: u64,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |pside|::ConstValue {
+    let literal: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+        negative: negative && magnitude != 0,
+        magnitude: magnitude,
+        ..
+    };
+    match {
+        !admits(limits, literal) -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
+            |pside|::const_none()
+        },
+        policy == |numeric|::ARITH_TRAPPING -> |pside|::const_none(),
+        literal.negative -> |pside|::const_int(|numbers|::int_lit_value_i64(literal).value),
+        _ -> |pside|::const_uint(magnitude)
+    }
+}
+
+// Rust substituted_const_int folds exact +, - and *. Combine signs before
+// checking the unsigned magnitude so that MIN is never negated as an i64.
 machine prepare_arithmetic(
     op: u8,
     policy: u8,
-    left: u64,
-    right: u64,
-    limit: u64,
+    left: |numbers|::IntegerLiteral,
+    right: |numbers|::IntegerLiteral,
+    limits: IntegerRange,
     span_start: u64,
     span_end: u64,
     require_const: bool,
@@ -1011,24 +1074,79 @@ machine prepare_arithmetic(
             |pside|::const_none()
         },
         policy != |numeric|::ARITH_EXACT && policy != |numeric|::ARITH_TRAPPING -> |pside|::const_none(),
+        !admits(limits, left) || !admits(limits, right) -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
+            |pside|::const_none()
+        },
         _ -> {
-            let outcome: |const_sub|::ConstIntEvalOutcome = |const_sub|::evaluate_exact_const_binary_u64(op, left, right, limit);
-            match {
-                outcome.status != |const_sub|::EVAL_VALUE -> {
+            let product: bool = op == |const_sub|::BINOP_MUL;
+            let right_negative: bool = right.negative != (op == |const_sub|::BINOP_SUB);
+            let magnitude_op: u8 = match {
+                product -> |const_sub|::BINOP_MUL,
+                left.negative == right_negative -> |const_sub|::BINOP_ADD,
+                _ -> |const_sub|::BINOP_SUB
+            };
+            let swap: bool = left.magnitude < right.magnitude;
+            let negative: bool = match {
+                product -> left.negative != right.negative,
+                swap -> right_negative,
+                _ -> left.negative
+            };
+            let outcome: |const_sub|::ConstIntEvalOutcome = match swap {
+                true -> |const_sub|::evaluate_exact_const_binary_u64(magnitude_op, right.magnitude, left.magnitude, MAX_U64),
+                false -> |const_sub|::evaluate_exact_const_binary_u64(magnitude_op, left.magnitude, right.magnitude, MAX_U64)
+            };
+            match outcome.status == |const_sub|::EVAL_VALUE {
+                false -> {
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
                     |pside|::const_none()
                 },
-                policy == |numeric|::ARITH_TRAPPING -> |pside|::const_none(),
-                _ -> |pside|::const_uint(outcome.value)
+                true -> integer_result(negative, outcome.value, limits, policy, span_start, span_end, prepared)
             }
         }
+    }
+}
+
+machine prepare_division(
+    remainder: bool,
+    policy: u8,
+    left: |numbers|::IntegerLiteral,
+    right: |numbers|::IntegerLiteral,
+    limits: IntegerRange,
+    span_start: u64,
+    span_end: u64,
+    require_const: bool,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> |pside|::ConstValue {
+    match {
+        policy != |numeric|::ARITH_EXACT && (require_const || policy != |numeric|::ARITH_TRAPPING) -> {
+            match require_const {
+                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
+                false -> {}
+            };
+            |pside|::const_none()
+        },
+        right.magnitude == 0 -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DIV_BY_ZERO, span_start, span_end, 0);
+            |pside|::const_none()
+        },
+        !admits(limits, left) || !admits(limits, right) || (!limits.anonymous && left.negative && left.magnitude == limits.negative && right.negative && right.magnitude == 1) -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
+            |pside|::const_none()
+        },
+        limits.anonymous && (remainder || left.magnitude % right.magnitude != 0) -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0);
+            |pside|::const_none()
+        },
+        remainder -> integer_result(left.negative, left.magnitude % right.magnitude, limits, policy, span_start, span_end, prepared),
+        _ -> integer_result(left.negative != right.negative, left.magnitude / right.magnitude, limits, policy, span_start, span_end, prepared)
     }
 }
 
 machine eval_binary_const(
     operator: |exprs|::BinaryOperator,
     policy: u8,
-    limit: u64,
+    limits: IntegerRange,
     left: |pside|::ConstValue,
     right: |pside|::ConstValue,
     span_start: u64,
@@ -1036,82 +1154,59 @@ machine eval_binary_const(
     require_const: bool,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> |pside|::ConstValue {
-    transition left.kind == |pside|::CONST_NONE || right.kind == |pside|::CONST_NONE {
-        true -> {
+    match {
+        left.kind == |pside|::CONST_NONE || right.kind == |pside|::CONST_NONE -> {
             match require_const {
-                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
                 false -> {}
             };
             |pside|::const_none()
         },
-        false -> {
-            transition left.kind == |pside|::CONST_BOOL && right.kind == |pside|::CONST_BOOL {
-                true ->
-                    match operator {
-                        |exprs|::BinaryOperator::And -> |pside|::const_bool(left.bool_val && right.bool_val),
-                        |exprs|::BinaryOperator::Or -> |pside|::const_bool(left.bool_val || right.bool_val),
-                        |exprs|::BinaryOperator::Equal -> |pside|::const_bool(left.bool_val == right.bool_val),
-                        |exprs|::BinaryOperator::NotEqual -> |pside|::const_bool(left.bool_val != right.bool_val),
-                        _ -> |pside|::const_none()
-                    },
-                false -> {
-                    transition left.kind == |pside|::CONST_UINT && right.kind == |pside|::CONST_UINT {
+        left.kind == |pside|::CONST_BOOL && right.kind == |pside|::CONST_BOOL ->
+            match operator {
+                |exprs|::BinaryOperator::And -> |pside|::const_bool(left.bool_val && right.bool_val),
+                |exprs|::BinaryOperator::Or -> |pside|::const_bool(left.bool_val || right.bool_val),
+                |exprs|::BinaryOperator::Equal -> |pside|::const_bool(left.bool_val == right.bool_val),
+                |exprs|::BinaryOperator::NotEqual -> |pside|::const_bool(left.bool_val != right.bool_val),
+                _ -> |pside|::const_none()
+            },
+        is_integer(left) && is_integer(right) -> {
+            let lhs: |numbers|::IntegerLiteral = as_literal(left);
+            let rhs: |numbers|::IntegerLiteral = as_literal(right);
+            let left_value: u64 = lhs.magnitude;
+            let right_value: u64 = rhs.magnitude;
+            let equal: bool = lhs.negative == rhs.negative && left_value == right_value;
+            let less: bool = match {
+                lhs.negative != rhs.negative -> lhs.negative,
+                lhs.negative -> left_value > right_value,
+                _ -> left_value < right_value
+            };
+            match operator {
+                |exprs|::BinaryOperator::Add ->
+                    prepare_arithmetic(|const_sub|::BINOP_ADD, policy, lhs, rhs, limits, span_start, span_end, require_const, prepared),
+                |exprs|::BinaryOperator::Subtract ->
+                    prepare_arithmetic(|const_sub|::BINOP_SUB, policy, lhs, rhs, limits, span_start, span_end, require_const, prepared),
+                |exprs|::BinaryOperator::Multiply ->
+                    prepare_arithmetic(|const_sub|::BINOP_MUL, policy, lhs, rhs, limits, span_start, span_end, require_const, prepared),
+                |exprs|::BinaryOperator::Divide -> prepare_division(false, policy, lhs, rhs, limits, span_start, span_end, require_const, prepared),
+                |exprs|::BinaryOperator::Modulo -> prepare_division(true, policy, lhs, rhs, limits, span_start, span_end, require_const, prepared),
+                |exprs|::BinaryOperator::Equal -> |pside|::const_bool(equal),
+                |exprs|::BinaryOperator::NotEqual -> |pside|::const_bool(!equal),
+                |exprs|::BinaryOperator::Less -> |pside|::const_bool(less),
+                |exprs|::BinaryOperator::LessOrEqual -> |pside|::const_bool(less || equal),
+                |exprs|::BinaryOperator::Greater -> |pside|::const_bool(!less && !equal),
+                |exprs|::BinaryOperator::GreaterOrEqual -> |pside|::const_bool(!less),
+                _ ->
+                    match lhs.negative || rhs.negative {
                         true -> {
-                            let left_value: u64 = left.u64_val;
-                            let right_value: u64 = right.u64_val;
+                            match require_const {
+                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0),
+                                false -> {}
+                            };
+                            |pside|::const_none()
+                        },
+                        false ->
                             match operator {
-                                |exprs|::BinaryOperator::Add ->
-                                    prepare_arithmetic(
-                                        |const_sub|::BINOP_ADD,
-                                        policy,
-                                        left_value,
-                                        right_value,
-                                        limit,
-                                        span_start,
-                                        span_end,
-                                        require_const,
-                                        prepared
-                                    ),
-                                |exprs|::BinaryOperator::Subtract ->
-                                    prepare_arithmetic(
-                                        |const_sub|::BINOP_SUB,
-                                        policy,
-                                        left_value,
-                                        right_value,
-                                        limit,
-                                        span_start,
-                                        span_end,
-                                        require_const,
-                                        prepared
-                                    ),
-                                |exprs|::BinaryOperator::Multiply ->
-                                    prepare_arithmetic(
-                                        |const_sub|::BINOP_MUL,
-                                        policy,
-                                        left_value,
-                                        right_value,
-                                        limit,
-                                        span_start,
-                                        span_end,
-                                        require_const,
-                                        prepared
-                                    ),
-                                |exprs|::BinaryOperator::Divide ->
-                                    match right_value == 0u64 {
-                                        true -> {
-                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DIV_BY_ZERO, span_start, span_end, 0u32);
-                                            |pside|::const_none()
-                                        },
-                                        false -> |pside|::const_uint(left_value / right_value)
-                                    },
-                                |exprs|::BinaryOperator::Modulo ->
-                                    match right_value == 0u64 {
-                                        true -> {
-                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DIV_BY_ZERO, span_start, span_end, 0u32);
-                                            |pside|::const_none()
-                                        },
-                                        false -> |pside|::const_uint(left_value % right_value)
-                                    },
                                 |exprs|::BinaryOperator::BitwiseAnd -> |pside|::const_uint(left_value & right_value),
                                 |exprs|::BinaryOperator::BitwiseOr -> |pside|::const_uint(left_value | right_value),
                                 |exprs|::BinaryOperator::BitwiseXor -> |pside|::const_uint(left_value ^ right_value),
@@ -1124,20 +1219,12 @@ machine eval_binary_const(
                                             |pside|::const_none()
                                         }
                                     },
-                                |exprs|::BinaryOperator::Equal -> |pside|::const_bool(left_value == right_value),
-                                |exprs|::BinaryOperator::NotEqual -> |pside|::const_bool(left_value != right_value),
-                                |exprs|::BinaryOperator::Less -> |pside|::const_bool(left_value < right_value),
-                                |exprs|::BinaryOperator::LessOrEqual -> |pside|::const_bool(left_value <= right_value),
-                                |exprs|::BinaryOperator::Greater -> |pside|::const_bool(left_value > right_value),
-                                |exprs|::BinaryOperator::GreaterOrEqual -> |pside|::const_bool(left_value >= right_value),
                                 _ -> |pside|::const_none()
                             }
-                        },
-                        false -> |pside|::const_none()
                     }
-                }
             }
-        }
+        },
+        _ -> |pside|::const_none()
     }
 }
 
@@ -1426,16 +1513,22 @@ machine finish_prep_expr(
                     let node: |exprs|::ExpressionNode = tables.expressions.nodes[expr_slot];
                     let evaluated: |pside|::ConstValue = match node {
                         |exprs|::ExpressionNode::Integer { value,.. } ->
-                            match value.negative {
-                                false -> |pside|::const_uint(value.magnitude),
-                                true ->
-                                    match value.magnitude <= MAX_I64_MAGNITUDE {
-                                        true -> |pside|::const_int(0i64 - (value.magnitude as i64)),
-                                        false -> {
-                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0u32);
-                                            |pside|::const_none()
-                                        }
-                                    }
+                            match {
+                                value.is_large -> {
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
+                                    |pside|::const_none()
+                                },
+                                value.negative ->
+                                    integer_result(
+                                        true,
+                                        value.magnitude,
+                                        integer_range(typed, typed.expr_types[expr_slot]),
+                                        |numeric|::ARITH_EXACT,
+                                        span_start,
+                                        span_end,
+                                        prepared
+                                    ),
+                                _ -> |pside|::const_uint(value.magnitude)
                             },
                         |exprs|::ExpressionNode::Boolean { value } -> |pside|::const_bool(value),
                         |exprs|::ExpressionNode::Name { .. } -> {
@@ -1489,8 +1582,40 @@ machine finish_prep_expr(
                         |exprs|::ExpressionNode::Binary { expression } -> {
                             let left: |pside|::ConstValue = get_expr_const(prepared, expression.left);
                             let right: |pside|::ConstValue = get_expr_const(prepared, expression.right);
-                            let limit: u64 = positive_limit(typed, typed.expr_types[expr_slot]);
-                            eval_binary_const(expression.operator, expression.policy, limit, left, right, span_start, span_end, require_const, prepared)
+                            let result_type: u32 = typed.expr_types[expr_slot];
+                            // A comparison lands at its operands' common integer type,
+                            // never at the boolean result. Two anonymous numbers have
+                            // no integer comparison carrier.
+                            let comparison: bool = result_type == |tside|::TYPE_BOOL && is_integer(left) && is_integer(right);
+                            let lhs: u64 = expression.left.arena_index as u64;
+                            let rhs: u64 = expression.right.arena_index as u64;
+                            let carrier: u32 = match comparison && lhs > 0 && lhs <= typed.expr_types.length && rhs > 0 && rhs <= typed.expr_types.length {
+                                true -> |tside|::unify_types(@typed.pool, typed.expr_types[lhs - 1], typed.expr_types[rhs - 1]),
+                                false -> result_type
+                            };
+                            let limits: IntegerRange = integer_range(typed, carrier);
+                            match {
+                                comparison && limits.anonymous -> {
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0);
+                                    |pside|::const_none()
+                                },
+                                comparison && (!admits(limits, as_literal(left)) || !admits(limits, as_literal(right))) -> {
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
+                                    |pside|::const_none()
+                                },
+                                _ ->
+                                    eval_binary_const(
+                                        expression.operator,
+                                        expression.policy,
+                                        limits,
+                                        left,
+                                        right,
+                                        span_start,
+                                        span_end,
+                                        require_const,
+                                        prepared
+                                    )
+                            }
                         },
                         |exprs|::ExpressionNode::Cast { expression } -> get_expr_const(prepared, expression.value),
                         |exprs|::ExpressionNode::Membership { expression } -> {
@@ -1794,9 +1919,29 @@ public machine prepare_const_declaration(
                     match |pside|::is_ok(prepared) {
                         true -> {
                             let result: |pside|::ConstValue = get_expr_const(prepared, declaration.initializer);
-                            |pside|::set_sym_const(prepared, const_sym, result);
-                            |pside|::set_const_eval_state(prepared, const_sym, |pside|::CONST_STATE_EVALUATED);
-                            prepared.metrics.const_folded_count = increment_u32_saturating(prepared.metrics.const_folded_count);
+                            let sym_slot: u64 = (const_sym - 1) as u64;
+                            let declared: u32 = match sym_slot < typed.sym_types.length {
+                                true -> typed.sym_types[sym_slot],
+                                false -> |tside|::TYPE_NONE
+                            };
+                            match is_integer(result) && |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_INT && !admits(
+                                    integer_range(typed, declared),
+                                    as_literal(result)
+                                ) {
+                                true -> {
+                                    let index: u64 = declaration.initializer.arena_index as u64;
+                                    let span: |rel|::SyntaxSpan = match index > 0 && index <= tables.expressions.spans.length {
+                                        true -> tables.expressions.spans[index - 1].span,
+                                        false -> |rel|::SyntaxSpan { .. }
+                                    };
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span.start, span.end, const_sym);
+                                },
+                                false -> {
+                                    |pside|::set_sym_const(prepared, const_sym, result);
+                                    |pside|::set_const_eval_state(prepared, const_sym, |pside|::CONST_STATE_EVALUATED);
+                                    prepared.metrics.const_folded_count = increment_u32_saturating(prepared.metrics.const_folded_count);
+                                }
+                            };
                         },
                         false -> {}
                     };

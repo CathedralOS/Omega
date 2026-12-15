@@ -186,7 +186,8 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
             negation: false
         }
     };
-    // 8: 1 - 10 (underflow)
+    // 8: 1u64 - 10u64 (underflow)
+    typed.expr_types[8] = |tside|::TYPE_U64;
     tables.expressions.nodes[8] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(4u64),
@@ -214,6 +215,88 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(8u64),.. }, sym_gamma, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
+}
+
+public machine test_signed_difference_and_named_operands()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let first_name: u32 = |rside|::intern_name(@mutable resolved.names, "A");
+    let second_name: u32 = |rside|::intern_name(@mutable resolved.names, "B");
+    let first: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, first_name, true, 0, 0, 1);
+    let second: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, second_name, true, 1, 2, 3);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    // A = 0 - 1. B = A * 128.
+    tables.expressions.nodes[0] = make_uint_node(0);
+    tables.expressions.nodes[1] = make_uint_node(1);
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            operator: |exprs|::BinaryOperator::Subtract,
+            right: make_handle(1),
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.nodes[3] = make_name_node();
+    resolved.expr_syms[3] = first;
+    tables.expressions.nodes[4] = make_uint_node(128);
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(3),
+            operator: |exprs|::BinaryOperator::Multiply,
+            right: make_handle(4),
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.count = 6;
+    typed.expr_types[2] = |tside|::TYPE_UNTYPED_INT;
+    typed.expr_types[5] = |tside|::TYPE_I16;
+    let a: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(2), .. };
+    let b: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(5), .. };
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, b, second, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    let value: |pside|::ConstValue = |pside|::get_sym_const(@prepared, second);
+    require_ok(value.kind == |pside|::CONST_INT && value.i64_val == -128i64);
+
+    // An anonymous difference must fit its declared destination even if unused.
+    match first > 0 && first as u64 <= typed.sym_types.length {
+        false -> require_ok(false),
+        true -> {
+            typed.sym_types[(first - 1) as u64] = |tside|::TYPE_U8;
+        }
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
+    require_ok(|pside|::get_sym_const(@prepared, first).kind == |pside|::CONST_NONE);
+
+    // Neither forming MIN nor reusing it may negate it in i64.
+    match first > 0 && first as u64 <= typed.sym_types.length {
+        false -> require_ok(false),
+        true -> {
+            typed.sym_types[(first - 1) as u64] = |tside|::TYPE_I64;
+        }
+    };
+    tables.expressions.nodes[1] = make_uint_node(9223372036854775808u64);
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(-1), .. };
+    typed.expr_types[4] = |tside|::TYPE_I64;
+    typed.expr_types[5] = |tside|::TYPE_I64;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, a, first, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::get_sym_const(@prepared, first).i64_val == -9223372036854775808i64);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, b, second, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 }
 
 public machine test_const_eval_dependency_group_and_cycles()

@@ -14,6 +14,7 @@
 use {syntax_trees_text}/declarations.omg as decl;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/semantic-records/bit_ranges.omg as bits;
 use {stage05_typing_types}/literals.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
@@ -721,6 +722,9 @@ machine push_stmt_handles_rev(
 
 machine append_call_args_from_span(
     tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    signature: u32,
     span: |rel|::PageHandleSpan,
     val_map: @ExprValueMap,
     program: @mutable |lpir|::LoweredProgram
@@ -733,7 +737,7 @@ machine append_call_args_from_span(
             let count: u64 = span.count as u64;
             transition base <= tables.expressions.expression_handles.length && count <= tables.expressions.expression_handles.length - base {
                 true -> {
-                    loop (tables, base, 0u64, count, val_map, program);
+                    loop (tables, typed, prepared, signature, base, 0u64, count, val_map, program);
                     args_start
                 },
                 false -> {
@@ -746,6 +750,9 @@ machine append_call_args_from_span(
 
     machine loop(
         tables: @|trees|::SyntaxTreeTables,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        signature: u32,
         base: u64,
         offset: u64,
         count: u64,
@@ -757,9 +764,20 @@ machine append_call_args_from_span(
     {
         transition offset < count && |lpir|::is_ok(program) {
             true -> {
-                let val_id: u32 = get_expr_val(val_map, tables.expressions.expression_handles[base + offset]);
+                let argument: |rel|::PageHandle = tables.expressions.expression_handles[base + offset];
+                let val_id: u32 = get_expr_val(val_map, argument);
+                let kind: u8 = |tside|::type_kind(@typed.pool, signature);
+                let first: u32 = |tside|::type_data_a(@typed.pool, signature);
+                let param_base: u64 = first as u64;
+                let destination: u32 = match {
+                    kind == |tside|::TY_KIND_ARRAY -> first,
+                    kind == |tside|::TY_KIND_MACHINE && offset < |tside|::type_data_b(@typed.pool, signature) as u64 && param_base <= |tside|::MAX_TYPE_ARGS && offset < |tside|::MAX_TYPE_ARGS - param_base ->
+                        typed.pool.args[param_base + offset],
+                    _ -> |tside|::TYPE_NONE
+                };
+                _ = land_integer_destination(tables, typed, prepared, argument, val_id, destination, program);
                 _ = |lpir|::append_arg(program, val_id);
-                loop (tables, base, offset + 1u64, count, val_map, program)
+                loop (tables, typed, prepared, signature, base, offset + 1u64, count, val_map, program)
             },
             false -> {}
         }
@@ -773,6 +791,7 @@ machine emit_literal(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     block: u32,
     constructor: u32,
     type_id: u32,
@@ -798,7 +817,7 @@ machine emit_literal(
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner);
             |lpir|::VALUE_NONE
         },
-        !collect(source, tables, resolved, owner, values, base, 0, count, @mutable operands[..]) -> {
+        !collect(source, tables, resolved, typed, prepared, program, owner, values, base, 0, count, @mutable operands[..]) -> {
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner);
             |lpir|::VALUE_NONE
         },
@@ -823,6 +842,9 @@ machine emit_literal(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        program: @mutable |lpir|::LoweredProgram,
         owner: u32,
         values: @ExprValueMap,
         base: u64,
@@ -848,8 +870,9 @@ machine emit_literal(
                         transition pos < ordered.length && ordered[pos] == |lpir|::VALUE_NONE {
                             false -> false,
                             true -> {
+                                _ = land_integer_destination(tables, typed, prepared, init.value, value, get_sym_type(typed, child), program);
                                 ordered[pos] = value;
-                                collect(source, tables, resolved, owner, values, base, offset + 1, count, ordered)
+                                collect(source, tables, resolved, typed, prepared, program, owner, values, base, offset + 1, count, ordered)
                             }
                         }
                     }
@@ -985,6 +1008,37 @@ machine check_integer_destination(
     }
 }
 
+// The wire publisher interprets untyped integers as unsigned u64. Bind
+// an anonymous constant to the checked carrier of its consuming instruction
+// before publishing, keeping its full sign-extended payload.
+machine land_integer_destination(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    expression: |rel|::PageHandle,
+    value_id: u32,
+    destination: u32,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    check_integer_destination(tables, typed, prepared, expression, destination, program);
+    let original: u32 = get_expr_type(typed, expression);
+    transition |lpir|::is_ok(program) && original == |tside|::TYPE_UNTYPED_INT && |tside|::type_kind(@typed.pool, destination) == |tside|::TY_KIND_INT
+            && value_id > 0 && value_id <= program.inst_count && value_id as u64 <= program.insts.length {
+        false -> original,
+        true -> {
+            let slot: u64 = (value_id - 1) as u64;
+            let inst: |lpir|::LoweredInst = program.insts[slot];
+            match inst.type_id == original && (inst.op == |lpir|::OP_CONST_INT || inst.op == |lpir|::OP_CONST_UINT) {
+                false -> original,
+                true -> {
+                    program.insts[slot].type_id = destination;
+                    destination
+                }
+            }
+        }
+    }
+}
+
 machine emit_const_value(
     program: @mutable |lpir|::LoweredProgram,
     block_id: u32,
@@ -992,6 +1046,7 @@ machine emit_const_value(
     cval: |pside|::ConstValue
 ) -> u32 {
     match {
+        cval.kind == |pside|::CONST_INT -> |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_INT, type_id, 0, 0, |bits|::i64_to_raw_u64(cval.i64_val)),
         cval.kind == |pside|::CONST_UINT -> |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_UINT, type_id, 0u32, 0u32, cval.u64_val),
         cval.kind == |pside|::CONST_BOOL -> {
             let imm: u64 = match cval.bool_val {
@@ -1030,7 +1085,7 @@ machine finish_lower_expr(
                     // An explicit suffix or named constant has its own destination,
                     // even when used under a wrapping or saturating operator.
                     check_integer_destination(tables, typed, prepared, handle, expr_ty, program);
-                    let emitted: u32 = match folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_BOOL {
+                    let emitted: u32 = match folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL {
                         true -> emit_const_value(program, block_id, expr_ty, folded),
                         false -> {
                             let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
@@ -1122,7 +1177,27 @@ machine finish_lower_expr(
                                             );
                                             |lpir|::VALUE_NONE
                                         },
-                                        false -> |lpir|::append_inst(program, block_id, op, expr_ty, lhs_val, rhs_val, suffix)
+                                        false -> {
+                                            // A runtime operand or a policy suffix keeps the
+                                            // parent executable. Land its constant children too.
+                                            let operand_type: u32 = match expr_ty == |tside|::TYPE_BOOL {
+                                                true ->
+                                                    |tside|::unify_types(
+                                                        @typed.pool,
+                                                        get_expr_type(typed, expression.left),
+                                                        get_expr_type(typed, expression.right)
+                                                    ),
+                                                false -> expr_ty
+                                            };
+                                            _ = land_integer_destination(tables, typed, prepared, expression.left, lhs_val, operand_type, program);
+                                            match op != |lpir|::OP_SHL && op != |lpir|::OP_SHR {
+                                                true -> {
+                                                    _ = land_integer_destination(tables, typed, prepared, expression.right, rhs_val, operand_type, program);
+                                                },
+                                                false -> {}
+                                            };
+                                            |lpir|::append_inst(program, block_id, op, expr_ty, lhs_val, rhs_val, suffix)
+                                        }
                                     }
                                 },
                                 |exprs|::ExpressionNode::Membership { expression } -> {
@@ -1156,6 +1231,7 @@ machine finish_lower_expr(
                                         tables,
                                         resolved,
                                         typed,
+                                        prepared,
                                         block_id,
                                         constructor,
                                         expr_ty,
@@ -1166,7 +1242,7 @@ machine finish_lower_expr(
                                     )
                                 },
                                 |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
-                                    let args_start: u32 = append_call_args_from_span(tables, elements, val_map, program);
+                                    let args_start: u32 = append_call_args_from_span(tables, typed, prepared, expr_ty, elements, val_map, program);
                                     |lpir|::append_inst(program, block_id, |lpir|::OP_ARRAY_INIT, expr_ty, args_start, elements.count, elements.count as u64)
                                 },
                                 |exprs|::ExpressionNode::Indexed { expression } -> {
@@ -1182,7 +1258,19 @@ machine finish_lower_expr(
                                             |lpir|::VALUE_NONE
                                         },
                                         false -> {
-                                            let args_start: u32 = append_call_args_from_span(tables, value.arguments, val_map, program);
+                                            let signature: u32 = match value.callee.arena_index != 0 {
+                                                true -> get_expr_type(typed, value.callee),
+                                                false -> get_sym_type(typed, resolved.expr_syms[slot])
+                                            };
+                                            let args_start: u32 = append_call_args_from_span(
+                                                tables,
+                                                typed,
+                                                prepared,
+                                                signature,
+                                                value.arguments,
+                                                val_map,
+                                                program
+                                            );
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_CALL, expr_ty, spec_id, args_start, value.arguments.count as u64)
                                         }
                                     }
@@ -1565,7 +1653,7 @@ machine drain_lower_worklist(
                                                     },
                                                 false -> {
                                                     push_work(stack, WORK_EXPR_FINISH, work.handle, 0u32, program);
-                                                    match folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_BOOL {
+                                                    match folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL {
                                                         true -> {},
                                                         false -> {
                                                             match node {
@@ -1634,8 +1722,15 @@ machine drain_lower_worklist(
                                                     let local_id: u32 = |lpir|::append_local(program, local_sym, local_ty, false, value.is_mutable);
                                                     match value.initial_value.arena_index != 0u32 {
                                                         true -> {
-                                                            check_integer_destination(tables, typed, prepared, value.initial_value, local_ty, program);
-                                                            push_work(stack, WORK_STORE_LOCAL, value.initial_value, local_id, program);
+                                                            push_work_ext(
+                                                                stack,
+                                                                WORK_STORE_LOCAL,
+                                                                value.initial_value,
+                                                                |rel|::PageHandle { .. },
+                                                                local_id,
+                                                                local_ty,
+                                                                program
+                                                            );
                                                             push_work(stack, WORK_EXPR_EXPAND, value.initial_value, 0u32, program);
                                                         },
                                                         false -> {}
@@ -1687,7 +1782,7 @@ machine drain_lower_worklist(
                         },
                         work.kind == WORK_STORE_LOCAL -> {
                             let val_id: u32 = get_expr_val(val_map, work.handle);
-                            let val_ty: u32 = get_expr_type(typed, work.handle);
+                            let val_ty: u32 = land_integer_destination(tables, typed, prepared, work.handle, val_id, work.aux_u32, program);
                             _ = |lpir|::append_inst(program, block_id, |lpir|::OP_STORE_LOCAL, val_ty, work.local_id, val_id, 0u64);
                             block_id
                         },
@@ -1701,9 +1796,16 @@ machine drain_lower_worklist(
                                             match stmt {
                                                 |flow|::StatementNode::Assignment { value } -> {
                                                     let rhs_val: u32 = get_expr_val(val_map, value.value);
-                                                    let rhs_ty: u32 = get_expr_type(typed, value.value);
                                                     let destination: u32 = get_expr_type(typed, value.target);
-                                                    check_integer_destination(tables, typed, prepared, value.value, destination, program);
+                                                    let rhs_ty: u32 = land_integer_destination(
+                                                        tables,
+                                                        typed,
+                                                        prepared,
+                                                        value.value,
+                                                        rhs_val,
+                                                        destination,
+                                                        program
+                                                    );
                                                     emit_assign_store(
                                                         source,
                                                         tables,
@@ -1734,8 +1836,9 @@ machine drain_lower_worklist(
                             match block_id > 0 && block_id as u64 <= program.blocks.length && program.blocks[(block_id - 1) as u64].terminator_kind == |lpir|::TERM_CRASH {
                                 true -> {},
                                 false -> {
-                                    check_integer_destination(tables, typed, prepared, work.handle, stack.machine_result, program);
-                                    |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_RETURN, get_expr_val(val_map, work.handle), 0, 0, 0);
+                                    let value_id: u32 = get_expr_val(val_map, work.handle);
+                                    _ = land_integer_destination(tables, typed, prepared, work.handle, value_id, stack.machine_result, program);
+                                    |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_RETURN, value_id, 0, 0, 0);
                                 }
                             };
                             block_id
