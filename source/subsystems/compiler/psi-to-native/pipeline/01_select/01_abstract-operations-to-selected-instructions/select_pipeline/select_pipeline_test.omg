@@ -110,12 +110,19 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
     crashes? Trap
 {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_AARCH64);
-    let arm_status: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
-    require_ok(arm_status == |selected_ir|::SELECT_OK);
-    require_ok(bufs.selected_program.admitted);
-    require_ok(bufs.selected_program.shifted_alu_fusions == 1u64);
-    require_ok(bufs.selected_program.instruction_count == 1u64);
-    require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_SHIFTED_ALU_RR));
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    verify_fused_add(@bufs.selected_program, 3u8);
+
+    // Bits 7:6 distinguish LSR and ASR from LSL with the same count.
+    bufs.abstract_program.operations[0u64].operation_kind = |abstract_ir|::ADMIT_OP_SHR_U;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    verify_fused_add(@bufs.selected_program, 67u8);
+    bufs.abstract_program.operations[0u64].operation_kind = |abstract_ir|::ADMIT_OP_SHR_S;
+    bufs.abstract_program.operations[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.abstract_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.abstract_program.functions[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    verify_fused_add(@bufs.selected_program, 131u8);
 
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let x64_status: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
@@ -523,4 +530,17 @@ public machine test_branch_keeps_cross_block_boolean(
     bufs.abstract_program.terminators[1].value_id = 1;
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.branch_fusions == 1 && bufs.selected_program.blocks[0].instructions_len == 1);
+}
+
+machine verify_fused_add(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    encoding: u8
+)
+    crashes? Trap
+{
+    require_ok(program.admitted && program.instruction_count == 1u64 && program.shifted_alu_fusions == 1u64);
+    let instruction: |selected_ir|::SelectedInstructionEntry = program.instructions[0u64];
+    require_ok(instruction.opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && instruction.auxiliary_kind == 1u8);
+    require_ok(instruction.source_left_vreg == 1u64 && instruction.source_right_vreg == 0u64 && instruction.destination_vreg == 3u64);
+    require_ok(instruction.shift_amount == encoding);
 }
