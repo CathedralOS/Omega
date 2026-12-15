@@ -12,8 +12,7 @@ machine expect(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -181,4 +180,85 @@ machine caller_nominal_and_application_matching_test()
         described_id: 60u32
     };
     expect(|cm|::machine_caller_application_matches(100u32, 100u32, tc_src, tc_desc, rev, true, false, true, true, 2u64, @telescope[..], 2u64) == |cm|::CALLER_ERR_PARAM_UNSUPPORTED);
+
+    // Unknown telescope parameter kind must also be refused rather than matching.
+    telescope[1u64] = |cm|::TelescopeArgRow { kind: 99u8, expected_id: 60u32, described_id: 60u32 };
+    expect(|cm|::machine_caller_application_matches(100u32, 100u32, tc_src, tc_desc, rev, true, false, true, true, 2u64, @telescope[..], 2u64) == |cm|::CALLER_ERR_PARAM_UNSUPPORTED);
+}
+
+machine fail_closed_malformed_inputs_test()
+    satisfies PsiSemanticsDefaultBindingsTests::run
+    crashes? Trap
+{
+    mutable unsorted_types: [|db|::DbTypeRow; 2];
+    unsorted_types[0u64] = |db|::DbTypeRow {
+        type_id: 2u32,
+        shape: |db|::DB_SHAPE_PRIMITIVE,
+        has_requires: false,
+        has_scalar_restriction: false,
+        has_zero_case: false,
+        child_type: 0u32,
+        literal_len: 0u64,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    unsorted_types[1u64] = |db|::DbTypeRow {
+        type_id: 1u32,
+        shape: |db|::DB_SHAPE_PRIMITIVE,
+        has_requires: false,
+        has_scalar_restriction: false,
+        has_zero_case: false,
+        child_type: 0u32,
+        literal_len: 0u64,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    mutable dup_types: [|db|::DbTypeRow; 2];
+    dup_types[0u64] = unsorted_types[1u64];
+    dup_types[1u64] = unsorted_types[1u64];
+    mutable empty_fields: [|db|::DbFieldRow; 1];
+    empty_fields[0u64] = |db|::DbFieldRow {
+        field_kind: |db|::DB_FIELD_SCALAR_OR_ATOMIC,
+        nested_type: 0u32
+    };
+
+    // Unsorted or duplicate type_id tables must fail closed in both DFS entry points.
+    expect(!|db|::zero_defaults_supported(@unsorted_types[..], @empty_fields[..], 1u32));
+    expect(!|db|::zero_defaults_supported(@dup_types[..], @empty_fields[..], 1u32));
+    expect(|db|::type_has_defaults(@unsorted_types[..], @empty_fields[..], 1u32) == |db|::DEF_MISSING_ERR);
+    expect(|db|::type_has_defaults(@dup_types[..], @empty_fields[..], 1u32) == |db|::DEF_MISSING_ERR);
+
+    // Unknown DbTypeRow.shape must fail closed in type_has_defaults.
+    mutable bad_shape_types: [|db|::DbTypeRow; 1];
+    bad_shape_types[0u64] = |db|::DbTypeRow {
+        type_id: 1u32,
+        shape: 99u8,
+        has_requires: false,
+        has_scalar_restriction: false,
+        has_zero_case: false,
+        child_type: 0u32,
+        literal_len: 0u64,
+        fields_start: 0u64,
+        fields_len: 0u64
+    };
+    expect(!|db|::zero_defaults_supported(@bad_shape_types[..], @empty_fields[..], 1u32));
+    expect(|db|::type_has_defaults(@bad_shape_types[..], @empty_fields[..], 1u32) == |db|::DEF_MISSING_ERR);
+
+    // Unknown DbFieldRow.field_kind must fail closed in type_has_defaults.
+    mutable bad_field_types: [|db|::DbTypeRow; 1];
+    bad_field_types[0u64] = |db|::DbTypeRow {
+        type_id: 1u32,
+        shape: |db|::DB_SHAPE_RECORD,
+        has_requires: false,
+        has_scalar_restriction: false,
+        has_zero_case: false,
+        child_type: 0u32,
+        literal_len: 0u64,
+        fields_start: 0u64,
+        fields_len: 1u64
+    };
+    mutable bad_fields: [|db|::DbFieldRow; 1];
+    bad_fields[0u64] = |db|::DbFieldRow { field_kind: 99u8, nested_type: 0u32 };
+    expect(!|db|::zero_defaults_supported(@bad_field_types[..], @bad_fields[..], 1u32));
+    expect(|db|::type_has_defaults(@bad_field_types[..], @bad_fields[..], 1u32) == |db|::DEF_MISSING_ERR);
 }

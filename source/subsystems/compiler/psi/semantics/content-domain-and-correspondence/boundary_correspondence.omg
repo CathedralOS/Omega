@@ -73,7 +73,11 @@ public machine find_substitution_source(
 ) -> u64
     requires len <= sources.length
 {
-    bsearch_source_loop(sources, 0u64, len, target)
+    // Guard both the 999u64 not-found sentinel bound and the binary-search strict-order precondition.
+    transition (len > 999u64 || !strictly_increasing_loop(sources, len, 0u64)) {
+        true -> 999u64,
+        false -> bsearch_source_loop(sources, 0u64, len, target)
+    }
 }
 
 public data SubstitutionTarget [copy] {

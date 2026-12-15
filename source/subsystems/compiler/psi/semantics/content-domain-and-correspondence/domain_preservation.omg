@@ -18,7 +18,8 @@ machine write_has_indirection_loop(
         true -> false,
         false -> {
             let k: u64 = steps[idx].kind;
-            transition (k == 2u64 || k == 3u64) {
+            // Only Field (0) and FixedIndex (1) are direct; Referent, RepresentationView, and unknown kinds are treated as indirection.
+            transition (k != 0u64 && k != 1u64) {
                 true -> true,
                 false -> write_has_indirection_loop(steps, len, idx + 1u64)
             }
@@ -85,7 +86,8 @@ public machine short_paths_overlap(
     a: ShortPath2,
     b: ShortPath2
 ) -> bool {
-    transition (a.len == 0u64 || b.len == 0u64) {
+    // ShortPath2 only carries two segments; treat overlong lengths conservatively as overlapping.
+    transition (a.len > 2u64 || b.len > 2u64 || a.len == 0u64 || b.len == 0u64) {
         true -> true,
         false -> {
             transition (a.s0 != b.s0) {
@@ -162,6 +164,26 @@ public data ProjectedQualRow [copy] {
     preserves_write: bool;
 }
 
+machine rows_paths_valid_loop(
+    rows: @[ProjectedQualRow],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= rows.length
+    requires idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            transition (rows[idx].path.len > 2u64) {
+                true -> false,
+                false -> rows_paths_valid_loop(rows, len, idx + 1u64)
+            }
+        }
+    }
+}
+
 machine ancestors_preserved_loop(
     rows: @[ProjectedQualRow],
     len: u64,
@@ -176,10 +198,15 @@ machine ancestors_preserved_loop(
         true -> true,
         false -> {
             let row: ProjectedQualRow = rows[idx];
-            let is_overlapping_ancestor: bool = row.path.len < target.len && short_paths_overlap(row.path, target);
-            transition (is_overlapping_ancestor && !row.preserves_write) {
+            transition (row.path.len > 2u64) {
                 true -> false,
-                false -> ancestors_preserved_loop(rows, len, idx + 1u64, target)
+                false -> {
+                    let is_overlapping_ancestor: bool = row.path.len < target.len && short_paths_overlap(row.path, target);
+                    transition (is_overlapping_ancestor && !row.preserves_write) {
+                        true -> false,
+                        false -> ancestors_preserved_loop(rows, len, idx + 1u64, target)
+                    }
+                }
             }
         }
     }
@@ -196,10 +223,15 @@ public machine reference_preserves_ancestor_qualifications(
 ) -> bool
     requires len <= rows.length
 {
-    transition (access == 1u64 || target.len == 0u64) {
-        true -> true,
+    transition (access > 2u64 || target.len > 2u64 || !rows_paths_valid_loop(rows, len, 0u64)) {
+        true -> false,
         false -> {
-            whole_preserved && ancestors_preserved_loop(rows, len, 0u64, target)
+            transition (access == 1u64 || target.len == 0u64) {
+                true -> true,
+                false -> {
+                    whole_preserved && ancestors_preserved_loop(rows, len, 0u64, target)
+                }
+            }
         }
     }
 }

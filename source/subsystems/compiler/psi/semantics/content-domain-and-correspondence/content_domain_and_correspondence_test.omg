@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -112,4 +111,50 @@ public machine test_boundary_correspondence_substitutions_and_bijection()
 
     assert_true(|bc|::owned_array_address_budget_ok(2u64, 4u64, 3u64, 14u64));
     assert_true(!|bc|::owned_array_address_budget_ok(2u64, 4u64, 3u64, 13u64));
+}
+
+public machine test_fail_closed_malformed_inputs()
+    satisfies ContentDomainAndCorrespondenceTests::run
+    crashes? Trap
+{
+    // Unknown WriteStep.kind must be treated conservatively as indirection.
+    mutable unknown_w: [|dp|::WriteStep; 1];
+    unknown_w[0u64] = |dp|::WriteStep { kind: 4u64, id: 0u64 };
+    assert_true(|dp|::write_has_indirection(@unknown_w[..], 1u64));
+
+    mutable deps: [|dp|::ShortPath2; 1];
+    deps[0u64] = |dp|::ShortPath2 { len: 2u64, s0: 1u64, s1: 3u64 };
+    let w_disjoint: |dp|::ShortPath2 = |dp|::ShortPath2 { len: 2u64, s0: 1u64, s1: 2u64 };
+    assert_true(!|dp|::domain_write_is_disjoint(true, @unknown_w[..], 1u64, @deps[..], 1u64, w_disjoint));
+
+    // ShortPath2 with len > 2 must conservatively overlap and fail ancestor preservation.
+    let overlong: |dp|::ShortPath2 = |dp|::ShortPath2 { len: 3u64, s0: 9u64, s1: 9u64 };
+    assert_true(|dp|::short_paths_overlap(overlong, w_disjoint));
+    assert_true(|dp|::short_paths_overlap(w_disjoint, overlong));
+
+    mutable valid_rows: [|dp|::ProjectedQualRow; 1];
+    valid_rows[0u64] = |dp|::ProjectedQualRow {
+        path: |dp|::ShortPath2 { len: 1u64, s0: 2u64, s1: 0u64 },
+        preserves_write: true
+    };
+    mutable bad_rows: [|dp|::ProjectedQualRow; 1];
+    bad_rows[0u64] = |dp|::ProjectedQualRow { path: overlong, preserves_write: true };
+    // Unknown access tag (> 2), overlong target, or overlong row path must fail closed.
+    assert_true(!|dp|::reference_preserves_ancestor_qualifications(3u64, true, @valid_rows[..], 1u64, w_disjoint));
+    assert_true(!|dp|::reference_preserves_ancestor_qualifications(1u64, true, @valid_rows[..], 1u64, overlong));
+    assert_true(!|dp|::reference_preserves_ancestor_qualifications(1u64, true, @bad_rows[..], 1u64, w_disjoint));
+    assert_true(!|dp|::reference_preserves_ancestor_qualifications(2u64, true, @bad_rows[..], 1u64, w_disjoint));
+
+    // Unsorted or duplicate substitution sources must fail closed to sentinel 999u64.
+    mutable unsorted_srcs: [u64; 3];
+    unsorted_srcs[0u64] = 40u64;
+    unsorted_srcs[1u64] = 10u64;
+    unsorted_srcs[2u64] = 25u64;
+    assert_true(|bc|::find_substitution_source(@unsorted_srcs[..], 3u64, 10u64) == 999u64);
+    assert_true(|bc|::find_substitution_source(@unsorted_srcs[..], 3u64, 40u64) == 999u64);
+
+    mutable dup_srcs: [u64; 2];
+    dup_srcs[0u64] = 10u64;
+    dup_srcs[1u64] = 10u64;
+    assert_true(|bc|::find_substitution_source(@dup_srcs[..], 2u64, 10u64) == 999u64);
 }
