@@ -990,7 +990,6 @@ machine supported_comparison(
     }
 }
 
-// Keep exact signed arithmetic closed until checked bounds account for the sign bit.
 machine supported_integer_operation(
     type_id: u32,
     expression: |values|::TableBinaryExpression
@@ -999,7 +998,7 @@ machine supported_integer_operation(
         expression.negation -> false,
         !integer_scalar(type_id) -> false,
         expression.operator in |values|::BinaryOperator::Add || expression.operator in |values|::BinaryOperator::Subtract || expression.operator in |values|::BinaryOperator::Multiply ->
-            expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING || (unsigned_scalar(type_id) && expression.policy == |numeric|::ARITH_EXACT),
+            expression.policy == |numeric|::ARITH_WRAPPING || expression.policy == |numeric|::ARITH_SATURATING || expression.policy == |numeric|::ARITH_EXACT,
         expression.operator in |values|::BinaryOperator::ShiftLeft || expression.operator in |values|::BinaryOperator::ShiftRight ->
             unsigned_scalar(type_id) && expression.policy == |numeric|::ARITH_WRAPPING,
         expression.operator in |values|::BinaryOperator::BitwiseAnd || expression.operator in |values|::BinaryOperator::BitwiseOr || expression.operator in |values|::BinaryOperator::BitwiseXor ->
