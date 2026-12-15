@@ -97,6 +97,11 @@ machine carrier_admits_primitive_literal(
     }
 }
 
+data PushChildrenResult [copy] {
+    depth: u64;
+    overflow: bool;
+}
+
 // Iterative work-stack check that every leaf of an expression tree is a scalar
 // literal (`bool`, integer, float, NaN, string, or nested array literal).
 public machine is_scalar_literal_expression_tree(
@@ -137,14 +142,19 @@ public machine is_scalar_literal_expression_tree(
         child_remaining: u64,
         work_stack: @mutable [u32],
         stack_depth: u64
-    ) -> u64
+    ) -> PushChildrenResult
         terminates by child_remaining
     {
-        transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
-            true -> stack_depth,
+        transition child_remaining == 0u64 {
+            true -> PushChildrenResult { depth: stack_depth, overflow: false },
             false -> {
-                work_stack[stack_depth] = child_indices[child_offset];
-                push_children(child_indices, child_offset + 1u64, child_remaining - 1u64, work_stack, stack_depth + 1u64)
+                transition child_offset >= child_indices.length || stack_depth >= work_stack.length {
+                    true -> PushChildrenResult { depth: stack_depth, overflow: true },
+                    false -> {
+                        work_stack[stack_depth] = child_indices[child_offset];
+                        push_children(child_indices, child_offset + 1u64, child_remaining - 1u64, work_stack, stack_depth + 1u64)
+                    }
+                }
             }
         }
     }
@@ -186,15 +196,15 @@ public machine is_scalar_literal_expression_tree(
                                 match node.node_kind {
                                     0u32 -> drain_literal_stack(expressions, child_indices, work_stack, popped_depth, visited, rem_unvisited),
                                     1u32 -> {
-                                        let next_depth: u64 = push_children(
+                                        let push_res: PushChildrenResult = push_children(
                                             child_indices,
                                             node.child_start as u64,
                                             node.child_count as u64,
                                             work_stack,
                                             popped_depth
                                         );
-                                        transition rem_unvisited > 0u64 && next_depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
-                                            true -> drain_literal_stack(expressions, child_indices, work_stack, next_depth, visited, rem_unvisited - 1u64),
+                                        transition !push_res.overflow && rem_unvisited > 0u64 && push_res.depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + push_res.depth < 1048577u64 * rem_unvisited + stack_depth {
+                                            true -> drain_literal_stack(expressions, child_indices, work_stack, push_res.depth, visited, rem_unvisited - 1u64),
                                             false -> false
                                         }
                                     },
