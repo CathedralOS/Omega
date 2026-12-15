@@ -93,6 +93,22 @@ public machine physical_slot_and_storage_parent(
     x64_policy(@storage.names.calling);
     verify_x64(storage);
     check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
+    // The shapes page has its own call numbers. It cannot supply the
+    // provider declaration or lend its generation to a stale call.
+    mutable wrong: |plans|::Plan = storage.names.plan;
+    let root: u64 = wrong.realization_index;
+    match root < wrong.root_syms.length {
+        true -> {
+            wrong.root_syms[root] = wrong.helper;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    require_true(!|plans|::prepare_policy(storage.names.source_id, 6, wrong, @mutable surface.types, @mutable storage.workspace, @storage.shapes));
+    require_true(!|plans|::prepare_policy(storage.names.source_id, 7, storage.names.plan, @mutable surface.types, @mutable storage.workspace, @storage.shapes));
+    require_true(|plans|::prepare_policy(storage.names.source_id, 6, storage.names.plan, @mutable surface.types, @mutable storage.workspace, @storage.shapes));
+    check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
     check_surface(@storage.names.service, 4648, "b550ee80395cc44e6a61e7be8b7e52776ea4f7a61de9cb7ee8b0dc2be292e408");
     require_true(storage.names.methods.count == 2);
     method(
