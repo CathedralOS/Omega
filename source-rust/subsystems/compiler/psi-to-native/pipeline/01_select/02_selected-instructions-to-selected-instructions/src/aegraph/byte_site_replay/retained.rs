@@ -4,6 +4,7 @@
 mod borrows;
 pub(super) use borrows::{Borrows, check_copy_interval};
 mod entries;
+mod foreign;
 mod source;
 use super::{
     Plan,
@@ -20,7 +21,7 @@ use terminal_psi::execution::callable_reach::{CallableInvocationTarget, ReachedC
 pub(super) struct Audit {
     calls: Vec<Call>,
     providers: Vec<((usize, u64, u32), u64, u64)>,
-    formals: Vec<((usize, u64), Vec<Scalar>)>,
+    formals: Vec<Abi>,
     foreign: Vec<Foreign>,
     final_sites: Vec<((usize, u64), String)>,
 }
@@ -32,6 +33,11 @@ struct Scalar {
     placement: String,
 }
 
+struct Abi {
+    key: (usize, u64),
+    parameters: Vec<Scalar>,
+    placements: String,
+}
 struct Call {
     serial: usize,
     caller: u64,
@@ -42,8 +48,9 @@ struct Call {
     arguments: Vec<Scalar>,
 }
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, PartialEq, Eq)]
 struct Foreign {
+    pointers: Vec<(usize, super::bindings::Pointer)>,
     serial: usize,
     caller: u64,
     instruction: u32,
@@ -204,8 +211,11 @@ impl Audit {
                 let formals = list(parameters)
                     .map(|item| scalar(item, field(item, "placement: ")))
                     .collect();
-                self.formals.push(((serial, caller), formals));
-                columns.next().unwrap();
+                self.formals.push(Abi {
+                    key: (serial, caller),
+                    parameters: formals,
+                    placements: columns.next().unwrap().into(),
+                });
             }
             _ => panic!("unknown call evidence"),
         }
@@ -256,12 +266,14 @@ impl Audit {
             let operation = ids.next().unwrap().parse::<u64>().unwrap();
             assert!(ids.next().is_none());
             let mut arguments = Vec::new();
+            let mut pointers = Vec::new();
             for (index, read) in fields.next().unwrap().split_terminator(',').enumerate() {
                 let register = read.parse::<usize>().unwrap();
                 let mut declaration = registers[register].split('~').skip(2);
                 let kind = declaration.next().unwrap();
                 let origin = declaration.next().unwrap();
                 if origin.starts_with("AbiTransport{") {
+                    pointers.push((index, input.foreign_pointer(&registers, register, position)));
                     continue;
                 }
                 let value = origin
@@ -290,6 +302,7 @@ impl Audit {
                 arguments.push((index, value, kind.to_owned()));
             }
             self.foreign.push(Foreign {
+                pointers,
                 serial,
                 caller,
                 instruction,
@@ -300,12 +313,15 @@ impl Audit {
         }
     }
 
-    fn parameters(&self, serial: usize, machine: u64) -> &[Scalar] {
+    fn abi(&self, serial: usize, machine: u64) -> &Abi {
         let index = self
             .formals
-            .binary_search_by_key(&(serial, machine), |item| item.0)
+            .binary_search_by_key(&(serial, machine), |item| item.key)
             .expect("missing ABI");
-        &self.formals[index].1
+        &self.formals[index]
+    }
+    fn parameters(&self, serial: usize, machine: u64) -> &[Scalar] {
+        &self.abi(serial, machine).parameters
     }
 
     pub(super) fn finish(
@@ -317,7 +333,13 @@ impl Audit {
         outputs: &super::outputs::Audit,
     ) {
         assert!(self.final_sites.is_empty(), "missing selected ABI");
-        self.formals.sort_unstable_by_key(|item| item.0);
+        self.formals.sort_unstable_by_key(|item| item.key);
+        assert!(
+            self.formals
+                .windows(2)
+                .all(|pair| pair[0].key != pair[1].key),
+            "duplicate ABI"
+        );
         self.providers.sort_unstable();
         self.calls
             .sort_unstable_by(|left, right| left.key().cmp(&right.key()));
@@ -350,6 +372,7 @@ impl Audit {
             let mut slots = 0;
             let mut forwarded = 0;
             let mut foreign = 0;
+            let mut foreign_pointers = 0;
             let mut opaque = 0;
             for reached in &main.invocations {
                 let caller = reached.caller.get();
@@ -461,6 +484,15 @@ impl Audit {
                         }
                     }
                 } else {
+                    let abi = &self.abi(plan.serial, caller).placements;
+                    let exports = call.exports(
+                        module,
+                        machine,
+                        invocation,
+                        super::TARGETS[plan.target],
+                        abi,
+                    );
+                    foreign_pointers += exports.len();
                     let operation = invocation.operation.unwrap().get();
                     let boundary = boundary.unwrap();
                     assert!(
@@ -476,7 +508,8 @@ impl Audit {
                             && visit.argument_owner == Some(plan.owner)
                             && plan.serial == plan.owner
                         {
-                            self.check_foreign(call, visit.serial, operation, false);
+                            self.check_foreign(call, visit.serial, operation, false)
+                                .check_exports(&exports);
                             observed += 1;
                             visits += 1;
                         }
@@ -484,7 +517,8 @@ impl Audit {
                     if plan.serial == plan.owner {
                         assert_ne!(visits, 0, "no foreign visit");
                     } else {
-                        self.check_foreign(call, plan.serial, operation, true);
+                        self.check_foreign(call, plan.serial, operation, true)
+                            .check_exports(&exports);
                         observed += 1;
                     }
                     foreign += 1;
@@ -496,7 +530,7 @@ impl Audit {
                     .unwrap()
                     .check_totals(slots, forwarded);
                 eprintln!(
-                    "DAG retained stage={} calls={} boundary_resolved={opaque} foreign={foreign} slots={slots} forwarded={forwarded} substitutions={substitutions}",
+                    "DAG retained stage={} calls={} boundary_resolved={opaque} foreign={foreign} foreign_pointers={foreign_pointers} slots={slots} forwarded={forwarded} substitutions={substitutions}",
                     plan.serial,
                     main.invocations.len()
                 );
@@ -516,7 +550,13 @@ impl Audit {
         );
     }
 
-    fn check_foreign(&self, call: &Call, serial: usize, operation: u64, final_plan: bool) {
+    fn check_foreign(
+        &self,
+        call: &Call,
+        serial: usize,
+        operation: u64,
+        final_plan: bool,
+    ) -> &Foreign {
         let mut matches = self.foreign.iter().filter(|row| {
             row.serial == serial && row.caller == call.caller && row.operation == operation
         });
@@ -540,6 +580,7 @@ impl Audit {
                 .eq(expected),
             "wrong foreign scalar inputs"
         );
+        row
     }
 }
 

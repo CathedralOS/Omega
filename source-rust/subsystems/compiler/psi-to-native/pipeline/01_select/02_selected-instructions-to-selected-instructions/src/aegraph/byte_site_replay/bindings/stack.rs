@@ -17,6 +17,20 @@ enum Writer {
 }
 
 impl Pointer {
+    pub(in crate::aegraph::byte_site_replay) fn check_parameter_register(
+        &self,
+        ordinal: usize,
+        view: u32,
+    ) {
+        let place = self.place;
+        assert_eq!(
+            self.writer,
+            Writer::Register(format!(
+                "0~Integer(IntegerType{{kind:Fixed(Bits(64)),sign:Unsigned}})~StructuralParameter{{place:PlaceId({place}),parameter_index:{ordinal}}}~None~Some(RegisterViewId({view}))~"
+            )),
+            "wrong pointer register"
+        );
+    }
     // The admitted x86 convention assigns one word per parameter, scalars first.
     // Derive the transport from the sealed caller, independently of the writer.
     pub(in crate::aegraph::byte_site_replay) fn check_origin(
@@ -35,14 +49,7 @@ impl Pointer {
         let index = scalar_count + ordinal;
         let views = super::super::visits::X86_ARGUMENTS;
         let storage = if let Some((name, view)) = views.get(index) {
-            let place = self.place;
-            assert_eq!(
-                self.writer,
-                Writer::Register(format!(
-                    "0~Integer(IntegerType{{kind:Fixed(Bits(64)),sign:Unsigned}})~StructuralParameter{{place:PlaceId({place}),parameter_index:{ordinal}}}~None~Some(RegisterViewId({view}))~"
-                )),
-                "wrong stack pointer register"
-            );
+            self.check_parameter_register(ordinal, *view);
             format!("Register({name})")
         } else {
             let offset = (index - views.len()) * 8;
@@ -323,7 +330,7 @@ pub(super) fn transport_place(declaration: &str, register: usize, instruction: u
     let (place, _) = declaration
         .strip_prefix(&prefix)
         .and_then(|rest| rest.split_once("),byte_offset:0}~None~None~"))
-        .expect("invalid stack pointer transport");
+        .expect("invalid pointer transport");
     let identity = place.parse::<u64>().unwrap();
     assert!(
         identity > 0 && identity.to_string() == place,
@@ -396,5 +403,100 @@ fn pointer_writer_follows_the_callers_scalar_prefix_and_structural_order() {
             ))
             .is_err()
         );
+    }
+}
+impl Input {
+    // The foreign ABI receives the address word of a borrowed scalar,
+    // while the caller receives an indirect reference descriptor.
+    pub(in crate::aegraph::byte_site_replay) fn foreign_pointer(
+        &self,
+        declarations: &[&str],
+        mut register: usize,
+        call: usize,
+    ) -> Pointer {
+        let entry = self.flow.entry_block();
+        let start = self.blocks[entry];
+        assert!(
+            (start..self.blocks[entry + 1]).contains(&call),
+            "non-entry foreign borrow"
+        );
+        let mut place = None;
+        let mut before = call;
+        for expected in ["CopyI64", "Load64{byte_offset:0}", "CopyI64"] {
+            let value = &self.registers[register];
+            assert_eq!(value.definitions, 1, "ambiguous foreign register");
+            let position = value.producer.expect("missing foreign pointer writer");
+            assert!(
+                (start..before).contains(&position),
+                "late foreign pointer writer"
+            );
+            let row = &self.rows[position];
+            assert_eq!(row.kind, expected, "wrong foreign pointer computation");
+            assert_eq!(row.writes, [register]);
+            let current = transport_place(declarations[register], register, row.id);
+            assert_eq!(
+                *place.get_or_insert(current),
+                current,
+                "changed foreign place"
+            );
+            let [source] = row.reads.as_slice() else {
+                panic!("expected unary transport")
+            };
+            register = *source;
+            before = position;
+        }
+        // Only copies and the address load may precede the export.
+        assert!(
+            self.rows[start..call]
+                .iter()
+                .all(|row| matches!(row.kind.as_str(), "CopyI64" | "Load64{byte_offset:0}")),
+            "unverified operation before foreign export"
+        );
+        assert_eq!(
+            self.registers[register].definitions, 1,
+            "redefined foreign parameter"
+        );
+        Pointer {
+            place: place.unwrap(),
+            writer: Writer::Register(declarations[register].split_once('~').unwrap().1.into()),
+        }
+    }
+}
+#[test]
+fn byte_foreign_pointer_requires_the_address_word_from_the_entry_descriptor() {
+    let word = "Integer(IntegerType{kind:Fixed(Bits(64)),sign:Unsigned})";
+    let mut stream = format!(
+        "0~0~{word}~StructuralParameter{{place:PlaceId(1),parameter_index:0}}~None~Some(RegisterViewId(15))~;"
+    );
+    for instruction in 0..3 {
+        stream.push_str(&format!("{}~0~{word}~AbiTransport{{instruction:SelectedInstructionId({instruction}),place:PlaceId(1),byte_offset:0}}~None~None~;",instruction+1));
+    }
+    stream.push_str("!CopyI64~0,~1,~;Load64{byte_offset:0}~1,~2,~;CopyI64~2,~3,~;NormalizedForeignCall{boundary:BoundaryMachineId(1),ordinal:0}~3,~~;~~~;!!flow2~0;4~stop~~3~[]~[]~[]~[]~[]~[];");
+    let check = |record: &str| {
+        let input = Input::new(1, 0, "p0,b1.1,b2.1,b3.1,t4,", record);
+        let declarations = record
+            .split_once('!')
+            .unwrap()
+            .0
+            .split_terminator(';')
+            .collect::<Vec<_>>();
+        let pointer = input.foreign_pointer(&declarations, input.rows[3].reads[0], 3);
+        assert_eq!(pointer.place, 1);
+        pointer.check_parameter_register(0, 15);
+    };
+    check(&stream);
+    for changed in [
+        stream.replace("~3,~~", "~1,~~"),
+        stream.replace("Load64{byte_offset:0}", "Load64{byte_offset:8}"),
+        stream.replace("CopyI64~2,", "CopyI64~1,"),
+        stream.replace(
+            "InstructionId(2),place:PlaceId(1)",
+            "InstructionId(2),place:PlaceId(2)",
+        ),
+        stream.replace("RegisterViewId(15)", "RegisterViewId(20)"),
+        stream.replace("parameter_index:0", "parameter_index:1"),
+        stream.replace("Load64{byte_offset:0}~1,", "Load64{byte_offset:0}~0,"),
+    ] {
+        assert!(std::panic::catch_unwind(|| check(&changed)).is_err());
     }
 }
