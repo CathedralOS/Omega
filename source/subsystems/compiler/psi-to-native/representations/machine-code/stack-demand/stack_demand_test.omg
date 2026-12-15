@@ -1,4 +1,6 @@
 use stack_demand.omg as sd;
+use demand.omg as dm;
+use physical_stack.omg as ps;
 use hosted_frames_and_intern.omg as hfi;
 
 public trait NativeStackDemandTests {
@@ -12,8 +14,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -306,4 +307,241 @@ public machine test_hosted_frames_merge_and_open_addressed_intern()
     require_ok(hit4.found_existing && hit4.row_index == 11u32 && hit4.slot_index == 2u64);
     let hit1: |hfi|::InternOutcome = |hfi|::intern_digest_open_addressed(@mutable table[..], r1, 99u32);
     require_ok(hit1.found_existing && hit1.row_index == 10u32 && hit1.slot_index == 1u64);
+}
+
+public machine test_stack_demand_and_cohort_demand_fail_closed()
+    satisfies NativeStackDemandTests::run
+    crashes? Trap
+{
+    let no_calls: [|sd|::InternalCallRow; 0] = [];
+    let no_foreign: [|sd|::ForeignCallRow; 0] = [];
+    let no_cbs: [u32; 0] = [];
+    let no_privs: [|sd|::PrivateDemandRow; 0] = [];
+    mutable states: [u8; 2] = [|sd|::VISIT_DONE, |sd|::VISIT_ACTIVE];
+    mutable peaks: [u64; 2] = [999u64, 999u64];
+    mutable callees: [u64; 2] = [1u64, 0u64];
+    let empty_frame: |sd|::DfsFrame = |sd|::DfsFrame {
+        func_idx: 0u64,
+        next_call: 0u64,
+        peak: 0u64,
+        peak_callee: |sd|::NO_CALLEE
+    };
+    mutable stack: [|sd|::DfsFrame; 4] = [empty_frame, empty_frame, empty_frame, empty_frame];
+    mutable peak_path: [u32; 2] = [0u32, 0u32];
+
+    // 1. Stale states/peaks buffers are cleared before DFS instead of producing spurious ERR_CYCLE or stale ceiling.
+    let clean_funcs: [|sd|::StackFunctionRow; 2] = [
+        |sd|::StackFunctionRow {
+            machine_id: 1u32,
+            local_kind: |sd|::LOCAL_FINITE,
+            local_bytes: 32u64,
+            call_start: 0u64,
+            call_end: 1u64,
+            foreign_start: 0u64,
+            foreign_end: 0u64
+        },
+        |sd|::StackFunctionRow {
+            machine_id: 2u32,
+            local_kind: |sd|::LOCAL_FINITE,
+            local_bytes: 48u64,
+            call_start: 1u64,
+            call_end: 1u64,
+            foreign_start: 0u64,
+            foreign_end: 0u64
+        }
+    ];
+    let one_call: [|sd|::InternalCallRow; 1] = [|sd|::InternalCallRow { target_machine_id: 2u32, caller_live_bytes: 16u64 }];
+    let reused: |sd|::StackDemandSummary = |sd|::derive_physical_stack_demand(
+        1u32,
+        1u32,
+        @clean_funcs[..],
+        @one_call[..],
+        @no_foreign[..],
+        @no_cbs[..],
+        @no_privs[..],
+        @mutable states[..],
+        @mutable peaks[..],
+        @mutable callees[..],
+        @mutable stack[..],
+        @mutable peak_path[..],
+        32u64
+    );
+    require_ok(reused.verdict == |sd|::ERR_OK && reused.ceiling_bytes == 64u64);
+
+    // 2. Unknown local_kind, leaf local_bytes > MAX_STACK_CEILING, OOB call range, unsorted privates, and unknown foreign extent_kind all fail closed.
+    mutable one_func: [|sd|::StackFunctionRow; 1] = [clean_funcs[0u64]];
+    one_func[0u64].call_end = 0u64;
+    mutable s1: [u8; 1] = [0u8];
+    mutable p1: [u64; 1] = [0u64];
+    mutable c1: [u64; 1] = [|sd|::NO_CALLEE];
+
+    one_func[0u64].local_kind = 99u8;
+    require_ok(|sd|::derive_physical_stack_demand(
+        1u32,
+        1u32,
+        @one_func[..],
+        @no_calls[..],
+        @no_foreign[..],
+        @no_cbs[..],
+        @no_privs[..],
+        @mutable s1[..],
+        @mutable p1[..],
+        @mutable c1[..],
+        @mutable stack[..],
+        @mutable peak_path[..],
+        32u64
+    ).verdict == |sd|::ERR_CONFLICTING);
+
+    one_func[0u64].local_kind = |sd|::LOCAL_FINITE;
+    one_func[0u64].local_bytes = |sd|::MAX_STACK_CEILING + 1u64;
+    require_ok(|sd|::derive_physical_stack_demand(
+        1u32,
+        1u32,
+        @one_func[..],
+        @no_calls[..],
+        @no_foreign[..],
+        @no_cbs[..],
+        @no_privs[..],
+        @mutable s1[..],
+        @mutable p1[..],
+        @mutable c1[..],
+        @mutable stack[..],
+        @mutable peak_path[..],
+        32u64
+    ).verdict == |sd|::ERR_OVERFLOW);
+
+    one_func[0u64].local_bytes = 32u64;
+    one_func[0u64].call_end = 5u64;
+    require_ok(|sd|::derive_physical_stack_demand(
+        1u32,
+        1u32,
+        @one_func[..],
+        @no_calls[..],
+        @no_foreign[..],
+        @no_cbs[..],
+        @no_privs[..],
+        @mutable s1[..],
+        @mutable p1[..],
+        @mutable c1[..],
+        @mutable stack[..],
+        @mutable peak_path[..],
+        32u64
+    ).verdict == |sd|::ERR_CONFLICTING);
+
+    one_func[0u64].call_end = 0u64;
+    let unsorted_privs: [|sd|::PrivateDemandRow; 2] = [
+        |sd|::PrivateDemandRow {
+            callback_id: 20u32,
+            ceiling_bytes: 16u64,
+            requires_hosted: false,
+            has_compiler_import: false
+        },
+        |sd|::PrivateDemandRow {
+            callback_id: 10u32,
+            ceiling_bytes: 16u64,
+            requires_hosted: false,
+            has_compiler_import: false
+        }
+    ];
+    require_ok(|sd|::derive_physical_stack_demand(
+        1u32,
+        1u32,
+        @one_func[..],
+        @no_calls[..],
+        @no_foreign[..],
+        @no_cbs[..],
+        @unsorted_privs[..],
+        @mutable s1[..],
+        @mutable p1[..],
+        @mutable c1[..],
+        @mutable stack[..],
+        @mutable peak_path[..],
+        32u64
+    ).verdict == |sd|::ERR_INVALID_PRIVATE);
+
+    one_func[0u64].foreign_end = 1u64;
+    let bad_foreign: [|sd|::ForeignCallRow; 1] = [|sd|::ForeignCallRow { extent_kind: 99u8, caller_live_bytes: 16u64, foreign_bytes: 16u64, has_bytes: true, has_receipt: true, target_matches: true, callback_start: 0u64, callback_end: 0u64 }];
+    require_ok(|sd|::derive_physical_stack_demand(
+        1u32,
+        1u32,
+        @one_func[..],
+        @no_calls[..],
+        @bad_foreign[..],
+        @no_cbs[..],
+        @no_privs[..],
+        @mutable s1[..],
+        @mutable p1[..],
+        @mutable c1[..],
+        @mutable stack[..],
+        @mutable peak_path[..],
+        32u64
+    ).verdict == |sd|::ERR_CONFLICTING);
+
+    // 3. Cohort demand (`demand.omg`): duplicate machine_id 0u64, unknown local_kind, and unknown foreign extent_kind fail closed.
+    let ps_fn0: |ps|::PhysicalStackFunction = |ps|::PhysicalStackFunction {
+        machine_id: 0u64,
+        local: |ps|::local_finite(32u64),
+        call_start: 0u64,
+        call_count: 0u64,
+        foreign_start: 0u64,
+        foreign_count: 0u64
+    };
+    let dup_zero_fns: [|ps|::PhysicalStackFunction; 2] = [ps_fn0, ps_fn0];
+    let ps_no_calls: [|ps|::PhysicalStackCall; 0] = [];
+    let ps_no_foreign: [|ps|::PhysicalForeignStackCall; 0] = [];
+    let ps_no_cbs: [u64; 0] = [];
+    let ps_no_privs: [|ps|::PrivateDemandEntry; 0] = [];
+    mutable d_nodes: [|dm|::VisitNode; 2];
+    mutable d_stack: [|dm|::DfsFrame; 2];
+    mutable d_peak_path: [u64; 2];
+    mutable d_contrib: [u64; 2];
+    let r_dup0: |dm|::StackDemandResult = |dm|::derive_cohort_physical_stack_demand(
+        0u64,
+        1u32,
+        @dup_zero_fns[..],
+        @ps_no_calls[..],
+        @ps_no_foreign[..],
+        @ps_no_cbs[..],
+        @ps_no_privs[..],
+        @mutable d_nodes[..],
+        @mutable d_stack[..],
+        @mutable d_peak_path[..],
+        @mutable d_contrib[..]
+    );
+    require_ok(r_dup0.status == |dm|::ERR_CONFLICTING_EVIDENCE && r_dup0.error_machine == 0u64);
+
+    mutable single_fn: [|ps|::PhysicalStackFunction; 1] = [ps_fn0];
+    single_fn[0u64].local.kind = 99u8;
+    let r_bad_loc: |dm|::StackDemandResult = |dm|::derive_cohort_physical_stack_demand(
+        0u64,
+        1u32,
+        @single_fn[..],
+        @ps_no_calls[..],
+        @ps_no_foreign[..],
+        @ps_no_cbs[..],
+        @ps_no_privs[..],
+        @mutable d_nodes[..],
+        @mutable d_stack[..],
+        @mutable d_peak_path[..],
+        @mutable d_contrib[..]
+    );
+    require_ok(r_bad_loc.status == |dm|::ERR_CONFLICTING_EVIDENCE);
+
+    single_fn[0u64].local = |ps|::local_finite(32u64);
+    single_fn[0u64].foreign_count = 1u64;
+    let ps_bad_foreign: [|ps|::PhysicalForeignStackCall; 1] = [|ps|::PhysicalForeignStackCall { owner_id: 7u64, caller_live_bytes: 16u32, extent_kind: 99u8, has_extent_bytes: true, extent_bytes: 16u64, has_hosted_receipt: true, admitted_has_hosted_frames: false, compiler_import_target: 1u32, callback_start: 0u64, callback_count: 0u64 }];
+    let r_bad_for: |dm|::StackDemandResult = |dm|::derive_cohort_physical_stack_demand(
+        0u64,
+        1u32,
+        @single_fn[..],
+        @ps_no_calls[..],
+        @ps_bad_foreign[..],
+        @ps_no_cbs[..],
+        @ps_no_privs[..],
+        @mutable d_nodes[..],
+        @mutable d_stack[..],
+        @mutable d_peak_path[..],
+        @mutable d_contrib[..]
+    );
+    require_ok(r_bad_for.status == |dm|::ERR_CONFLICTING_EVIDENCE);
 }

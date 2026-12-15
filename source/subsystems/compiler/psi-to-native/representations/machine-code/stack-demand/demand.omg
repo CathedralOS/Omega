@@ -69,6 +69,11 @@ data CallbackSummary [copy] {
     target_mismatch: bool;
 }
 
+data DuplicateMachineCheck [copy] {
+    found: bool;
+    machine_id: u64;
+}
+
 data DfsOutcome [copy] {
     status: u8;
     error_machine: u64;
@@ -225,9 +230,9 @@ public machine derive_cohort_physical_stack_demand(
     transition nodes.length < n || stack.length < n || peak_path_out.length < n || contributing_out.length < n {
         true -> make_error(ERR_BUFFER_TOO_SMALL, entry, 0u64, 0u64, program_target, entry),
         _ -> {
-            let dup_id: u64 = find_duplicate_or_unsorted_machine(functions, 0u64);
-            transition dup_id != 0u64 {
-                true -> make_error(ERR_CONFLICTING_EVIDENCE, dup_id, 0u64, 0u64, program_target, entry),
+            let dup: DuplicateMachineCheck = find_duplicate_or_unsorted_machine(functions, 0u64);
+            transition dup.found {
+                true -> make_error(ERR_CONFLICTING_EVIDENCE, dup.machine_id, 0u64, 0u64, program_target, entry),
                 _ -> {
                     let root: u64 = find_function_index(functions, entry);
                     transition root < n {
@@ -235,27 +240,27 @@ public machine derive_cohort_physical_stack_demand(
                         true -> {
                             init_nodes(nodes, n, 0u64);
                             let root_fn: |ps|::PhysicalStackFunction = functions[root];
-                            transition root_fn.local.kind == |ps|::LOCAL_CONFLICTING {
-                                true -> make_error(ERR_CONFLICTING_EVIDENCE, entry, 0u64, 0u64, program_target, entry),
-                                _ -> {
+                            transition root_fn.local.kind == |ps|::LOCAL_FINITE {
+                                true ->
+                                    run_composition(
+                                        root,
+                                        root_fn.local.bytes,
+                                        entry,
+                                        program_target,
+                                        functions,
+                                        internal_calls,
+                                        foreign_calls,
+                                        callback_ids,
+                                        private_demands,
+                                        nodes,
+                                        stack,
+                                        peak_path_out,
+                                        contributing_out
+                                    ),
+                                false -> {
                                     transition root_fn.local.kind == |ps|::LOCAL_UNACCOUNTED {
                                         true -> make_error(ERR_UNACCOUNTED, entry, 0u64, 0u64, program_target, entry),
-                                        _ ->
-                                            run_composition(
-                                                root,
-                                                root_fn.local.bytes,
-                                                entry,
-                                                program_target,
-                                                functions,
-                                                internal_calls,
-                                                foreign_calls,
-                                                callback_ids,
-                                                private_demands,
-                                                nodes,
-                                                stack,
-                                                peak_path_out,
-                                                contributing_out
-                                            )
+                                        _ -> make_error(ERR_CONFLICTING_EVIDENCE, entry, 0u64, 0u64, program_target, entry)
                                     }
                                 }
                             }
@@ -269,20 +274,20 @@ public machine derive_cohort_physical_stack_demand(
     machine find_duplicate_or_unsorted_machine(
         fns: @[|ps|::PhysicalStackFunction],
         idx: u64
-    ) -> u64
+    ) -> DuplicateMachineCheck
         requires idx <= fns.length
         reaches none
         terminates by fns.length - idx
     {
         transition idx < fns.length {
-            false -> 0u64,
+            false -> DuplicateMachineCheck { found: false, machine_id: 0u64 },
             true -> {
                 let next: u64 = idx + 1u64;
                 transition next < fns.length {
-                    false -> 0u64,
+                    false -> DuplicateMachineCheck { found: false, machine_id: 0u64 },
                     true -> {
                         transition fns[idx].machine_id >= fns[next].machine_id {
-                            true -> fns[idx].machine_id,
+                            true -> DuplicateMachineCheck { found: true, machine_id: fns[idx].machine_id },
                             _ -> find_duplicate_or_unsorted_machine(fns, next)
                         }
                     }
@@ -305,8 +310,7 @@ public machine derive_cohort_physical_stack_demand(
                 nodes[idx] = VisitNode { state: VISIT_UNVISITED, peak: 0u64, peak_callee: NO_CALLEE };
                 init_nodes(nodes, limit, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -675,9 +679,9 @@ machine dfs_step(
                                                     // Push unvisited callee onto DFS stack.
                                                     let callee_fn: |ps|::PhysicalStackFunction = functions[callee];
                                                     transition {
-                                                        callee_fn.local.kind == |ps|::LOCAL_CONFLICTING ->
+                                                        callee_fn.local.kind == |ps|::LOCAL_UNACCOUNTED ->
                                                             DfsOutcome {
-                                                                status: ERR_CONFLICTING_EVIDENCE,
+                                                                status: ERR_UNACCOUNTED,
                                                                 error_machine: callee_fn.machine_id,
                                                                 error_target: 0u64,
                                                                 error_owner: 0u64,
@@ -686,9 +690,9 @@ machine dfs_step(
                                                                 has_compiler_imports: has_imports,
                                                                 target_mismatch: target_mismatch
                                                             },
-                                                        callee_fn.local.kind == |ps|::LOCAL_UNACCOUNTED ->
+                                                        callee_fn.local.kind != |ps|::LOCAL_FINITE ->
                                                             DfsOutcome {
-                                                                status: ERR_UNACCOUNTED,
+                                                                status: ERR_CONFLICTING_EVIDENCE,
                                                                 error_machine: callee_fn.machine_id,
                                                                 error_target: 0u64,
                                                                 error_owner: 0u64,
@@ -908,6 +912,17 @@ machine eval_foreign_calls(
                                 }
                             }
                         },
+                        call.extent_kind != |ps|::FOREIGN_FIXED_ACTIVATION && call.extent_kind != |ps|::FOREIGN_ADMITTED && call.extent_kind != |ps|::FOREIGN_NATIVE_BINDING ->
+                            ForeignSummary {
+                                status: ERR_CONFLICTING_EVIDENCE,
+                                error_machine: func.machine_id,
+                                error_owner: call.owner_id,
+                                peak: peak,
+                                peak_callee: peak_callee,
+                                has_hosted_bindings: has_hosted,
+                                has_compiler_imports: has_imports,
+                                target_mismatch: target_mismatch
+                            },
                         _ -> {
                             transition call.extent_kind == |ps|::FOREIGN_FIXED_ACTIVATION && !call.has_extent_bytes {
                                 true ->

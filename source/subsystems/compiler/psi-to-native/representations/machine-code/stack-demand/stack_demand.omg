@@ -142,6 +142,24 @@ machine has_duplicate_or_unsorted_machines_loop(
     }
 }
 
+machine has_duplicate_or_unsorted_privates_loop(
+    privates: @[PrivateDemandRow],
+    idx: u64
+) -> bool
+    requires idx <= privates.length
+    terminates by privates.length - idx
+{
+    match privates.length > 1u64 && idx < privates.length - 1u64 {
+        false -> false,
+        true -> {
+            match privates[idx].callback_id >= privates[idx + 1u64].callback_id {
+                true -> true,
+                false -> has_duplicate_or_unsorted_privates_loop(privates, idx + 1u64)
+            }
+        }
+    }
+}
+
 machine lookup_private_demand_span(
     privates: @[PrivateDemandRow],
     cb_id: u32,
@@ -298,99 +316,24 @@ machine eval_foreign_calls_loop(
                                         has_hosted: has_hosted,
                                         has_compiler_import: has_compiler_import
                                     },
-                                false -> {
-                                    let next_hosted: bool = has_hosted || fc.extent_kind == FOREIGN_HOSTED;
-                                    let next_ci: bool = has_compiler_import || fc.extent_kind == FOREIGN_COMPILER_IMPORT;
-                                    let next_peak: u64 = match fc.caller_live_bytes > peak {
-                                        true -> fc.caller_live_bytes,
-                                        false -> peak
-                                    };
-                                    let next_callee: u64 = match fc.caller_live_bytes > peak {
-                                        true -> NO_CALLEE,
-                                        false -> peak_callee
-                                    };
-                                    eval_foreign_calls_loop(
-                                        foreign_calls,
-                                        callback_ids,
-                                        privates,
-                                        idx + 1u64,
-                                        end,
-                                        next_peak,
-                                        next_callee,
-                                        next_hosted,
-                                        next_ci
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    match fc.extent_kind == FOREIGN_FIXED_ACTIVATION && !fc.has_bytes {
-                        true ->
-                            ForeignAccum {
-                                verdict: ERR_UNACCOUNTED,
-                                peak: 0u64,
-                                peak_callee: NO_CALLEE,
-                                has_hosted: has_hosted,
-                                has_compiler_import: has_compiler_import
-                            },
-                        false -> {
-                            let cb_res: CallbackAccum = match fc.callback_start <= fc.callback_end && fc.callback_end <= callback_ids.length {
-                                true ->
-                                    match fc.callback_start == fc.callback_end {
-                                        true ->
-                                            CallbackAccum {
-                                                verdict: ERR_OK,
-                                                max_bytes: 0u64,
-                                                has_hosted: has_hosted,
-                                                has_compiler_import: has_compiler_import
-                                            },
-                                        false ->
-                                            eval_callbacks_loop(
-                                                callback_ids,
-                                                privates,
-                                                fc.callback_start,
-                                                fc.callback_end,
-                                                0u64,
-                                                has_hosted,
-                                                has_compiler_import
-                                            )
-                                    },
                                 false ->
-                                    CallbackAccum {
-                                        verdict: ERR_INVALID_PRIVATE,
-                                        max_bytes: 0u64,
-                                        has_hosted: has_hosted,
-                                        has_compiler_import: has_compiler_import
-                                    }
-                            };
-                            match cb_res.verdict != ERR_OK {
-                                true ->
-                                    ForeignAccum {
-                                        verdict: cb_res.verdict,
-                                        peak: 0u64,
-                                        peak_callee: NO_CALLEE,
-                                        has_hosted: cb_res.has_hosted,
-                                        has_compiler_import: cb_res.has_compiler_import
-                                    },
-                                false -> {
-                                    match fc.caller_live_bytes <= MAX_STACK_CEILING && fc.foreign_bytes <= MAX_STACK_CEILING && cb_res.max_bytes <= MAX_STACK_CEILING {
+                                    match fc.caller_live_bytes <= MAX_STACK_CEILING {
                                         false ->
                                             ForeignAccum {
                                                 verdict: ERR_OVERFLOW,
                                                 peak: 0u64,
                                                 peak_callee: NO_CALLEE,
-                                                has_hosted: cb_res.has_hosted,
-                                                has_compiler_import: cb_res.has_compiler_import
+                                                has_hosted: has_hosted,
+                                                has_compiler_import: has_compiler_import
                                             },
                                         true -> {
-                                            let composed: u64 = fc.caller_live_bytes + fc.foreign_bytes + cb_res.max_bytes;
-                                            let next_peak: u64 = match composed > peak {
-                                                true -> composed,
+                                            let next_hosted: bool = has_hosted || fc.extent_kind == FOREIGN_HOSTED;
+                                            let next_ci: bool = has_compiler_import || fc.extent_kind == FOREIGN_COMPILER_IMPORT;
+                                            let next_peak: u64 = match fc.caller_live_bytes > peak {
+                                                true -> fc.caller_live_bytes,
                                                 false -> peak
                                             };
-                                            let next_callee: u64 = match composed > peak {
+                                            let next_callee: u64 = match fc.caller_live_bytes > peak {
                                                 true -> NO_CALLEE,
                                                 false -> peak_callee
                                             };
@@ -402,16 +345,125 @@ machine eval_foreign_calls_loop(
                                                 end,
                                                 next_peak,
                                                 next_callee,
-                                                cb_res.has_hosted,
-                                                cb_res.has_compiler_import
+                                                next_hosted,
+                                                next_ci
                                             )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match fc.extent_kind == FOREIGN_FIXED_ACTIVATION || fc.extent_kind == FOREIGN_ADMITTED || fc.extent_kind == FOREIGN_NATIVE_BINDING {
+                        false ->
+                            ForeignAccum {
+                                verdict: ERR_CONFLICTING,
+                                peak: 0u64,
+                                peak_callee: NO_CALLEE,
+                                has_hosted: has_hosted,
+                                has_compiler_import: has_compiler_import
+                            },
+                        true -> {
+                            match fc.extent_kind == FOREIGN_FIXED_ACTIVATION && !fc.has_bytes {
+                                true ->
+                                    ForeignAccum {
+                                        verdict: ERR_UNACCOUNTED,
+                                        peak: 0u64,
+                                        peak_callee: NO_CALLEE,
+                                        has_hosted: has_hosted,
+                                        has_compiler_import: has_compiler_import
+                                    },
+                                false -> {
+                                    let cb_res: CallbackAccum = match fc.callback_start <= fc.callback_end && fc.callback_end <= callback_ids.length {
+                                        true ->
+                                            match fc.callback_start == fc.callback_end {
+                                                true ->
+                                                    CallbackAccum {
+                                                        verdict: ERR_OK,
+                                                        max_bytes: 0u64,
+                                                        has_hosted: has_hosted,
+                                                        has_compiler_import: has_compiler_import
+                                                    },
+                                                false ->
+                                                    eval_callbacks_loop(
+                                                        callback_ids,
+                                                        privates,
+                                                        fc.callback_start,
+                                                        fc.callback_end,
+                                                        0u64,
+                                                        has_hosted,
+                                                        has_compiler_import
+                                                    )
+                                            },
+                                        false ->
+                                            CallbackAccum {
+                                                verdict: ERR_INVALID_PRIVATE,
+                                                max_bytes: 0u64,
+                                                has_hosted: has_hosted,
+                                                has_compiler_import: has_compiler_import
+                                            }
+                                    };
+                                    match cb_res.verdict != ERR_OK {
+                                        true ->
+                                            ForeignAccum {
+                                                verdict: cb_res.verdict,
+                                                peak: 0u64,
+                                                peak_callee: NO_CALLEE,
+                                                has_hosted: cb_res.has_hosted,
+                                                has_compiler_import: cb_res.has_compiler_import
+                                            },
+                                        false -> {
+                                            match fc.caller_live_bytes <= MAX_STACK_CEILING && fc.foreign_bytes <= MAX_STACK_CEILING && cb_res.max_bytes <= MAX_STACK_CEILING {
+                                                false ->
+                                                    ForeignAccum {
+                                                        verdict: ERR_OVERFLOW,
+                                                        peak: 0u64,
+                                                        peak_callee: NO_CALLEE,
+                                                        has_hosted: cb_res.has_hosted,
+                                                        has_compiler_import: cb_res.has_compiler_import
+                                                    },
+                                                true -> {
+                                                    let composed: u64 = fc.caller_live_bytes + fc.foreign_bytes + cb_res.max_bytes;
+                                                    match composed > MAX_STACK_CEILING {
+                                                        true ->
+                                                            ForeignAccum {
+                                                                verdict: ERR_OVERFLOW,
+                                                                peak: 0u64,
+                                                                peak_callee: NO_CALLEE,
+                                                                has_hosted: cb_res.has_hosted,
+                                                                has_compiler_import: cb_res.has_compiler_import
+                                                            },
+                                                        false -> {
+                                                            let next_peak: u64 = match composed > peak {
+                                                                true -> composed,
+                                                                false -> peak
+                                                            };
+                                                            let next_callee: u64 = match composed > peak {
+                                                                true -> NO_CALLEE,
+                                                                false -> peak_callee
+                                                            };
+                                                            eval_foreign_calls_loop(
+                                                                foreign_calls,
+                                                                callback_ids,
+                                                                privates,
+                                                                idx + 1u64,
+                                                                end,
+                                                                next_peak,
+                                                                next_callee,
+                                                                cb_res.has_hosted,
+                                                                cb_res.has_compiler_import
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -471,111 +523,73 @@ machine dfs_stack_loop(
                             },
                         true -> {
                             let f: StackFunctionRow = funcs[frame.func_idx];
-                            match frame.next_call < f.call_end && frame.next_call < internal_calls.length {
-                                true -> {
-                                    let call: InternalCallRow = internal_calls[frame.next_call];
-                                    let callee: u64 = lookup_machine_index(funcs, call.target_machine_id);
-                                    match callee < funcs.length {
-                                        false ->
-                                            DfsOutcome {
-                                                verdict: ERR_UNKNOWN_TARGET,
-                                                visited_count: visited,
-                                                has_hosted: has_hosted,
-                                                has_compiler_import: has_compiler_import
-                                            },
+                            match f.call_start <= f.call_end && f.call_end <= internal_calls.length {
+                                false ->
+                                    DfsOutcome {
+                                        verdict: ERR_CONFLICTING,
+                                        visited_count: visited,
+                                        has_hosted: has_hosted,
+                                        has_compiler_import: has_compiler_import
+                                    },
+                                true ->
+                                    match frame.next_call < f.call_end {
                                         true -> {
-                                            let st: u8 = states[callee];
-                                            match st == VISIT_ACTIVE {
-                                                true ->
+                                            let call: InternalCallRow = internal_calls[frame.next_call];
+                                            let callee: u64 = lookup_machine_index(funcs, call.target_machine_id);
+                                            match callee < funcs.length {
+                                                false ->
                                                     DfsOutcome {
-                                                        verdict: ERR_CYCLE,
+                                                        verdict: ERR_UNKNOWN_TARGET,
                                                         visited_count: visited,
                                                         has_hosted: has_hosted,
                                                         has_compiler_import: has_compiler_import
                                                     },
-                                                false -> {
-                                                    match st == VISIT_DONE {
-                                                        true -> {
-                                                            let callee_peak: u64 = peaks[callee];
-                                                            match call.caller_live_bytes <= MAX_STACK_CEILING && callee_peak <= MAX_STACK_CEILING {
-                                                                false ->
-                                                                    DfsOutcome {
-                                                                        verdict: ERR_OVERFLOW,
-                                                                        visited_count: visited,
-                                                                        has_hosted: has_hosted,
-                                                                        has_compiler_import: has_compiler_import
-                                                                    },
-                                                                true -> {
-                                                                    let composed: u64 = call.caller_live_bytes + callee_peak;
-                                                                    let next_peak: u64 = match composed > frame.peak {
-                                                                        true -> composed,
-                                                                        false -> frame.peak
-                                                                    };
-                                                                    let next_callee: u64 = match composed > frame.peak {
-                                                                        true -> callee,
-                                                                        false -> frame.peak_callee
-                                                                    };
-                                                                    stack[top_idx] = DfsFrame {
-                                                                        func_idx: frame.func_idx,
-                                                                        next_call: frame.next_call + 1u64,
-                                                                        peak: next_peak,
-                                                                        peak_callee: next_callee
-                                                                    };
-                                                                    dfs_stack_loop(
-                                                                        funcs,
-                                                                        internal_calls,
-                                                                        foreign_calls,
-                                                                        callback_ids,
-                                                                        privates,
-                                                                        states,
-                                                                        peaks,
-                                                                        peak_callees,
-                                                                        stack,
-                                                                        sp,
-                                                                        visited,
-                                                                        has_hosted,
-                                                                        has_compiler_import,
-                                                                        budget - 1u64
-                                                                    )
-                                                                }
-                                                            }
-                                                        },
+                                                true -> {
+                                                    let st: u8 = states[callee];
+                                                    match st == VISIT_ACTIVE {
+                                                        true ->
+                                                            DfsOutcome {
+                                                                verdict: ERR_CYCLE,
+                                                                visited_count: visited,
+                                                                has_hosted: has_hosted,
+                                                                has_compiler_import: has_compiler_import
+                                                            },
                                                         false -> {
-                                                            // VISIT_UNVISITED -> push callee frame
-                                                            let cf: StackFunctionRow = funcs[callee];
-                                                            match cf.local_kind == LOCAL_CONFLICTING {
-                                                                true ->
-                                                                    DfsOutcome {
-                                                                        verdict: ERR_CONFLICTING,
-                                                                        visited_count: visited,
-                                                                        has_hosted: has_hosted,
-                                                                        has_compiler_import: has_compiler_import
-                                                                    },
-                                                                false -> {
-                                                                    match cf.local_kind == LOCAL_UNACCOUNTED {
-                                                                        true ->
+                                                            match st == VISIT_DONE {
+                                                                true -> {
+                                                                    let callee_peak: u64 = peaks[callee];
+                                                                    match call.caller_live_bytes <= MAX_STACK_CEILING && callee_peak <= MAX_STACK_CEILING {
+                                                                        false ->
                                                                             DfsOutcome {
-                                                                                verdict: ERR_UNACCOUNTED,
+                                                                                verdict: ERR_OVERFLOW,
                                                                                 visited_count: visited,
                                                                                 has_hosted: has_hosted,
                                                                                 has_compiler_import: has_compiler_import
                                                                             },
-                                                                        false -> {
-                                                                            match sp < stack.length && visited < 1000000000u64 {
-                                                                                false ->
+                                                                        true -> {
+                                                                            let composed: u64 = call.caller_live_bytes + callee_peak;
+                                                                            match composed > MAX_STACK_CEILING {
+                                                                                true ->
                                                                                     DfsOutcome {
                                                                                         verdict: ERR_OVERFLOW,
                                                                                         visited_count: visited,
                                                                                         has_hosted: has_hosted,
                                                                                         has_compiler_import: has_compiler_import
                                                                                     },
-                                                                                true -> {
-                                                                                    states[callee] = VISIT_ACTIVE;
-                                                                                    stack[sp] = DfsFrame {
-                                                                                        func_idx: callee,
-                                                                                        next_call: cf.call_start,
-                                                                                        peak: cf.local_bytes,
-                                                                                        peak_callee: NO_CALLEE
+                                                                                false -> {
+                                                                                    let next_peak: u64 = match composed > frame.peak {
+                                                                                        true -> composed,
+                                                                                        false -> frame.peak
+                                                                                    };
+                                                                                    let next_callee: u64 = match composed > frame.peak {
+                                                                                        true -> callee,
+                                                                                        false -> frame.peak_callee
+                                                                                    };
+                                                                                    stack[top_idx] = DfsFrame {
+                                                                                        func_idx: frame.func_idx,
+                                                                                        next_call: frame.next_call + 1u64,
+                                                                                        peak: next_peak,
+                                                                                        peak_callee: next_callee
                                                                                     };
                                                                                     dfs_stack_loop(
                                                                                         funcs,
@@ -587,8 +601,8 @@ machine dfs_stack_loop(
                                                                                         peaks,
                                                                                         peak_callees,
                                                                                         stack,
-                                                                                        sp + 1u64,
-                                                                                        visited + 1u64,
+                                                                                        sp,
+                                                                                        visited,
                                                                                         has_hosted,
                                                                                         has_compiler_import,
                                                                                         budget - 1u64
@@ -597,72 +611,97 @@ machine dfs_stack_loop(
                                                                             }
                                                                         }
                                                                     }
+                                                                },
+                                                                false -> {
+                                                                    // VISIT_UNVISITED -> push callee frame
+                                                                    let cf: StackFunctionRow = funcs[callee];
+                                                                    match cf.local_kind == LOCAL_FINITE {
+                                                                        false ->
+                                                                            match cf.local_kind == LOCAL_UNACCOUNTED {
+                                                                                true ->
+                                                                                    DfsOutcome {
+                                                                                        verdict: ERR_UNACCOUNTED,
+                                                                                        visited_count: visited,
+                                                                                        has_hosted: has_hosted,
+                                                                                        has_compiler_import: has_compiler_import
+                                                                                    },
+                                                                                false ->
+                                                                                    DfsOutcome {
+                                                                                        verdict: ERR_CONFLICTING,
+                                                                                        visited_count: visited,
+                                                                                        has_hosted: has_hosted,
+                                                                                        has_compiler_import: has_compiler_import
+                                                                                    }
+                                                                            },
+                                                                        true ->
+                                                                            match cf.local_bytes <= MAX_STACK_CEILING {
+                                                                                false ->
+                                                                                    DfsOutcome {
+                                                                                        verdict: ERR_OVERFLOW,
+                                                                                        visited_count: visited,
+                                                                                        has_hosted: has_hosted,
+                                                                                        has_compiler_import: has_compiler_import
+                                                                                    },
+                                                                                true ->
+                                                                                    match sp < stack.length && visited < 1000000000u64 {
+                                                                                        false ->
+                                                                                            DfsOutcome {
+                                                                                                verdict: ERR_OVERFLOW,
+                                                                                                visited_count: visited,
+                                                                                                has_hosted: has_hosted,
+                                                                                                has_compiler_import: has_compiler_import
+                                                                                            },
+                                                                                        true -> {
+                                                                                            states[callee] = VISIT_ACTIVE;
+                                                                                            stack[sp] = DfsFrame {
+                                                                                                func_idx: callee,
+                                                                                                next_call: cf.call_start,
+                                                                                                peak: cf.local_bytes,
+                                                                                                peak_callee: NO_CALLEE
+                                                                                            };
+                                                                                            dfs_stack_loop(
+                                                                                                funcs,
+                                                                                                internal_calls,
+                                                                                                foreign_calls,
+                                                                                                callback_ids,
+                                                                                                privates,
+                                                                                                states,
+                                                                                                peaks,
+                                                                                                peak_callees,
+                                                                                                stack,
+                                                                                                sp + 1u64,
+                                                                                                visited + 1u64,
+                                                                                                has_hosted,
+                                                                                                has_compiler_import,
+                                                                                                budget - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
                                                                 }
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
-                                        }
-                                    }
-                                },
-                                false -> {
-                                    // All internal calls finished; evaluate foreign calls and pop frame.
-                                    match f.foreign_start <= f.foreign_end && f.foreign_end <= foreign_calls.length {
-                                        false ->
-                                            DfsOutcome {
-                                                verdict: ERR_CONFLICTING,
-                                                visited_count: visited,
-                                                has_hosted: has_hosted,
-                                                has_compiler_import: has_compiler_import
-                                            },
-                                        true ->
-                                            match f.foreign_start == f.foreign_end {
-                                                true -> {
-                                                    states[frame.func_idx] = VISIT_DONE;
-                                                    peaks[frame.func_idx] = frame.peak;
-                                                    peak_callees[frame.func_idx] = frame.peak_callee;
-                                                    dfs_stack_loop(
-                                                        funcs,
-                                                        internal_calls,
-                                                        foreign_calls,
-                                                        callback_ids,
-                                                        privates,
-                                                        states,
-                                                        peaks,
-                                                        peak_callees,
-                                                        stack,
-                                                        top_idx,
-                                                        visited,
-                                                        has_hosted,
-                                                        has_compiler_import,
-                                                        budget - 1u64
-                                                    )
-                                                },
-                                                false -> {
-                                                    let f_res: ForeignAccum = eval_foreign_calls_loop(
-                                                        foreign_calls,
-                                                        callback_ids,
-                                                        privates,
-                                                        f.foreign_start,
-                                                        f.foreign_end,
-                                                        frame.peak,
-                                                        frame.peak_callee,
-                                                        has_hosted,
-                                                        has_compiler_import
-                                                    );
-                                                    match f_res.verdict != ERR_OK {
-                                                        true ->
-                                                            DfsOutcome {
-                                                                verdict: f_res.verdict,
-                                                                visited_count: visited,
-                                                                has_hosted: f_res.has_hosted,
-                                                                has_compiler_import: f_res.has_compiler_import
-                                                            },
-                                                        false -> {
+                                        },
+                                        false -> {
+                                            // All internal calls finished; evaluate foreign calls and pop frame.
+                                            match f.foreign_start <= f.foreign_end && f.foreign_end <= foreign_calls.length {
+                                                false ->
+                                                    DfsOutcome {
+                                                        verdict: ERR_CONFLICTING,
+                                                        visited_count: visited,
+                                                        has_hosted: has_hosted,
+                                                        has_compiler_import: has_compiler_import
+                                                    },
+                                                true ->
+                                                    match f.foreign_start == f.foreign_end {
+                                                        true -> {
                                                             states[frame.func_idx] = VISIT_DONE;
-                                                            peaks[frame.func_idx] = f_res.peak;
-                                                            peak_callees[frame.func_idx] = f_res.peak_callee;
+                                                            peaks[frame.func_idx] = frame.peak;
+                                                            peak_callees[frame.func_idx] = frame.peak_callee;
                                                             dfs_stack_loop(
                                                                 funcs,
                                                                 internal_calls,
@@ -675,21 +714,83 @@ machine dfs_stack_loop(
                                                                 stack,
                                                                 top_idx,
                                                                 visited,
-                                                                f_res.has_hosted,
-                                                                f_res.has_compiler_import,
+                                                                has_hosted,
+                                                                has_compiler_import,
                                                                 budget - 1u64
                                                             )
+                                                        },
+                                                        false -> {
+                                                            let f_res: ForeignAccum = eval_foreign_calls_loop(
+                                                                foreign_calls,
+                                                                callback_ids,
+                                                                privates,
+                                                                f.foreign_start,
+                                                                f.foreign_end,
+                                                                frame.peak,
+                                                                frame.peak_callee,
+                                                                has_hosted,
+                                                                has_compiler_import
+                                                            );
+                                                            match f_res.verdict != ERR_OK {
+                                                                true ->
+                                                                    DfsOutcome {
+                                                                        verdict: f_res.verdict,
+                                                                        visited_count: visited,
+                                                                        has_hosted: f_res.has_hosted,
+                                                                        has_compiler_import: f_res.has_compiler_import
+                                                                    },
+                                                                false -> {
+                                                                    states[frame.func_idx] = VISIT_DONE;
+                                                                    peaks[frame.func_idx] = f_res.peak;
+                                                                    peak_callees[frame.func_idx] = f_res.peak_callee;
+                                                                    dfs_stack_loop(
+                                                                        funcs,
+                                                                        internal_calls,
+                                                                        foreign_calls,
+                                                                        callback_ids,
+                                                                        privates,
+                                                                        states,
+                                                                        peaks,
+                                                                        peak_callees,
+                                                                        stack,
+                                                                        top_idx,
+                                                                        visited,
+                                                                        f_res.has_hosted,
+                                                                        f_res.has_compiler_import,
+                                                                        budget - 1u64
+                                                                    )
+                                                                }
+                                                            }
                                                         }
                                                     }
-                                                }
                                             }
+                                        }
                                     }
-                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+machine clear_dfs_scratch_loop(
+    states: @mutable [u8],
+    peaks: @mutable [u64],
+    peak_callees: @mutable [u64],
+    idx: u64
+)
+    requires states.length == peaks.length && states.length == peak_callees.length && idx <= states.length
+    terminates by states.length - idx
+{
+    match idx < states.length {
+        false -> {},
+        true -> {
+            states[idx] = VISIT_UNVISITED;
+            peaks[idx] = 0u64;
+            peak_callees[idx] = NO_CALLEE;
+            clear_dfs_scratch_loop(states, peaks, peak_callees, idx + 1u64)
         }
     }
 }
@@ -759,12 +860,11 @@ public machine derive_physical_stack_demand(
                         has_hosted: false,
                         has_compiler_import: false
                     },
-                false -> {
-                    let root: u64 = lookup_machine_index(funcs, requested_entry);
-                    match root < funcs.length {
-                        false ->
+                false ->
+                    match has_duplicate_or_unsorted_privates_loop(privates, 0u64) {
+                        true ->
                             StackDemandSummary {
-                                verdict: ERR_ENTRY_MISSING,
+                                verdict: ERR_INVALID_PRIVATE,
                                 ceiling_bytes: 0u64,
                                 stack_alignment: 16u32,
                                 visited_count: 0u64,
@@ -772,105 +872,138 @@ public machine derive_physical_stack_demand(
                                 has_hosted: false,
                                 has_compiler_import: false
                             },
-                        true -> {
-                            let rf: StackFunctionRow = funcs[root];
-                            match rf.local_kind == LOCAL_CONFLICTING {
-                                true ->
+                        false -> {
+                            let root: u64 = lookup_machine_index(funcs, requested_entry);
+                            match root < funcs.length {
+                                false ->
                                     StackDemandSummary {
-                                        verdict: ERR_CONFLICTING,
+                                        verdict: ERR_ENTRY_MISSING,
                                         ceiling_bytes: 0u64,
                                         stack_alignment: 16u32,
-                                        visited_count: 1u64,
+                                        visited_count: 0u64,
                                         peak_path_len: 0u64,
                                         has_hosted: false,
                                         has_compiler_import: false
                                     },
-                                false -> {
-                                    match rf.local_kind == LOCAL_UNACCOUNTED {
-                                        true ->
-                                            StackDemandSummary {
-                                                verdict: ERR_UNACCOUNTED,
-                                                ceiling_bytes: 0u64,
-                                                stack_alignment: 16u32,
-                                                visited_count: 1u64,
-                                                peak_path_len: 0u64,
-                                                has_hosted: false,
-                                                has_compiler_import: false
-                                            },
-                                        false -> {
-                                            match stack.length == 0u64 {
+                                true -> {
+                                    let rf: StackFunctionRow = funcs[root];
+                                    match rf.local_kind == LOCAL_FINITE {
+                                        false ->
+                                            match rf.local_kind == LOCAL_UNACCOUNTED {
                                                 true ->
                                                     StackDemandSummary {
-                                                        verdict: ERR_OVERFLOW,
+                                                        verdict: ERR_UNACCOUNTED,
                                                         ceiling_bytes: 0u64,
                                                         stack_alignment: 16u32,
-                                                        visited_count: 0u64,
+                                                        visited_count: 1u64,
                                                         peak_path_len: 0u64,
                                                         has_hosted: false,
                                                         has_compiler_import: false
                                                     },
-                                                false -> {
-                                                    states[root] = VISIT_ACTIVE;
-                                                    stack[0u64] = DfsFrame {
-                                                        func_idx: root,
-                                                        next_call: rf.call_start,
-                                                        peak: rf.local_bytes,
-                                                        peak_callee: NO_CALLEE
-                                                    };
-                                                    let out: DfsOutcome = dfs_stack_loop(
-                                                        funcs,
-                                                        internal_calls,
-                                                        foreign_calls,
-                                                        callback_ids,
-                                                        privates,
-                                                        states,
-                                                        peaks,
-                                                        peak_callees,
-                                                        stack,
-                                                        1u64,
-                                                        1u64,
-                                                        false,
-                                                        false,
-                                                        budget
-                                                    );
-                                                    match out.verdict != ERR_OK {
+                                                false ->
+                                                    StackDemandSummary {
+                                                        verdict: ERR_CONFLICTING,
+                                                        ceiling_bytes: 0u64,
+                                                        stack_alignment: 16u32,
+                                                        visited_count: 1u64,
+                                                        peak_path_len: 0u64,
+                                                        has_hosted: false,
+                                                        has_compiler_import: false
+                                                    }
+                                            },
+                                        true ->
+                                            match rf.local_bytes <= MAX_STACK_CEILING {
+                                                false ->
+                                                    StackDemandSummary {
+                                                        verdict: ERR_OVERFLOW,
+                                                        ceiling_bytes: 0u64,
+                                                        stack_alignment: 16u32,
+                                                        visited_count: 1u64,
+                                                        peak_path_len: 0u64,
+                                                        has_hosted: false,
+                                                        has_compiler_import: false
+                                                    },
+                                                true ->
+                                                    match stack.length == 0u64 {
                                                         true ->
                                                             StackDemandSummary {
-                                                                verdict: out.verdict,
+                                                                verdict: ERR_OVERFLOW,
                                                                 ceiling_bytes: 0u64,
                                                                 stack_alignment: 16u32,
-                                                                visited_count: out.visited_count,
+                                                                visited_count: 0u64,
                                                                 peak_path_len: 0u64,
-                                                                has_hosted: out.has_hosted,
-                                                                has_compiler_import: out.has_compiler_import
+                                                                has_hosted: false,
+                                                                has_compiler_import: false
                                                             },
                                                         false -> {
-                                                            let out_len: u64 = out_peak_path.length;
-                                                            let path_limit: u64 = match out_len < funcs.length {
-                                                                true -> out_len,
-                                                                false -> funcs.length
+                                                            clear_dfs_scratch_loop(states, peaks, peak_callees, 0u64);
+                                                            states[root] = VISIT_ACTIVE;
+                                                            stack[0u64] = DfsFrame {
+                                                                func_idx: root,
+                                                                next_call: rf.call_start,
+                                                                peak: rf.local_bytes,
+                                                                peak_callee: NO_CALLEE
                                                             };
-                                                            let path_len: u64 = trace_peak_path_loop(funcs, peak_callees, root, out_peak_path, 0u64, path_limit);
-                                                            StackDemandSummary {
-                                                                verdict: ERR_OK,
-                                                                ceiling_bytes: peaks[root],
-                                                                stack_alignment: 16u32,
-                                                                visited_count: out.visited_count,
-                                                                peak_path_len: path_len,
-                                                                has_hosted: out.has_hosted,
-                                                                has_compiler_import: out.has_compiler_import
+                                                            let out: DfsOutcome = dfs_stack_loop(
+                                                                funcs,
+                                                                internal_calls,
+                                                                foreign_calls,
+                                                                callback_ids,
+                                                                privates,
+                                                                states,
+                                                                peaks,
+                                                                peak_callees,
+                                                                stack,
+                                                                1u64,
+                                                                1u64,
+                                                                false,
+                                                                false,
+                                                                budget
+                                                            );
+                                                            match out.verdict != ERR_OK {
+                                                                true ->
+                                                                    StackDemandSummary {
+                                                                        verdict: out.verdict,
+                                                                        ceiling_bytes: 0u64,
+                                                                        stack_alignment: 16u32,
+                                                                        visited_count: out.visited_count,
+                                                                        peak_path_len: 0u64,
+                                                                        has_hosted: out.has_hosted,
+                                                                        has_compiler_import: out.has_compiler_import
+                                                                    },
+                                                                false -> {
+                                                                    let out_len: u64 = out_peak_path.length;
+                                                                    let path_limit: u64 = match out_len < funcs.length {
+                                                                        true -> out_len,
+                                                                        false -> funcs.length
+                                                                    };
+                                                                    let path_len: u64 = trace_peak_path_loop(
+                                                                        funcs,
+                                                                        peak_callees,
+                                                                        root,
+                                                                        out_peak_path,
+                                                                        0u64,
+                                                                        path_limit
+                                                                    );
+                                                                    StackDemandSummary {
+                                                                        verdict: ERR_OK,
+                                                                        ceiling_bytes: peaks[root],
+                                                                        stack_alignment: 16u32,
+                                                                        visited_count: out.visited_count,
+                                                                        peak_path_len: path_len,
+                                                                        has_hosted: out.has_hosted,
+                                                                        has_compiler_import: out.has_compiler_import
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
-                                                }
                                             }
-                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
             }
         }
     }
