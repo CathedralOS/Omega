@@ -129,6 +129,49 @@ public machine test_claim_roster_reachability_and_cycles()
     ];
     let empty_children: [u64; 0] = [];
     assert_true(|cc|::prepare_claim_roster(@dup_decls[..], @empty_children[..], @mutable states[..], @mutable stack[..]) == |cc|::ERR_DUPLICATE_DECL);
+
+    // Unsorted decls hiding a duplicate (20, 10, 20) are rejected with ERR_DUPLICATE_DECL.
+    let unsorted_decls: [|cc|::ClaimTypeDecl; 3] = [
+        |cc|::ClaimTypeDecl {
+            type_id: 20u64,
+            owns_linear_claim: false,
+            unknown_owned_claims: false,
+            shape: |cc|::SHAPE_SCALAR,
+            child_start: 0u64,
+            child_count: 0u64,
+            has_closed_array_len: false,
+            array_len: 0u64
+        },
+        |cc|::ClaimTypeDecl {
+            type_id: 10u64,
+            owns_linear_claim: false,
+            unknown_owned_claims: false,
+            shape: |cc|::SHAPE_SCALAR,
+            child_start: 0u64,
+            child_count: 0u64,
+            has_closed_array_len: false,
+            array_len: 0u64
+        },
+        |cc|::ClaimTypeDecl {
+            type_id: 20u64,
+            owns_linear_claim: false,
+            unknown_owned_claims: false,
+            shape: |cc|::SHAPE_SCALAR,
+            child_start: 0u64,
+            child_count: 0u64,
+            has_closed_array_len: false,
+            array_len: 0u64
+        }
+    ];
+    assert_true(|cc|::prepare_claim_roster(@unsorted_decls[..], @empty_children[..], @mutable states[..], @mutable stack[..]) == |cc|::ERR_DUPLICATE_DECL);
+
+    // Unknown decl shape fails closed with ERR_INVALID_REGION.
+    let bad_shape_decls: [|cc|::ClaimTypeDecl; 1] = [|cc|::ClaimTypeDecl { type_id: 1u64, owns_linear_claim: false, unknown_owned_claims: false, shape: 99u8, child_start: 0u64, child_count: 0u64, has_closed_array_len: false, array_len: 0u64 }];
+    assert_true(|cc|::prepare_claim_roster(@bad_shape_decls[..], @empty_children[..], @mutable states[..], @mutable stack[..]) == |cc|::ERR_INVALID_REGION);
+
+    // Wrapping child_start (u64::MAX, count 2) fails closed with ERR_ABSENT_TYPE instead of indexing child 0.
+    let wrap_decls: [|cc|::ClaimTypeDecl; 1] = [|cc|::ClaimTypeDecl { type_id: 1u64, owns_linear_claim: false, unknown_owned_claims: false, shape: |cc|::SHAPE_RECORD, child_start: 18446744073709551615u64, child_count: 2u64, has_closed_array_len: false, array_len: 0u64 }];
+    assert_true(|cc|::prepare_claim_roster(@wrap_decls[..], @children[..], @mutable states[..], @mutable stack[..]) == |cc|::ERR_ABSENT_TYPE);
 }
 
 public machine test_sorted_claim_frontier_validation()
@@ -155,6 +198,11 @@ public machine test_sorted_claim_frontier_validation()
     let held_dup: [u64; 3] = [10u64, 20u64, 20u64];
     let r_dup: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_dup[..], @expected_sub[..], @mutable matched[..]);
     assert_true(r_dup.status == |cc|::ERR_REPEATED_CLAIM);
+
+    // Unsorted held keys hiding a duplicate -> ERR_REPEATED_CLAIM.
+    let held_unsorted: [u64; 3] = [20u64, 10u64, 20u64];
+    let r_unsorted: |cc|::FrontierValidationResult = |cc|::validate_frontier_leaves(@held_unsorted[..], @expected_sub[..], @mutable matched[..]);
+    assert_true(r_unsorted.status == |cc|::ERR_REPEATED_CLAIM);
 }
 
 public machine test_repeated_leaf_cannot_mask_an_extra_claim()

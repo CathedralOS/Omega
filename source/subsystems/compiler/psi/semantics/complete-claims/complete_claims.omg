@@ -112,6 +112,36 @@ public machine has_duplicate_decl_ids(
     }
 }
 
+machine bounded_index(
+    start: u64,
+    off: u64,
+    limit: u64
+) -> u64
+    ensures result <= limit
+{
+    transition start <= limit && off < limit - start {
+        true -> start + off,
+        false -> limit
+    }
+}
+
+machine all_decl_shapes_valid(
+    decls: @[ClaimTypeDecl],
+    idx: u64
+) -> bool
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    match idx >= decls.length {
+        true -> true,
+        false ->
+            match decls[idx].shape <= SHAPE_SCALAR {
+                false -> false,
+                true -> all_decl_shapes_valid(decls, idx + 1u64)
+            }
+    }
+}
+
 machine has_duplicate_decl_loop(
     decls: @[ClaimTypeDecl],
     idx: u64
@@ -123,7 +153,7 @@ machine has_duplicate_decl_loop(
     match idx >= decls.length {
         true -> false,
         false ->
-            match decls[idx - 1u64].type_id == decls[idx].type_id {
+            match decls[idx - 1u64].type_id >= decls[idx].type_id {
                 true -> true,
                 false -> has_duplicate_decl_loop(decls, idx + 1u64)
             }
@@ -149,13 +179,17 @@ public machine prepare_claim_roster(
 {
     match has_duplicate_decl_ids(decls) {
         true -> ERR_DUPLICATE_DECL,
-        false -> {
-            clear_states_loop(states, decls.length, 0u64);
-            match decls.length <= 1000000u64 && stack.length <= 1000000u64 {
-                true -> prepare_roster_outer_loop(decls, child_ids, states, stack, 0u64),
-                false -> ERR_CYCLIC_TYPE
+        false ->
+            match all_decl_shapes_valid(decls, 0u64) {
+                false -> ERR_INVALID_REGION,
+                true -> {
+                    clear_states_loop(states, decls.length, 0u64);
+                    match decls.length <= 1000000u64 && stack.length <= 1000000u64 {
+                        true -> prepare_roster_outer_loop(decls, child_ids, states, stack, 0u64),
+                        false -> ERR_CYCLIC_TYPE
+                    }
+                }
             }
-        }
     }
 }
 
@@ -210,7 +244,7 @@ machine roster_scan_children(
                 push_slot: 0u64
             },
         false -> {
-            let c_pos: u64 = child_start +% next_child;
+            let c_pos: u64 = bounded_index(child_start, next_child, child_ids.length);
             let adv: u64 = next_child + 1u64;
             match c_pos < child_ids.length {
                 false -> RosterScanOut {
@@ -335,7 +369,7 @@ machine roster_dfs_loop(
             let top_idx: u64 = sp - 1u64;
             let frame: RosterFrame = stack[top_idx];
             match frame.slot < decls.length {
-                false -> roster_dfs_loop(decls, child_ids, states, stack, top_idx, unvisited),
+                false -> ERR_ABSENT_TYPE,
                 true -> {
                     let row: ClaimTypeDecl = decls[frame.slot];
                     match frame.next_child < row.child_count {
@@ -436,7 +470,7 @@ machine sorted_paths_dup_loop(
     match idx >= sorted_keys.length {
         true -> false,
         false ->
-            match sorted_keys[idx - 1u64] == sorted_keys[idx] {
+            match sorted_keys[idx - 1u64] >= sorted_keys[idx] {
                 true -> true,
                 false -> sorted_paths_dup_loop(sorted_keys, idx + 1u64)
             }

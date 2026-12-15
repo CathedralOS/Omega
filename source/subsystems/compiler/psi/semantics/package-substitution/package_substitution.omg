@@ -115,16 +115,37 @@ machine cmp_eq(
     a.kind == b.kind && a.from_id == b.from_id && a.to_id == b.to_id
 }
 
+machine bounded_index(
+    start: u64,
+    off: u64,
+    limit: u64
+) -> u64
+    ensures result <= limit
+{
+    transition start <= limit && off < limit - start {
+        true -> start + off,
+        false -> limit
+    }
+}
+
+machine span_in_bounds(
+    start: u64,
+    len: u64,
+    limit: u64
+) -> bool {
+    start <= limit && len <= limit - start
+}
+
 machine lookup_witness_loop(
     pub_w: @[u64],
     act_w: @[u64],
     target: u64,
     idx: u64
 ) -> LookupU64
-    requires idx <= pub_w.length
+    requires idx <= pub_w.length && pub_w.length == act_w.length
     terminates by pub_w.length - idx
 {
-    match idx < pub_w.length && idx < act_w.length {
+    match idx < pub_w.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
             match pub_w[idx] == target {
@@ -139,7 +160,10 @@ public machine lookup_witness(
     act_w: @[u64],
     target: u64
 ) -> LookupU64 {
-    lookup_witness_loop(pub_w, act_w, target, 0u64)
+    match pub_w.length == act_w.length {
+        false -> LookupU64 { found: false, value: 0u64 },
+        true -> lookup_witness_loop(pub_w, act_w, target, 0u64)
+    }
 }
 
 machine find_type_loop(
@@ -231,8 +255,8 @@ machine whole_domains_equal_loop(
     match off < len {
         false -> true,
         true -> {
-            let pi: u64 = pub_start +% off;
-            let ai: u64 = act_start +% off;
+            let pi: u64 = bounded_index(pub_start, off, pub_d.length);
+            let ai: u64 = bounded_index(act_start, off, act_d.length);
             match pi < pub_d.length && ai < act_d.length {
                 false -> false,
                 true ->
@@ -261,7 +285,7 @@ machine find_unused_domain_match(
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
             let bit: u64 = bit_for(off);
-            let ai: u64 = act_start +% off;
+            let ai: u64 = bounded_index(act_start, off, act_d.length);
             match (used_mask & bit) == 0u64 && ai < act_d.length {
                 false -> find_unused_domain_match(pairs, req_domain, act_d, act_start, len, used_mask, off + 1u64),
                 true ->
@@ -290,7 +314,7 @@ machine match_whole_domains_loop(
     match off < len {
         false -> true,
         true -> {
-            let pi: u64 = pub_start +% off;
+            let pi: u64 = bounded_index(pub_start, off, pub_d.length);
             match pi < pub_d.length {
                 false -> false,
                 true -> {
@@ -314,7 +338,7 @@ public machine match_whole_domains(
     act_start: u64,
     act_len: u64
 ) -> bool {
-    match pub_len == act_len {
+    match pub_len == act_len && span_in_bounds(pub_start, pub_len, pub_d.length) && span_in_bounds(act_start, act_len, act_d.length) {
         false -> false,
         true ->
             match pub_len == 0u64 {
@@ -346,8 +370,8 @@ machine proj_quals_equal_loop(
     match off < len {
         false -> true,
         true -> {
-            let pi: u64 = pub_start +% off;
-            let ai: u64 = act_start +% off;
+            let pi: u64 = bounded_index(pub_start, off, pub_q.length);
+            let ai: u64 = bounded_index(act_start, off, act_q.length);
             match pi < pub_q.length && ai < act_q.length {
                 false -> false,
                 true ->
@@ -376,7 +400,7 @@ machine find_unused_proj_match(
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
             let bit: u64 = bit_for(off);
-            let ai: u64 = act_start +% off;
+            let ai: u64 = bounded_index(act_start, off, act_q.length);
             match (used_mask & bit) == 0u64 && ai < act_q.length {
                 false -> find_unused_proj_match(pairs, req, act_q, act_start, len, used_mask, off + 1u64),
                 true ->
@@ -405,7 +429,7 @@ machine match_proj_quals_loop(
     match off < len {
         false -> true,
         true -> {
-            let pi: u64 = pub_start +% off;
+            let pi: u64 = bounded_index(pub_start, off, pub_q.length);
             match pi < pub_q.length {
                 false -> false,
                 true -> {
@@ -429,7 +453,7 @@ public machine match_projected_quals(
     act_start: u64,
     act_len: u64
 ) -> bool {
-    match pub_len == act_len {
+    match pub_len == act_len && span_in_bounds(pub_start, pub_len, pub_q.length) && span_in_bounds(act_start, act_len, act_q.length) {
         false -> false,
         true ->
             match pub_len == 0u64 {
@@ -460,8 +484,8 @@ machine field_ids_identical_loop(
     match off < len {
         false -> true,
         true -> {
-            let pi: u64 = pf_start +% off;
-            let ai: u64 = af_start +% off;
+            let pi: u64 = bounded_index(pf_start, off, fields.length);
+            let ai: u64 = bounded_index(af_start, off, fields.length);
             match pi < fields.length && ai < fields.length {
                 false -> false,
                 true ->
@@ -487,8 +511,8 @@ machine reqs_equal_loop(
     match off < len {
         false -> true,
         true -> {
-            let pi: u64 = pub_start +% off;
-            let ai: u64 = act_start +% off;
+            let pi: u64 = bounded_index(pub_start, off, reqs.length);
+            let ai: u64 = bounded_index(act_start, off, reqs.length);
             match pi < reqs.length && ai < reqs.length {
                 false -> false,
                 true -> {
@@ -517,7 +541,7 @@ machine find_field_offset_loop(
     match off < f_len {
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
-            let fi: u64 = f_start +% off;
+            let fi: u64 = bounded_index(f_start, off, fields.length);
             match fi < fields.length {
                 false -> LookupU64 { found: false, value: 0u64 },
                 true ->
@@ -545,7 +569,7 @@ machine find_unused_req_match(
         false -> LookupU64 { found: false, value: 0u64 },
         true -> {
             let bit: u64 = bit_for(off);
-            let ai: u64 = act_start +% off;
+            let ai: u64 = bounded_index(act_start, off, reqs.length);
             match (used_mask & bit) == 0u64 && ai < reqs.length {
                 false -> find_unused_req_match(reqs, act_start, len, mapped, used_mask, off + 1u64),
                 true -> {
@@ -579,7 +603,7 @@ machine reqs_remapped_loop(
     match off < len {
         false -> true,
         true -> {
-            let pi: u64 = pub_start +% off;
+            let pi: u64 = bounded_index(pub_start, off, reqs.length);
             match pi < reqs.length {
                 false -> false,
                 true -> {
@@ -610,7 +634,7 @@ machine reqs_remapped_loop(
                             match fpos.found && fpos.value < af_len {
                                 false -> false,
                                 true -> {
-                                    let afi: u64 = af_start +% fpos.value;
+                                    let afi: u64 = bounded_index(af_start, fpos.value, fields.length);
                                     match afi < fields.length {
                                         false -> false,
                                         true -> {
@@ -661,7 +685,11 @@ public machine requirements_same(
     af_start: u64,
     af_len: u64
 ) -> bool {
-    match pub_len == act_len {
+    match pub_len == act_len && span_in_bounds(pub_start, pub_len, reqs.length) && span_in_bounds(act_start, act_len, reqs.length) && span_in_bounds(
+            pf_start,
+            pf_len,
+            fields.length
+        ) && span_in_bounds(af_start, af_len, fields.length) {
         false -> false,
         true ->
             match pub_len == 0u64 {
@@ -704,8 +732,9 @@ machine check_field_type(
         false ->
             match pub_field.kind == FIELD_CALLABLE && act_field.kind == FIELD_CALLABLE {
                 true -> push_pending(pending, pending_len, Comparison { kind: CMP_CALLABLE, from_id: pub_field.payload_id, to_id: act_field.payload_id }),
-                false -> PushOutcome {
-                        ok: pub_field.kind == act_field.kind && pub_field.payload_id == act_field.payload_id,
+                false ->
+                    PushOutcome {
+                        ok: pub_field.kind == FIELD_SCALAR && act_field.kind == FIELD_SCALAR && pub_field.payload_id == act_field.payload_id,
                         pending_len: pending_len
                     }
             }
@@ -727,8 +756,8 @@ machine check_record_fields_loop(
     match off < len {
         false -> PushOutcome { ok: true, pending_len: pending_len },
         true -> {
-            let pi: u64 = pf_start +% off;
-            let ai: u64 = af_start +% off;
+            let pi: u64 = bounded_index(pf_start, off, fields.length);
+            let ai: u64 = bounded_index(af_start, off, fields.length);
             match pi < fields.length && ai < fields.length {
                 false -> PushOutcome { ok: false, pending_len: pending_len },
                 true -> {
@@ -775,7 +804,7 @@ machine check_storage_pair(
                     let act_t: TypeRow = types[a_hit.value];
                     match pub_t.shape_kind == SHAPE_REFERENCE && act_t.shape_kind == SHAPE_REFERENCE {
                         true ->
-                            match pub_t.ref_access == act_t.ref_access && pub_t.meta_tag == act_t.meta_tag {
+                            match pub_t.ref_access <= ACCESS_MUTABLE && pub_t.ref_access == act_t.ref_access && pub_t.meta_tag == act_t.meta_tag {
                                 false -> PushOutcome { ok: false, pending_len: pending_len },
                                 true -> {
                                     let w_ref: LookupU64 = lookup_witness(pub_w, act_w, pub_t.ref_referent);
@@ -850,7 +879,11 @@ machine check_storage_pair(
                                                             )
                                                     }
                                             },
-                                        false -> PushOutcome { ok: from_id == to_id, pending_len: pending_len }
+                                        false ->
+                                            PushOutcome {
+                                                ok: pub_t.shape_kind == SHAPE_OTHER && act_t.shape_kind == SHAPE_OTHER && from_id == to_id,
+                                                pending_len: pending_len
+                                            }
                                     }
                             }
                     }
@@ -880,14 +913,14 @@ machine check_params_loop(
     match off < len {
         false -> PushOutcome { ok: true, pending_len: pending_len },
         true -> {
-            let pi: u64 = pub_start +% off;
-            let ai: u64 = act_start +% off;
+            let pi: u64 = bounded_index(pub_start, off, params.length);
+            let ai: u64 = bounded_index(act_start, off, params.length);
             match pi < params.length && ai < params.length {
                 false -> PushOutcome { ok: false, pending_len: pending_len },
                 true -> {
                     let pp: ParamRow = params[pi];
                     let ap: ParamRow = params[ai];
-                    match pp.access == ap.access && pp.meta_tag == ap.meta_tag {
+                    match pp.access <= ACCESS_MUTABLE && pp.access == ap.access && pp.meta_tag == ap.meta_tag {
                         false -> PushOutcome { ok: false, pending_len: pending_len },
                         true -> {
                             let w_hit: LookupU64 = lookup_witness(pub_w, act_w, pp.structural_type);
@@ -1403,20 +1436,24 @@ machine substitution_dfs(
                             let res: PushOutcome = match pair.kind == CMP_STORAGE {
                                 true -> check_storage_pair(types, fields, reqs, pub_w, act_w, pair.from_id, pair.to_id, pending, next_pending_len),
                                 false ->
-                                    check_callable_pair(
-                                        types,
-                                        callables,
-                                        params,
-                                        whole_domains,
-                                        proj_quals,
-                                        domain_pairs,
-                                        pub_w,
-                                        act_w,
-                                        pair.from_id,
-                                        pair.to_id,
-                                        pending,
-                                        next_pending_len
-                                    )
+                                    match pair.kind == CMP_CALLABLE {
+                                        true ->
+                                            check_callable_pair(
+                                                types,
+                                                callables,
+                                                params,
+                                                whole_domains,
+                                                proj_quals,
+                                                domain_pairs,
+                                                pub_w,
+                                                act_w,
+                                                pair.from_id,
+                                                pair.to_id,
+                                                pending,
+                                                next_pending_len
+                                            ),
+                                        false -> PushOutcome { ok: false, pending_len: next_pending_len }
+                                    }
                             };
                             match res.ok && next_seen_len <= seen.length && res.pending_len <= pending.length && 1025u64 * (seen.length - next_seen_len) + res.pending_len < 1025u64 * (seen.length - seen_len) + pending_len {
                                 false -> false,
@@ -1527,7 +1564,7 @@ public machine substitution_admits_field(
     seen: @mutable [Comparison]
 ) -> bool {
     let init: PushOutcome = check_field_type(pub_field, act_field, pending, 0u64);
-    match init.ok && init.pending_len <= pending.length && pending.length <= 1024u64 && seen.length <= 1024u64 {
+    match pub_w.length == act_w.length && init.ok && init.pending_len <= pending.length && pending.length <= 1024u64 && seen.length <= 1024u64 {
         false -> false,
         true ->
             run_substitution_dfs(types, fields, reqs, callables, params, whole_domains, proj_quals, domain_pairs, pub_w, act_w, pending, init.pending_len, seen)
@@ -1551,7 +1588,7 @@ public machine substitution_admits_callable(
     seen: @mutable [Comparison]
 ) -> bool {
     let init: PushOutcome = push_pending(pending, 0u64, Comparison { kind: CMP_CALLABLE, from_id: from_callable, to_id: to_callable });
-    match init.ok && init.pending_len <= pending.length && pending.length <= 1024u64 && seen.length <= 1024u64 {
+    match pub_w.length == act_w.length && init.ok && init.pending_len <= pending.length && pending.length <= 1024u64 && seen.length <= 1024u64 {
         false -> false,
         true ->
             run_substitution_dfs(types, fields, reqs, callables, params, whole_domains, proj_quals, domain_pairs, pub_w, act_w, pending, init.pending_len, seen)
