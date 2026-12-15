@@ -2107,6 +2107,48 @@ machine classify_arm64_ext_option(
     }
 }
 
+machine fuse_aarch64_shifted_alu_arm(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    constants: @ConstantTrackTable,
+    base_vreg: u64,
+    shifted_vreg: u64,
+    alu_aux: u8,
+    shift_tag: u8
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires shifted_vreg < MAX_REWRITE_VREGS
+    requires shift_tag >= 1u8
+    requires shift_tag <= 4u8
+    requires alu_aux >= 1u8
+    requires alu_aux <= 5u8
+{
+    let inner_vreg: u64 = constants.imm_def_src[shifted_vreg];
+    let shift_amt: u8 = constants.imm_def_shift[shifted_vreg] & 63u8;
+    let ext_opt: u8 = match (alu_aux == 1u8 || alu_aux == 2u8) && shift_tag == 1u8 && shift_amt <= 4u8 {
+        true -> classify_arm64_ext_option(inner_vreg, constants),
+        false -> 0u8
+    };
+    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
+    program.instructions[cursor].source_left_vreg = base_vreg;
+    program.instructions[cursor].immediate_value = 0u64;
+    match ext_opt != 0u8 && inner_vreg < MAX_REWRITE_VREGS {
+        true -> {
+            let ext_bits: u8 = ((ext_opt - 1u8) & 7u8) << 3u8;
+            program.instructions[cursor].source_right_vreg = constants.imm_def_src[inner_vreg];
+            program.instructions[cursor].auxiliary_kind = alu_aux + 8u8;
+            program.instructions[cursor].shift_amount = ext_bits | (shift_amt & 7u8);
+        },
+        false -> {
+            let kind_bits: u8 = ((shift_tag - 1u8) & 3u8) << 6u8;
+            program.instructions[cursor].source_right_vreg = inner_vreg;
+            program.instructions[cursor].auxiliary_kind = alu_aux;
+            program.instructions[cursor].shift_amount = kind_bits | shift_amt;
+        }
+    };
+    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+}
+
 machine fuse_aarch64_extended_add_sub_at(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     cursor: u64,
@@ -3136,23 +3178,10 @@ machine rewrite_block_instructions_loop(
                                     };
                                     match {
                                         rhs_shift_tag != 0u8 && rhs_vreg < MAX_REWRITE_VREGS -> {
-                                            let kind_bits: u8 = (rhs_shift_tag - 1u8) << 6u8;
-                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
-                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[rhs_vreg];
-                                            program.instructions[cursor].auxiliary_kind = alu_aux;
-                                            program.instructions[cursor].shift_amount = kind_bits | (constants.imm_def_shift[rhs_vreg] & 63u8);
-                                            program.instructions[cursor].immediate_value = 0u64;
-                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                            fuse_aarch64_shifted_alu_arm(program, cursor, constants, lhs_vreg, rhs_vreg, alu_aux, rhs_shift_tag);
                                         },
                                         lhs_shift_tag != 0u8 && lhs_vreg < MAX_REWRITE_VREGS -> {
-                                            let kind_bits: u8 = (lhs_shift_tag - 1u8) << 6u8;
-                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
-                                            program.instructions[cursor].source_left_vreg = rhs_vreg;
-                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[lhs_vreg];
-                                            program.instructions[cursor].auxiliary_kind = alu_aux;
-                                            program.instructions[cursor].shift_amount = kind_bits | (constants.imm_def_shift[lhs_vreg] & 63u8);
-                                            program.instructions[cursor].immediate_value = 0u64;
-                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                            fuse_aarch64_shifted_alu_arm(program, cursor, constants, rhs_vreg, lhs_vreg, alu_aux, lhs_shift_tag);
                                         },
                                         alu_aux >= 3u8 && alu_aux <= 5u8 && rhs_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[rhs_vreg] && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[rhs_vreg] == ALL_ONES_U64 -> {
                                             // Fuse AArch64 `a & ~b` / `a | ~b` / `a ^ ~b` (and shifted `~(y <<|>>|ror k)`) -> `BIC`/`ORN`/`EON`.
