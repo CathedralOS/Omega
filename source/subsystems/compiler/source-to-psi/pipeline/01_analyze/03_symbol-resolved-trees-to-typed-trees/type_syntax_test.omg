@@ -1,4 +1,7 @@
 use type_syntax.omg as typer;
+use type_calls_and_items.omg as call_item;
+use type_domains_and_patterns.omg as dom_pat;
+use type_packages_and_borrows.omg as pkg_bor;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
@@ -10,6 +13,40 @@ use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/machine_declarations.omg as machines;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
+use {stage03_applied_callable_signatures}/applied_callable_signatures.omg as app_sigs;
+use {stage03_constructor_applications}/call_selection.omg as call_sel;
+use {stage03_constructor_applications}/constructor_inference.omg as ctor_inf;
+use {stage03_constructor_applications}/package_construction_and_cohort.omg as pkg_ctor;
+use {stage03_contracts_and_signatures}/invocations_and_parameter_domains.omg as inv_doms;
+use {stage03_contracts_and_signatures}/membership_domain_selections.omg as mem_doms;
+use {stage03_contracts_and_signatures}/runtime_callables.omg as run_call;
+use {stage03_contracts_and_signatures}/signatures_and_lifetimes.omg as sig_life;
+use {stage03_declarations_and_progress}/traits_providers_and_escapes.omg as decl_trait;
+use {domain_casts_and_queries}/cast_operand_and_view_accounting.omg as cast_view;
+use {domain_casts_and_queries}/domain_cast_accounting.omg as cast_acct;
+use {domain_casts_and_queries}/typing_queries.omg as dom_queries;
+use {domain_constraints_and_aliases}/carrier_qualifications.omg as dom_qual;
+use {domain_constraints_and_aliases}/domain_aliases.omg as dom_alias;
+use {domain_constraints_and_aliases}/domain_constraints_and_qualifications.omg as dom_cons;
+use {exhaustiveness}/arm_dispatch.omg as exh_arm;
+use {exhaustiveness}/matrix_search.omg as exh_mat;
+use {exhaustiveness}/subjects_and_stability.omg as exh_subj;
+use {stage03_items_and_atomics}/atomic_calls.omg as atomics;
+use {stage03_items_and_atomics}/items.omg as item_rules;
+use {stage03_items_and_atomics}/machine_and_data_lowering.omg as item_mach;
+use {stage03_package_escapes}/package_escapes.omg as pkg_esc;
+use {stage03_package_fields}/package_fields.omg as pkg_fields;
+use {stage03_package_openings}/copy_history_and_invalidation.omg as pkg_open;
+use {stage03_package_openings}/reborrow_and_call_authority.omg as pkg_reborrow;
+use {stage03_patterns}/data_patterns.omg as pat_data;
+use {stage03_patterns}/equality_and_propositions.omg as pat_eq;
+use {stage03_selections}/equality_preparation.omg as sel_eq;
+use {stage03_selections}/operator_calls.omg as sel_op;
+use {stage03_type_reference_lowering}/alias_and_operand_unification.omg as ref_alias;
+use {stage03_typing_queries}/projection_spine_and_fields.omg as tq_proj;
+use {stage03_typing_queries}/result_types.omg as tq_res;
+use {stage03_undeclared_type_names}/undeclared_type_names.omg as undecl;
 
 public trait TypeSyntaxTests {
     machine run()
@@ -308,4 +345,818 @@ public machine test_dispatch_subjects_are_expression_handles()
     |typer|::init_typed_side_table(@resolved, @mutable typed);
     |typer|::type_machine_body("choose", @tables, @resolved, declaration, symbol, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
+}
+
+public machine test_undeclared_type_names_and_type_ref_lowering_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+
+    // Negative twin: unresolved Named type ref must refuse with TYPE_REFUSAL_UNDECLARED_TYPE.
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        }
+    };
+    tables.type_references.count = 1u64;
+    resolved.type_syms[0] = |rside|::SYMBOL_NONE;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    let missing_ty: u32 = |typer|::lower_type_reference(@tables, @resolved, make_handle(0u64), @mutable typed);
+    require_ok(missing_ty == |tside|::TYPE_NONE);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNDECLARED_TYPE);
+
+    // Positive + negative twins for `undeclared_type_names`.
+    let empty_nodes: [|undecl|::TypeRefNode; 0] = [];
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    require_ok(|typer|::validate_undeclared_type_path("Packet", false, @empty_nodes[..], 0u64, 0u64, 6u64, @mutable typed));
+    require_ok(|typer|::is_ok(@typed));
+
+    require_ok(!|typer|::validate_undeclared_type_path("MissingType", true, @empty_nodes[..], 0u64, 10u64, 21u64, @mutable typed));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_UNDECLARED_TYPE);
+
+    // Positive + negative twins for `type_reference_lowering` alias argument validation & binding.
+    let valid_rows: [|ref_alias|::AliasArgumentCheckRow; 1] = [|ref_alias|::AliasArgumentCheckRow { parameter_kind: |ref_alias|::PARAMETER_KIND_TYPE, actual_names_value: false, actual_is_named_with_invalid_symbol: false }];
+    mutable inferred: [|ref_alias|::InferredParameterSlot; 1] = [|ref_alias|::InferredParameterSlot { parameter_symbol: 7u32, has_binding: false, bound_type_handle: 0u32, bound_type_identity: 0u64 }];
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    require_ok(|typer|::validate_type_alias_arguments(
+        1u32,
+        0u32,
+        0u32,
+        @valid_rows[..],
+        @mutable inferred[..],
+        7u32,
+        |tside|::TYPE_U64,
+        |tside|::TYPE_U64 as u64,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(|typer|::is_ok(@typed));
+
+    // Negative twin: conflicting inferred type for the same parameter must fail closed.
+    require_ok(!|typer|::validate_type_alias_arguments(
+        1u32,
+        0u32,
+        0u32,
+        @valid_rows[..],
+        @mutable inferred[..],
+        7u32,
+        |tside|::TYPE_BOOL,
+        |tside|::TYPE_BOOL as u64,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    // Negative twin: alias arity mismatch must fail closed.
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    require_ok(!|typer|::validate_type_alias_arguments(2u32, 0u32, 0u32, @valid_rows[..], @mutable inferred[..], 0u32, 0u32, 0u64, 0u64, 4u64, @mutable typed));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
+}
+
+public machine test_local_types_lowered_index_and_typing_queries_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "step val";
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let step_name: u32 = |rside|::intern_name(@mutable resolved.names, "step");
+    let local_name: u32 = |rside|::intern_name(@mutable resolved.names, "val");
+    let u64_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "u64"), |rside|::NS_TYPE);
+    let step_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, step_name, true, 0u32, 0u64, 4u64);
+    let local_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, step_sym, local_name, false, 0u32, 5u64, 8u64);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        }
+    };
+    tables.type_references.count = 1u64;
+    resolved.type_syms[0] = u64_sym;
+
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(5u64, 8u64), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Borrow {
+        expression: |exprs|::TableBorrowExpression {
+            target: make_handle(0u64),
+            access: |semantics|::REF_SHARED,
+            ..
+        }
+    };
+    tables.expressions.count = 2u64;
+    resolved.expr_syms[0] = local_sym;
+
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData {
+            is_mutable: false,
+            name: make_ident(5u64, 8u64),
+            type_reference: make_handle(0u64),
+            initial_value: |rel|::PageHandle { arena_index: 0u32, generation: 0u32 },
+            ..
+        }
+    };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables.statements.count = 2u32;
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.handle_count = 2u32;
+
+    let decl_machine: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 2u64), .. };
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    |typer|::type_machine_body(source, @tables, @resolved, decl_machine, step_sym, @mutable typed);
+    require_ok(|typer|::is_ok(@typed));
+    require_ok(typed.metrics.local_bindings_indexed == 1u32);
+    require_ok(typed.metrics.lowered_expressions_indexed == 2u32);
+    require_ok(typed.metrics.borrow_checks >= 1u32);
+    require_ok(typed.expr_result_routes[1] == (|tq_res|::ROUTE_WRAP_REFERENCE as u8));
+
+    // Positive + negative twins for `typing_queries` projection spine & conformance lookup.
+    let proj_exprs: [|tq_proj|::ProjectionExpressionNode; 2] = [
+        |tq_proj|::ProjectionExpressionNode {
+            node_kind: |tq_proj|::SPINE_NODE_NAME_ROOT,
+            child_expression: |tq_proj|::PROJECTION_ABSENT,
+            root_type_node: 0u32,
+            member_name_hash: 0u64
+        },
+        |tq_proj|::ProjectionExpressionNode {
+            node_kind: |tq_proj|::SPINE_NODE_MEMBER,
+            child_expression: 0u32,
+            root_type_node: |tq_proj|::PROJECTION_ABSENT,
+            member_name_hash: 777u64
+        }
+    ];
+    let proj_types: [|tq_proj|::ProjectionTypeNode; 2] = [
+        |tq_proj|::ProjectionTypeNode {
+            node_kind: |tq_proj|::PROJECTION_TYPE_RECORD,
+            inner_type_node: |tq_proj|::PROJECTION_ABSENT,
+            field_start: 0u32,
+            field_count: 1u32
+        },
+        |tq_proj|::ProjectionTypeNode {
+            node_kind: |tq_proj|::PROJECTION_TYPE_LEAF,
+            inner_type_node: |tq_proj|::PROJECTION_ABSENT,
+            field_start: 0u32,
+            field_count: 0u32
+        }
+    ];
+    let proj_fields: [|tq_proj|::ProjectionFieldRow; 1] = [|tq_proj|::ProjectionFieldRow { field_name_hash: 777u64, field_symbol: 11u32, field_type_node: 1u32 }];
+    let req_rows: [|tq_res|::TraitRequirementRow; 1] = [|tq_res|::TraitRequirementRow { trait_symbol: 20u32, name_hash: 999u64, requirement_symbol: 21u32, return_type: |tside|::TYPE_U64 }];
+    let empty_edges: [|tq_res|::TraitReqParentEdge; 0] = [];
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    let ret_ty: u32 = |typer|::validate_projection_and_conformance_query(
+        @proj_exprs[..],
+        @proj_types[..],
+        @proj_fields[..],
+        1u32,
+        true,
+        @req_rows[..],
+        @empty_edges[..],
+        20u32,
+        999u64,
+        0u64,
+        5u64,
+        @mutable typed
+    );
+    require_ok(|typer|::is_ok(@typed));
+    require_ok(ret_ty == |tside|::TYPE_U64);
+
+    // Negative twin: missing conformance requirement fails closed.
+    |typer|::init_typed_side_table(@resolved, @mutable typed);
+    _ = |typer|::validate_projection_and_conformance_query(
+        @proj_exprs[..],
+        @proj_types[..],
+        @proj_fields[..],
+        1u32,
+        true,
+        @req_rows[..],
+        @empty_edges[..],
+        20u32,
+        12345u64,
+        0u64,
+        5u64,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+}
+
+public machine test_callable_contracts_constructors_selections_and_atomics_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+
+    // 1. `applied_callable_signatures`: positive vs missing proof evidence negative twin.
+    let refined_bounds: [|app_sigs|::ConformanceBoundDescriptor; 1] = [|app_sigs|::ConformanceBoundDescriptor { trait_arena_index: 1u32, has_refinement_clauses: true }];
+    let bad_proof_bindings: [|app_sigs|::InvocationBindingDescriptor; 1] = [|app_sigs|::InvocationBindingDescriptor { parameter_arena_index: 1u32, kind: |app_sigs|::BINDING_KIND_PROOF, type_reference_valid: false, type_reference_id: 0u32, retained_fallback_type_id: 0u32 }];
+    require_ok(|call_item|::validate_refinement_invocation_plan(@refined_bounds[..], @bad_proof_bindings[..], 0u64, 4u64, @mutable typed) == 0u64);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+
+    // 2. `contracts_and_signatures`: pinned lifetime count mismatch & call-use conflict.
+    let empty_inv: |inv_doms|::InvocationClassificationInput = |inv_doms|::InvocationClassificationInput { .. };
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(!|call_item|::validate_callable_contract_and_lifetimes(
+        true,
+        false,
+        true,
+        10u32,
+        20u32,
+        |sig_life|::MP_CONTRACT_STRUCTURAL,
+        0u64,
+        false,
+        true,
+        5u32,
+        false,
+        0u32,
+        false,
+        0u64,
+        0u64,
+        empty_inv,
+        false,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(!|call_item|::validate_callable_contract_and_lifetimes(
+        true,
+        false,
+        false,
+        0u32,
+        10u32,
+        |sig_life|::MP_CONTRACT_STRUCTURAL,
+        0u64,
+        true,
+        true,
+        5u32,
+        false,
+        0u32,
+        true,
+        2u64,
+        1u64,
+        empty_inv,
+        false,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
+
+    // `contracts_and_signatures` membership carrier conflict negative twin.
+    let empty_m_params: [|run_call|::MachineFamilyParamRow; 0] = [];
+    let empty_f_params: [|run_call|::FamilySignatureParamRow; 0] = [];
+    let bad_holders: [|mem_doms|::HolderCarrierRow; 2] = [
+        |mem_doms|::HolderCarrierRow { has_carrier: true, unconstrained_type_identity: 1u64 },
+        |mem_doms|::HolderCarrierRow { has_carrier: true, unconstrained_type_identity: 2u64 }
+    ];
+    let empty_lookups: [|mem_doms|::CarrierDomainLookupRow; 0] = [];
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(!|call_item|::validate_callable_family_and_membership(
+        0u64,
+        @empty_m_params[..],
+        @empty_f_params[..],
+        @bad_holders[..],
+        @empty_lookups[..],
+        0u32,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+
+    // 3. `constructor_applications`: unsized package witness fails closed.
+    let empty_cands: [|call_sel|::OverloadCandidateRow; 0] = [];
+    let empty_formals: [|call_sel|::FormalParamRow; 0] = [];
+    let empty_args: [|call_sel|::CallArgumentRow; 0] = [];
+    let empty_group: [|call_sel|::OverloadGroupEntry; 0] = [];
+    let empty_binders: [u32; 0] = [];
+    let empty_pkg_fields: [|pkg_ctor|::PackageFieldOwnerRow; 0] = [];
+    let unsized_witnesses: [|pkg_ctor|::PackageWitnessRow; 1] = [|pkg_ctor|::PackageWitnessRow { is_determined: true, is_unsized: true }];
+    |tside|::init_typed_side_table(@mutable typed);
+    _ = |call_item|::validate_constructor_and_overload_selection(
+        @empty_cands[..],
+        @empty_formals[..],
+        @empty_args[..],
+        0u32,
+        false,
+        0u32,
+        false,
+        @empty_group[..],
+        @empty_binders[..],
+        0u64,
+        true,
+        10u32,
+        0u32,
+        @empty_pkg_fields[..],
+        @unsized_witnesses[..],
+        0u64,
+        4u64,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_FIELD);
+
+    // Positive array carrier check via `constructor_applications`.
+    let elems: [u32; 3] = [|tside|::TYPE_U32, |tside|::TYPE_U32, |tside|::TYPE_U32];
+    let arr_carrier: |ctor_inf|::ArrayCarrierResult = |call_item|::infer_array_carrier_canonical(@elems[..], false, false, false, |ctor_inf|::CTOR_INFER_ABSENT);
+    require_ok(arr_carrier.carrier_kind == |ctor_inf|::ARRAY_CARRIER_FIXED && arr_carrier.fixed_length == 3u64);
+
+    // 4. `declarations_and_progress`: refinement adding `suspends` fails closed.
+    let base_machines: [|decl_trait|::BaseTraitMachine; 1] = [|decl_trait|::BaseTraitMachine { name_id: 10u32, suspends: false, blocks: false, reaches_open: true, has_nonempty_reach_row: true }];
+    let bad_refinement: |decl_trait|::RefinementClauseInput = |decl_trait|::RefinementClauseInput {
+        has_requirement_name: true,
+        requirement_name_id: 10u32,
+        clause_suspends: true,
+        clause_blocks: false,
+        service_reach_count: 0u32,
+        has_wildcard_reach: false,
+        has_reach_keyword: false
+    };
+    let empty_esc: [|decl_trait|::EscapeEventRow; 0] = [];
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(!|call_item|::validate_cohort_refinement_and_escapes(
+        2u64,
+        1u64,
+        1u64,
+        @base_machines[..],
+        bad_refinement,
+        true,
+        @empty_esc[..],
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+
+    // 5. `selections`: ambiguous operator & float field in synthesized equality fail closed.
+    let ambig_op: |sel_op|::OperatorSelectionCounts = |sel_op|::OperatorSelectionCounts {
+        all_operands_anonymous: false,
+        is_indexed: false,
+        direct_candidate_count: 2u32,
+        bound_meaning_count: 0u32,
+        boundary_requirement_count: 0u32,
+        direct_has_write_only_borrow: false
+    };
+    let core_in: |sel_op|::CoreBinaryInput = |sel_op|::CoreBinaryInput { .. };
+    let empty_visiting: [u64; 0] = [];
+    let float_eq_fields: [|sel_eq|::SynthesizedFieldRow; 1] = [|sel_eq|::SynthesizedFieldRow { field_kind: |sel_eq|::EQ_FIELD_KIND_FLOAT, selection_status: |sel_eq|::EQ_SELECT_NOT_IMPLEMENTED, selection_is_synthesized: false }];
+    |tside|::init_typed_side_table(@mutable typed);
+    _ = |call_item|::validate_operator_and_equality_selection(
+        ambig_op,
+        true,
+        core_in,
+        false,
+        0u64,
+        false,
+        false,
+        @empty_visiting[..],
+        @float_eq_fields[..],
+        0u8,
+        0u64,
+        0u64,
+        4u64,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_OPERATOR);
+
+    |tside|::init_typed_side_table(@mutable typed);
+    _ = |call_item|::validate_operator_and_equality_selection(
+        ambig_op,
+        false,
+        core_in,
+        true,
+        100u64,
+        false,
+        true,
+        @empty_visiting[..],
+        @float_eq_fields[..],
+        0u8,
+        0u64,
+        0u64,
+        4u64,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    // 6. `items_and_atomics`: invalid Load(Publish) ordering & alias multiplicity mismatch fail closed.
+    let bad_atomic_args: [|atomics|::AtomicArgRow; 1] = [|atomics|::AtomicArgRow { expr_handle: 1u32, ordering_code: 2u8 }];
+    let atomic_in: |atomics|::AtomicCallInput = |atomics|::AtomicCallInput {
+        operation: 1u8,
+        receiver_handle: 0u32,
+        receiver_is_atomic: true,
+        has_machine_arguments: false,
+        has_evidence_arguments: false,
+        has_operational_ack: false,
+        discards_result: false,
+        arg_start: 0u32,
+        arg_count: 1u32,
+        call_span: 0u32
+    };
+    let good_hdr: |item_rules|::DomainHeaderRow = |item_rules|::DomainHeaderRow { .. };
+    let bad_hdr: |item_rules|::DomainHeaderRow = |item_rules|::DomainHeaderRow {
+        classification: 1u8,
+        has_alias: true,
+        predicate_presence: 0u8,
+        fact_count: 0u32,
+        has_access_policy: true
+    };
+    let good_body: |item_mach|::BodyCompletionCheck = |item_mach|::BodyCompletionCheck { .. };
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(!|call_item|::validate_atomic_call_and_item_rules(
+        true,
+        atomic_in,
+        @bad_atomic_args[..],
+        false,
+        good_hdr,
+        0u8,
+        0u8,
+        false,
+        good_body,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_ATOMIC_ORDERING);
+
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(!|call_item|::validate_atomic_call_and_item_rules(
+        false,
+        atomic_in,
+        @bad_atomic_args[..],
+        true,
+        bad_hdr,
+        0u8,
+        0u8,
+        false,
+        good_body,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(!|call_item|::validate_atomic_call_and_item_rules(
+        false,
+        atomic_in,
+        @bad_atomic_args[..],
+        false,
+        good_hdr,
+        1u8,
+        3u8,
+        false,
+        good_body,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
+
+public machine test_domains_casts_exhaustiveness_and_patterns_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+
+    // 1. `domain_constraints_and_aliases`: mutual domain alias cycle 0 -> 1 -> 0 fails closed.
+    let cyclic_decls: [|dom_alias|::DomainDecl; 2] = [
+        |dom_alias|::DomainDecl {
+            symbol: 0u32,
+            is_alias: true,
+            constituent_start: 0u64,
+            constituent_end: 1u64,
+            carrier_type: |tside|::TYPE_U64
+        },
+        |dom_alias|::DomainDecl {
+            symbol: 1u32,
+            is_alias: true,
+            constituent_start: 1u64,
+            constituent_end: 2u64,
+            carrier_type: |tside|::TYPE_U64
+        }
+    ];
+    let cyclic_constituents: [u32; 2] = [1u32, 0u32];
+    |tside|::init_typed_side_table(@mutable typed);
+    _ = |dom_pat|::expand_and_validate_domain_alias(@cyclic_decls[..], @cyclic_constituents[..], 0u32, false, 0u64, 4u64, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ALIAS_CYCLE);
+
+    // Positive + negative domain constraint candidate selection.
+    let cons_entries: [|dom_cons|::ConstraintEntry; 1] = [|dom_cons|::ConstraintEntry { is_domain: true, is_declared: true, has_arguments: false, policy_id: 0u8 }];
+    let visible_doms: [|dom_cons|::DomainCandidate; 1] = [|dom_cons|::DomainCandidate { symbol: 5u32, expected_arity: 1u32, accepts_carrier: true, requires_policy: 0u8, requires_domain: 0u32 }];
+    let avail_pol: [u8; 0] = [];
+    let avail_doms: [u32; 0] = [];
+    let qual_doms: [|dom_qual|::QualifiedDomainEntry; 1] = [|dom_qual|::QualifiedDomainEntry { symbol: 5u32, instance_identity: 99u64, is_parameterless: true }];
+    |tside|::init_typed_side_table(@mutable typed);
+    let chosen_dom: u32 = |dom_pat|::select_and_validate_domain_constraint(
+        @cons_entries[..],
+        @visible_doms[..],
+        1u32,
+        @avail_pol[..],
+        @avail_doms[..],
+        @qual_doms[..],
+        99u64,
+        true,
+        0u64,
+        4u64,
+        @mutable typed
+    );
+    require_ok(|typer|::is_ok(@typed) && chosen_dom == 5u32);
+
+    // Negative twin: wrong arity fails closed.
+    |tside|::init_typed_side_table(@mutable typed);
+    _ = |dom_pat|::select_and_validate_domain_constraint(
+        @cons_entries[..],
+        @visible_doms[..],
+        2u32,
+        @avail_pol[..],
+        @avail_doms[..],
+        @qual_doms[..],
+        99u64,
+        true,
+        0u64,
+        4u64,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ARITY_MISMATCH);
+
+    // 2. `domain_casts_and_queries`: competing arithmetic policies & byte literal length mismatch fail closed.
+    let carried: [bool; 2] = [true, false];
+    let cast_sites: [|cast_acct|::CastSite; 2] = [
+        |cast_acct|::CastSite {
+            expr_id: 1u32,
+            operand_id: 0u32,
+            is_first: true,
+            entry_kind: |cast_view|::ENTRY_KIND_ADD,
+            atom_id: 0u32,
+            is_policy: true
+        },
+        |cast_acct|::CastSite {
+            expr_id: 2u32,
+            operand_id: 1u32,
+            is_first: false,
+            entry_kind: |cast_view|::ENTRY_KIND_ADD,
+            atom_id: 1u32,
+            is_policy: true
+        }
+    ];
+    let entry_kinds: [u8; 2] = [|cast_view|::ENTRY_KIND_ADD, |cast_view|::ENTRY_KIND_ADD];
+    let policy_flags: [bool; 2] = [true, true];
+    let empty_nodes: [|cast_view|::CastTypeNode; 0] = [];
+    |tside|::init_typed_side_table(@mutable typed);
+    _ = |dom_pat|::validate_domain_cast_run(
+        @carried[..],
+        @cast_sites[..],
+        @entry_kinds[..],
+        @policy_flags[..],
+        @empty_nodes[..],
+        0u32,
+        false,
+        0u64,
+        4u64,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_CAST);
+
+    // Fixed byte literal landing: positive vs length mismatch negative twin.
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(|dom_pat|::validate_byte_literal_landing(
+        |dom_queries|::ByteLiteralQuery {
+            is_string_literal: true,
+            dest_is_fixed_array: true,
+            elem_is_u8: true,
+            has_closed_width: true,
+            expected_width: 4u64,
+            actual_bytes: 4u64
+        },
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(!|dom_pat|::validate_byte_literal_landing(
+        |dom_queries|::ByteLiteralQuery {
+            is_string_literal: true,
+            dest_is_fixed_array: true,
+            elem_is_u8: true,
+            has_closed_width: true,
+            expected_width: 4u64,
+            actual_bytes: 5u64
+        },
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    // 3. `exhaustiveness`: uncovered variant bit & uncovered matrix cell fail closed.
+    let partial_arms: [|exh_arm|::GuardArm; 1] = [|exh_arm|::GuardArm { kind: 1u8, may_change_storage: false, subject_id: 1u32, rhs_id: 0u32, subject_unchanged: true, rhs_unchanged: true, negated: false, variant_mask: 1u64 }];
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(!|dom_pat|::check_single_subject_exhaustiveness(@partial_arms[..], 3u64, 0u64, 4u64, @mutable typed));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_NON_EXHAUSTIVE);
+
+    let axes: [|exh_mat|::FiniteAxis; 1] = [|exh_mat|::FiniteAxis { subject_id: 1u32, epoch: 0u32, is_bool: true, arity: 2u64 }];
+    let arm_ranges: [|exh_mat|::ArmRange; 1] = [|exh_mat|::ArmRange { start: 0u64, end: 1u64 }];
+    let constraints: [|exh_mat|::ArmConstraint; 1] = [|exh_mat|::ArmConstraint { arm_id: 0u32, axis_idx: 0u64, is_bool: true, expected_bool: true, variant_mask: 0u64 }];
+    let empty_guard_nodes: [|exh_subj|::GuardExprNode; 0] = [];
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(!|dom_pat|::check_matrix_exhaustiveness(
+        @axes[..],
+        @arm_ranges[..],
+        @constraints[..],
+        @empty_guard_nodes[..],
+        0u32,
+        64u64,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_NON_EXHAUSTIVE);
+
+    // 4. `patterns`: sum used as record & payload case compared as bare value fail closed.
+    let decl_fields: [|pat_data|::DeclaredField; 1] = [|pat_data|::DeclaredField { symbol: 11u32, name_id: 100u32, exact_owner: true, is_variant: false }];
+    let pat_rows: [|pat_data|::PatternRowInput; 1] = [|pat_data|::PatternRowInput { selector: |pat_data|::SEL_NAME, position: 0u32, member_name_id: 100u32, action: |pat_data|::ACTION_BIND }];
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(|dom_pat|::validate_data_pattern_head_and_fields(
+        false,
+        10u32,
+        0u32,
+        |pat_data|::SUBJECT_SUM,
+        |pat_data|::SUBJECT_SUM,
+        10u32,
+        @decl_fields[..],
+        @pat_rows[..],
+        0u64,
+        4u64,
+        @mutable typed
+    ) == 0u64);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PATTERN_MISMATCH);
+
+    let value_arms: [|pat_eq|::MatchValueArmRow; 1] = [|pat_eq|::MatchValueArmRow { column: 0u32, subject_operand_idx: 0u32, pattern_operand_idx: 1u32, is_value_pattern: true }];
+    let eq_operands: [|pat_eq|::EqOperandNode; 2] = [
+        |pat_eq|::EqOperandNode {
+            kind: |pat_eq|::EQ_EXPR_OTHER,
+            symbol: 0u32,
+            symbol_valid: false
+        },
+        |pat_eq|::EqOperandNode {
+            kind: |pat_eq|::EQ_EXPR_NAME,
+            symbol: 0u32,
+            symbol_valid: true
+        }
+    ];
+    let variant_rows: [|pat_eq|::VariantPayloadRow; 1] = [|pat_eq|::VariantPayloadRow { symbol_kind: |pat_eq|::EQ_SYM_VARIANT, payload_count: 1u32 }];
+    let empty_binders: [|pat_eq|::PropBinderDecl; 0] = [];
+    let empty_static_args: [|pat_eq|::PropStaticArg; 0] = [];
+    let empty_static_syms: [|pat_eq|::StaticSymInfo; 0] = [];
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(!|dom_pat|::validate_match_values_and_proposition(
+        @value_arms[..],
+        @eq_operands[..],
+        @variant_rows[..],
+        false,
+        false,
+        @empty_binders[..],
+        @empty_static_args[..],
+        @empty_static_syms[..],
+        0u64,
+        0u64,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PATTERN_MISMATCH);
+}
+
+public machine test_borrow_factory_package_fields_openings_and_escapes_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+
+    // 1. `access_borrow_factory`: invalid sealed resident factory prototype fails closed.
+    let zero_key: |borrow_fac|::SymbolKey = |borrow_fac|::SymbolKey { arena_index: 1u32, generation: 1u32 };
+    let bad_proto: |borrow_fac|::PrototypeDescriptor = |borrow_fac|::PrototypeDescriptor {
+        symbol_kind: |borrow_fac|::SYMBOL_KIND_MACHINE,
+        is_live_declaration: true,
+        is_sealed_resident_view: true,
+        is_unique_declaration: true,
+        is_public: true,
+        has_canonical_clauses: false,
+        state_count: 0u64,
+        parameter_count: 2u64,
+        source_access: |borrow_fac|::ACCESS_SHARED,
+        source_has_lifetime: false,
+        parameter_is_const: false,
+        parameter_is_mutable: false,
+        parameter_is_erased: false,
+        has_contracts: false,
+        all_binders_are_type: false,
+        binder_count: 0u64,
+        source_referee_matches_source_formal: false,
+        result_access: |borrow_fac|::ACCESS_SHARED,
+        result_has_lifetime: false,
+        result_referee_matches_view_formal: false
+    };
+    let empty_constraints: [|borrow_fac|::ConstraintDescriptor; 0] = [];
+    let empty_domains: [|borrow_fac|::DomainDefinitionDescriptor; 0] = [];
+    |tside|::init_typed_side_table(@mutable typed);
+    let fac_outcome: u8 = |pkg_bor|::validate_borrow_target_and_factory(
+        |borrow_fac|::TargetLookupGateInput {
+            symbol_kind: |borrow_fac|::SYMBOL_KIND_MACHINE,
+            target_is_sealed_resident_view: true,
+            direct_parent_contains_state: false,
+            direct_parent_is_sealed_resident_view: false
+        },
+        true,
+        bad_proto,
+        false,
+        zero_key,
+        zero_key,
+        zero_key,
+        @empty_constraints[..],
+        @empty_domains[..],
+        0u64,
+        4u64,
+        @mutable typed
+    );
+    require_ok(fac_outcome == |borrow_fac|::FACTORY_OUTCOME_INVALID);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_BORROW_TARGET);
+
+    // 2. `package_fields`: STORAGE_OWNED in non-linear package fails closed.
+    |tside|::init_typed_side_table(@mutable typed);
+    _ = |pkg_bor|::validate_and_merge_package_field_storage(1u32, |pkg_fields|::STORAGE_OWNED, false, 0u64, 4u64, @mutable typed);
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_FIELD);
+
+    // 3. `package_openings`: conflicting named openings & failed survival fail closed.
+    let conflicting_openings: [|pkg_open|::SortedNamedOpeningRow; 2] = [
+        |pkg_open|::SortedNamedOpeningRow { owner_symbol: 1u32, witness_signature_hash: 10u64 },
+        |pkg_open|::SortedNamedOpeningRow { owner_symbol: 1u32, witness_signature_hash: 20u64 }
+    ];
+    let authority: |pkg_reborrow|::CallableAuthoritySummary = |pkg_reborrow|::CallableAuthoritySummary { .. };
+    let empty_reborrows: [|pkg_reborrow|::CallArgumentReborrowRow; 0] = [];
+    |tside|::init_typed_side_table(@mutable typed);
+    _ = |pkg_bor|::validate_package_openings_and_reborrow(
+        @conflicting_openings[..],
+        false,
+        true,
+        false,
+        false,
+        false,
+        authority,
+        @empty_reborrows[..],
+        0u64,
+        4u64,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_OPENING);
+
+    let single_opening: [|pkg_open|::SortedNamedOpeningRow; 1] = [|pkg_open|::SortedNamedOpeningRow { owner_symbol: 1u32, witness_signature_hash: 10u64 }];
+    |tside|::init_typed_side_table(@mutable typed);
+    _ = |pkg_bor|::validate_package_openings_and_reborrow(
+        @single_opening[..],
+        false,
+        true,
+        true,
+        false,
+        true,
+        authority,
+        @empty_reborrows[..],
+        0u64,
+        4u64,
+        @mutable typed
+    );
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_OPENING);
+
+    // 4. `package_escapes`: stale witness read after invalidation fails closed.
+    let witness_sym: |pkg_esc|::SymbolKey = |pkg_esc|::SymbolKey { valid: true, arena_index: 9u32, generation: 1u32 };
+    let bindings: [|pkg_esc|::WitnessBinding; 1] = [|pkg_esc|::WitnessBinding { symbol: witness_sym, stale: false }];
+    let empty_openings: [|pkg_esc|::StateOpeningRow; 0] = [];
+    |tside|::init_typed_side_table(@mutable typed);
+    require_ok(!|pkg_bor|::validate_witness_bindings_and_escapes(
+        @bindings[..],
+        @bindings[..],
+        true,
+        witness_sym,
+        @empty_openings[..],
+        witness_sym,
+        0u64,
+        4u64,
+        @mutable typed
+    ));
+    require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE);
 }

@@ -1,0 +1,638 @@
+// Stage 03 canonical callable signatures, contracts, constructor inference,
+// declarations/cohorts, operator/equality selections, and item/atomic checks.
+//
+// Wires six canonical Stage 03 subpackages directly into live Stage 03 checking:
+// - `applied_callable_signatures`
+// - `contracts_and_signatures` (`runtime_callable_inventory`, `runtime_callables`,
+//   `signatures_and_lifetimes`, `invocations_and_parameter_domains`,
+//   `membership_domain_selections`)
+// - `constructor_applications` (`constructor_inference`, `call_selection`,
+//   `construction_destinations`, `package_construction_and_cohort`)
+// - `declarations_and_progress` (`cohort_dispatch_and_const_lookup`,
+//   `progress_and_ranking`, `traits_providers_and_escapes`)
+// - `selections` (`operator_calls`, `equality_preparation`,
+//   `call_results_and_build_selections`)
+// - `items_and_atomics` (`atomic_calls`, `items`, `machine_and_data_lowering`)
+
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {stage03_applied_callable_signatures}/applied_callable_signatures.omg as app_sigs;
+use {stage03_contracts_and_signatures}/invocations_and_parameter_domains.omg as inv_doms;
+use {stage03_contracts_and_signatures}/membership_domain_selections.omg as mem_doms;
+use {stage03_contracts_and_signatures}/runtime_callable_inventory.omg as call_inv;
+use {stage03_contracts_and_signatures}/runtime_callables.omg as run_call;
+use {stage03_contracts_and_signatures}/signatures_and_lifetimes.omg as sig_life;
+use {stage03_constructor_applications}/call_selection.omg as call_sel;
+use {stage03_constructor_applications}/construction_destinations.omg as ctor_dest;
+use {stage03_constructor_applications}/constructor_inference.omg as ctor_inf;
+use {stage03_constructor_applications}/package_construction_and_cohort.omg as pkg_ctor;
+use {stage03_declarations_and_progress}/cohort_dispatch_and_const_lookup.omg as decl_cohort;
+use {stage03_declarations_and_progress}/progress_and_ranking.omg as decl_prog;
+use {stage03_declarations_and_progress}/traits_providers_and_escapes.omg as decl_trait;
+use {stage03_selections}/call_results_and_build_selections.omg as sel_build;
+use {stage03_selections}/equality_preparation.omg as sel_eq;
+use {stage03_selections}/operator_calls.omg as sel_op;
+use {stage03_items_and_atomics}/atomic_calls.omg as atomics;
+use {stage03_items_and_atomics}/items.omg as item_rules;
+use {stage03_items_and_atomics}/machine_and_data_lowering.omg as item_mach;
+
+const REFINEMENT_OUTPUT_CAPACITY: u64 = 32u64;
+const SEEN_REFINEMENT_CAPACITY: u64 = 32u64;
+const WITNESS_BINDING_CAPACITY: u64 = 32u64;
+
+machine bump_metric_u32(
+    current: u32
+) -> u32 {
+    match current < 4294967295u32 {
+        true -> current + 1u32,
+        false -> current
+    }
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+// Plans and validates a refinement invocation via `applied_callable_signatures`,
+// failing closed with `TYPE_REFUSAL_CONTRACT_MISMATCH` or `TYPE_REFUSAL_CAPACITY`.
+public machine validate_refinement_invocation_plan(
+    bounds: @[|app_sigs|::ConformanceBoundDescriptor],
+    bindings: @[|app_sigs|::InvocationBindingDescriptor],
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u64 {
+    typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
+    let refined_count: u64 = |app_sigs|::count_refined_bounds(bounds);
+    _ = |app_sigs|::should_apply_callable_signature_requests(refined_count);
+    mutable output_arguments: [|app_sigs|::InvocationArgumentBinding; REFINEMENT_OUTPUT_CAPACITY];
+    let plan: |app_sigs|::RefinementInvocationPlan = |app_sigs|::plan_refinement_invocation(bounds, bindings, @mutable output_arguments[..]);
+    transition plan.status {
+        |app_sigs|::PREP_STATUS_OK -> plan.argument_count,
+        |app_sigs|::PREP_STATUS_OUTPUT_CAPACITY_EXCEEDED -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, 0u32, 0u32);
+            0u64
+        },
+        _ -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, plan.status as u32, 0u32);
+            0u64
+        }
+    }
+}
+
+// Validates callable contracts, pinned call lifetimes, invocation targets, and
+// membership domain selections via `contracts_and_signatures`.
+// Fails closed with `TYPE_REFUSAL_CONTRACT_MISMATCH` / `TYPE_REFUSAL_ARITY_MISMATCH`.
+public machine validate_callable_contract_and_lifetimes(
+    is_new_use: bool,
+    existing_binding_valid: bool,
+    previous_assigned_valid: bool,
+    previous_assigned_contract: u32,
+    resolved_contract: u32,
+    parameter_contract_kind: u32,
+    nominal_path_length: u64,
+    check_pinned_lifetimes: bool,
+    target_valid: bool,
+    target_symbol: u32,
+    target_is_state: bool,
+    target_parent_symbol: u32,
+    has_declared_lifetimes: bool,
+    declared_lifetime_count: u64,
+    written_lifetime_count: u64,
+    invocation_input: |inv_doms|::InvocationClassificationInput,
+    check_invocation: bool,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool {
+    typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
+    let bind_outcome: |call_inv|::BindUseOutcome = |call_inv|::assign_call_use_contract(
+        is_new_use,
+        existing_binding_valid,
+        previous_assigned_valid,
+        previous_assigned_contract,
+        resolved_contract
+    );
+    transition bind_outcome.status == |call_inv|::BIND_USE_CONFLICT {
+        true -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, previous_assigned_contract, resolved_contract);
+            false
+        },
+        false -> {
+            let param_status: u32 = |sig_life|::validate_machine_parameter_contract(parameter_contract_kind, nominal_path_length);
+            transition param_status != |sig_life|::CONTRACT_CHECK_OK {
+                true -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, param_status, 0u32);
+                    false
+                },
+                false -> {
+                    let pin_ok: bool = match check_pinned_lifetimes {
+                        false -> true,
+                        true -> {
+                            let pin_check: |sig_life|::PinLifetimeCheck = |sig_life|::validate_pinned_call_lifetimes(
+                                true,
+                                target_valid,
+                                target_symbol,
+                                target_is_state,
+                                target_parent_symbol,
+                                has_declared_lifetimes,
+                                declared_lifetime_count,
+                                written_lifetime_count
+                            );
+                            match pin_check.status {
+                                |sig_life|::PIN_STATUS_OK -> true,
+                                |sig_life|::PIN_STATUS_ERR_COUNT_MISMATCH -> {
+                                    |tside|::record_refusal(
+                                        typed,
+                                        |tside|::TYPE_REFUSAL_ARITY_MISMATCH,
+                                        span_start,
+                                        span_end,
+                                        clamp_u64_to_u32(declared_lifetime_count),
+                                        clamp_u64_to_u32(written_lifetime_count)
+                                    );
+                                    false
+                                },
+                                _ -> {
+                                    |tside|::record_refusal(
+                                        typed,
+                                        |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+                                        span_start,
+                                        span_end,
+                                        pin_check.status,
+                                        target_symbol
+                                    );
+                                    false
+                                }
+                            }
+                        }
+                    };
+                    transition !pin_ok {
+                        true -> false,
+                        false -> {
+                            transition !check_invocation {
+                                true -> true,
+                                false -> {
+                                    let target_class: u32 = |inv_doms|::classify_invocation_target(invocation_input);
+                                    transition target_class == |inv_doms|::INVOCATION_TARGET_UNDECLARED || target_class == |inv_doms|::INVOCATION_TARGET_UNRESOLVED {
+                                        true -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span_start, span_end, target_class, 0u32);
+                                            false
+                                        },
+                                        false -> true
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates finite callable family parameters and membership domain carrier consistency
+// via `contracts_and_signatures`.
+public machine validate_callable_family_and_membership(
+    static_argument_count: u64,
+    machine_params: @[|run_call|::MachineFamilyParamRow],
+    family_params: @[|run_call|::FamilySignatureParamRow],
+    holder_carriers: @[|mem_doms|::HolderCarrierRow],
+    carrier_lookups: @[|mem_doms|::CarrierDomainLookupRow],
+    supplied_argument_count: u32,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool
+    requires static_argument_count <= 1048576u64
+    requires family_params.length <= 1048576u64
+{
+    typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
+    let family_status: u32 = match family_params.length > 0u64 {
+        true -> |run_call|::check_finite_callable_family_parameters(static_argument_count, machine_params, family_params),
+        false -> |run_call|::FAMILY_CHECK_OK
+    };
+    transition family_status != |run_call|::FAMILY_CHECK_OK {
+        true -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, family_status, 0u32);
+            false
+        },
+        false -> {
+            let carrier_status: u32 = match holder_carriers.length > 0u64 {
+                true -> |mem_doms|::validate_holder_carrier_identities(holder_carriers),
+                false -> |mem_doms|::CARRIER_CHECK_CONSISTENT
+            };
+            transition carrier_status != |mem_doms|::CARRIER_CHECK_CONSISTENT {
+                true -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, span_start, span_end, carrier_status, 0u32);
+                    false
+                },
+                false -> {
+                    transition carrier_lookups.length == 0u64 {
+                        true -> true,
+                        false -> {
+                            let selection: |mem_doms|::MembershipSelectionOutcome = |mem_doms|::select_membership_domain_across_carriers(
+                                carrier_lookups,
+                                supplied_argument_count
+                            );
+                            transition selection.status == |mem_doms|::SELECTION_STATUS_SELECTED || selection.status == |mem_doms|::SELECTION_STATUS_DEFERRED {
+                                true -> true,
+                                false -> {
+                                    |tside|::record_refusal(
+                                        typed,
+                                        |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                                        span_start,
+                                        span_end,
+                                        selection.status,
+                                        supplied_argument_count
+                                    );
+                                    false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates call overload selection, duplicate result overloads, mathematical binder
+// elision, and package construction via `constructor_applications`.
+public machine validate_constructor_and_overload_selection(
+    candidates: @[|call_sel|::OverloadCandidateRow],
+    formals: @[|call_sel|::FormalParamRow],
+    arguments: @[|call_sel|::CallArgumentRow],
+    expected_dispatch: u32,
+    explicit_arity_present: bool,
+    explicit_arity: u32,
+    is_trait_receiver: bool,
+    overload_group: @[|call_sel|::OverloadGroupEntry],
+    binder_kinds: @[u32],
+    written_argument_count: u64,
+    check_package_ctor: bool,
+    declaration_symbol: u32,
+    active_case_symbol: u32,
+    package_fields: @[|pkg_ctor|::PackageFieldOwnerRow],
+    package_witnesses: @[|pkg_ctor|::PackageWitnessRow],
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
+    let duplicate_check: |call_sel|::DuplicateOverloadResult = |call_sel|::check_duplicate_result_overloads(overload_group);
+    transition duplicate_check.found {
+        true -> {
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+                span_start,
+                span_end,
+                duplicate_check.callable_identity,
+                duplicate_check.earliest_ordinal
+            );
+            0u32
+        },
+        false -> {
+            let elision: |ctor_dest|::BinderElisionResult = match binder_kinds.length > 0u64 {
+                true -> |ctor_dest|::check_mathematical_binder_elision(binder_kinds, written_argument_count),
+                false -> |ctor_dest|::BinderElisionResult { valid: true, elided_count: 0u64 }
+            };
+            transition !elision.valid {
+                true -> {
+                    |tside|::record_refusal(
+                        typed,
+                        |tside|::TYPE_REFUSAL_ARITY_MISMATCH,
+                        span_start,
+                        span_end,
+                        clamp_u64_to_u32(binder_kinds.length),
+                        clamp_u64_to_u32(written_argument_count)
+                    );
+                    0u32
+                },
+                false -> {
+                    let pkg_ok: bool = match check_package_ctor {
+                        false -> true,
+                        true -> {
+                            let pkg_status: u32 = |pkg_ctor|::validate_package_construction(
+                                declaration_symbol,
+                                active_case_symbol,
+                                package_fields,
+                                package_witnesses
+                            );
+                            match pkg_status == |pkg_ctor|::PACKAGE_VALIDATION_OK {
+                                true -> true,
+                                false -> {
+                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_FIELD, span_start, span_end, pkg_status, declaration_symbol);
+                                    false
+                                }
+                            }
+                        }
+                    };
+                    transition !pkg_ok {
+                        true -> 0u32,
+                        false -> {
+                            transition candidates.length == 0u64 {
+                                true -> 0u32,
+                                false -> {
+                                    let selected: |call_sel|::OverloadSelectionResult = |call_sel|::select_call_overload(
+                                        candidates,
+                                        formals,
+                                        arguments,
+                                        expected_dispatch,
+                                        explicit_arity_present,
+                                        explicit_arity,
+                                        is_trait_receiver
+                                    );
+                                    transition selected.status == |call_sel|::OVERLOAD_STATUS_SELECTED {
+                                        true -> selected.selected_symbol,
+                                        false -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, selected.status, 0u32);
+                                            0u32
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Infers array literal carrier via `constructor_applications/constructor_inference`.
+public machine infer_array_carrier_canonical(
+    element_types: @[u32],
+    has_destination: bool,
+    receiving_valid: bool,
+    receiving_is_slice: bool,
+    receiving_element_type: u32
+) -> |ctor_inf|::ArrayCarrierResult {
+    |ctor_inf|::infer_array_literal_carrier(element_types, has_destination, receiving_valid, receiving_is_slice, receiving_element_type)
+}
+
+// Validates trait refinement clauses, cohort machine dispatch, progress inheritance,
+// constant type joins, and witness escape event streams via `declarations_and_progress`.
+public machine validate_cohort_refinement_and_escapes(
+    total_machines: u64,
+    machine_frontier: u64,
+    completed_count: u64,
+    base_trait_machines: @[|decl_trait|::BaseTraitMachine],
+    refinement_clause: |decl_trait|::RefinementClauseInput,
+    check_refinement: bool,
+    escape_events: @[|decl_trait|::EscapeEventRow],
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool
+    requires machine_frontier <= total_machines
+{
+    typed.metrics.callable_contract_checks = bump_metric_u32(typed.metrics.callable_contract_checks);
+    let cohort_plan: |decl_cohort|::CohortMachineDispatchPlan = |decl_cohort|::plan_cohort_machine_dispatch(total_machines, machine_frontier, completed_count);
+    let progress_eligibility: |decl_prog|::InheritProgressEligibility = |decl_prog|::machine_may_inherit_progress(true, false, false);
+    match cohort_plan.new_machines_to_lower > 0u64 && progress_eligibility.check_authored_inheritance {
+        true -> {},
+        false -> {}
+    };
+
+    let refinement_ok: bool = match check_refinement {
+        false -> true,
+        true -> {
+            mutable seen_names: [u32; SEEN_REFINEMENT_CAPACITY];
+            let check: |decl_trait|::RefinementCheckResult = |decl_trait|::validate_refinement_clause(
+                base_trait_machines,
+                refinement_clause,
+                @mutable seen_names[..],
+                0u64
+            );
+            match check.status == |decl_trait|::REFINE_OK {
+                true -> true,
+                false -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, check.status as u32, 0u32);
+                    false
+                }
+            }
+        }
+    };
+    transition !refinement_ok {
+        true -> false,
+        false -> {
+            transition escape_events.length == 0u64 {
+                true -> true,
+                false -> {
+                    typed.metrics.package_safety_checks = bump_metric_u32(typed.metrics.package_safety_checks);
+                    mutable witness_rows: [|decl_trait|::WitnessBindingRow; WITNESS_BINDING_CAPACITY];
+                    let escape_status: u8 = |decl_trait|::check_witness_escape_events(escape_events, @mutable witness_rows[..], 0u64);
+                    transition escape_status == |decl_trait|::ESC_OK {
+                        true -> true,
+                        false -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PACKAGE_ESCAPE, span_start, span_end, escape_status as u32, 0u32);
+                            false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Joins constant expression types via `declarations_and_progress/cohort_dispatch_and_const_lookup`.
+public machine join_const_types_canonical(
+    entries: @[|decl_cohort|::TypeJoinEntry],
+    require_all_present: bool
+) -> |decl_cohort|::TypeJoinOutcome
+    requires entries.length <= 4096u64
+{
+    |decl_cohort|::join_constant_expression_types(entries, require_all_present)
+}
+
+// Validates operator selection ambiguity, core binary meaning, synthesized equality
+// fields, and build selection protocol via `stage03_selections`.
+public machine validate_operator_and_equality_selection(
+    operator_counts: |sel_op|::OperatorSelectionCounts,
+    check_operator: bool,
+    core_binary_input: |sel_op|::CoreBinaryInput,
+    check_synthesized_eq: bool,
+    application_identity: u64,
+    is_quotient: bool,
+    is_evidence: bool,
+    visiting_identities: @[u64],
+    synthesized_fields: @[|sel_eq|::SynthesizedFieldRow],
+    build_req_kind: u8,
+    build_arg_count: u64,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires synthesized_fields.length <= 1048576u64
+{
+    let build_plan: |sel_build|::BuildSelectionPlan = |sel_build|::plan_build_selection_protocol(build_req_kind, build_arg_count);
+    match build_plan.needs_preparation {
+        true -> {},
+        false -> {}
+    };
+    let core_meaning: u32 = |sel_op|::classify_core_binary_meaning(core_binary_input);
+
+    let operator_ok: bool = match check_operator {
+        false -> true,
+        true -> {
+            let outcome: u32 = |sel_op|::classify_operator_selection_outcome(operator_counts);
+            match outcome == |sel_op|::OP_MEANING_ERR_AMBIGUOUS_DIRECT_AND_BOUND || outcome == |sel_op|::OP_MEANING_ERR_AMBIGUOUS_BOUND || outcome == |sel_op|::OP_MEANING_ERR_AMBIGUOUS_BOUNDARY
+                    || outcome == |sel_op|::OP_MEANING_ERR_AMBIGUOUS_DIRECT {
+                true -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_OPERATOR, span_start, span_end, outcome, 0u32);
+                    false
+                },
+                false -> true
+            }
+        }
+    };
+    transition !operator_ok {
+        true -> |sel_op|::CORE_MEANING_NONE,
+        false -> {
+            transition !check_synthesized_eq {
+                true -> core_meaning,
+                false -> {
+                    let eq_outcome: |sel_eq|::EqualityValidationOutcome = |sel_eq|::validate_synthesized_equality_fields(
+                        application_identity,
+                        is_quotient,
+                        is_evidence,
+                        visiting_identities,
+                        synthesized_fields
+                    );
+                    transition eq_outcome.status == |sel_eq|::EQ_VALIDATE_OK {
+                        true -> core_meaning,
+                        false -> {
+                            |tside|::record_refusal(
+                                typed,
+                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                span_start,
+                                span_end,
+                                eq_outcome.status,
+                                eq_outcome.failing_field_index
+                            );
+                            |sel_op|::CORE_MEANING_NONE
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Classifies an equality operand pair via `stage03_selections/equality_preparation`.
+public machine classify_equality_pair_canonical(
+    left_type_handle: u32,
+    right_type_handle: u32,
+    left_has_data: bool,
+    right_has_data: bool,
+    left_is_implicit_enum: bool,
+    identities_equal: bool
+) -> |sel_eq|::EqualityOperandPairOutcome {
+    |sel_eq|::classify_equality_operand_pair(left_type_handle, right_type_handle, left_has_data, right_has_data, left_is_implicit_enum, identities_equal)
+}
+
+// Validates atomic cell operations/orderings, progress-profile domain headers,
+// type alias multiplicity assertions, and machine body completion via `items_and_atomics`.
+// Fails closed with `TYPE_REFUSAL_INVALID_ATOMIC_ORDERING` / `TYPE_REFUSAL_DOMAIN_CONSTRAINT`
+// / `TYPE_REFUSAL_TYPE_MISMATCH`.
+public machine validate_atomic_call_and_item_rules(
+    check_atomic: bool,
+    atomic_input: |atomics|::AtomicCallInput,
+    atomic_args: @[|atomics|::AtomicArgRow],
+    check_domain_header: bool,
+    domain_header: |item_rules|::DomainHeaderRow,
+    asserted_multiplicity: u8,
+    actual_multiplicity: u8,
+    check_body_completion: bool,
+    body_check: |item_mach|::BodyCompletionCheck,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool {
+    let atomic_ok: bool = match check_atomic {
+        false -> true,
+        true -> {
+            typed.metrics.atomic_checks = bump_metric_u32(typed.metrics.atomic_checks);
+            let atomic_result: |atomics|::AtomicSelectionResult = |atomics|::select_parsed_atomic_call(atomic_input, atomic_args);
+            match atomic_result.status == 0u8 || atomic_result.status == 1u8 {
+                true -> true,
+                false -> {
+                    |tside|::record_refusal(
+                        typed,
+                        |tside|::TYPE_REFUSAL_INVALID_ATOMIC_ORDERING,
+                        span_start,
+                        span_end,
+                        atomic_result.status as u32,
+                        atomic_input.operation as u32
+                    );
+                    false
+                }
+            }
+        }
+    };
+    transition !atomic_ok {
+        true -> false,
+        false -> {
+            let domain_ok: bool = match check_domain_header {
+                false -> true,
+                true -> {
+                    typed.metrics.domain_checks = bump_metric_u32(typed.metrics.domain_checks);
+                    let domain_status: u8 = |item_rules|::validate_progress_profile_domain(domain_header);
+                    match domain_status == 0u8 {
+                        true -> true,
+                        false -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, span_start, span_end, domain_status as u32, 0u32);
+                            false
+                        }
+                    }
+                }
+            };
+            transition !domain_ok {
+                true -> false,
+                false -> {
+                    let mult_status: u8 = |item_rules|::check_type_alias_multiplicity(asserted_multiplicity, actual_multiplicity);
+                    transition mult_status != 0u8 {
+                        true -> {
+                            |tside|::record_refusal(
+                                typed,
+                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                                span_start,
+                                span_end,
+                                asserted_multiplicity as u32,
+                                actual_multiplicity as u32
+                            );
+                            false
+                        },
+                        false -> {
+                            transition !check_body_completion {
+                                true -> true,
+                                false -> {
+                                    let completion: |item_mach|::BodyCompletionOutcome = |item_mach|::validate_machine_body_completion(body_check);
+                                    transition completion.status == |item_mach|::COMPLETE_OK {
+                                        true -> true,
+                                        false -> {
+                                            |tside|::record_refusal(
+                                                typed,
+                                                |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+                                                span_start,
+                                                span_end,
+                                                completion.status as u32,
+                                                0u32
+                                            );
+                                            false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

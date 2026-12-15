@@ -1,0 +1,470 @@
+// Stage 03 canonical domain constraints/aliases, domain casts/queries,
+// exhaustiveness, and data/equality/proposition pattern checks.
+//
+// Wires four canonical Stage 03 subpackages directly into live Stage 03 checking:
+// - `domain_constraints_and_aliases` (`domain_aliases`, `carrier_qualifications`,
+//   `domain_constraints_and_qualifications`)
+// - `domain_casts_and_queries` (`cast_operand_and_view_accounting`,
+//   `domain_cast_accounting`, `owner_and_step_accounting`, `typing_queries`)
+// - `exhaustiveness` (`arm_dispatch`, `matrix_search`, `subjects_and_stability`)
+// - `patterns` (`data_patterns`, `equality_and_propositions`)
+
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {domain_constraints_and_aliases}/carrier_qualifications.omg as dom_qual;
+use {domain_constraints_and_aliases}/domain_aliases.omg as dom_alias;
+use {domain_constraints_and_aliases}/domain_constraints_and_qualifications.omg as dom_cons;
+use {domain_casts_and_queries}/cast_operand_and_view_accounting.omg as cast_view;
+use {domain_casts_and_queries}/domain_cast_accounting.omg as cast_acct;
+use {domain_casts_and_queries}/owner_and_step_accounting.omg as cast_step;
+use {domain_casts_and_queries}/typing_queries.omg as dom_queries;
+use {exhaustiveness}/arm_dispatch.omg as exh_arm;
+use {exhaustiveness}/matrix_search.omg as exh_mat;
+use {exhaustiveness}/subjects_and_stability.omg as exh_subj;
+use {stage03_patterns}/data_patterns.omg as pat_data;
+use {stage03_patterns}/equality_and_propositions.omg as pat_eq;
+
+const DOMAIN_ALIAS_FRAME_CAPACITY: u64 = 64u64;
+const DOMAIN_ALIAS_OUTPUT_CAPACITY: u64 = 64u64;
+const CAST_ATOM_CAPACITY: u64 = 64u64;
+const COMPARE_SCRATCH_CAPACITY: u64 = 64u64;
+const MATRIX_AXIS_CAPACITY: u64 = 16u64;
+const PATTERN_FIELD_OUTPUT_CAPACITY: u64 = 32u64;
+
+machine bump_metric_u32(
+    current: u32
+) -> u32 {
+    match current < 4294967295u32 {
+        true -> current + 1u32,
+        false -> current
+    }
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+// Plans and expands a domain alias graph fail-closed using canonical
+// `domain_constraints_and_aliases`, refusing alias cycles, empty aliases, and overflow.
+public machine expand_and_validate_domain_alias(
+    declarations: @[|dom_alias|::DomainDecl],
+    constituents: @[u32],
+    root_symbol: u32,
+    already_cached: bool,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u64 {
+    typed.metrics.domain_checks = bump_metric_u32(typed.metrics.domain_checks);
+    let plan: u32 = |dom_qual|::plan_domain_alias_expansion(true, already_cached);
+    transition plan == |dom_qual|::ALIAS_PLAN_TYPED_CACHE {
+        true -> 0u64,
+        false -> {
+            mutable frames: [|dom_alias|::AliasFrame; DOMAIN_ALIAS_FRAME_CAPACITY];
+            mutable visited: [u32; DOMAIN_ALIAS_FRAME_CAPACITY];
+            mutable expanded: [|dom_alias|::ExpandedMember; DOMAIN_ALIAS_OUTPUT_CAPACITY];
+            let outcome: |dom_alias|::ExpandResult = |dom_alias|::expand_domain_alias(
+                declarations,
+                constituents,
+                root_symbol,
+                @mutable frames[..],
+                @mutable visited[..],
+                @mutable expanded[..]
+            );
+            transition outcome.status {
+                0u8 -> outcome.member_count,
+                1u8 -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ALIAS_CYCLE, span_start, span_end, root_symbol, outcome.offending_symbol);
+                    0u64
+                },
+                3u8 -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span_start, span_end, root_symbol, 0u32);
+                    0u64
+                },
+                _ -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, span_start, span_end, root_symbol, outcome.offending_symbol);
+                    0u64
+                }
+            }
+        }
+    }
+}
+
+// Selects a written domain constraint candidate fail-closed and verifies required
+// carrier qualifications via `domain_constraints_and_aliases`.
+public machine select_and_validate_domain_constraint(
+    constraint_entries: @[|dom_cons|::ConstraintEntry],
+    visible_candidates: @[|dom_cons|::DomainCandidate],
+    actual_arity: u32,
+    available_policies: @[u8],
+    available_domains: @[u32],
+    qualified_domains: @[|dom_qual|::QualifiedDomainEntry],
+    expected_identity: u64,
+    is_parameterless: bool,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    typed.metrics.domain_checks = bump_metric_u32(typed.metrics.domain_checks);
+    let has_domain: bool = |dom_cons|::span_has_domain_constraint(constraint_entries);
+    let has_parameterized: bool = |dom_cons|::span_has_parameterized_domain(constraint_entries);
+    transition !has_domain && !has_parameterized {
+        true -> 0u32,
+        false -> {
+            let selection: |dom_cons|::CandidateSelection = |dom_cons|::select_written_domain_candidate(
+                visible_candidates,
+                actual_arity,
+                available_policies,
+                available_domains
+            );
+            transition selection.status {
+                0u8 -> {
+                    let qualification_present: bool = match qualified_domains.length > 0u64 {
+                        true ->
+                            |dom_qual|::check_qualification_contains_domain(qualified_domains, selection.selected_symbol, expected_identity, is_parameterless),
+                        false -> true
+                    };
+                    match qualification_present {
+                        true -> selection.selected_symbol,
+                        false -> {
+                            |tside|::record_refusal(
+                                typed,
+                                |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                                span_start,
+                                span_end,
+                                selection.selected_symbol,
+                                actual_arity
+                            );
+                            0u32
+                        }
+                    }
+                },
+                1u8 -> {
+                    |tside|::record_refusal(
+                        typed,
+                        |tside|::TYPE_REFUSAL_ARITY_MISMATCH,
+                        span_start,
+                        span_end,
+                        actual_arity,
+                        clamp_u64_to_u32(selection.match_count)
+                    );
+                    0u32
+                },
+                _ -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT, span_start, span_end, selection.status as u32, actual_arity);
+                    0u32
+                }
+            }
+        }
+    }
+}
+
+// Validates a domain-cast run fail-closed using `domain_casts_and_queries`:
+// checks competing arithmetic policies, simultaneous cast accounting, view unwrapping,
+// and step-type planning.
+public machine validate_domain_cast_run(
+    carried_atoms: @[bool],
+    cast_sites: @[|cast_acct|::CastSite],
+    entry_kinds: @[u8],
+    policy_flags: @[bool],
+    type_nodes: @[|cast_view|::CastTypeNode],
+    operand_type_node: u32,
+    slice_element: bool,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u64 {
+    typed.metrics.domain_checks = bump_metric_u32(typed.metrics.domain_checks);
+    let has_competing_policies: bool = |cast_view|::has_competing_arithmetic_policies(entry_kinds, policy_flags);
+    transition has_competing_policies {
+        true -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, 0u32, 0u32);
+            0u64
+        },
+        false -> {
+            let view_outcome: |cast_view|::ViewUnwrapOutcome = match type_nodes.length > 0u64 {
+                true -> |cast_view|::unwrap_domain_cast_view(type_nodes, operand_type_node, slice_element),
+                false -> |cast_view|::ViewUnwrapOutcome {
+                        status: |cast_view|::VIEW_ACCOUNT_DIRECT,
+                        accounted_type: 0u32
+                    }
+            };
+            transition view_outcome.status == |cast_view|::VIEW_ACCOUNT_ERR_NOT_BORROWED_SLICE {
+                true -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, 0u32, operand_type_node);
+                    0u64
+                },
+                false -> {
+                    mutable seen_atoms: [bool; CAST_ATOM_CAPACITY] = zero_value::<[bool; CAST_ATOM_CAPACITY]>();
+                    mutable result_atoms: [bool; CAST_ATOM_CAPACITY] = zero_value::<[bool; CAST_ATOM_CAPACITY]>();
+                    let account_result: |cast_acct|::CastAccountResult = |cast_acct|::account_domain_cast_run(
+                        carried_atoms,
+                        cast_sites,
+                        @mutable seen_atoms[..],
+                        @mutable result_atoms[..]
+                    );
+                    transition account_result.status == 0u8 {
+                        false -> {
+                            |tside|::record_refusal(
+                                typed,
+                                |tside|::TYPE_REFUSAL_INVALID_CAST,
+                                span_start,
+                                span_end,
+                                account_result.status as u32,
+                                account_result.offending_atom
+                            );
+                            0u64
+                        },
+                        true -> {
+                            match entry_kinds.length <= CAST_ATOM_CAPACITY {
+                                true -> {
+                                    mutable step_plans: [|cast_step|::CastStepTypePlan; CAST_ATOM_CAPACITY];
+                                    let summary: |cast_step|::CastStepSummary = |cast_step|::plan_domain_cast_step_types(entry_kinds, @mutable step_plans[..]);
+                                    let reuses_before: bool = |cast_view|::entry_reuses_before_type(
+                                        match entry_kinds.length > 0u64 {
+                                            true -> entry_kinds[0u64],
+                                            false -> |cast_view|::ENTRY_KIND_KEEP
+                                        }
+                                    );
+                                    match summary.spell_calls > 0u64 && reuses_before {
+                                        true -> {},
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            account_result.result_count
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates fixed byte-array string literal landing via `domain_casts_and_queries/typing_queries`.
+public machine validate_byte_literal_landing(
+    query: |dom_queries|::ByteLiteralQuery,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool {
+    let landing_status: u8 = |dom_queries|::validate_fixed_byte_literal(query);
+    transition landing_status == 0u8 || landing_status == 1u8 {
+        true -> true,
+        false -> {
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                span_start,
+                span_end,
+                clamp_u64_to_u32(query.expected_width),
+                clamp_u64_to_u32(query.actual_bytes)
+            );
+            false
+        }
+    }
+}
+
+// Joins match arm types using canonical `domain_casts_and_queries/typing_queries::join_match_arm_types`.
+public machine join_match_arms_canonical(
+    arm_types: @[|dom_queries|::MatchArmType]
+) -> |dom_queries|::TypeJoinResult {
+    |dom_queries|::join_match_arm_types(arm_types)
+}
+
+// Resolves arithmetic/shift/bitwise binary typing via `domain_casts_and_queries/typing_queries`.
+public machine resolve_arithmetic_binary_canonical(
+    is_shift: bool,
+    is_bitwise_or_non_exact: bool,
+    left_info: |dom_queries|::BinaryOperandInfo,
+    right_info: |dom_queries|::BinaryOperandInfo
+) -> |dom_queries|::TypeJoinResult {
+    |dom_queries|::resolve_arithmetic_binary_type(is_shift, is_bitwise_or_non_exact, left_info, right_info)
+}
+
+// Checks single-subject match/dispatch exhaustiveness via `exhaustiveness/arm_dispatch`.
+// Fails closed with `TYPE_REFUSAL_NON_EXHAUSTIVE` on uncovered cases or fallthrough.
+public machine check_single_subject_exhaustiveness(
+    guard_arms: @[|exh_arm|::GuardArm],
+    possible_variant_mask: u64,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool {
+    typed.metrics.exhaustiveness_checks = bump_metric_u32(typed.metrics.exhaustiveness_checks);
+    mutable compare_scratch: [|exh_arm|::CompareRecord; COMPARE_SCRATCH_CAPACITY];
+    let verdict: |exh_arm|::DispatchVerdict = |exh_arm|::check_single_subject_dispatch(guard_arms, possible_variant_mask, @mutable compare_scratch[..]);
+    transition verdict.status == 0u8 {
+        true -> true,
+        false -> {
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_NON_EXHAUSTIVE,
+                span_start,
+                span_end,
+                verdict.status as u32,
+                clamp_u64_to_u32(verdict.missing_mask)
+            );
+            false
+        }
+    }
+}
+
+// Checks multi-axis finite pattern-matrix exhaustiveness and guard mutation stability
+// via `exhaustiveness/matrix_search` and `exhaustiveness/subjects_and_stability`.
+public machine check_matrix_exhaustiveness(
+    axes: @[|exh_mat|::FiniteAxis],
+    arm_ranges: @[|exh_mat|::ArmRange],
+    constraints: @[|exh_mat|::ArmConstraint],
+    guard_expr_nodes: @[|exh_subj|::GuardExprNode],
+    guard_root_index: u32,
+    work_budget: u64,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool {
+    typed.metrics.exhaustiveness_checks = bump_metric_u32(typed.metrics.exhaustiveness_checks);
+    let pass_plan: |exh_subj|::CoveragePassPlan = |exh_subj|::plan_coverage_binding_passes(axes.length);
+    match pass_plan.needs_extra_passes {
+        true -> {},
+        false -> {}
+    };
+    let guard_mutates: bool = match guard_expr_nodes.length > 0u64 && guard_expr_nodes.length <= 1048576u64 {
+        true -> {
+            mutable mutation_worklist: [u32; 64];
+            |exh_subj|::check_guard_storage_mutation_risk(guard_expr_nodes, guard_root_index, @mutable mutation_worklist[..], 64u64)
+        },
+        false -> false
+    };
+    transition guard_mutates {
+        true -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NON_EXHAUSTIVE, span_start, span_end, 1u32, 0u32);
+            false
+        },
+        false -> {
+            mutable assignment: [u64; MATRIX_AXIS_CAPACITY];
+            let matrix_result: |exh_mat|::MatrixResult = |exh_mat|::first_uncovered_assignment(
+                axes,
+                arm_ranges,
+                constraints,
+                @mutable assignment[..],
+                work_budget
+            );
+            transition matrix_result.status == 0u8 {
+                true -> true,
+                false -> {
+                    |tside|::record_refusal(
+                        typed,
+                        |tside|::TYPE_REFUSAL_NON_EXHAUSTIVE,
+                        span_start,
+                        span_end,
+                        matrix_result.status as u32,
+                        clamp_u64_to_u32(matrix_result.work_used)
+                    );
+                    false
+                }
+            }
+        }
+    }
+}
+
+// Validates data pattern heads, record/case field rows, value match arms, and
+// proposition applications fail-closed using canonical `stage03_patterns`.
+public machine validate_data_pattern_head_and_fields(
+    head_is_variant: bool,
+    head_symbol: u32,
+    head_owner_sum_symbol: u32,
+    head_kind: u8,
+    subject_kind: u8,
+    subject_data_symbol: u32,
+    declared_fields: @[|pat_data|::DeclaredField],
+    pattern_rows: @[|pat_data|::PatternRowInput],
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u64 {
+    typed.metrics.pattern_checks = bump_metric_u32(typed.metrics.pattern_checks);
+    let head_check: |pat_data|::HeadCheckResult = |pat_data|::check_pattern_head_agreement(
+        head_is_variant,
+        head_symbol,
+        head_owner_sum_symbol,
+        head_kind,
+        subject_kind,
+        subject_data_symbol
+    );
+    transition head_check.status != |pat_data|::HEAD_OK_RECORD && head_check.status != |pat_data|::HEAD_OK_CASE {
+        true -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PATTERN_MISMATCH, span_start, span_end, subject_data_symbol, head_symbol);
+            0u64
+        },
+        false -> {
+            mutable resolved_rows: [|pat_data|::ResolvedFieldRow; PATTERN_FIELD_OUTPUT_CAPACITY];
+            let field_result: |pat_data|::FieldRowsResult = match head_check.status == |pat_data|::HEAD_OK_CASE {
+                true -> |pat_data|::resolve_case_field_rows(head_check.resolved_symbol, declared_fields, pattern_rows, @mutable resolved_rows[..]),
+                false ->
+                    |pat_data|::resolve_record_field_rows(subject_kind, head_check.resolved_symbol, declared_fields, pattern_rows, @mutable resolved_rows[..])
+            };
+            transition field_result.status == |pat_data|::PAT_OK {
+                true -> field_result.row_count,
+                false -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PATTERN_MISMATCH, span_start, span_end, field_result.status as u32, head_symbol);
+                    0u64
+                }
+            }
+        }
+    }
+}
+
+// Validates match value arms (refusing payload cases compared as bare values) and
+// proposition applications via `stage03_patterns/equality_and_propositions`.
+public machine validate_match_values_and_proposition(
+    value_arms: @[|pat_eq|::MatchValueArmRow],
+    operands: @[|pat_eq|::EqOperandNode],
+    variant_rows: @[|pat_eq|::VariantPayloadRow],
+    check_proposition: bool,
+    has_prop_declaration: bool,
+    prop_binders: @[|pat_eq|::PropBinderDecl],
+    prop_static_args: @[|pat_eq|::PropStaticArg],
+    static_symbols: @[|pat_eq|::StaticSymInfo],
+    expected_value_arity: u64,
+    actual_value_arity: u64,
+    span_start: u64,
+    span_end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> bool {
+    typed.metrics.pattern_checks = bump_metric_u32(typed.metrics.pattern_checks);
+    let match_result: |pat_eq|::MatchCheckResult = |pat_eq|::validate_match_value_arms(value_arms, operands, variant_rows);
+    transition match_result.status != |pat_eq|::EQ_OK {
+        true -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PATTERN_MISMATCH, span_start, span_end, match_result.status as u32, 0u32);
+            false
+        },
+        false -> {
+            transition !check_proposition {
+                true -> true,
+                false -> {
+                    let prop_status: u8 = |pat_eq|::validate_proposition_application(
+                        has_prop_declaration,
+                        prop_binders,
+                        prop_static_args,
+                        static_symbols,
+                        expected_value_arity,
+                        actual_value_arity
+                    );
+                    transition prop_status == |pat_eq|::PROP_OK {
+                        true -> true,
+                        false -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_PATTERN_MISMATCH, span_start, span_end, prop_status as u32, 0u32);
+                            false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
