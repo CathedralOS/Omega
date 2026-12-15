@@ -987,6 +987,8 @@ public machine test_byte_field_length_requires_stored_field(
     require_ok(is_complete_unit(run_byte_field_length(bufs, @bytes[0u64..0u64], 77u64)));
     require_ok(bufs.vm.scalar_vals[0u64].lo == 0u64);
     require_ok(is_malformed(run_byte_field_length(bufs, @bytes[0u64..0u64], 78u64)));
+    let result: |st|::ScalarLookupResult = |st|::frame_get_scalar(@bufs.vm, 1u64);
+    require_ok(!result.found);
 }
 
 // Store a literal in field 77, replace one byte at index 1 and read it back.
