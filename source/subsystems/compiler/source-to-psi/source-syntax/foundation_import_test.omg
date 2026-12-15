@@ -317,6 +317,72 @@ public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()
     check(count_uses(@first.expr_syms[..], later, 0, 0) == 1);
 }
 
+public machine test_domain_facts_use_the_resolved_mathematical_signature()
+    satisfies FoundationImportTests::run
+    crashes? Trap
+{
+    premise(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data Extent { base: address; length: u64; } public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; public domain Extent::Granted requires no_wrap(self.base, self.length); machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        313,
+        true
+    );
+    premise(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data Extent { base: address; length: u64; } public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; public domain Extent::Granted requires no_wrap(self.length, self.base); machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        313,
+        false
+    );
+    premise(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data Extent { base: address; length: u64; } public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; public domain Extent::Granted requires no_wrap(self.base); machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        300,
+        false
+    );
+    premise(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data Extent { base: address; length: u64; } public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; public domain Extent::Granted requires no_wrap(self.base, 2); machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        303,
+        true
+    );
+    premise(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data Extent { base: address; length: u64; } public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; public domain Extent::Granted requires no_wrap::<u64>(self.base, self.length); machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        320,
+        false
+    );
+    premise(
+        "use {omega}/language/core/proof/foundation.omg as proof; public data Extent { base: address; length: u64; } public domain Extent::Granted requires no_wrap(self.base, self.length); public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
+        313,
+        true
+    );
+
+    machine premise(
+        bytes: @[u8],
+        count: u64,
+        accepted: bool
+    )
+        crashes? Trap
+    {
+        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        mutable typed: |typed_side|::TypedSyntaxSideTable;
+        mutable output: [|type_batch|::TypedPage; 2];
+        let result: |type_batch|::ModuleResult = type_foundation(bytes, count, @mutable symbols, @mutable typed, @mutable output[..]);
+        match result {
+            |type_batch|::ModuleResult::Complete -> {
+                let predicate: u32 = |side|::lookup_lexical(
+                    @symbols,
+                    |side|::ROOT_SYMBOL,
+                    |side|::lookup_name_id(@symbols.names, "no_wrap"),
+                    |side|::NS_MATHEMATICAL
+                );
+                check(accepted && predicate != 0 && count_uses(@output[0].call_targets[..], predicate, 0, 0) == 1);
+            },
+            |type_batch|::ModuleResult::Refused { source_id, refusal } ->
+                check(!accepted && source_id == 0 && (refusal.kind == |typed_side|::TYPE_REFUSAL_TYPE_MISMATCH || refusal.kind == |typed_side|::TYPE_REFUSAL_ARITY_MISMATCH
+                    || refusal.kind == |typed_side|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS)),
+            _ -> {
+                crash Trap;
+            }
+        };
+    }
+}
+
 public machine test_strict_comparison_types_its_own_embedded_integers()
     satisfies FoundationImportTests::run
     crashes? Trap
