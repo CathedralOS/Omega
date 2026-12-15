@@ -142,3 +142,100 @@ public machine test_parse_resolve_and_type_refuses_mismatch_arity_and_unknown_fi
         _ -> require_ok(false)
     };
 }
+
+machine conflict(
+    workspace: @mutable |envelope|::Stage02Workspace,
+    source: @[u8],
+    start: u64
+)
+    crashes? Trap
+{
+    match |envelope|::parse_and_resolve_text(source, workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_BINDING_NAME_CONFLICT);
+            require_ok(refusal.span_start == start && refusal.span_end > 0 && refusal.span_end - 1 == start);
+            require_ok(refusal.existing_symbol != |envelope|::STAGE02_SYMBOL_NONE && refusal.existing_symbol <= workspace.resolved.symbol_count);
+        },
+        _ -> require_ok(false)
+    }
+}
+
+public machine test_local_and_pattern_bindings_require_fresh_names()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    conflict(@mutable workspace, "machine f(x: u32) -> u32 { let x: u32 = x; x }", 31);
+    conflict(@mutable workspace, "machine f() -> u32 { let a: u32 = 1; let a: u32 = 2; a }", 41);
+    conflict(@mutable workspace, "machine f(x: u32) -> u32 { transition { _ -> { let x: u32 = 1; x } } }", 51);
+    conflict(@mutable workspace, "machine f(a: u32) -> u32 { let x: u32 = a; match a { _ -> { let x: u32 = a; x } } }", 64);
+}
+
+public machine test_arm_bindings_use_the_enclosing_scope()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    conflict(@mutable workspace, "machine f(x: u32) -> u32 { match x { x -> x } }", 37);
+    conflict(@mutable workspace, "machine f(x: u32) -> u32 { transition x { x if true -> x, x -> x } }", 42);
+    conflict(@mutable workspace, "machine f(input: u32) -> u32 { match input { a -> { let a: u32 = 1; a } } }", 56);
+    conflict(@mutable workspace, "data Pair { n: u32; } machine f(p: Pair, n: u32) -> u32 { match p { Pair { n } -> n } }", 75);
+    conflict(@mutable workspace, "data Pair { n: u32; } machine f(p: Pair, x: u32) -> u32 { let { n as x } = p; x }", 69);
+}
+
+public machine test_parameter_and_subject_errors_precede_arm_bindings()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    match |envelope|::parse_and_resolve_text("machine f(x: u32, x: u32) -> u32 { x }", @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_DUPLICATE_PARAMETER);
+            require_ok(refusal.span_start == 18 && refusal.span_end == 19);
+        },
+        _ -> require_ok(false)
+    };
+    match |envelope|::parse_and_resolve_text("machine f(x: u32) -> u32 { transition missing { x -> x } }", @mutable workspace) {
+        |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER);
+            require_ok(refusal.span_start == 38 && refusal.span_end == 45);
+        },
+        _ -> require_ok(false)
+    };
+}
+
+public machine test_disjoint_bindings_and_initializers_can_reuse_names()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    require_ok(|envelope|::parse_and_resolve_text(
+        "machine f(flag: bool) -> u32 { match flag { true -> { let x: u32 = 1; x }, _ -> { let x: u32 = 2; x } } }",
+        @mutable workspace
+    ) in |envelope|::ParseAndResolveResult::Complete);
+    require_ok(|envelope|::parse_and_resolve_text("machine f(input: u32) -> u32 { transition input { a if true -> a, a -> a } }", @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    require_ok(|envelope|::parse_and_resolve_text(
+        "machine f(flag: bool) -> u32 { let x: u32 = match flag { _ -> { let x: u32 = 1; x } }; x }",
+        @mutable workspace
+    ) in |envelope|::ParseAndResolveResult::Complete);
+    require_ok(|envelope|::parse_and_resolve_text(
+        "machine f(x: u32) -> u32 { transition { _ -> child(x) } machine child(x: u32) -> u32 { x } }",
+        @mutable workspace
+    ) in |envelope|::ParseAndResolveResult::Complete);
+    require_ok(|envelope|::parse_and_resolve_text("const x: u32 = 0; machine f() -> u32 { let x: u32 = x; x }", @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    require_ok(|envelope|::parse_and_resolve_text(
+        "data Pair { n: u32; } machine f(p: Pair) -> u32 { let { n as a } = p; let { n as b } = p; a + b }",
+        @mutable workspace
+    ) in |envelope|::ParseAndResolveResult::Complete);
+}
+
+public machine test_binding_conflict_stops_before_typing()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    match |envelope|::parse_resolve_and_type_text("machine f(x: u32) -> u32 { let x: u32 = 1; x }", @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_BINDING_NAME_CONFLICT),
+        _ -> require_ok(false)
+    };
+}
