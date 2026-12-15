@@ -83,7 +83,9 @@ pub(super) fn validate_direct_leaves<'a>(
             Some((key, position))
         })
         .collect::<Vec<_>>();
-    boundary_keys.sort_unstable();
+    if !boundary_keys.is_sorted() {
+        boundary_keys.sort_unstable();
+    }
     for leaf in leaves {
         leaf.validate_calling_custody()?;
         if leaf.plan.target != target {
@@ -229,7 +231,9 @@ impl RealizedTargetSupply {
                 }
             }
         }
-        demanded_roots.sort_unstable();
+        if !demanded_roots.is_sorted() {
+            demanded_roots.sort_unstable();
+        }
         demanded_roots.dedup();
         for root in demanded_roots {
             let reach = analyses.boundary_call_reach(root, &[])?;
@@ -419,7 +423,12 @@ impl SelectedProviderRealization {
                 .filter(|identity| !identity.is_empty())
                 .ok_or("terminal authority permission lost its requirement identity")?;
         }
-        selected_plans.sort_by(|left, right| left.declaration.selection_order(&right.declaration));
+        if !selected_plans.is_sorted_by(|left, right| {
+            left.declaration.selection_order(&right.declaration).is_le()
+        }) {
+            selected_plans
+                .sort_by(|left, right| left.declaration.selection_order(&right.declaration));
+        }
         let mut plans = Vec::with_capacity(selected_plans.len());
         let mut realizations = Vec::with_capacity(selected_plans.len());
         for selected in selected_plans {
