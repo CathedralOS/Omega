@@ -5,6 +5,7 @@ use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/identifiers.omg as syntax_ids;
 use {syntax_trees_text}/machine_declarations.omg as machine_decl;
+use {syntax_trees_text}/expressions/values.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 
@@ -143,6 +144,7 @@ public data ResolvedPage {
     source_id: u64;
     generation: u32;
     root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
+    static_syms: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_syms: [u32; |rside|::MAX_TYPE_SYMS];
     expr_syms: [u32; |rside|::MAX_EXPR_SYMS];
     fact_syms: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
@@ -238,10 +240,12 @@ machine visit_page(
         },
         _ -> {
             resolve_roots(source, roots, @roots.members[0..used], @binding.root_syms, 0, count, resolved);
+            binding.static_syms = resolved.static_syms;
             binding.type_syms = resolved.type_syms;
             binding.expr_syms = resolved.expr_syms;
             binding.fact_syms = resolved.fact_syms;
             let empty: ResolvedPage = ResolvedPage { .. };
+            resolved.static_syms = empty.static_syms;
             resolved.type_syms = empty.type_syms;
             resolved.expr_syms = empty.expr_syms;
             resolved.fact_syms = empty.fact_syms;

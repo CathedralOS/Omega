@@ -17,6 +17,7 @@ use {lowered_program_to_checked_program}/lowered_program_to_checked_program.omg 
 use {stage01_assembly_and_signatures}/assembly_contracts.omg as stp_sub_16;
 use source-syntax/source_syntax.omg as syntax;
 use source-syntax/resolve_source_batch.omg as resolve_batch;
+use source-syntax/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/declarations.omg as syntax_decl;
@@ -186,126 +187,7 @@ public machine type_resolved_file(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    |stage03_type|::init_typed_side_table(resolved, typed);
-    let item_count: u64 = roots.count;
-    transition item_count <= roots.items.length {
-        false -> {},
-        true -> {
-            type_aliases(roots, resolved, 0u64, item_count, typed);
-            type_signatures(roots, resolved, 0u64, item_count, typed);
-            type_bodies(source, roots, resolved, 0u64, item_count, typed);
-        }
-    }
-
-    machine type_aliases(
-        roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        root_index: u64,
-        limit: u64,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    )
-        requires root_index <= limit && limit <= roots.items.length
-        terminates by limit - root_index
-    {
-        transition root_index < limit && |stage03_type|::is_ok(typed) {
-            true -> {
-                let root_entry: |parser|::Root = roots.items[root_index];
-                match root_entry {
-                    |parser|::Root::Data { item } ->
-                        match item {
-                            |records|::DataItem::Alias { definition } -> {
-                                let alias_sym: u32 = |rside|::find_child_by_decl_and_kind(
-                                    resolved,
-                                    |rside|::ROOT_SYMBOL,
-                                    root_index as u32,
-                                    |rside|::KIND_TYPE_ALIAS
-                                );
-                                |stage03_type|::type_type_alias(@roots.tables, resolved, @roots.signatures, @roots.parameters, definition, alias_sym, typed);
-                            },
-                            _ -> {}
-                        },
-                    _ -> {}
-                };
-                type_aliases(roots, resolved, root_index + 1u64, limit, typed)
-            },
-            false -> {}
-        }
-    }
-
-    machine type_signatures(
-        roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        root_index: u64,
-        limit: u64,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    )
-        requires root_index <= limit && limit <= roots.items.length
-        terminates by limit - root_index
-    {
-        transition root_index < limit && |stage03_type|::is_ok(typed) {
-            true -> {
-                let root_entry: |parser|::Root = roots.items[root_index];
-                match root_entry {
-                    |parser|::Root::Data { item } ->
-                        match item {
-                            |records|::DataItem::Definition { definition } -> {
-                                let data_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_DATA);
-                                |stage03_type|::type_data_definition(@roots.tables, resolved, definition, data_sym, typed);
-                            },
-                            _ -> {}
-                        },
-                    |parser|::Root::Domain { declaration } -> {
-                        let sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_DOMAIN);
-                        |stage03_type|::type_domain_declaration(@roots.tables, resolved, declaration, sym, typed);
-                    },
-                    |parser|::Root::Constant { declaration } -> {
-                        let sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_CONSTANT);
-                        _ = |stage03_type|::type_const_signature(@roots.tables, resolved, declaration, sym, typed);
-                    },
-                    |parser|::Root::Machine { declaration } -> {
-                        let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
-                        |stage03_type|::type_machine_signature(@roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed);
-                    },
-                    _ -> {}
-                };
-                type_signatures(roots, resolved, root_index + 1u64, limit, typed)
-            },
-            false -> {}
-        }
-    }
-
-    machine type_bodies(
-        source: @[u8],
-        roots: @|parser|::ParsedRootItems,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        root_index: u64,
-        limit: u64,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    )
-        requires root_index <= limit && limit <= roots.items.length
-        terminates by limit - root_index
-    {
-        transition root_index < limit && |stage03_type|::is_ok(typed) {
-            true -> {
-                let root_entry: |parser|::Root = roots.items[root_index];
-                match root_entry {
-                    |parser|::Root::Constant { declaration } -> {
-                        let const_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_CONSTANT);
-                        |stage03_type|::type_const_declaration(source, @roots.tables, resolved, declaration, const_sym, typed);
-                    },
-                    |parser|::Root::Domain { declaration } ->
-                        |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
-                    |parser|::Root::Machine { declaration } -> {
-                        let machine_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, root_index as u32, |rside|::KIND_MACHINE);
-                        |stage03_type|::type_machine_body(source, @roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed);
-                    },
-                    _ -> {}
-                };
-                type_bodies(source, roots, resolved, root_index + 1u64, limit, typed)
-            },
-            false -> {}
-        }
-    }
+    |type_batch|::type_resolved_file(source, roots, resolved, typed);
 }
 
 public machine parse_resolve_and_type_text(
