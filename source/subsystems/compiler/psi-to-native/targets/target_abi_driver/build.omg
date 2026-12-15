@@ -1,0 +1,24 @@
+use {omega}/build/dependency.omg;
+use target_abi_driver_test.omg as driver_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "backend_target_abi_driver" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../layout" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../runtime-abi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../intrinsics" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../register-model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../register-environment" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-x86_64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-aarch64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../isa-x86_64" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../x86_64-encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../isa-aarch64" }));
+    _ = builder.tests.group::<|driver_tests|::TargetAbiDriverTests::run, |driver_tests|::with_target_abi_driver_workspace>();
+}

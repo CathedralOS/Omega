@@ -1,0 +1,66 @@
+// Structured fail-closed refusal taxonomy and shared summary helpers for
+// `backend_target_abi_driver`.
+
+use {backend_target}/aarch64_features.omg;
+
+public const ABI_DRIVER_OK: u8 = 0u8;
+public const ABI_DRIVER_ERR_UNKNOWN_TARGET: u8 = 1u8;
+public const ABI_DRIVER_ERR_UNSUPPORTED_HOSTED_TARGET: u8 = 2u8;
+public const ABI_DRIVER_ERR_TARGET_REALIZATION_MISMATCH: u8 = 3u8;
+public const ABI_DRIVER_ERR_ARCH_ABI_MISMATCH: u8 = 4u8;
+public const ABI_DRIVER_ERR_BOUNDARY_LAYOUT_INVALID: u8 = 5u8;
+public const ABI_DRIVER_ERR_LAYOUT_IDENTITY_INVALID: u8 = 6u8;
+public const ABI_DRIVER_ERR_RUNTIME_ABI_OWNER_INVALID: u8 = 7u8;
+public const ABI_DRIVER_ERR_RUNTIME_ABI_BORROWED_STORAGE_INVALID: u8 = 8u8;
+public const ABI_DRIVER_ERR_RUNTIME_ABI_DESCRIPTOR_IO_MISMATCH: u8 = 9u8;
+public const ABI_DRIVER_ERR_RUNTIME_ABI_SCALAR_REF_INVALID: u8 = 10u8;
+public const ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED: u8 = 11u8;
+public const ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET: u8 = 12u8;
+public const ABI_DRIVER_ERR_PHYSICAL_MODEL_INVALID: u8 = 13u8;
+public const ABI_DRIVER_ERR_PRESERVATION_CATALOG_INVALID: u8 = 14u8;
+public const ABI_DRIVER_ERR_REGISTER_ENV_INVALID: u8 = 15u8;
+public const ABI_DRIVER_ERR_RESERVED_REGISTER_CONFLICT: u8 = 16u8;
+public const ABI_DRIVER_ERR_CALL_PLAN_INVALID: u8 = 17u8;
+public const ABI_DRIVER_ERR_CALLBACK_GEOMETRY_INVALID: u8 = 18u8;
+public const ABI_DRIVER_ERR_FRAME_PROTOCOL_INVALID: u8 = 19u8;
+public const ABI_DRIVER_ERR_GENERATED_ENTRY_INVALID: u8 = 20u8;
+public const ABI_DRIVER_ERR_ISA_ENCODING_MISMATCH: u8 = 21u8;
+public const ABI_DRIVER_ERR_FLOAT_OR_EFFECTS_INVALID: u8 = 22u8;
+public const ABI_DRIVER_ERR_BUFFER_TOO_SMALL: u8 = 23u8;
+
+public const HOSTED_TARGET_COUNT: u64 = 6u64;
+
+public machine zero_digest32(
+) -> [u8; 32] {
+    |aarch64_features|::digest32_zero()
+}
+
+public machine digest32_is_nonzero(
+    digest: @[u8; 32]
+) -> bool {
+    scan(digest, 0u64)
+
+    machine scan(
+        bytes: @[u8; 32],
+        byte_index: u64
+    ) -> bool
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+    {
+        match byte_index < 32u64 {
+            false -> false,
+            _ ->
+                match bytes[byte_index] != 0u8 {
+                    true -> true,
+                    _ -> scan(bytes, byte_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine digest32_equal(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool {
+    |aarch64_features|::digest32_eq(left, right)
+}

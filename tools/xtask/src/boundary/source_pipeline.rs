@@ -148,7 +148,9 @@ pub(super) fn local_dependency(file: &str, dependency: &str) -> bool {
             | (Some("pipeline" | "representations"), Some("representations"))
             | (Some("compile_time_invocations"), Some("compile_time_invocations")) => true,
             (Some("targets"), Some("targets")) => {
-                relative.starts_with("targets/wasm/") && provider.starts_with("targets/wasm/")
+                (relative.starts_with("targets/wasm/") && provider.starts_with("targets/wasm/"))
+                    || (relative.starts_with("targets/target_abi_driver/")
+                        && !provider.starts_with("targets/wasm/"))
             }
             _ => false,
         };
@@ -859,5 +861,26 @@ mod tests {
             }),
             "expected representation -> driver rejection: {errs:?}"
         );
+    }
+
+    #[test]
+    fn target_abi_driver_composes_hosted_target_siblings_only() {
+        let driver = format!("{PSI_TO_NATIVE_ROOT}/targets/target_abi_driver/build.omg");
+        assert!(local_dependency(
+            &driver,
+            &format!("{PSI_TO_NATIVE_ROOT}/targets/runtime-abi")
+        ));
+        assert!(local_dependency(
+            &driver,
+            &format!("{PSI_TO_NATIVE_ROOT}/targets/register-environment")
+        ));
+        assert!(!local_dependency(
+            &driver,
+            &format!("{PSI_TO_NATIVE_ROOT}/targets/wasm/lower_ops")
+        ));
+        assert!(!local_dependency(
+            &format!("{PSI_TO_NATIVE_ROOT}/targets/target/build.omg"),
+            &format!("{PSI_TO_NATIVE_ROOT}/targets/runtime-abi")
+        ));
     }
 }
