@@ -1,0 +1,3 @@
+machine main() -> u8 blocks? { blocks? take(blocks? wait()) }
+machine take(x: u8) -> u8 blocks? { x }
+machine wait() -> u8 blocks? { 42 }

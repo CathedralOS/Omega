@@ -1,0 +1,3 @@
+machine main() -> u8 { relay() }
+machine relay() -> u8 { blocks? wait() }
+machine wait() -> u8 blocks? { 42 }

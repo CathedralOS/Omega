@@ -88,7 +88,8 @@ machine expr_want_val_go(
     requires fuel > 0, fuel <= EXPR_FUEL
     terminates by 24 * fuel + 22
 {
-    match |acor|::tok_is6(st, 98, 108, 111, 99, 107, 115) {
+    st.acknowledged = |acor|::tok_is6(st, 98, 108, 111, 99, 107, 115);
+    match st.acknowledged {
         true -> {
             |acor|::next_tok(st);
             match st.tok_kind == |acor|::TK_QUEST {
@@ -742,6 +743,11 @@ machine expr_start_call(
     terminates by 24 * fuel + 9
 {
     let fn_idx: u64 = |acor|::resolve_call_target(st, s, l, qualified);
+    // Capture the marker before parsing any argument calls.
+    match st.acknowledged {
+        true -> {},
+        _ -> |acor|::require_nonblocking(st, fn_idx)
+    };
     |acor|::next_tok(st);
     transition st.tok_kind == |acor|::TK_RPAREN {
         true -> expr_call_zero(st, base, fn_idx, fuel),
@@ -3305,7 +3311,18 @@ machine skip_clause_tok(
         },
         _ -> {}
     };
+    let blocking: bool = |acor|::tok_is6(st, 98, 108, 111, 99, 107, 115);
     |acor|::next_tok(st);
+    match blocking {
+        true -> {
+            let index: u64 = st.cur_fn;
+            match |acor|::tok_is5(st, 102, 97, 108, 115, 101) {
+                true -> |acor|::require_nonblocking(st, index),
+                _ -> |acor|::mark_blocking(st, index)
+            };
+        },
+        _ -> {}
+    };
     transition {
         _ -> skip_machine_clauses(st, fuel - 1)
     }
@@ -3354,6 +3371,7 @@ machine finish_unit(
             let addr: u64 = st.entry_addr;
             |acor|::patch_entry(st, entry_patch, addr);
             apply_fixups(st, 0);
+            |acor|::check_blocking(st, 0);
         },
         _ -> |acor|::set_err(st, |acor|::ERR_RESOLUTION)
     }
@@ -3404,7 +3422,7 @@ machine apply_fixup_one(
         true -> check_argument_result(st, fn_idx, destination - 1),
         _ -> {}
     };
-    let ppos: u64 = st.fx_pos[i];
+    let ppos: u64 = st.fx_pos[i] % |acor|::OUT_CAP;
     transition {
         _ -> apply_fixup_target(st, i, fn_idx, ppos)
     }
