@@ -1347,6 +1347,41 @@ public machine test_applied_fields_substitute_inside_type_arguments_and_arrays()
     require_ok(|envelope|::parse_resolve_and_type_text(bad_array_member, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
+public machine test_fixed_array_extent_identity()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    accept("machine f(x: [u8; 4294967297]) -> [u8; 4294967297] { x }", @mutable workspace);
+    reject("machine f(x: [u8; 4294967297]) -> [u8; 4294967296] { x }", @mutable workspace);
+    accept("machine f<const N: u32>(x: [u8; N]) -> [u8; N] { x }", @mutable workspace);
+    reject("machine f<const N: u32>(x: [u8; N]) -> [u8; 0] { x }", @mutable workspace);
+    reject("machine f<const N: u32, const M: u32>(x: [u8; N]) -> [u8; M] { x }", @mutable workspace);
+    reject("machine f<const N: bool>(x: [u8; N]) -> [u8; N] { x }", @mutable workspace);
+    reject("machine f<N>(x: [u8; N]) -> [u8; N] { x }", @mutable workspace);
+    reject("machine f(n: u32, x: [u8; n]) -> [u8; n] { x }", @mutable workspace);
+    accept("data Buffer<const N: u32> { inner: [u8; N]; }", @mutable workspace);
+    reject("data Buffer<N> { inner: [u8; N]; }", @mutable workspace);
+
+    machine accept(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_resolve_and_type_text(source, workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    }
+
+    machine reject(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_resolve_and_type_text(source, workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    }
+}
+
 public machine test_check_case_tag_and_payload_order()
     satisfies ResolvePipelineTests::run
     crashes? Trap

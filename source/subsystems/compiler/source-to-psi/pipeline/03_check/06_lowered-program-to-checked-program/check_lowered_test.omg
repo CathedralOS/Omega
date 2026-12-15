@@ -195,7 +195,7 @@ public machine test_admits_diamond_join_known_bits_disjoint_borrows_and_bounds()
 {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
-    let array_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, |tside|::TYPE_U64, 4u32, 0u32);
+    let array_type: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 4 });
     mutable verdict: |cverdict|::CheckedProgramVerdict;
 
     // 1. Positive: Diamond CFG where both arms initialize `denom` to [4, 8],
@@ -324,7 +324,7 @@ public machine test_refuses_join_uninit_shift_index_loan_conflict_and_cycle()
 {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
-    let array_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, |tside|::TYPE_U64, 4u32, 0u32);
+    let array_type: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 4 });
     mutable verdict: |cverdict|::CheckedProgramVerdict;
 
     // 1. Negative twin: Join-path read where only true arm initialized `denom`.
@@ -623,7 +623,7 @@ public machine test_reference_index_write_preserves_bounds()
 {
     mutable typed: |tside|::TypedSyntaxSideTable;
     |tside|::init_typed_side_table(@mutable typed);
-    let array: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, |tside|::TYPE_U64, 3, 0);
+    let array: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 3 });
     let exclusive: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, array, |tside|::REF_ACCESS_MUTABLE, 0);
     let shared: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, array, |tside|::REF_ACCESS_SHARED, 0);
     mutable program: |lpir|::LoweredProgram;
@@ -638,6 +638,25 @@ public machine test_reference_index_write_preserves_bounds()
     mutable verdict: |cverdict|::CheckedProgramVerdict;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
+    let wide: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 4294967297 });
+    let reference: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, wide, |tside|::REF_ACCESS_MUTABLE, 0);
+    program.locals[0].type_id = reference;
+    program.insts[0].type_id = reference;
+    program.insts[1].imm_u64 = 4294967296;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    program.insts[1].imm_u64 = 4294967297;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    let symbolic: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::ConstParameter { symbol: 1 });
+    let open_array: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, symbolic, |tside|::REF_ACCESS_MUTABLE, 0);
+    program.locals[0].type_id = open_array;
+    program.insts[0].type_id = open_array;
+    program.insts[1].imm_u64 = 0;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    program.locals[0].type_id = exclusive;
+    program.insts[0].type_id = exclusive;
     program.insts[1].imm_u64 = 3;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
@@ -656,7 +675,7 @@ public machine test_exclusive_alias_holds_parent_loan_and_array_extent()
     |tside|::init_typed_side_table(@mutable typed);
     let record: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10, 0, 0);
     let exclusive: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, record, |tside|::REF_ACCESS_MUTABLE, 0);
-    let array: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, |tside|::TYPE_U64, 3, 0);
+    let array: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 3 });
     let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U64, 0, 0);
     mutable program: |lpir|::LoweredProgram;
     |lpir|::init_lowered_program(@mutable program);

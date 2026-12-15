@@ -93,7 +93,23 @@ public const TYPE_REFUSAL_PACKAGE_ESCAPE: u8 = 25u8;
 public const TYPE_REFUSAL_DOMAIN_CONSTRAINT: u8 = 26u8;
 public const TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS: u8 = 27u8;
 
+public const TYPE_REFUSAL_INVALID_ARRAY_EXTENT: u8 = 28u8;
+
+// type_records/type_system/types.rs::FixedArrayLength. A constant's
+// symbol is global to the resolution batch. An expression belongs to
+// its module's type-reference page and keeps that page's generation.
+public data FixedArrayLength [copy] {
+    case Missing;
+    case Literal(value: u64);
+    case ConstParameter(symbol: u32);
+    case Expression(module: u32, type_reference: |rel|::PageHandle);
+}
+
 public data TypePool {
+    // Array rows store the element type in data_a and the one-based
+    // length ID in data_b. Substitution can replace the element alone.
+    lengths: [FixedArrayLength; MAX_TYPES];
+    length_count: u32;
     kind: [u8; MAX_TYPES];
     data_a: [u32; MAX_TYPES];
     data_b: [u32; MAX_TYPES];
@@ -478,6 +494,75 @@ machine same_type(
     }
 }
 
+public machine array_length(
+    pool: @TypePool,
+    array: u32
+) -> FixedArrayLength {
+    let id: u64 = type_data_b(pool, array) as u64;
+    transition type_kind(pool, array) == TY_KIND_ARRAY && id > 0 && id <= (pool.length_count as u64) && id <= pool.lengths.length {
+        true -> pool.lengths[id - 1],
+        false -> FixedArrayLength::Missing
+    }
+}
+
+public machine intern_array(
+    pool: @mutable TypePool,
+    element: u32,
+    length: FixedArrayLength
+) -> u32 {
+    let used: u64 = pool.length_count as u64;
+    transition {
+        element == TYPE_NONE || length in FixedArrayLength::Missing || used > MAX_TYPES -> TYPE_NONE,
+        _ -> {
+            let slot: u64 = find_length(pool, length, 0, used);
+            transition slot < MAX_TYPES {
+                false -> TYPE_NONE,
+                true -> {
+                    let id: u32 = (slot + 1) as u32;
+                    let array: u32 = intern_type(pool, TY_KIND_ARRAY, element, id, 0);
+                    match slot == used && array != TYPE_NONE {
+                        true -> {
+                            pool.lengths[slot] = length;
+                            pool.length_count = id;
+                        },
+                        false -> {}
+                    };
+                    array
+                }
+            }
+        }
+    }
+
+    machine find_length(
+        pool: @TypePool,
+        length: FixedArrayLength,
+        slot: u64,
+        used: u64
+    ) -> u64
+        requires slot <= used && used <= MAX_TYPES
+        terminates by used - slot
+    {
+        transition {
+            slot == used -> used,
+            same_length(pool.lengths[slot], length) -> slot,
+            _ -> find_length(pool, length, slot + 1, used)
+        }
+    }
+}
+
+machine same_length(
+    first: FixedArrayLength,
+    second: FixedArrayLength
+) -> bool {
+    match (first, second) {
+        (FixedArrayLength::Literal { value as a }, FixedArrayLength::Literal { value as b }) -> a == b,
+        (FixedArrayLength::ConstParameter { symbol as a }, FixedArrayLength::ConstParameter { symbol as b }) -> a == b,
+        (FixedArrayLength::Expression { module as a, type_reference as x }, FixedArrayLength::Expression { module as b, type_reference as y }) ->
+            a == b && x.arena_index == y.arena_index && x.generation == y.generation,
+        _ -> false
+    }
+}
+
 public machine intern_type(
     pool: @mutable TypePool,
     kind: u8,
@@ -552,6 +637,7 @@ public machine init_typed_side_table(
     typed: @mutable TypedSyntaxSideTable
 ) {
     typed.pool.count = 0u32;
+    typed.pool.length_count = 0;
     typed.pool.args_count = 0u32;
     typed.refusal = TypeRefusal {
         kind: TYPE_REFUSAL_NONE,

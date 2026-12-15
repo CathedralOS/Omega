@@ -149,10 +149,15 @@ public machine test_init_builtins_and_type_reference_lowering()
 
     require_ok(|tside|::type_kind(@typed.pool, arr_ty) == |tside|::TY_KIND_ARRAY);
     require_ok(|tside|::type_data_a(@typed.pool, arr_ty) == |tside|::TYPE_U64);
-    require_ok(|tside|::type_data_b(@typed.pool, arr_ty) == 4u32);
+    match |tside|::array_length(@typed.pool, arr_ty) {
+        |tside|::FixedArrayLength::Literal { value } -> require_ok(value == 4),
+        _ -> {
+            crash Trap;
+        }
+    };
 
     // Canonical deduplication: interning the same array type returns the exact same TypeId.
-    let arr_ty_dup: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, |tside|::TYPE_U64, 4u32, 0u32);
+    let arr_ty_dup: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 4 });
     require_ok(arr_ty_dup == arr_ty);
 
     let last: u64 = tables.type_references.nodes.length - 1u64;
