@@ -21,6 +21,7 @@ use source-syntax/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/declarations.omg as syntax_decl;
+use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/identifiers.omg as syntax_ids;
 use {syntax_trees_text}/machine_declarations.omg as machine_decl;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -1000,21 +1001,21 @@ public machine compile_source_to_canonical_psiart_v4(
 // out of executable applications, even if an earlier stage can parse them.
 machine direct_application(
     roots: @|parser|::ParsedRootItems,
-    typed: @|tside|::TypedSyntaxSideTable,
+    workspace: @Stage06Workspace,
     index: u64
 ) -> bool
     requires index <= roots.count
     terminates by roots.count - index
 {
     transition {
-        index == roots.count -> supported_statements(roots, typed, 0),
+        index == roots.count -> supported_statements(roots, workspace, 0),
         index >= roots.items.length -> false,
         _ -> {
             let root: |parser|::Root = roots.items[index];
             let supported: bool = match root {
                 |parser|::Root::Domain { declaration } ->
                     // An executable test does not establish a qualification on a stored value.
-                    roots.tables.type_references.constraint_count == 0 && supported_domain(typed, declaration),
+                    roots.tables.type_references.constraint_count == 0 && supported_domain(workspace, index as u32, declaration),
                 |parser|::Root::Machine { declaration } ->
                     !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
                         && declaration.satisfies_clause.arena_index == 0 && supported_clauses(
@@ -1025,7 +1026,7 @@ machine direct_application(
                 _ -> false
             };
             transition supported {
-                true -> direct_application(roots, typed, index + 1),
+                true -> direct_application(roots, workspace, index + 1),
                 false -> false
             }
         }
@@ -1061,14 +1062,14 @@ machine supported_clauses(
 
 machine supported_statements(
     roots: @|parser|::ParsedRootItems,
-    typed: @|tside|::TypedSyntaxSideTable,
+    workspace: @Stage06Workspace,
     index: u64
 ) -> bool
     requires index <= roots.tables.statements.statements.length
     terminates by roots.tables.statements.statements.length - index
 {
     transition {
-        index == roots.tables.statements.count as u64 -> supported_expressions(roots, typed, 0),
+        index == roots.tables.statements.count as u64 -> supported_expressions(roots, @workspace.typed, @workspace.prepared, 0),
         index >= roots.tables.statements.statements.length -> false,
         _ -> {
             let statement: |flow|::StatementNode = roots.tables.statements.statements[index];
@@ -1092,7 +1093,7 @@ machine supported_statements(
                 _ -> false
             };
             transition supported {
-                true -> supported_statements(roots, typed, index + 1),
+                true -> supported_statements(roots, workspace, index + 1),
                 false -> false
             }
         }
@@ -1135,41 +1136,134 @@ machine unsigned_scalar(
     type_id == |tside|::TYPE_U8 || type_id == |tside|::TYPE_U16 || type_id == |tside|::TYPE_U32 || type_id == |tside|::TYPE_U64
 }
 
+// Stage 03 pairs the written indices with the declaration's const parameters.
+// The application profile also restricts their types, even for an unused family.
+machine scalar_index_parameters(
+    workspace: @Stage06Workspace,
+    first: u32,
+    remaining: u32
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        first == 0 -> false,
+        _ -> {
+            let slot: u64 = ((first - 1) as u64) + ((remaining - 1) as u64);
+            transition slot < workspace.parsed.roots.tables.generics.types.length {
+                false -> false,
+                true -> {
+                    let parameter: |syntax_decl|::TypeParameter = workspace.parsed.roots.tables.generics.types[slot];
+                    let reference: u64 = match parameter.kind {
+                        |syntax_decl|::TypeParameterKind::Const { type_reference } -> type_reference.arena_index as u64,
+                        _ -> 0u64
+                    };
+                    transition reference > 0 && reference <= workspace.typed.type_ref_types.length {
+                        false -> false,
+                        true -> {
+                            let ty: u32 = workspace.typed.type_ref_types[reference - 1];
+                            transition ty == |tside|::TYPE_BOOL || unsigned_scalar(ty) {
+                                true -> scalar_index_parameters(workspace, first, remaining - 1),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Symbolic arguments have no expression. Only publish the closed constants
+// Stage 04 folded and checked at the destination width.
+machine closed_domain_indices(
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    first: u32,
+    remaining: u32
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        first == 0 -> false,
+        _ -> {
+            let slot: u64 = ((first - 1) as u64) + ((remaining - 1) as u64);
+            transition slot < typed.domain_indices.length {
+                false -> false,
+                true -> {
+                    let argument: u64 = typed.domain_indices[slot].value.arena_index as u64;
+                    transition argument > 0 {
+                        false -> false,
+                        true -> {
+                            let value_slot: u64 = argument - 1;
+                            transition value_slot < prepared.expr_const.length && prepared.expr_const[value_slot].kind != |pside|::CONST_NONE {
+                                true -> closed_domain_indices(typed, prepared, first, remaining - 1),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // The scalar wire format can represent an empty predicate or a single
 // checked fact. Stage 05 joins multiple facts with OP_LOG_AND.
 machine supported_domain(
-    typed: @|tside|::TypedSyntaxSideTable,
+    workspace: @Stage06Workspace,
+    index: u32,
     declaration: |syntax_decl|::DomainDefinition
 ) -> bool {
-    let target: u64 = declaration.target_type.arena_index as u64;
+    let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DOMAIN);
+    let carrier: u32 = |stage03_type|::get_sym_type(@workspace.typed, symbol);
+    let direct: bool = match symbol > 0 && (symbol as u64) <= workspace.typed.domain_predicates.length {
+        true -> workspace.typed.domain_predicates[(symbol - 1) as u64].direct_const_indices,
+        false -> false
+    };
+    let fact: u64 = declaration.requires_facts.start.arena_index as u64;
     transition {
-        target == 0 || target > typed.type_ref_types.length -> false,
-        declaration.generics.type_parameters.count != 0 || declaration.generics.lifetime_parameters.count != 0 || declaration.index_arguments.count != 0 ->
+        !direct || declaration.generics.lifetime_parameters.count != 0 -> false,
+        !(declaration.classification in |syntax_decl|::DomainClassification::Absent) || declaration.cleanup_selection.arena_index != 0 || declaration.access_policy.arena_index != 0 ->
             false,
-        declaration.cleanup_selection.arena_index != 0 || declaration.access_policy.arena_index != 0 || declaration.requires_facts.count > 1 -> false,
-        _ -> {
-            let carrier: u32 = typed.type_ref_types[target -1];
-            declaration.classification in |syntax_decl|::DomainClassification::Absent && (carrier == |tside|::TYPE_BOOL || unsigned_scalar(carrier))
-        }
+        carrier != |tside|::TYPE_BOOL && !unsigned_scalar(carrier) -> false,
+        !scalar_index_parameters(workspace, declaration.generics.type_parameters.start.arena_index, declaration.generics.type_parameters.count) -> false,
+        declaration.requires_facts.count == 0 -> true,
+        declaration.requires_facts.count == 1 && fact > 0 && fact <= workspace.typed.fact_targets.length && fact <= workspace.typed.fact_indices.length -> {
+            // Direct membership facts have no Membership node in the expression table.
+            let target: u32 = workspace.typed.fact_targets[fact - 1];
+            let indices: |rel|::PageHandleSpan = workspace.typed.fact_indices[fact - 1];
+            target == 0 || (|tside|::domain_arity_matches(@workspace.typed, target, indices.count) && closed_domain_indices(
+                @workspace.typed,
+                @workspace.prepared,
+                indices.start.arena_index,
+                indices.count
+            ))
+        },
+        _ -> false
     }
 }
 
 machine supported_membership(
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     index: u64,
     expression: |values|::TableMembershipExpression
 ) -> bool {
     let subject: u64 = expression.value.arena_index as u64;
     transition {
-        index >= typed.membership_domains.length || expression.domain_arguments.count != 0 -> false,
+        index >= typed.membership_domains.length -> false,
         subject == 0 || subject > typed.expr_types.length -> false,
         _ -> {
             // Only declared domains have a selection here. Variant tests require a tag operation.
-            let selected: u64 = typed.membership_domains[index] as u64;
-            transition selected > 0 && selected <= typed.sym_types.length {
+            let selected: u32 = typed.membership_domains[index];
+            let indices: |rel|::PageHandleSpan = expression.domain_arguments;
+            transition selected > 0 && (selected as u64) <= typed.sym_types.length && |tside|::domain_arity_matches(typed, selected, indices.count)
+                    && closed_domain_indices(typed, prepared, indices.start.arena_index, indices.count) {
                 false -> false,
                 true -> {
-                    let carrier: u32 = typed.sym_types[selected - 1];
+                    let carrier: u32 = typed.sym_types[(selected - 1) as u64];
                     let operand: u32 = typed.expr_types[subject - 1];
                     (carrier == |tside|::TYPE_BOOL && operand == carrier) || (unsigned_scalar(carrier) && (operand == carrier || operand == |tside|::TYPE_UNTYPED_INT))
                 }
@@ -1222,6 +1316,7 @@ machine supported_unsigned_operation(
 machine supported_expressions(
     roots: @|parser|::ParsedRootItems,
     typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
     index: u64
 ) -> bool
     requires index <= roots.tables.expressions.nodes.length
@@ -1233,7 +1328,7 @@ machine supported_expressions(
         _ -> {
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
             let supported: bool = match node {
-                |values|::ExpressionNode::Membership { expression } -> supported_membership(typed, index, expression),
+                |values|::ExpressionNode::Membership { expression } -> supported_membership(typed, prepared, index, expression),
                 |values|::ExpressionNode::Binary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_comparison(typed, expression))
                         || (unsigned_scalar(typed.expr_types[index]) && supported_unsigned_operation(expression))),
@@ -1248,7 +1343,7 @@ machine supported_expressions(
                 _ -> false
             };
             transition supported {
-                true -> supported_expressions(roots, typed, index + 1),
+                true -> supported_expressions(roots, typed, prepared, index + 1),
                 false -> false
             }
         }
@@ -1292,7 +1387,7 @@ public data ApplicationPublication [copy] {
 }
 
 // Resolve the free names of the checked file once for Build-first selection.
-// The direct application profile accepts only top-level machine declarations.
+// Only a top-level machine may serve as the entry.
 public machine has_free_machine(
     workspace: @Stage06Workspace,
     name: @[u8]
@@ -1326,7 +1421,7 @@ public machine publish_checked_application(
     mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
     custody.requested_target_id = target as u32;
     custody.selection_target_id = target as u32;
-    transition entry_name.length > 0 && target != 0 && direct_application(@workspace.parsed.roots, @workspace.typed, 0) && publishable_arithmetic(workspace, 0) {
+    transition entry_name.length > 0 && target != 0 && direct_application(@workspace.parsed.roots, workspace, 0) && publishable_arithmetic(workspace, 0) {
         true -> {
             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_for_entry(
                 @workspace.resolved,
