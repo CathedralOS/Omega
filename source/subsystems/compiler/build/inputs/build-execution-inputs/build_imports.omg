@@ -1,6 +1,7 @@
 // Resolve the parsed root and path, leaving alias spelling to Stage 02.
 // Only the entry file can request these occurrences. Local and package
 // imports do not acquire a toolchain identity by sharing a relative path.
+use {source_admission}/custody.omg;
 use installed_prelude.omg as installed;
 use installed_core.omg as core;
 use installed_library.omg as optional_files;
@@ -12,11 +13,21 @@ public const PRELUDE_COUNT: u64 = |installed|::UNIT_COUNT + |core|::FILE_COUNT;
 public const FILE_COUNT: u64 = PRELUDE_COUNT + |optional_files|::FILE_COUNT;
 public const IMPORT_CAPACITY: u64 = 128;
 
+public data Target [copy] {
+    case Unbound;
+    case Installed(slot: u64);
+    case Local(slot: u64);
+}
+
+// Imports keep their original use ordinals. Repeated local paths select
+// one captured file regardless of the number of aliases.
 public data EntryImports [copy] {
-    // Index by the original use ordinal. Slot zero is the injected root
-    // and never a file target.
-    targets: [u64; IMPORT_CAPACITY];
+    targets: [Target; IMPORT_CAPACITY];
     count: u64;
+    paths: [u8; 12288];
+    used: u64;
+    local_paths: [|custody|::TextSpan; IMPORT_CAPACITY];
+    local_count: u64;
 }
 
 public machine request(
@@ -31,9 +42,8 @@ public machine request(
     let start: u64 = root.source_span.span.start;
     let end: u64 = root.source_span.span.end;
     transition {
-        root.kind == |ids|::IDENT_KIND_MISSING -> true,
-        !valid(source.length, source_id, generation, root) || start >= end || end > source.length -> false,
-        !|bytes|::bytes_equal(@source[start..end], "omega") -> true,
+        root.kind != |ids|::IDENT_KIND_MISSING && (!valid(source.length, source_id, generation, root) || start >= end || end > source.length) -> false,
+        root.kind != |ids|::IDENT_KIND_MISSING && start < end && end <= source.length && !|bytes|::bytes_equal(@source[start..end], "omega") -> true,
         members.length == 0 || !valid_members(source.length, source_id, generation, members, 0) -> false,
         ordinal >= imports.targets.length || ordinal < imports.count -> false,
         _ -> {
@@ -44,14 +54,19 @@ public machine request(
                 false -> false,
                 true -> {
                     let name: @[u8] = @text.owned_bytes[..length];
-                    let slot: u64 = lookup(name, |installed|::UNIT_COUNT);
-                    let route: |files|::FileSelectionOutcome = |files|::select_toolchain_import(|files|::SCOPE_BUILD, name, slot < FILE_COUNT);
-                    transition route.kind == |files|::SELECTION_SELECTED && slot < FILE_COUNT {
-                        false -> false,
-                        true -> {
-                            imports.targets[ordinal] = slot;
-                            imports.count = ordinal + 1;
-                            true
+                    transition root.kind == |ids|::IDENT_KIND_MISSING {
+                        true -> local_path(name, ordinal, imports),
+                        false -> {
+                            let slot: u64 = lookup(name, |installed|::UNIT_COUNT);
+                            let route: |files|::FileSelectionOutcome = |files|::select_toolchain_import(|files|::SCOPE_BUILD, name, slot < FILE_COUNT);
+                            transition route.kind == |files|::SELECTION_SELECTED && slot < FILE_COUNT {
+                                false -> false,
+                                true -> {
+                                    imports.targets[ordinal] = Target::Installed { slot: slot };
+                                    imports.count = ordinal + 1;
+                                    true
+                                }
+                            }
                         }
                     }
                 }
@@ -109,6 +124,85 @@ public machine request(
     }
 }
 
+machine local_path(
+    name: @[u8],
+    ordinal: u64,
+    imports: @mutable EntryImports
+) -> bool {
+    let used: u64 = imports.used;
+    let end: u64 = used +| name.length;
+    let limit: u64 = end +| 4;
+    let count: u64 = imports.local_count;
+    transition {
+        ordinal >= imports.targets.length || count >= imports.local_paths.length -> false,
+        used >= end || end > imports.paths.length || end >= limit || used >= limit || used > imports.paths.length || limit > imports.paths.length || end - used != name.length || limit - end != 4 ->
+            false,
+        _ -> {
+            copy_path(@mutable imports.paths[used..end], name, 0);
+            copy_path(@mutable imports.paths[end..limit], ".omg", 0);
+            let relative: @[u8] = @imports.paths[used..limit];
+            let slot: u64 = find(@imports.paths[..used], @imports.local_paths[..count], relative, 0);
+            transition !|files|::is_normal_relative_omg(relative) || slot > count {
+                true -> false,
+                false -> {
+                    match slot == count {
+                        true -> {
+                            imports.local_paths[count] = |custody|::TextSpan { start: used, len: limit - used };
+                            imports.used = limit;
+                            imports.local_count = count + 1;
+                        },
+                        false -> {}
+                    };
+                    imports.targets[ordinal] = Target::Local { slot: slot };
+                    imports.count = ordinal + 1;
+                    true
+                }
+            }
+        }
+    }
+
+    machine copy_path(
+        out: @mutable [u8],
+        path: @[u8],
+        index: u64
+    )
+        requires index <= path.length && path.length <= out.length
+        terminates by path.length - index
+    {
+        transition index < path.length {
+            true -> {
+                out[index] = path[index];
+                copy_path(out, path, index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine find(
+        pool: @[u8],
+        paths: @[|custody|::TextSpan],
+        name: @[u8],
+        index: u64
+    ) -> u64
+        requires index <= paths.length
+        terminates by paths.length - index
+    {
+        transition index == paths.length {
+            true -> index,
+            false -> {
+                let start: u64 = paths[index].start;
+                let len: u64 = paths[index].len;
+                let end: u64 = start +| len;
+                transition {
+                    start > end || end > pool.length || end - start != len -> IMPORT_CAPACITY,
+                    |bytes|::bytes_equal(@pool[start..end], name) -> index,
+                    _ -> find(pool, paths, name, index + 1)
+                }
+            }
+        }
+    }
+}
+
 public machine unit_path(
     slot: u64
 ) -> @[u8] {
@@ -156,8 +250,13 @@ public machine select(
         transition i == entry.count {
             true -> true,
             false -> {
-                let target: u64 = entry.targets[i];
-                transition (target == 0 || (target >= |installed|::UNIT_COUNT && add(selection, FILE_COUNT, i, target))) {
+                let target: Target = entry.targets[i];
+                let admitted: bool = match target {
+                    Target::Installed { slot } -> slot >= |installed|::UNIT_COUNT && add(selection, FILE_COUNT, i, slot),
+                    Target::Local { slot } -> slot < entry.local_count,
+                    Target::Unbound -> true
+                };
+                transition admitted {
                     false -> false,
                     true -> add_entry(entry, selection, i + 1)
                 }

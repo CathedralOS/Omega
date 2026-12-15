@@ -1,3 +1,7 @@
+use arguments/build_inputs.omg as capture;
+use commands/local_build_imports.omg as local;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {system}/virtual_memory.omg as vm;
 use {compiler_source_to_psi}/source-syntax/prepare_source_batch.omg as preparation;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_source_to_psi}/source-syntax/type_source_batch.omg as typing;
@@ -21,6 +25,8 @@ const FILE_CAPACITY: u64 = 1 + |prelude|::FILE_CAPACITY;
 
 public data Workspace {
     pool: [u8; 1048576];
+    requests: |authored|::EntryImports;
+    captured: |local|::Captured;
     source_length: u64;
     files: [|custody|::SourceFile; FILE_CAPACITY];
     selection: |sources|::SourceSelection;
@@ -52,16 +58,33 @@ machine copy_into(
 
 public machine retain(
     source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
     workspace: @mutable Workspace
-) -> bool {
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
     workspace.source_length = 0;
+    workspace.requests = |authored|::EntryImports { .. };
     workspace.prepared = |prelude|::PreparedSources { .. };
     transition source.length == 0 || source.length > workspace.pool.length {
         true -> false,
         false -> {
             copy_into(@mutable workspace.pool[..], source, 0);
-            workspace.source_length = source.length;
-            true
+            workspace.captured.used = source.length;
+            transition {
+                !entry_imports(source, roots, @mutable workspace.requests, 0) -> false,
+                !blocks? |local|::read(@workspace.requests, inventory, prefix, @mutable workspace.pool[..], @mutable workspace.captured, 0) -> false,
+                _ -> {
+                    workspace.source_length = source.length;
+                    true
+                }
+            }
         }
     }
 }
@@ -100,7 +123,6 @@ machine entry_imports(
 
 // A failed batch publishes no pages, including on a reused project.
 public machine prepare(
-    roots: @|parser|::ParsedRootItems,
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
     workspace: @mutable Workspace
@@ -109,17 +131,17 @@ public machine prepare(
 {
     workspace.prepared = |prelude|::PreparedSources { .. };
     let length: u64 = workspace.source_length;
-    mutable imports: |authored|::EntryImports;
+    let offset: u64 = workspace.captured.used;
     transition {
         plan.status != |planner|::PLAN_OK || !plan.stage_selection.has_build_root || plan.authored_entry.source_id != 0 -> |batch|::BatchResult::InvalidSource,
         length == 0 || length > workspace.pool.length || logical_path.length == 0 -> |batch|::BatchResult::InvalidSource,
-        !entry_imports(@workspace.pool[..length], roots, @mutable imports, 0) -> |batch|::BatchResult::InvalidSource,
-        logical_path.length > workspace.pool.length - length -> |batch|::BatchResult::PageCapacity,
+        offset < length || offset > workspace.pool.length -> |batch|::BatchResult::InvalidSource,
+        logical_path.length > workspace.pool.length - offset -> |batch|::BatchResult::PageCapacity,
         _ -> {
-            let used: u64 = length + logical_path.length;
-            copy_into(@mutable workspace.pool[length..used], logical_path, 0);
+            let used: u64 = offset + logical_path.length;
+            copy_into(@mutable workspace.pool[offset..used], logical_path, 0);
             workspace.files[0] = |custody|::SourceFile {
-                path: |custody|::TextSpan { start: length, len: logical_path.length },
+                path: |custody|::TextSpan { start: offset, len: logical_path.length },
                 source: |custody|::TextSpan { start: 0, len: length },
                 origin: |custody|::SOURCE_ORIGIN_USER,
                 dependency_scope: |provenance|::DEP_SCOPE_BUILD,
@@ -129,8 +151,8 @@ public machine prepare(
             workspace.selection.kind = |sources|::SEL_EXPLICIT;
             workspace.selection.flag_len = 1;
             workspace.selection.flags[0] = true;
-            let prepared: |prelude|::PreparedSources = |build|::prepare_build_sources(
-                @imports,
+            mutable prepared: |prelude|::PreparedSources = |build|::prepare_build_sources(
+                @workspace.requests,
                 plan,
                 @mutable workspace.files[..],
                 1,
@@ -138,10 +160,18 @@ public machine prepare(
                 used,
                 @mutable workspace.selection
             );
+            let complete: bool = prepared.units.status == |prelude|::PRELUDE_OK && |prelude|::bind_local_imports(
+                @workspace.requests,
+                @workspace.captured.files[..],
+                @mutable workspace.files[..],
+                @mutable workspace.selection,
+                @mutable prepared
+            );
             let count: u64 = prepared.file_count;
             let byte_count: u64 = prepared.byte_count;
             transition {
-                prepared.units.status == |prelude|::PRELUDE_CAPACITY -> |batch|::BatchResult::PageCapacity,
+                prepared.units.status == |prelude|::PRELUDE_CAPACITY || (prepared.units.status == |prelude|::PRELUDE_OK && !complete) ->
+                    |batch|::BatchResult::PageCapacity,
                 prepared.units.status != |prelude|::PRELUDE_OK || count == 0 || count > workspace.files.length || byte_count > workspace.pool.length ->
                     |batch|::BatchResult::InvalidSource,
                 _ -> {

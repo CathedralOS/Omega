@@ -1,3 +1,4 @@
+use arguments/build_inputs.omg as capture;
 use {compiler_source_to_psi}/source-syntax/build_receiver.omg as receiver;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
@@ -222,12 +223,14 @@ public machine parse_source(
 }
 
 public machine load(
+    inventory: @|capture|::Inventory,
+    prefix: @[u8],
     manifest_path: @[u8],
     display_path: @[u8],
     verbose: bool,
     project: @mutable Project
 ) -> bool
-    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    reaches |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -263,7 +266,9 @@ public machine load(
                         false -> {}
                     };
                     match parsed && project.roots.free_build_machine_count > 0 {
-                        true -> |build_sources|::retain(source, @mutable project.build_inputs) || failure("omega: build source exceeds hosted storage"),
+                        true ->
+                            blocks? |build_sources|::retain(source, @project.workspace.parsed.roots, prefix, inventory, @mutable project.build_inputs)
+                                || failure("omega: cannot capture the selected Build sources"),
                         false -> parsed
                     }
                 },
@@ -310,7 +315,7 @@ public machine prepare_build(
 ) -> BuildInputResult
     crashes? Trap
 {
-    transition |build_sources|::prepare(@frontend_workspace.parsed.roots, plan, logical_path, inputs) {
+    transition |build_sources|::prepare(plan, logical_path, inputs) {
         |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
         |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
         |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error },

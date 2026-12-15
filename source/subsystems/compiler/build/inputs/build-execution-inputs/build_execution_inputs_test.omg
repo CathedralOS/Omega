@@ -552,6 +552,29 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
 
     // The scheduler reaches earlier catalog rows and also references
     // prelude files. A second root shares the never type with the scheduler.
+    let local_source: @[u8] = "use build/dependency.omg;";
+    let local_path: [|ids|::Identifier; 2] = [name(4, 9), name(10, 20)];
+    let local: |ids|::Identifier = |ids|::Identifier { .. };
+    let original: [|ids|::Identifier; 2] = [name(12, 17), name(18, 28)];
+    mutable mixed: |authored|::EntryImports;
+    require_true(|authored|::request(local_source, 0, 1, local, @local_path[..], 0, @mutable mixed));
+    require_true(|authored|::request(source, 0, 1, root, @original[..], 1, @mutable mixed));
+    require_true(|authored|::request(local_source, 0, 1, local, @local_path[..], 2, @mutable mixed));
+    require_true(mixed.local_count == 1 && mixed.used == 20 && mixed.count == 3);
+    require_true(mixed.targets[0] in |authored|::Target::Local && mixed.targets[1] in |authored|::Target::Installed && mixed.targets[2] in |authored|::Target::Local);
+    require_true(!|authored|::request(local_source, 0, 2, local, @local_path[..], 3, @mutable mixed));
+
+    mutable captured: [|custody|::SourceFile; 1];
+    captured[0] = files[25];
+    mutable assembled: |prelude|::PreparedSources = prepared;
+    require_true(!|prelude|::bind_local_imports(@mixed, @captured[..], @mutable files[..], @mutable selection, @mutable assembled));
+    captured[0].origin = |custody|::SOURCE_ORIGIN_USER;
+    require_true(|prelude|::bind_local_imports(@mixed, @captured[..], @mutable files[..], @mutable selection, @mutable assembled));
+    require_true(assembled.file_count == 30 && assembled.import_count == 42 && selection.flags[29]);
+    require_true(files[29].source_id.index == 29 && files[29].origin == |custody|::SOURCE_ORIGIN_USER);
+    require_true(assembled.imports[40].import_ordinal == 0 && assembled.imports[40].declaration_source_id == 29);
+    require_true(assembled.imports[41].import_ordinal == 2 && assembled.imports[41].declaration_source_id == 29);
+
     let scheduler: @[u8] = "use {omega}/language/core/concurrency/task_scheduler.omg;";
     let exit_service: @[u8] = "use {omega}/language/core/process/process_exit.omg;";
     mutable parts: [|ids|::Identifier; 4] = [name(12, 20), name(21, 25), name(26, 37), name(38, 52)];
@@ -563,7 +586,13 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     mutable closure: |authored|::Selection;
     require_true(|authored|::select(@services, @mutable closure));
     require_true(closure.additional == 6 && closure.count == 51);
-    require_true(closure.edges[2].importer_slot == services.targets[0] && closure.edges[2].ordinal == 0);
+    let selected: |authored|::Target = services.targets[0];
+    match selected {
+        |authored|::Target::Installed { slot } -> require_true(closure.edges[2].importer_slot == slot && closure.edges[2].ordinal == 0),
+        _ -> {
+            crash Trap;
+        }
+    };
     require_true(closure.edges[3].target_slot == closure.edges[7].target_slot);
     require_true(closure.edges[4].target_slot < |authored|::PRELUDE_COUNT);
 
