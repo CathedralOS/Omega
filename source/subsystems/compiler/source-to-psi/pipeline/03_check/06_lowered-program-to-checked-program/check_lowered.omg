@@ -989,10 +989,19 @@ machine valid_case_init(
             true -> true,
             false -> {
                 let id: u64 = program.args[arg + offset] as u64;
-                transition {
-                    id == 0 || id - 1 >= program.insts.length || id >(program.inst_count as u64) -> false,
-                    !|tside|::types_compatible(@typed.pool, typed.sym_types[field + offset], program.insts[id - 1].type_id) -> false,
-                    _ -> fields_match(program, typed, arg, field, offset + 1, count)
+                transition id > 0 && id <= (program.inst_count as u64) {
+                    false -> false,
+                    true -> {
+                        let slot: u64 = id - 1;
+                        transition slot < program.insts.length && |tside|::types_compatible(
+                                @typed.pool,
+                                typed.sym_types[field + offset],
+                                program.insts[slot].type_id
+                            ) {
+                            false -> false,
+                            true -> fields_match(program, typed, arg, field, offset + 1, count)
+                        }
+                    }
                 }
             }
         }
