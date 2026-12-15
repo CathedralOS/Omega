@@ -12,8 +12,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -26,8 +25,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -62,6 +60,12 @@ public machine test_entry_row_validation_and_catalog_filtering()
         0u64
     ];
     assert_eq_u64(|gopr|::filter_catalog_inventory(@kinds, 5u64), 3u64);
+
+    // Unknown kind and out-of-range count fail closed
+    assert_eq_u64(|gopr|::validate_source_entry_policy(99u64, 4u64, false), |gopr|::ENTRY_ERR_INVALID_KIND);
+    assert_eq_u64(|gopr|::filter_catalog_inventory(@kinds, 9u64), |gopr|::CATALOG_ERR_INVALID_INPUT);
+    let bad_kinds: [u64; 8] = [|gopr|::KIND_FILE, 99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_eq_u64(|gopr|::filter_catalog_inventory(@bad_kinds, 2u64), |gopr|::CATALOG_ERR_INVALID_INPUT);
 }
 
 public machine test_member_subtree_projection_and_ceilings()
@@ -133,6 +137,55 @@ public machine test_member_subtree_projection_and_ceilings()
     // Depth and entry caps enforced
     assert_eq_u64(|gopr|::plan_member_projection(@rows, 5u64, 2u64, true, true, 0u64, 10u64).status, |gopr|::PROJ_ERR_TOO_DEEP);
     assert_eq_u64(|gopr|::plan_member_projection(@rows, 5u64, 2u64, true, true, 4u64, 2u64).status, |gopr|::PROJ_ERR_TOO_MANY_FILES);
+
+    // Out-of-range row count, unknown kind, and non-contiguous prefix rows fail closed
+    assert_eq_u64(|gopr|::plan_member_projection(@rows, 9u64, 2u64, true, true, 4u64, 10u64).status, |gopr|::PROJ_ERR_INVALID_INPUT);
+    let non_contiguous: [|gopr|::GraphRow; 8] = [
+        |gopr|::GraphRow {
+            prefix_id: 2u64,
+            kind: |gopr|::KIND_FILE,
+            path_len: 6u64,
+            has_gitmodules: false,
+            projected_depth: 0u64
+        },
+        |gopr|::GraphRow {
+            prefix_id: 3u64,
+            kind: |gopr|::KIND_FILE,
+            path_len: 6u64,
+            has_gitmodules: false,
+            projected_depth: 0u64
+        },
+        |gopr|::GraphRow {
+            prefix_id: 2u64,
+            kind: |gopr|::KIND_GITLINK,
+            path_len: 6u64,
+            has_gitmodules: false,
+            projected_depth: 0u64
+        },
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+    assert_eq_u64(|gopr|::plan_member_projection(@non_contiguous, 3u64, 2u64, true, true, 4u64, 10u64).status, |gopr|::PROJ_ERR_INVALID_INPUT);
+    let bad_kind_rows: [|gopr|::GraphRow; 8] = [
+        |gopr|::GraphRow {
+            prefix_id: 2u64,
+            kind: 77u64,
+            path_len: 6u64,
+            has_gitmodules: false,
+            projected_depth: 0u64
+        },
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank,
+        blank
+    ];
+    assert_eq_u64(|gopr|::plan_member_projection(@bad_kind_rows, 1u64, 2u64, true, true, 4u64, 10u64).status, |gopr|::PROJ_ERR_INVALID_INPUT);
 }
 
 public machine test_payload_union_dedup_and_entry_cap()
@@ -151,6 +204,11 @@ public machine test_payload_union_dedup_and_entry_cap()
     let over: |gopr|::PayloadSelectPlan = |gopr|::merge_selected_payload_paths(@decls, 3u64, @blobs, 4u64, 4u64);
     assert_eq_u64(over.status, |gopr|::SELECT_ERR_TOO_MANY_FILES);
     assert_eq_u64(over.unique_count, 5u64);
+
+    // Out-of-range counts and unsorted/duplicate inputs rejected
+    assert_eq_u64(|gopr|::merge_selected_payload_paths(@decls, 9u64, @blobs, 4u64, 10u64).status, |gopr|::SELECT_ERR_INVALID_INPUT);
+    let unsorted_decls: [u64; 8] = [5u64, 3u64, 1u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_eq_u64(|gopr|::merge_selected_payload_paths(@unsorted_decls, 3u64, @blobs, 4u64, 10u64).status, |gopr|::SELECT_ERR_INVALID_INPUT);
 
     // Works for arbitrary u64 IDs beyond 32 (sorted two-pointer union)
     let large_decls: [u64; 8] = [1000u64, 5000u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -180,4 +238,20 @@ public machine test_payload_union_dedup_and_entry_cap()
     let opened_missing: [u64; 8] = [50u64, 200u64, 500u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let hydrated_err: |gopr|::HydrationResult = |gopr|::hydrate_projected_member_entries(@member_ids, @member_kinds, 4u64, @opened_missing, 3u64);
     assert_eq_u64(hydrated_err.status, |gopr|::HYDRATE_ERR_MISSING_BLOB);
+
+    // Out-of-range counts, unsorted IDs, and unknown kinds rejected in hydration
+    assert_eq_u64(|gopr|::hydrate_projected_member_entries(@member_ids, @member_kinds, 9u64, @opened_ids, 5u64).status, |gopr|::HYDRATE_ERR_INVALID_INPUT);
+    let unsorted_opened: [u64; 8] = [200u64, 50u64, 400u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_eq_u64(|gopr|::hydrate_projected_member_entries(@member_ids, @member_kinds, 4u64, @unsorted_opened, 3u64).status, |gopr|::HYDRATE_ERR_INVALID_INPUT);
+    let bad_member_kinds: [u64; 8] = [
+        |gopr|::KIND_TREE,
+        99u64,
+        |gopr|::KIND_TREE,
+        |gopr|::KIND_SYMLINK,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_eq_u64(|gopr|::hydrate_projected_member_entries(@member_ids, @bad_member_kinds, 4u64, @opened_ids, 5u64).status, |gopr|::HYDRATE_ERR_INVALID_INPUT);
 }

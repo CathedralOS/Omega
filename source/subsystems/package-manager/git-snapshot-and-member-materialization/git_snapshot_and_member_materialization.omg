@@ -20,6 +20,7 @@ public const SHAPE_ERR_FILE_MODE_OR_KIND: u64 = 3u64;
 public const SHAPE_ERR_UNDECLARED_SYMLINK: u64 = 4u64;
 public const SHAPE_ERR_SYMLINK_KIND: u64 = 5u64;
 public const SHAPE_ERR_MISSING_ENTRIES: u64 = 6u64;
+public const SHAPE_ERR_INVALID_INPUT: u64 = 7u64;
 
 public const SNAP_REUSED: u64 = 0u64;
 public const SNAP_MATERIALIZED: u64 = 1u64;
@@ -57,15 +58,71 @@ public data GitSnapshotPlan [copy] {
     released_blobs_before_verify: bool;
 }
 
-machine cap_u64(
-    value: u64,
-    limit: u64
-) -> u64
-    ensures result <= limit
+machine expected_dirs_strictly_ascending_loop(
+    arr: @[u64; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 8u64
+    requires idx >= 1u64 && idx <= count
+    terminates by count - idx
 {
-    transition (value > limit) {
-        true -> limit,
-        false -> value
+    transition (idx == count) {
+        true -> true,
+        false -> {
+            transition (arr[idx - 1u64] < arr[idx]) {
+                true -> expected_dirs_strictly_ascending_loop(arr, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine expected_dirs_strictly_ascending(
+    arr: @[u64; 8],
+    count: u64
+) -> bool
+    requires count <= 8u64
+{
+    transition (count <= 1u64) {
+        true -> true,
+        false -> expected_dirs_strictly_ascending_loop(arr, count, 1u64)
+    }
+}
+
+machine is_valid_leaf_kind(
+    kind: u64
+) -> bool {
+    kind == KIND_FILE || kind == KIND_SYMLINK
+}
+
+machine expected_leaves_valid_and_sorted_loop(
+    arr: @[ExpectedLeaf; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> true,
+        false -> {
+            transition (!is_valid_leaf_kind(arr[idx].kind)) {
+                true -> false,
+                false -> {
+                    transition (idx > 0u64) {
+                        false -> expected_leaves_valid_and_sorted_loop(arr, count, idx + 1u64),
+                        true -> {
+                            transition (arr[idx - 1u64].path_id < arr[idx].path_id) {
+                                true -> expected_leaves_valid_and_sorted_loop(arr, count, idx + 1u64),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -75,9 +132,10 @@ machine check_dest_components_loop(
     idx: u64
 ) -> bool
     requires idx <= count
+    requires count <= 8u64
     terminates by count - idx
 {
-    transition (idx >= count || idx >= 8u64) {
+    transition (idx >= count) {
         true -> true,
         false -> {
             transition (kinds[idx] == COMP_NORMAL) {
@@ -92,8 +150,10 @@ public machine check_git_destination_components(
     kinds: @[u64; 8],
     raw_count: u64
 ) -> bool {
-    let count: u64 = cap_u64(raw_count, 8u64);
-    check_dest_components_loop(kinds, count, 0u64)
+    transition (raw_count > 8u64) {
+        true -> false,
+        false -> check_dest_components_loop(kinds, raw_count, 0u64)
+    }
 }
 
 public machine snapshot_metadata_matches(
@@ -292,10 +352,13 @@ machine verify_shape_loop(
 ) -> ShapeVerifyOutcome
     requires dir_count <= 8u64
     requires leaf_count <= 8u64
+    requires cap_count <= 8u64
     requires idx <= cap_count
+    requires matched_dirs <= idx
+    requires matched_leaves <= idx
     terminates by cap_count - idx
 {
-    transition (idx >= cap_count || idx >= 8u64) {
+    transition (idx >= cap_count) {
         true -> {
             transition (matched_dirs == dir_count && matched_leaves == leaf_count) {
                 true -> ShapeVerifyOutcome {
@@ -342,7 +405,7 @@ machine verify_shape_loop(
                                         leaf_cursor,
                                         seen_dirs_mask | bit,
                                         seen_leaves_mask,
-                                        (matched_dirs & 255u64) + 1u64,
+                                        matched_dirs + 1u64,
                                         matched_leaves
                                     )
                             }
@@ -350,9 +413,9 @@ machine verify_shape_loop(
                     }
                 },
                 false -> {
-                    let pos: u64 = find_expected_leaf(expected_leaves, leaf_count, leaf_cursor, node.path_id);
                     transition (node.kind == KIND_FILE) {
                         true -> {
+                            let pos: u64 = find_expected_leaf(expected_leaves, leaf_count, leaf_cursor, node.path_id);
                             transition (pos >= leaf_count || pos >= 8u64) {
                                 true -> ShapeVerifyOutcome {
                                         status: SHAPE_ERR_UNDECLARED_FILE,
@@ -391,7 +454,7 @@ machine verify_shape_loop(
                                                         seen_dirs_mask,
                                                         seen_leaves_mask | bit,
                                                         matched_dirs,
-                                                        (matched_leaves & 255u64) + 1u64
+                                                        matched_leaves + 1u64
                                                     )
                                             }
                                         }
@@ -400,15 +463,15 @@ machine verify_shape_loop(
                             }
                         },
                         false -> {
-                            transition (pos >= leaf_count || pos >= 8u64) {
-                                true -> ShapeVerifyOutcome {
-                                        status: SHAPE_ERR_UNDECLARED_SYMLINK,
+                            transition (node.kind == KIND_SYMLINK) {
+                                false -> ShapeVerifyOutcome {
+                                        status: SHAPE_ERR_INVALID_INPUT,
                                         matched_dirs: matched_dirs,
                                         matched_leaves: matched_leaves
                                     },
-                                false -> {
-                                    let bit: u64 = 1u64 << (pos & 7u64);
-                                    transition ((seen_leaves_mask & bit) != 0u64) {
+                                true -> {
+                                    let pos: u64 = find_expected_leaf(expected_leaves, leaf_count, leaf_cursor, node.path_id);
+                                    transition (pos >= leaf_count || pos >= 8u64) {
                                         true ->
                                             ShapeVerifyOutcome {
                                                 status: SHAPE_ERR_UNDECLARED_SYMLINK,
@@ -416,30 +479,41 @@ machine verify_shape_loop(
                                                 matched_leaves: matched_leaves
                                             },
                                         false -> {
-                                            let exp: ExpectedLeaf = expected_leaves[pos];
-                                            transition (exp.kind == KIND_SYMLINK) {
-                                                false ->
+                                            let bit: u64 = 1u64 << (pos & 7u64);
+                                            transition ((seen_leaves_mask & bit) != 0u64) {
+                                                true ->
                                                     ShapeVerifyOutcome {
-                                                        status: SHAPE_ERR_SYMLINK_KIND,
+                                                        status: SHAPE_ERR_UNDECLARED_SYMLINK,
                                                         matched_dirs: matched_dirs,
                                                         matched_leaves: matched_leaves
                                                     },
-                                                true ->
-                                                    verify_shape_loop(
-                                                        expected_dirs,
-                                                        dir_count,
-                                                        expected_leaves,
-                                                        leaf_count,
-                                                        captured,
-                                                        cap_count,
-                                                        idx + 1u64,
-                                                        dir_cursor,
-                                                        pos + 1u64,
-                                                        seen_dirs_mask,
-                                                        seen_leaves_mask | bit,
-                                                        matched_dirs,
-                                                        (matched_leaves & 255u64) + 1u64
-                                                    )
+                                                false -> {
+                                                    let exp: ExpectedLeaf = expected_leaves[pos];
+                                                    transition (exp.kind == KIND_SYMLINK) {
+                                                        false ->
+                                                            ShapeVerifyOutcome {
+                                                                status: SHAPE_ERR_SYMLINK_KIND,
+                                                                matched_dirs: matched_dirs,
+                                                                matched_leaves: matched_leaves
+                                                            },
+                                                        true ->
+                                                            verify_shape_loop(
+                                                                expected_dirs,
+                                                                dir_count,
+                                                                expected_leaves,
+                                                                leaf_count,
+                                                                captured,
+                                                                cap_count,
+                                                                idx + 1u64,
+                                                                dir_cursor,
+                                                                pos + 1u64,
+                                                                seen_dirs_mask,
+                                                                seen_leaves_mask | bit,
+                                                                matched_dirs,
+                                                                matched_leaves + 1u64
+                                                            )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -461,10 +535,42 @@ public machine verify_captured_snapshot_shape(
     captured: @[CapturedNode; 8],
     raw_cap_count: u64
 ) -> ShapeVerifyOutcome {
-    let dir_count: u64 = cap_u64(raw_dir_count, 8u64);
-    let leaf_count: u64 = cap_u64(raw_leaf_count, 8u64);
-    let cap_count: u64 = cap_u64(raw_cap_count, 8u64);
-    verify_shape_loop(expected_dirs, dir_count, expected_leaves, leaf_count, captured, cap_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+    transition (raw_dir_count > 8u64 || raw_leaf_count > 8u64 || raw_cap_count > 8u64) {
+        true -> ShapeVerifyOutcome {
+                status: SHAPE_ERR_INVALID_INPUT,
+                matched_dirs: 0u64,
+                matched_leaves: 0u64
+            },
+        false -> {
+            transition (!expected_dirs_strictly_ascending(expected_dirs, raw_dir_count) || !expected_leaves_valid_and_sorted_loop(
+                    expected_leaves,
+                    raw_leaf_count,
+                    0u64
+                )) {
+                true -> ShapeVerifyOutcome {
+                        status: SHAPE_ERR_INVALID_INPUT,
+                        matched_dirs: 0u64,
+                        matched_leaves: 0u64
+                    },
+                false ->
+                    verify_shape_loop(
+                        expected_dirs,
+                        raw_dir_count,
+                        expected_leaves,
+                        raw_leaf_count,
+                        captured,
+                        raw_cap_count,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    )
+            }
+        }
+    }
 }
 
 public machine plan_git_snapshot_resolution(
@@ -699,36 +805,35 @@ machine verify_shape_cursor_loop(
                     }
                 },
                 false -> {
-                    let hit_cursor: bool = leaf_cursor < leaf_count && leaf_cursor < 8u64 && expected_leaves[leaf_cursor].path_id == cap.path_id;
-                    let pos: u64 = match hit_cursor {
-                        true -> leaf_cursor,
-                        false -> find_leaf_linear(expected_leaves, leaf_count, cap.path_id, 0u64)
-                    };
-                    let next_hits: u64 = match hit_cursor {
-                        true -> inc_small(cursor_hits),
-                        false -> cursor_hits
-                    };
-                    let next_fallbacks: u64 = match hit_cursor {
-                        true -> fallback_searches,
-                        false -> inc_small(fallback_searches)
-                    };
-                    let undeclared_err: u64 = match cap.kind == KIND_FILE {
-                        true -> SHAPE_ERR_UNDECLARED_FILE,
-                        false -> SHAPE_ERR_UNDECLARED_SYMLINK
-                    };
-                    transition (pos >= leaf_count || pos >= 8u64) {
+                    transition (cap.kind != KIND_FILE && cap.kind != KIND_SYMLINK) {
                         true ->
                             CursorShapeOutcome {
-                                status: undeclared_err,
+                                status: SHAPE_ERR_INVALID_INPUT,
                                 matched_dirs: matched_dirs,
                                 matched_leaves: matched_leaves,
-                                cursor_hits: next_hits,
-                                fallback_searches: next_fallbacks,
+                                cursor_hits: cursor_hits,
+                                fallback_searches: fallback_searches,
                                 dir_path_clones: 0u64
                             },
                         false -> {
-                            let bit: u64 = 1u64 << (pos & 7u64);
-                            transition ((seen_leaves_mask & bit) != 0u64) {
+                            let hit_cursor: bool = leaf_cursor < leaf_count && leaf_cursor < 8u64 && expected_leaves[leaf_cursor].path_id == cap.path_id;
+                            let pos: u64 = match hit_cursor {
+                                true -> leaf_cursor,
+                                false -> find_leaf_linear(expected_leaves, leaf_count, cap.path_id, 0u64)
+                            };
+                            let next_hits: u64 = match hit_cursor {
+                                true -> inc_small(cursor_hits),
+                                false -> cursor_hits
+                            };
+                            let next_fallbacks: u64 = match hit_cursor {
+                                true -> fallback_searches,
+                                false -> inc_small(fallback_searches)
+                            };
+                            let undeclared_err: u64 = match cap.kind == KIND_FILE {
+                                true -> SHAPE_ERR_UNDECLARED_FILE,
+                                false -> SHAPE_ERR_UNDECLARED_SYMLINK
+                            };
+                            transition (pos >= leaf_count || pos >= 8u64) {
                                 true ->
                                     CursorShapeOutcome {
                                         status: undeclared_err,
@@ -739,43 +844,57 @@ machine verify_shape_cursor_loop(
                                         dir_path_clones: 0u64
                                     },
                                 false -> {
-                                    let exp: ExpectedLeaf = expected_leaves[pos];
-                                    let kind_ok: bool = match cap.kind == KIND_FILE {
-                                        true -> exp.kind == KIND_FILE && exp.executable == cap.executable,
-                                        false -> exp.kind == KIND_SYMLINK
-                                    };
-                                    let kind_err: u64 = match cap.kind == KIND_FILE {
-                                        true -> SHAPE_ERR_FILE_MODE_OR_KIND,
-                                        false -> SHAPE_ERR_SYMLINK_KIND
-                                    };
-                                    transition (kind_ok) {
-                                        false ->
+                                    let bit: u64 = 1u64 << (pos & 7u64);
+                                    transition ((seen_leaves_mask & bit) != 0u64) {
+                                        true ->
                                             CursorShapeOutcome {
-                                                status: kind_err,
+                                                status: undeclared_err,
                                                 matched_dirs: matched_dirs,
                                                 matched_leaves: matched_leaves,
                                                 cursor_hits: next_hits,
                                                 fallback_searches: next_fallbacks,
                                                 dir_path_clones: 0u64
                                             },
-                                        true ->
-                                            verify_shape_cursor_loop(
-                                                expected_dirs,
-                                                dir_count,
-                                                expected_leaves,
-                                                leaf_count,
-                                                captured,
-                                                cap_count,
-                                                idx + 1u64,
-                                                dir_cursor,
-                                                pos + 1u64,
-                                                seen_dirs_mask,
-                                                seen_leaves_mask | bit,
-                                                matched_dirs,
-                                                inc_small(matched_leaves),
-                                                next_hits,
-                                                next_fallbacks
-                                            )
+                                        false -> {
+                                            let exp: ExpectedLeaf = expected_leaves[pos];
+                                            let kind_ok: bool = match cap.kind == KIND_FILE {
+                                                true -> exp.kind == KIND_FILE && exp.executable == cap.executable,
+                                                false -> exp.kind == KIND_SYMLINK
+                                            };
+                                            let kind_err: u64 = match cap.kind == KIND_FILE {
+                                                true -> SHAPE_ERR_FILE_MODE_OR_KIND,
+                                                false -> SHAPE_ERR_SYMLINK_KIND
+                                            };
+                                            transition (kind_ok) {
+                                                false ->
+                                                    CursorShapeOutcome {
+                                                        status: kind_err,
+                                                        matched_dirs: matched_dirs,
+                                                        matched_leaves: matched_leaves,
+                                                        cursor_hits: next_hits,
+                                                        fallback_searches: next_fallbacks,
+                                                        dir_path_clones: 0u64
+                                                    },
+                                                true ->
+                                                    verify_shape_cursor_loop(
+                                                        expected_dirs,
+                                                        dir_count,
+                                                        expected_leaves,
+                                                        leaf_count,
+                                                        captured,
+                                                        cap_count,
+                                                        idx + 1u64,
+                                                        dir_cursor,
+                                                        pos + 1u64,
+                                                        seen_dirs_mask,
+                                                        seen_leaves_mask | bit,
+                                                        matched_dirs,
+                                                        inc_small(matched_leaves),
+                                                        next_hits,
+                                                        next_fallbacks
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -795,8 +914,50 @@ public machine verify_captured_snapshot_shape_with_cursor(
     captured: @[CapturedNode; 8],
     raw_cap_count: u64
 ) -> CursorShapeOutcome {
-    let dir_count: u64 = cap_u64(raw_dir_count, 8u64);
-    let leaf_count: u64 = cap_u64(raw_leaf_count, 8u64);
-    let cap_count: u64 = cap_u64(raw_cap_count, 8u64);
-    verify_shape_cursor_loop(expected_dirs, dir_count, expected_leaves, leaf_count, captured, cap_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+    transition (raw_dir_count > 8u64 || raw_leaf_count > 8u64 || raw_cap_count > 8u64) {
+        true ->
+            CursorShapeOutcome {
+                status: SHAPE_ERR_INVALID_INPUT,
+                matched_dirs: 0u64,
+                matched_leaves: 0u64,
+                cursor_hits: 0u64,
+                fallback_searches: 0u64,
+                dir_path_clones: 0u64
+            },
+        false -> {
+            transition (!expected_dirs_strictly_ascending(expected_dirs, raw_dir_count) || !expected_leaves_valid_and_sorted_loop(
+                    expected_leaves,
+                    raw_leaf_count,
+                    0u64
+                )) {
+                true ->
+                    CursorShapeOutcome {
+                        status: SHAPE_ERR_INVALID_INPUT,
+                        matched_dirs: 0u64,
+                        matched_leaves: 0u64,
+                        cursor_hits: 0u64,
+                        fallback_searches: 0u64,
+                        dir_path_clones: 0u64
+                    },
+                false ->
+                    verify_shape_cursor_loop(
+                        expected_dirs,
+                        raw_dir_count,
+                        expected_leaves,
+                        raw_leaf_count,
+                        captured,
+                        raw_cap_count,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    )
+            }
+        }
+    }
 }
