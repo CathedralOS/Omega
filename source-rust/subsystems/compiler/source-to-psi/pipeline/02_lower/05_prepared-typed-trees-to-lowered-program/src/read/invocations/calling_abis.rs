@@ -54,6 +54,14 @@ impl Program<'_> {
             return Ok(());
         }
         let typed = self.typed;
+        // Builds often discover their first boundary while reading the bodies.
+        // Once demanded, prepare signatures and service records concurrently
+        // outside the catalog lock, before binding the same checked view.
+        if self.purpose == source_provenance::DependencyScope::Build
+            && worker_budget::current_workers() > 1
+        {
+            self.shared.prebuild_calling_catalog(typed, self.purpose);
+        }
         let catalog = self
             .shared
             .calling_catalog(typed, self.purpose)
@@ -1338,6 +1346,11 @@ mod tests {
             DependencyScope::Build,
         ] {
             let mut program = Program::with_captures(&typed, false, purpose, shared.clone());
+            if purpose == DependencyScope::Build {
+                program.declaration_metadata.extend(boundary);
+                program.prepare_calling_policy_roots(entry).unwrap();
+                assert_eq!(shared.prepared_calling_catalogs(), 2);
+            }
             program.begin_declaration_storage(entry, 0).unwrap();
             let refused = match program.prepare_calling_abis(entry, &boundary) {
                 Ok(_) => panic!("the fixture boundary has no exact schema"),
