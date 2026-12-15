@@ -274,118 +274,6 @@ machine member_field_offset(
     }
 }
 
-// A terminal boolean dispatch captures one subject. Its arms exit the
-// machine directly, unlike a match expression whose values join.
-data BooleanExit [copy] {
-    selector: u8;
-    target: |rel|::PageHandle;
-}
-
-machine dispatch_exit(
-    tables: @|trees|::SyntaxTreeTables,
-    arm: |flow|::DispatchArm,
-    generation: u32
-) -> BooleanExit {
-    let patterns: |rel|::PageHandleSpan = arm.patterns;
-    let p: u64 = patterns.start.arena_index as u64;
-    let t: u64 = arm.target.arena_index as u64;
-    let invalid: BooleanExit = BooleanExit { .. };
-    transition {
-        !(arm.guard in |flow|::TransitionGuardNode::Always) || patterns.count != 1 || patterns.start.generation != generation || arm.target.generation != generation ->
-            invalid,
-        p == 0 || p > tables.statements.dispatches.used.patterns as u64 || p > tables.statements.dispatches.patterns.length -> invalid,
-        t == 0 || t > tables.statements.target_count as u64 || t > tables.statements.targets.length -> invalid,
-        _ -> {
-            let selector: u8 = match tables.statements.dispatches.patterns[p - 1].pattern {
-                |exprs|::MatchPattern::Value { value } ->
-                    match value.generation == generation && value.arena_index as u64 <= tables.expressions.count {
-                        true -> |rows|::boolean_pattern(@tables.expressions, value),
-                        false -> 0u8
-                    },
-                _ -> 0u8
-            };
-            match tables.statements.targets[t - 1] {
-                // An empty block is a terminal unit exit with no expression handle.
-                |flow|::TransitionTargetNode::Terminal -> BooleanExit { selector: selector, .. },
-                |flow|::TransitionTargetNode::Value { expression } -> {
-                    let index: u64 = expression.arena_index as u64;
-                    match expression.generation == generation && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
-                        true -> BooleanExit { selector: selector, target: expression },
-                        false -> invalid
-                    }
-                },
-                _ -> invalid
-            }
-        }
-    }
-}
-
-machine expand_boolean_dispatch(
-    tables: @|trees|::SyntaxTreeTables,
-    typed: @|tside|::TypedSyntaxSideTable,
-    handle: |rel|::PageHandle,
-    stack: @mutable LowerWorkStack,
-    program: @mutable |lpir|::LoweredProgram
-) -> bool {
-    let page: @|flow|::DispatchPage = @tables.statements.dispatches;
-    let index: u64 = handle.arena_index as u64;
-    transition {
-        stack.len != 0 || index == 0 || index > page.used.count as u64 || index > page.items.length -> false,
-        _ -> {
-            let dispatch: |flow|::TableDispatch = page.items[index - 1];
-            let s: u64 = dispatch.subjects.start.arena_index as u64;
-            let a: u64 = dispatch.arms.start.arena_index as u64;
-            let generation: u32 = handle.generation;
-            transition {
-                dispatch.subjects.count != 1 || dispatch.arms.count != 2 || dispatch.subjects.start.generation != generation || dispatch.arms.start.generation != generation ->
-                    false,
-                s == 0 || s > page.used.subjects as u64 || s > page.subjects.length -> false,
-                a == 0 || a >= page.used.arms as u64 || a >= page.arms.length -> false,
-                _ -> {
-                    // The dispatch page stores expression handles, not indices into match captures.
-                    let subject: |rel|::PageHandle = page.subjects[s - 1];
-                    let first: BooleanExit = dispatch_exit(tables, page.arms[a - 1], generation);
-                    let second: BooleanExit = dispatch_exit(tables, page.arms[a], generation);
-                    transition {
-                        subject.arena_index == 0 || subject.arena_index as u64 > tables.expressions.count || subject.generation != generation || get_expr_type(typed, subject) != |tside|::TYPE_BOOL ->
-                            false,
-                        first.selector == 0 || second.selector == 0 || first.selector == second.selector -> false,
-                        stack.machine_result != |tside|::TYPE_UNIT && (first.target.arena_index == 0 || second.target.arena_index == 0) -> false,
-                        _ -> {
-                            let when_true: |rel|::PageHandle = match first.selector == 2 {
-                                true -> first.target,
-                                false -> second.target
-                            };
-                            let when_false: |rel|::PageHandle = match first.selector == 2 {
-                                true -> second.target,
-                                false -> first.target
-                            };
-                            let yes: u32 = |lpir|::append_block(program);
-                            let no: u32 = |lpir|::append_block(program);
-                            schedule_exit(when_false, no, stack, program);
-                            schedule_exit(when_true, yes, stack, program);
-                            push_work_ext(stack, WORK_MATCH_BRANCH, subject, |rel|::PageHandle { .. }, yes, no, program);
-                            push_work(stack, WORK_EXPR_EXPAND, subject, 0, program);
-                            true
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine schedule_exit(
-        target: |rel|::PageHandle,
-        block: u32,
-        stack: @mutable LowerWorkStack,
-        program: @mutable |lpir|::LoweredProgram
-    ) {
-        push_work_ext(stack, WORK_RETURN_EXPR, target, |rel|::PageHandle { .. }, 0, 0, program);
-        push_work(stack, WORK_EXPR_EXPAND, target, 0, program);
-        push_work_ext(stack, WORK_SWITCH_BLOCK, |rel|::PageHandle { .. }, |rel|::PageHandle { .. }, block, 0, program);
-    }
-}
-
 machine push_work_ext(
     stack: @mutable LowerWorkStack,
     kind: u8,
@@ -1173,67 +1061,83 @@ machine expand_guard(
     }
 }
 
-// Schedule one authored row at a time. The miss edge resumes the same
-// match at the next row. All paths consume the subject's original SSA
-// value and deliver their selected result to the same block parameter.
-machine expand_match_expr(
-    table: @|exprs|::ExpressionTable,
+// Schedule one authored row at a time over the same completed captures.
+// Terminal dispatches exit directly. Match expressions share one join.
+machine expand_row(
+    tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     work: LowerWorkItem,
-    expression: |exprs|::TableMatchExpression,
+    expression: |rows|::Dispatch,
     result: u32,
     span: |rel|::SyntaxSpan,
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    let first: bool = work.kind == WORK_EXPR_EXPAND;
-    let offset: u32 = match first {
+    let terminal: bool = expression.terminal;
+    let offset: u32 = match work.kind == WORK_EXPR_EXPAND {
         true -> 0,
         false -> work.aux_u32
     };
+    let first: bool = offset == 0;
     let subjects: |rel|::PageHandleSpan = expression.subjects;
     let arms: |rel|::PageHandleSpan = expression.arms;
     let end: u64 = (arms.start.arena_index as u64) + (arms.count as u64);
     mutable row: |rows|::Row;
-    |rows|::read(table, resolved, typed, expression, offset, @mutable row);
+    |rows|::read(tables, resolved, typed, expression, offset, @mutable row);
     let last: bool = (offset as u64) + 1 == arms.count as u64 || row.count == 0;
+    let limit: u64 = match terminal {
+        true -> tables.statements.dispatches.used.arms as u64,
+        false -> tables.expressions.arm_count as u64
+    };
     transition {
-        end >(table.arm_count as u64) + 1 || end > table.arms.length + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation ->
+        end > limit + 1 || end > |exprs|::MATCH_ARM_CAPACITY + 1 || work.handle.generation == 0 || arms.start.generation != work.handle.generation ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
-        subjects.count != 0 && (subjects.start.generation != work.handle.generation || subjects.count as u64 > table.subjects.length) ->
+        subjects.count != 0 && (subjects.start.generation != work.handle.generation || subjects.count as u64 > tables.expressions.subjects.length) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
+        terminal && (row.refusal != 0 || (row.value.arena_index == 0 && result != |tside|::TYPE_UNIT)) ->
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span.start, span.end, 0),
         row.refusal != 0 -> |lpir|::record_refusal(program, row.refusal, span.start, span.end, 0),
-        last && row.count != 0 && (!row.finite || !|rows|::covered(table, resolved, typed, expression)) ->
+        last && row.count != 0 && (!row.finite || !|rows|::covered(tables, resolved, typed, expression)) ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, span.start, span.end, 0),
         offset >= 4294967295 -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span.start, span.end, 0),
         _ -> {
-            let selected: u32 = match last {
+            let yes: u32 = match last {
                 true -> 0,
                 false -> |lpir|::append_block(program)
             };
-            let missed: u32 = match last {
+            let no: u32 = match last {
                 true -> 0,
                 false -> |lpir|::append_block(program)
             };
-            let join: u32 = match first {
+            let edges: |s5_cond|::DecisionArms = |s5_cond|::decision_arms(!terminal || !|rows|::negative_first(@row), yes, no);
+            let selected: u32 = edges.on_true;
+            let missed: u32 = edges.on_false;
+            let join: u32 = match first && !terminal {
                 true -> |lpir|::append_block(program),
                 false -> work.local_id
             };
             let empty: |rel|::PageHandle = |rel|::PageHandle { .. };
-            // The worklist is LIFO. Leave the join below all the rows.
-            match first {
+            match first && !terminal {
                 true -> push_work_ext(stack, WORK_MATCH_JOIN, work.handle, empty, join, result, program),
                 false -> {}
             };
             match !last && offset < 4294967295 {
                 true -> {
-                    push_work_ext(stack, WORK_MATCH_ROW, work.handle, empty, join, offset + 1, program);
+                    let resume: u8 = match terminal {
+                        true -> WORK_STMT,
+                        false -> WORK_MATCH_ROW
+                    };
+                    push_work_ext(stack, resume, work.handle, empty, join, offset + 1, program);
                     push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, missed, 0, program);
                 },
                 false -> {}
             };
-            push_work_ext(stack, WORK_MATCH_END_ARM, row.value, empty, join, result, program);
+            let finish: u8 = match terminal {
+                true -> WORK_RETURN_EXPR,
+                false -> WORK_MATCH_END_ARM
+            };
+            push_work_ext(stack, finish, row.value, empty, join, result, program);
             push_work(stack, WORK_EXPR_EXPAND, row.value, 0, program);
             match !last {
                 true -> {
@@ -1245,7 +1149,7 @@ machine expand_match_expr(
                 false -> {}
             };
             match first {
-                true -> schedule_captures(table, subjects, subjects.count, stack, program),
+                true -> schedule_captures(tables, expression, subjects.count, stack, program),
                 false -> {}
             }
         }
@@ -1255,8 +1159,8 @@ machine expand_match_expr(
 // Reverse scheduling evaluates every operand, even ignored ones, once
 // in source order before the first selector.
 machine schedule_captures(
-    table: @|exprs|::ExpressionTable,
-    subjects: |rel|::PageHandleSpan,
+    tables: @|trees|::SyntaxTreeTables,
+    dispatch: |rows|::Dispatch,
     remaining: u32,
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
@@ -1266,12 +1170,12 @@ machine schedule_captures(
     transition remaining > 0 && |lpir|::is_ok(program) {
         false -> {},
         true -> {
-            let subject: |rel|::PageHandle = |rows|::subject_at(table, subjects, remaining - 1);
+            let subject: |rel|::PageHandle = |rows|::subject_at(tables, dispatch, remaining - 1);
             transition subject.arena_index == 0 {
                 true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 false -> {
                     push_work(stack, WORK_EXPR_EXPAND, subject, 0, program);
-                    schedule_captures(table, subjects, remaining - 1, stack, program)
+                    schedule_captures(tables, dispatch, remaining - 1, stack, program)
                 }
             }
         }
@@ -1803,12 +1707,12 @@ machine drain_lower_worklist(
                                                 |exprs|::ExpressionNode::Match { value } ->
                                                     match folded.kind == |pside|::CONST_NONE {
                                                         true ->
-                                                            expand_match_expr(
-                                                                @tables.expressions,
+                                                            expand_row(
+                                                                tables,
                                                                 resolved,
                                                                 typed,
                                                                 work,
-                                                                value,
+                                                                |rows|::Dispatch { subjects: value.subjects, arms: value.arms, terminal: false },
                                                                 typed.expr_types[slot],
                                                                 tables.expressions.spans[slot].span,
                                                                 stack,
@@ -1932,9 +1836,20 @@ machine drain_lower_worklist(
                                                 |flow|::StatementNode::Expression { expression } ->
                                                     push_work(stack, WORK_EXPR_EXPAND, expression, 0u32, program),
                                                 |flow|::StatementNode::Dispatch { handle } -> {
-                                                    match expand_boolean_dispatch(tables, typed, handle, stack, program) {
+                                                    let id: u64 = handle.arena_index as u64;
+                                                    match stack.len == 0 && handle.generation == work.handle.generation && id > 0 && id <= tables.statements.dispatches.used.count as u64
+                                                            && id <= tables.statements.dispatches.items.length {
                                                         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, 0, 0, 0),
-                                                        true -> {}
+                                                        true -> {
+                                                            let dispatch: |flow|::TableDispatch = tables.statements.dispatches.items[id - 1];
+                                                            let row: |rows|::Dispatch = |rows|::Dispatch {
+                                                                subjects: dispatch.subjects,
+                                                                arms: dispatch.arms,
+                                                                terminal: true
+                                                            };
+                                                            let result: u32 = stack.machine_result;
+                                                            expand_row(tables, resolved, typed, work, row, result, dispatch.source_span.span, stack, program);
+                                                        }
                                                     };
                                                 },
                                                 |flow|::StatementNode::Transition { value } -> {
