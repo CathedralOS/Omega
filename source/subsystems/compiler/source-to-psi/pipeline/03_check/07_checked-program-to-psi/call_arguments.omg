@@ -83,7 +83,7 @@ public machine append(
                 !|types|::accepts_call_argument(@typed.pool, ty, program.insts[slot].type_id) -> false,
                 declare && order >= input.boundary_param_order.length -> false,
                 primitive && (!|scalar|::same_type(carrier, carriers[slot]) || !scalar_argument(carrier, values[slot], declare, input)) -> false,
-                !primitive && !borrow(typed, ty, places[slot], rows, declare, input) -> false,
+                !primitive && !structural_argument(typed, ty, places[slot], rows, declare, input) -> false,
                 _ -> {
                     match declare && order < input.boundary_param_order.length {
                         true -> {
@@ -122,7 +122,7 @@ machine scalar_argument(
 
 // The formal chooses the access granted by this call. A shared
 // reborrow never upgrades the caller's original loan.
-machine borrow(
+machine structural_argument(
     typed: @|types|::TypedSyntaxSideTable,
     ty: u32,
     place: |projection|::Place,
@@ -130,20 +130,27 @@ machine borrow(
     declare: bool,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool {
-    let access: u8 = |projection|::borrow_access(|types|::type_data_b(@typed.pool, ty));
+    let access: u8 = match {
+        |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE -> |projection|::borrow_access(|types|::type_data_b(@typed.pool, ty)),
+        |projection|::nominal(@typed.pool, ty) && place.seg_count == 0 -> |tags|::ACCESS_OWNED,
+        _ -> 0
+    };
     let at: u64 = input.struct_arg_count;
     let param: u64 = input.boundary_struct_param_count;
     let position: u64 = param -| rows.first_param;
     transition {
-        place.id == 0 || access == 0 || |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_REFERENCE -> false,
-        place.access != access && place.access != |tags|::ACCESS_MUTABLE_BORROW -> false,
+        place.id == 0 || access == 0 -> false,
+        place.access != access && !(access == |tags|::ACCESS_SHARED_BORROW && place.access == |tags|::ACCESS_MUTABLE_BORROW) -> false,
         at >= input.struct_args.length || at -| rows.first_struct >= 16 -> false,
         declare && (param >= input.boundary_struct_params.length || position >= |codec|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS) -> false,
         _ -> {
             let id: u64 = place.storage;
-            transition id > 0 && id <= input.structural_type_count && id <= input.structural_types.length {
-                false -> false,
-                true -> {
+            transition {
+                id == 0 || id > input.structural_type_count || id > input.structural_types.length -> false,
+                // An unrestricted argument copies its payload. A move would
+                // also need transfer and cleanup records for the caller.
+                access == |tags|::ACCESS_OWNED && input.structural_types[id - 1].multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
+                _ -> {
                     match declare && param < input.boundary_struct_params.length {
                         true -> {
                             input.boundary_struct_params[param] = |codec|::PublishedBoundaryStructuralParam {
