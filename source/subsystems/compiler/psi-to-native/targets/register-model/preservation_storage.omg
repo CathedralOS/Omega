@@ -150,8 +150,7 @@ machine clear_covered(
             flags[flag_index] = false;
             clear_covered(flags, count, flag_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -335,7 +334,7 @@ public machine validate_preservation_storage_catalog(
         transition group_index < groups.length {
             true -> {
                 let g: PreservationStorageGroup = groups[group_index];
-                transition g.name.start >= g.name.end {
+                transition g.name.start >= g.name.end || g.name.end > group_name_pool.length {
                     true -> fail_ps(PRES_STOR_ERR_EMPTY_GROUP_NAME, g.id, 0u16),
                     _ -> {
                         transition group_name_seen_before(groups, group_name_pool, group_index, 0u64) {
