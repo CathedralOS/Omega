@@ -101,3 +101,32 @@ public machine test_duplicate_roots_and_invalid_module_pages()
     pages[1].parsed.roots.tables.text.sources[0].generation = 1u32;
     check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
 }
+
+public machine test_named_constraint_uses_its_carrier_across_pages()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "data Plan { seal: Seal in Issued; }data Seal {} data Other {} domain Other::Issued; domain Seal::Issued;";
+    mutable files: [|custody|::SourceFile; 2] = [file(0, 0, 35), file(1, 35, 69)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 3u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(symbols.domain_count == 2 && bindings[0].type_syms[0] == bindings[1].root_syms[0]);
+
+    // Keep Other::Issued visible while removing Seal::Issued. The bare
+    // constraint must still fail at the original spelling in the first file.
+    files[1] = file(1, 35, 48);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 3u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
+            check(source_id == 0 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
+            check(refusal.span_start == 26 && refusal.span_end == 32);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
