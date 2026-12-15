@@ -112,27 +112,62 @@ pub(super) fn substitute_widths(
     Ok(())
 }
 
+/// Declaration copying and value substitution share the original operand slice.
+/// Repeated parameters keep their first binding, even when its value is open.
+pub(super) struct ParameterBindings<'application> {
+    operands: &'application [Operand],
+    strictly_ordered: bool,
+}
+
+impl<'application> ParameterBindings<'application> {
+    pub(super) fn new(operands: &'application [Operand]) -> Self {
+        let strictly_ordered = operands
+            .windows(2)
+            .all(|pair| symbol_order(pair[0].parameter) < symbol_order(pair[1].parameter));
+        Self {
+            operands,
+            strictly_ordered,
+        }
+    }
+
+    pub(super) fn get(&self, symbol: SymbolHandle) -> Option<&'application Operand> {
+        if !symbol.is_valid() {
+            return None;
+        }
+        if let [single] = self.operands {
+            return (single.parameter == symbol).then_some(single);
+        }
+        if self.strictly_ordered {
+            let index = self
+                .operands
+                .binary_search_by_key(&symbol_order(symbol), |operand| {
+                    symbol_order(operand.parameter)
+                })
+                .ok()?;
+            return Some(&self.operands[index]);
+        }
+        self.operands
+            .iter()
+            .find(|operand| operand.parameter == symbol)
+    }
+}
+
 /// Substitutes closed static values for value parameters in expressions written
 /// since `expression_start` (contracts and body). Bare parameter names become
 /// typed literals; struct and array projections over materialized literals are folded.
 pub(super) fn substitute_values(
     program: &mut TypedTrees,
     expression_start: usize,
-    operands: &[Operand],
+    bindings: &ParameterBindings<'_>,
 ) -> Served<()> {
     if expression_start > program.expression_table.expression_count()
-        || operands
+        || bindings
+            .operands
             .iter()
             .all(|operand| operand.closed_value.is_none())
     {
         return Ok(());
     }
-    let value_of = |symbol: SymbolHandle| {
-        operands
-            .iter()
-            .find(|operand| operand.parameter == symbol)
-            .and_then(|operand| operand.closed_value.as_ref())
-    };
     let mut named = Vec::new();
     let mut projection_candidates = Vec::new();
     for (handle, node) in program
@@ -141,11 +176,12 @@ pub(super) fn substitute_values(
     {
         match node {
             ExpressionNode::Name(path)
-                if path.symbol.is_valid()
-                    && !path.static_application.is_valid()
-                    && path.members.count() == 1 =>
+                if !path.static_application.is_valid() && path.members.count() == 1 =>
             {
-                if let Some(value) = value_of(path.symbol) {
+                if let Some(value) = bindings
+                    .get(path.symbol)
+                    .and_then(|operand| operand.closed_value.as_ref())
+                {
                     named.push((handle, value));
                 }
             }

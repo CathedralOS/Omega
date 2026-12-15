@@ -3250,6 +3250,60 @@ fn constructed_type_arguments_keep_their_supplying_binders_open() {
 /// refused rather than settled at `256`. A `u128` value past every host
 /// `i128` stays exact, and an unbound `Count` leaves the argument as written.
 #[test]
+fn static_parameter_lookup_preserves_binding_order_and_generation() {
+    use super::substitution::{ParameterBindings, substitute_values};
+    use typed_trees::static_operand_binding::{Operand, Value};
+
+    let parameter = SymbolHandle::from_parts(20, 1);
+    let next_generation = SymbolHandle::from_parts(20, 2);
+    let binding = |symbol, closed: Option<bool>| Operand {
+        parameter: symbol,
+        identity: closed.map_or(super::Identity::Declaration(symbol), |value| {
+            super::Identity::Scalar(value.to_string())
+        }),
+        argument: argument(symbol, "Enabled"),
+        value: StaticMachineBindingValue::Const(TypeReferenceHandle::invalid()),
+        closed_value: closed.map(Value::Boolean),
+    };
+    let ordered = [
+        binding(parameter, None),
+        binding(next_generation, Some(true)),
+    ];
+    let bindings = ParameterBindings::new(&ordered);
+    let invalid = SymbolHandle::invalid();
+    let partial = [binding(invalid, None), binding(parameter, Some(true))];
+    assert!(ParameterBindings::new(&partial[..1]).get(invalid).is_none());
+    assert!(ParameterBindings::new(&partial).get(invalid).is_none());
+    assert!(bindings.get(parameter).unwrap().closed_value.is_none());
+    assert!(bindings.get(SymbolHandle::from_parts(20, 3)).is_none());
+    let mut program = TypedTrees::default();
+    let current = name(&mut program, parameter, "Enabled");
+    let replacement = name(&mut program, next_generation, "Enabled");
+    substitute_values(&mut program, 1, &bindings).unwrap();
+    assert!(matches!(
+        program.expression_table.expression(current),
+        ExpressionNode::Name(_)
+    ));
+    assert!(matches!(
+        program.expression_table.expression(replacement),
+        ExpressionNode::Boolean(true)
+    ));
+
+    let mut repeated = [binding(parameter, None), binding(parameter, Some(false))];
+    substitute_values(&mut program, 1, &ParameterBindings::new(&repeated)).unwrap();
+    assert!(matches!(
+        program.expression_table.expression(current),
+        ExpressionNode::Name(_)
+    ));
+    repeated.reverse();
+    substitute_values(&mut program, 1, &ParameterBindings::new(&repeated)).unwrap();
+    assert!(matches!(
+        program.expression_table.expression(current),
+        ExpressionNode::Boolean(false)
+    ));
+}
+
+#[test]
 fn a_substituted_const_expression_is_exact_in_its_parameter_type() {
     use crate::source_state::expression::{BinaryOperator, TableBinaryExpression};
     use numeric_literals::{IntegerLanding, IntegerLiteral, IntegerRadix, LandedIntegerType};

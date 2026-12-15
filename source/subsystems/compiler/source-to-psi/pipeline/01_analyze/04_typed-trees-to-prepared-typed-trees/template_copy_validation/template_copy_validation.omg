@@ -368,8 +368,7 @@ public machine lookup_copied_symbol(
     lookup_copied_symbol_loop(sorted_rebindings, 0u64, sorted_rebindings.length, original_symbol)
 }
 
-// Mirrors the zero-allocation 0/1-operand fast path in `copy_declarations_with_region_binders`
-// before falling back to binary search on sorted multi-operand parameter lists.
+// Membership in the ordered parameter slice used by declaration copying.
 public machine is_symbol_in_bound_operands(
     sorted_bound_parameters: @[SymbolKey],
     bound_count: u64,
@@ -378,7 +377,7 @@ public machine is_symbol_in_bound_operands(
     requires bound_count <= sorted_bound_parameters.length
 {
     match {
-        bound_count == 0u64 -> false,
+        candidate_symbol.arena_index == 0 || bound_count == 0 -> false,
         bound_count == 1u64 -> symbol_equal(sorted_bound_parameters[0u64], candidate_symbol),
         _ -> contains_symbol_binary_search_loop(sorted_bound_parameters, 0u64, bound_count, candidate_symbol)
     }
