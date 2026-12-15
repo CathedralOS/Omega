@@ -290,8 +290,7 @@ public machine claim_source_is_canonical(
             match source.content_claim == source.claim && source.content_version_is_entry && source.content_segment_len <= MAX_PATH_SEGMENTS && source.projection_len <= MAX_CONTENT_PROJECTIONS {
                 false -> false,
                 true ->
-                    projections_are_canonical(@source.projections[0u64..source.projection_len])
-                        && content_segments_are_nonempty(@source.content_segments[0u64..source.content_segment_len])
+                    projections_are_canonical(@source.projections[0u64..source.projection_len]) && content_segments_are_nonempty(@source.content_segments[0u64..source.content_segment_len])
             }
     };
     let paired_ok: bool = match source.has_entry && source.has_content {
