@@ -48,6 +48,9 @@ public const SEL_OP_ZEXT_U8: u8 = 32u8;
 public const SEL_OP_ZEXT_U16: u8 = 33u8;
 public const SEL_OP_ZEXT_U32: u8 = 34u8;
 public const SEL_OP_MUL_ADD_SHIFTED: u8 = 35u8;
+public const SEL_OP_SEXT_I8: u8 = 36u8;
+public const SEL_OP_SEXT_I16: u8 = 37u8;
+public const SEL_OP_SEXT_I32: u8 = 38u8;
 
 // Auxiliary tags (`auxiliary_kind`) for saturating 64-bit arithmetic and signed/unsigned division.
 public const SEL_ARITH_WRAPPING: u8 = 0u8;

@@ -109,6 +109,129 @@ machine map_scalar_type(
     }
 }
 
+data RawScalarTypeLookup [copy] {
+    found: bool;
+    scalar_type: |scalar_body|::ScalarType;
+}
+
+machine lookup_machine_value_raw_scalar_type(
+    blocks_table: @|scalar_body|::ScalarBlocks,
+    first_block: u64,
+    block_count: u64,
+    params: @[|scalar_body|::ScalarValue; 64],
+    param_base: u64,
+    param_count: u64,
+    ops: @[|scalar_body|::ScalarOperation; 64],
+    op_base: u64,
+    op_count: u64,
+    value_id: u64
+) -> RawScalarTypeLookup
+    requires first_block <= |scalar_body|::MAX_BLOCKS
+        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
+        && param_base <= 64u64
+        && param_count <= 64u64 - param_base
+        && op_base <= 64u64
+        && op_count <= 64u64 - op_base
+{
+    let from_param: RawScalarTypeLookup = scan_params(params, param_base, 0u64, param_count, value_id);
+    match from_param.found {
+        true -> from_param,
+        false -> {
+            let from_op: RawScalarTypeLookup = scan_ops(ops, op_base, 0u64, op_count, value_id);
+            match from_op.found {
+                true -> from_op,
+                false -> scan_block_params_across_blocks(blocks_table, first_block, 0u64, block_count, value_id)
+            }
+        }
+    }
+
+    machine scan_params(
+        param_table: @[|scalar_body|::ScalarValue; 64],
+        base: u64,
+        offset: u64,
+        count: u64,
+        wanted_id: u64
+    ) -> RawScalarTypeLookup
+        requires offset <= count && base <= 64u64 && count <= 64u64 - base
+        terminates by count - offset
+    {
+        transition offset < count {
+            false -> RawScalarTypeLookup { found: false, scalar_type: |scalar_body|::unsigned_type(64u16) },
+            true ->
+                match param_table[base + offset].id == wanted_id {
+                    true -> RawScalarTypeLookup { found: true, scalar_type: param_table[base + offset].scalar_type },
+                    false -> scan_params(param_table, base, offset + 1u64, count, wanted_id)
+                }
+        }
+    }
+
+    machine scan_ops(
+        op_table: @[|scalar_body|::ScalarOperation; 64],
+        base: u64,
+        offset: u64,
+        count: u64,
+        wanted_id: u64
+    ) -> RawScalarTypeLookup
+        requires offset <= count && base <= 64u64 && count <= 64u64 - base
+        terminates by count - offset
+    {
+        transition offset < count {
+            false -> RawScalarTypeLookup { found: false, scalar_type: |scalar_body|::unsigned_type(64u16) },
+            true ->
+                match op_table[base + offset].result.id == wanted_id {
+                    true -> RawScalarTypeLookup { found: true, scalar_type: op_table[base + offset].result.scalar_type },
+                    false -> scan_ops(op_table, base, offset + 1u64, count, wanted_id)
+                }
+        }
+    }
+
+    machine scan_one_block_params(
+        blocks: @|scalar_body|::ScalarBlocks,
+        base: u64,
+        offset: u64,
+        count: u64,
+        wanted_id: u64
+    ) -> RawScalarTypeLookup
+        requires offset <= count && base <= |scalar_body|::MAX_BLOCK_PARAMS && count <= |scalar_body|::MAX_BLOCK_PARAMS - base
+        terminates by count - offset
+    {
+        transition offset < count {
+            false -> RawScalarTypeLookup { found: false, scalar_type: |scalar_body|::unsigned_type(64u16) },
+            true ->
+                match blocks.params[base + offset].id == wanted_id {
+                    true -> RawScalarTypeLookup { found: true, scalar_type: blocks.params[base + offset].scalar_type },
+                    false -> scan_one_block_params(blocks, base, offset + 1u64, count, wanted_id)
+                }
+        }
+    }
+
+    machine scan_block_params_across_blocks(
+        blocks: @|scalar_body|::ScalarBlocks,
+        start_block: u64,
+        block_offset: u64,
+        total_blocks: u64,
+        wanted_id: u64
+    ) -> RawScalarTypeLookup
+        requires block_offset <= total_blocks && start_block <= |scalar_body|::MAX_BLOCKS && total_blocks <= |scalar_body|::MAX_BLOCKS - start_block
+        terminates by total_blocks - block_offset
+    {
+        transition block_offset < total_blocks {
+            false -> RawScalarTypeLookup { found: false, scalar_type: |scalar_body|::unsigned_type(64u16) },
+            true -> {
+                let row: |scalar_body|::ScalarBlock = blocks.rows[start_block + block_offset];
+                let found: RawScalarTypeLookup = match row.first_param <= |scalar_body|::MAX_BLOCK_PARAMS && row.param_count <= |scalar_body|::MAX_BLOCK_PARAMS - row.first_param {
+                    true -> scan_one_block_params(blocks, row.first_param, 0u64, row.param_count, wanted_id),
+                    false -> RawScalarTypeLookup { found: false, scalar_type: |scalar_body|::unsigned_type(64u16) }
+                };
+                match found.found {
+                    true -> found,
+                    false -> scan_block_params_across_blocks(blocks, start_block, block_offset + 1u64, total_blocks, wanted_id)
+                }
+            }
+        }
+    }
+}
+
 machine lookup_machine_value_scalar_type(
     blocks_table: @|scalar_body|::ScalarBlocks,
     first_block: u64,
@@ -128,108 +251,21 @@ machine lookup_machine_value_scalar_type(
         && op_base <= 64u64
         && op_count <= 64u64 - op_base
 {
-    let from_param: u8 = scan_params(params, param_base, 0u64, param_count, value_id);
-    match from_param != 255u8 {
-        true -> from_param,
-        false -> {
-            let from_op: u8 = scan_ops(ops, op_base, 0u64, op_count, value_id);
-            match from_op != 255u8 {
-                true -> from_op,
-                false -> {
-                    let from_block_param: u8 = scan_block_params_across_blocks(blocks_table, first_block, 0u64, block_count, value_id);
-                    match from_block_param != 255u8 {
-                        true -> from_block_param,
-                        false -> |abstract_ir|::SCALAR_TYPE_U64
-                    }
-                }
-            }
-        }
-    }
-
-    machine scan_params(
-        param_table: @[|scalar_body|::ScalarValue; 64],
-        base: u64,
-        offset: u64,
-        count: u64,
-        wanted_id: u64
-    ) -> u8
-        requires offset <= count && base <= 64u64 && count <= 64u64 - base
-        terminates by count - offset
-    {
-        transition offset < count {
-            false -> 255u8,
-            true ->
-                match param_table[base + offset].id == wanted_id {
-                    true -> map_scalar_type(param_table[base + offset].scalar_type),
-                    false -> scan_params(param_table, base, offset + 1u64, count, wanted_id)
-                }
-        }
-    }
-
-    machine scan_ops(
-        op_table: @[|scalar_body|::ScalarOperation; 64],
-        base: u64,
-        offset: u64,
-        count: u64,
-        wanted_id: u64
-    ) -> u8
-        requires offset <= count && base <= 64u64 && count <= 64u64 - base
-        terminates by count - offset
-    {
-        transition offset < count {
-            false -> 255u8,
-            true ->
-                match op_table[base + offset].result.id == wanted_id {
-                    true -> map_scalar_type(op_table[base + offset].result.scalar_type),
-                    false -> scan_ops(op_table, base, offset + 1u64, count, wanted_id)
-                }
-        }
-    }
-
-    machine scan_one_block_params(
-        blocks: @|scalar_body|::ScalarBlocks,
-        base: u64,
-        offset: u64,
-        count: u64,
-        wanted_id: u64
-    ) -> u8
-        requires offset <= count && base <= |scalar_body|::MAX_BLOCK_PARAMS && count <= |scalar_body|::MAX_BLOCK_PARAMS - base
-        terminates by count - offset
-    {
-        transition offset < count {
-            false -> 255u8,
-            true ->
-                match blocks.params[base + offset].id == wanted_id {
-                    true -> map_scalar_type(blocks.params[base + offset].scalar_type),
-                    false -> scan_one_block_params(blocks, base, offset + 1u64, count, wanted_id)
-                }
-        }
-    }
-
-    machine scan_block_params_across_blocks(
-        blocks: @|scalar_body|::ScalarBlocks,
-        start_block: u64,
-        block_offset: u64,
-        total_blocks: u64,
-        wanted_id: u64
-    ) -> u8
-        requires block_offset <= total_blocks && start_block <= |scalar_body|::MAX_BLOCKS && total_blocks <= |scalar_body|::MAX_BLOCKS - start_block
-        terminates by total_blocks - block_offset
-    {
-        transition block_offset < total_blocks {
-            false -> 255u8,
-            true -> {
-                let row: |scalar_body|::ScalarBlock = blocks.rows[start_block + block_offset];
-                let found: u8 = match row.first_param <= |scalar_body|::MAX_BLOCK_PARAMS && row.param_count <= |scalar_body|::MAX_BLOCK_PARAMS - row.first_param {
-                    true -> scan_one_block_params(blocks, row.first_param, 0u64, row.param_count, wanted_id),
-                    false -> 255u8
-                };
-                match found != 255u8 {
-                    true -> found,
-                    false -> scan_block_params_across_blocks(blocks, start_block, block_offset + 1u64, total_blocks, wanted_id)
-                }
-            }
-        }
+    let raw: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
+        blocks_table,
+        first_block,
+        block_count,
+        params,
+        param_base,
+        param_count,
+        ops,
+        op_base,
+        op_count,
+        value_id
+    );
+    match raw.found {
+        true -> map_scalar_type(raw.scalar_type),
+        false -> |abstract_ir|::SCALAR_TYPE_U64
     }
 }
 
@@ -339,17 +375,50 @@ machine translate_scalar_ops(
                     true
                 },
                 op_kind == |scalar_body|::INTEGER_WIDEN -> {
-                    out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
-                        operation_kind: |abstract_ir|::ADMIT_OP_COPY_VALUE,
-                        result_value_id: op.result.id,
-                        left_value_id: op.left,
-                        result_scalar_type: mapped_result_type,
-                        register_class: |abstract_ir|::REG_CLASS_GPR64,
-                        scalar_application_kind: 1u8,
-                        carrier_matches_result: true,
-                        ..
-                    };
-                    true
+                    let src_lookup: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
+                        blocks_table,
+                        first_block,
+                        block_count,
+                        params,
+                        machine_param_base,
+                        machine_param_count,
+                        ops,
+                        machine_op_base,
+                        machine_op_count,
+                        op.left
+                    );
+                    let int_tag: u8 = |scalar_body|::unsigned_type(64u16).tag;
+                    let src_ty: |scalar_body|::ScalarType = src_lookup.scalar_type;
+                    let dst_ty: |scalar_body|::ScalarType = op.result.scalar_type;
+                    let src_w_ok: bool = src_ty.width == 8u16 || src_ty.width == 16u16 || src_ty.width == 32u16 || src_ty.width == 64u16;
+                    let sign_ok: bool = !src_ty.signed || dst_ty.signed;
+                    let widen_ok: bool = src_lookup.found && src_ty.tag == int_tag && dst_ty.tag == int_tag && src_w_ok && dst_ty.width >= src_ty.width && sign_ok;
+                    match widen_ok {
+                        false -> false,
+                        true -> {
+                            let widen_op: u8 = match {
+                                src_ty.width == 64u16 -> |abstract_ir|::ADMIT_OP_COPY_VALUE,
+                                src_ty.signed -> |abstract_ir|::ADMIT_OP_SEXT,
+                                _ -> |abstract_ir|::ADMIT_OP_ZEXT
+                            };
+                            let ext_bits: u64 = match src_ty.width == 64u16 {
+                                true -> 0u64,
+                                false -> src_ty.width as u64
+                            };
+                            out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
+                                operation_kind: widen_op,
+                                result_value_id: op.result.id,
+                                left_value_id: op.left,
+                                immediate_magnitude: ext_bits,
+                                result_scalar_type: mapped_result_type,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                scalar_application_kind: 1u8,
+                                carrier_matches_result: true,
+                                ..
+                            };
+                            true
+                        }
+                    }
                 },
                 op_kind == |scalar_body|::INTEGER_BITWISE_AND || op_kind == |scalar_body|::INTEGER_BITWISE_OR || op_kind == |scalar_body|::INTEGER_BITWISE_XOR -> {
                     let admit_kind: u8 = match op_kind {

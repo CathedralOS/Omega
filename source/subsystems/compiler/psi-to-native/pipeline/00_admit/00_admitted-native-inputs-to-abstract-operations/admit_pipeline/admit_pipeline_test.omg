@@ -246,3 +246,44 @@ public machine test_refuses_storage_access_and_unsupported_op(
     let missing_entry_block: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
     require_ok(missing_entry_block == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
 }
+
+public machine test_admits_zext_sext_and_refuses_invalid_width_or_result_type(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    // Positive twin: ADMIT_OP_ZEXT (8) and ADMIT_OP_SEXT (16) admit cleanly with integer results.
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operations[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ZEXT,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        immediate_magnitude: 8u64,
+        scalar_application_kind: 1u8,
+        carrier_matches_result: true,
+        ..
+    };
+    let zext_ok: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(zext_ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+
+    bufs.input_program.operations[1u64].operation_kind = |abstract_ir|::ADMIT_OP_SEXT;
+    bufs.input_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.input_program.operations[1u64].immediate_magnitude = 16u64;
+    let sext_ok: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(sext_ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
+
+    // Negative twin 1: unsupported source width (24 bits) fails closed.
+    bufs.input_program.operations[1u64].immediate_magnitude = 24u64;
+    let bad_w: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(bad_w == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
+
+    // Negative twin 2: non-integer result type (BOOL) fails closed.
+    bufs.input_program.operations[1u64].immediate_magnitude = 8u64;
+    bufs.input_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
+    let bad_ty: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
+    require_ok(bad_ty == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP && !bufs.abstract_program.admitted);
+}
+

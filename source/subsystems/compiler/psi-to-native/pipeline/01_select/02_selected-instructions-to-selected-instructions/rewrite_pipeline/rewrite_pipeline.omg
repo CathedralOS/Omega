@@ -503,7 +503,8 @@ machine opcode_is_cse_eligible(
         || opcode == |selected_ir|::SEL_OP_OR_RI || opcode == |selected_ir|::SEL_OP_XOR_RR || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RR
         || opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR
         || opcode == |selected_ir|::SEL_OP_SHR_S_RI || opcode == |selected_ir|::SEL_OP_ZEXT_U8 || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32
-        || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR
+        || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_SEXT_I8 || opcode == |selected_ir|::SEL_OP_SEXT_I16
+        || opcode == |selected_ir|::SEL_OP_SEXT_I32
 }
 
 machine opcode_is_commutative_rr(
@@ -953,6 +954,30 @@ machine try_fold_constant_or_self_cancel(
         lhs_known && op == |selected_ir|::SEL_OP_ZEXT_U8 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & 255u64, copy_src: 0u64 },
         lhs_known && op == |selected_ir|::SEL_OP_ZEXT_U16 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & 65535u64, copy_src: 0u64 },
         lhs_known && op == |selected_ir|::SEL_OP_ZEXT_U32 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val & 4294967295u64, copy_src: 0u64 },
+        lhs_known && op == |selected_ir|::SEL_OP_SEXT_I8 -> {
+            let low: u64 = lhs_val & 255u64;
+            let ext: u64 = match (low & 128u64) != 0u64 {
+                true -> low | 18446744073709551360u64,
+                false -> low
+            };
+            ConstantFoldOutcome { kind: 1u8, value: ext, copy_src: 0u64 }
+        },
+        lhs_known && op == |selected_ir|::SEL_OP_SEXT_I16 -> {
+            let low: u64 = lhs_val & 65535u64;
+            let ext: u64 = match (low & 32768u64) != 0u64 {
+                true -> low | 18446744073709486080u64,
+                false -> low
+            };
+            ConstantFoldOutcome { kind: 1u8, value: ext, copy_src: 0u64 }
+        },
+        lhs_known && op == |selected_ir|::SEL_OP_SEXT_I32 -> {
+            let low: u64 = lhs_val & 4294967295u64;
+            let ext: u64 = match (low & 2147483648u64) != 0u64 {
+                true -> low | 18446744069414584320u64,
+                false -> low
+            };
+            ConstantFoldOutcome { kind: 1u8, value: ext, copy_src: 0u64 }
+        },
         // 3. Absorbing and multiplicative/bitwise identities with one known constant.
         op == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && ((rhs_known && rhs_val == 0u64) || (lhs_known && lhs_val == 0u64)) ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
@@ -2246,7 +2271,8 @@ machine opcode_is_pure_dce_candidate(
         || opcode == |selected_ir|::SEL_OP_XOR_RR || opcode == |selected_ir|::SEL_OP_XOR_RI || opcode == |selected_ir|::SEL_OP_SHL_RR || opcode == |selected_ir|::SEL_OP_SHL_RI
         || opcode == |selected_ir|::SEL_OP_SHR_U_RR || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RR || opcode == |selected_ir|::SEL_OP_SHR_S_RI
         || opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR || opcode == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED || opcode == |selected_ir|::SEL_OP_ZEXT_U8
-        || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_MAT_BOOL
+        || opcode == |selected_ir|::SEL_OP_ZEXT_U16 || opcode == |selected_ir|::SEL_OP_ZEXT_U32 || opcode == |selected_ir|::SEL_OP_SEXT_I8
+        || opcode == |selected_ir|::SEL_OP_SEXT_I16 || opcode == |selected_ir|::SEL_OP_SEXT_I32 || opcode == |selected_ir|::SEL_OP_MAT_BOOL
 }
 
 machine opcode_reads_left_operand(
