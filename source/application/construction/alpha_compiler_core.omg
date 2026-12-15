@@ -237,6 +237,7 @@ public data CompilerState {
     used_exit: u64;
     out: [u8; 393216];
     out_len: u64;
+    pending_push: bool;
     pos: u64;
     err: u64;
     tok_kind: u64;
@@ -668,6 +669,7 @@ public machine emit_jmp(
     st: @mutable CompilerState,
     target: u64
 ) -> u64 {
+    finish_push(st);
     emit_u8(st, OP_JMP);
     let patch: u64 = st.out_len;
     emit_u64(st, target);
@@ -678,6 +680,7 @@ public machine emit_call(
     st: @mutable CompilerState,
     target: u64
 ) -> u64 {
+    finish_push(st);
     emit_u8(st, OP_CALL);
     let patch: u64 = st.out_len;
     emit_u64(st, target);
@@ -690,6 +693,7 @@ public machine emit_jcc(
     reg: u8,
     target: u64
 ) -> u64 {
+    finish_push(st);
     emit_u8(st, op);
     emit_u8(st, reg);
     let patch: u64 = st.out_len;
@@ -704,6 +708,7 @@ public machine emit_jcmp(
     b: u8,
     target: u64
 ) -> u64 {
+    finish_push(st);
     emit_u8(st, op);
     emit_u8(st, a);
     emit_u8(st, b);
@@ -712,19 +717,40 @@ public machine emit_jcmp(
     patch
 }
 
+// Keep the most recent store at SP until a second push, call or
+// branch needs the usual next-free-slot convention. A matching pop
+// in the same straight-line region can load directly from SP.
+machine finish_push(
+    st: @mutable CompilerState
+) {
+    match st.pending_push {
+        true -> {
+            emit_rr(st, OP_ADD, REG_SP, REG_WORD);
+            st.pending_push = false;
+        },
+        _ -> {}
+    };
+}
+
 public machine emit_push(
     st: @mutable CompilerState,
     reg: u8
 ) {
+    finish_push(st);
     emit_rr(st, OP_STORE, REG_SP, reg);
-    emit_rr(st, OP_ADD, REG_SP, REG_WORD);
+    st.pending_push = true;
 }
 
 public machine emit_pop(
     st: @mutable CompilerState,
     reg: u8
 ) {
-    emit_rr(st, OP_SUB, REG_SP, REG_WORD);
+    match st.pending_push {
+        true -> {
+            st.pending_push = false;
+        },
+        _ -> emit_rr(st, OP_SUB, REG_SP, REG_WORD)
+    };
     emit_rr(st, OP_LOAD, reg, REG_SP);
 }
 
