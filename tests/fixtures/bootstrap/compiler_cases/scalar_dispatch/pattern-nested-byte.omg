@@ -1,0 +1,9 @@
+machine pick(key: u8, inner: u8) -> u8 {
+    transition key {
+        1 -> { transition inner { 1 -> 7, _ -> 8 } },
+        256 -> 42,
+        _ -> 6
+    }
+}
+
+machine main() -> u8 { pick(1, 1) }
