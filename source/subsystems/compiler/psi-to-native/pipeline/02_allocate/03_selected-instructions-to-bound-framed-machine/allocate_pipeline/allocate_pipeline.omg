@@ -16,6 +16,7 @@ use {home_assignment}/exact_home_solver.omg as exact;
 use {home_assignment}/production.omg;
 
 const MAX_TRACKED_VREGS: u64 = 1025u64;
+const MAX_FLOW_EDGES: u64 = 2u64 * |selected_ir|::MAX_SELECTED_BLOCKS;
 const MAX_PHYS_POOL: u64 = 16u64;
 const FRAME_ALIGN_BYTES: u64 = 16u64;
 
@@ -716,10 +717,10 @@ machine prefer_return_register(
 // parameters. Solve each word independently. Edge moves have already been
 // materialized by selection, so no parameter substitutions remain.
 data ControlFlow {
-    edges: [|flow|::LivenessEdge; 32];
+    edges: [|flow|::LivenessEdge; MAX_FLOW_EDGES];
     edge_count: u64;
-    transfers: [|flow|::BlockTransferSummary; 16];
-    live: [|flow|::BlockLiveState; 16];
+    transfers: [|flow|::BlockTransferSummary; |selected_ir|::MAX_SELECTED_BLOCKS];
+    live: [|flow|::BlockLiveState; |selected_ir|::MAX_SELECTED_BLOCKS];
     conflicts: [u64; 256];
     crossing: [u64; 2];
     parameters: [u64; 2];
@@ -733,7 +734,7 @@ machine block_index(
     wanted: u64,
     index: u64
 ) -> u64
-    requires start <= 16u64 && count <= 16u64 - start && index <= count
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && index <= count
     terminates by count - index
 {
     transition index < count {
@@ -754,11 +755,11 @@ machine add_successor(
     source: u64,
     target: u64
 ) -> bool
-    requires start <= 16u64 && count <= 16u64 - start
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start
 {
     let successor: u64 = block_index(program, start, count, target, 0u64);
     let edge: u64 = graph.edge_count;
-    transition successor < count && edge < 32u64 {
+    transition successor < count && edge < MAX_FLOW_EDGES {
         false -> false,
         true -> {
             graph.edges[edge] = |flow|::LivenessEdge {
@@ -780,7 +781,7 @@ machine add_terminator(
     count: u64,
     source: u64
 ) -> bool
-    requires start <= 16u64 && count <= 16u64 - start && source < count
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && source < count
 {
     let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[start + source];
     let kind: u8 = term.terminator_kind;
@@ -847,7 +848,7 @@ machine scan_reverse(
     kills: u64,
     emit: bool
 )
-    requires word < 2u64 && block < 16u64 && start <= 64u64 && remaining <= 64u64 - start
+    requires word < 2u64 && block < |selected_ir|::MAX_SELECTED_BLOCKS && start <= 64u64 && remaining <= 64u64 - start
     terminates by remaining
 {
     transition remaining > 0u64 {
@@ -967,11 +968,11 @@ machine scan_blocks(
     block: u64,
     emit: bool
 ) -> bool
-    requires start <= 16u64 && count <= 16u64 - start && block <= count && word < 2u64
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && block <= count && word < 2u64
     terminates by count - block
 {
-    transition block < count && block < 16u64 {
-        false -> true,
+    transition block < count && block < |selected_ir|::MAX_SELECTED_BLOCKS {
+        false -> block == count,
         true -> {
             let row: |selected_ir|::SelectedBlockEntry = program.blocks[start + block];
             let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[start + block];
@@ -1003,11 +1004,19 @@ machine solve_word(
     count: u64,
     word: u64
 ) -> bool
-    requires start <= 16u64 && count <= 16u64 - start && word < 2u64
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && word < 2u64
 {
     let edges: u64 = state.graph.edge_count;
     let entry: u64 = state.graph.entry;
-    transition edges <= 32u64 && entry < count && entry < 16u64 && scan_blocks(program, state, start, count, word, 0u64, false) {
+    transition edges <= MAX_FLOW_EDGES && entry < count && entry < |selected_ir|::MAX_SELECTED_BLOCKS && scan_blocks(
+            program,
+            state,
+            start,
+            count,
+            word,
+            0u64,
+            false
+        ) {
         false -> false,
         true -> {
             let substitutions: [|flow|::EdgeSubPair; 1] = [|flow|::EdgeSubPair { parameter: 0u32, argument: 0u32 }];

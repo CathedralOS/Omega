@@ -159,6 +159,68 @@ machine seed_constant_add_input(
     };
 }
 
+public machine test_full_block_span_and_capacity_refusal(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    // Keep the entry sum live through a full page of forward edges. The
+    // last target must survive selection, allocation and branch patching.
+    seed_constant_add_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    let count: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
+    require_ok(count > 32u64);
+    bufs.input_program.block_count = count;
+    bufs.input_program.functions[0].blocks_len = count;
+    link(@mutable bufs.input_program.blocks[..], 0u64);
+    let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(full.admitted && full.image_byte_length > 0u64);
+    require_ok(bufs.workspace.bound_program.block_count == count);
+    bufs.input_program.block_count = count + 1u64;
+    let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!over.admitted && over.failed_stage == |driver|::STAGE_ADMIT);
+    require_ok(over.status_code == |abstract_ir|::ADMIT_REFUSAL_CAPACITY && over.image_byte_length == 0u64);
+
+    machine link(
+        blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+        index: u64
+    )
+        requires index <
+        blocks.length
+        terminates by
+        blocks.length - index
+    {
+        transition index + 1u64 < blocks.length {
+            true -> {
+                blocks[index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
+                blocks[index].terminator_value_id = 0u64;
+                blocks[index].terminator_return_kind = 0u8;
+                blocks[index].true_target_block = index + 2u64;
+                blocks[index + 1u64] = |abstract_ir|::AdmittedBlockInput {
+                    block_id: index + 2u64,
+                    operations_start: 3u64,
+                    terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+                    terminator_value_id: 3u64,
+                    terminator_return_kind: 1u8,
+                    ..
+                };
+                link(blocks, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine test_linux_dying_copy_adds_no_code(
     bufs: @mutable CanonicalNativeTestBufs
 )
@@ -777,8 +839,7 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     require_ok(elf_res.entry_machine_id == 1u64 && elf_res.machine_count == 1u64);
     require_ok(elf_res.text_file_offset > 0u64 && elf_res.entry_address > 0u64);
     require_ok(|closed_module|::digest32_eq(@elf_res.program_fingerprint, @pub_res.fingerprint));
-    require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[0] == 49u8
-        && bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[1] == 192u8);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[0] == 49u8 && bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[1] == 192u8);
 
     // 2. Undersized 1-byte output buffer reports EMIT_REFUSAL_BUFFER_TOO_SMALL across ELF64, PE64, and Mach-O.
     let elf_small: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
@@ -787,8 +848,7 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[0u64..1u64]
     );
-    require_ok(!elf_small.admitted && elf_small.failed_stage == |driver|::STAGE_EMIT
-        && elf_small.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
+    require_ok(!elf_small.admitted && elf_small.failed_stage == |driver|::STAGE_EMIT && elf_small.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
 
     let win_small: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
         @bufs.psiart_bytes[0u64..pub_res.written],
@@ -796,8 +856,7 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[0u64..1u64]
     );
-    require_ok(!win_small.admitted && win_small.failed_stage == |driver|::STAGE_EMIT
-        && win_small.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
+    require_ok(!win_small.admitted && win_small.failed_stage == |driver|::STAGE_EMIT && win_small.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
 
     let mac_small: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
         @bufs.psiart_bytes[0u64..pub_res.written],
@@ -805,6 +864,5 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[0u64..1u64]
     );
-    require_ok(!mac_small.admitted && mac_small.failed_stage == |driver|::STAGE_EMIT
-        && mac_small.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
+    require_ok(!mac_small.admitted && mac_small.failed_stage == |driver|::STAGE_EMIT && mac_small.status_code == |driver|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
 }

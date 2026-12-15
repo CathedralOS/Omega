@@ -94,8 +94,8 @@ public const ADMIT_REFUSAL_CAPACITY: u32 = 12u32;
 public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
 
 public const MAX_ABSTRACT_FUNCTIONS: u64 = 8u64;
-public const MAX_ABSTRACT_BLOCKS: u64 = 16u64;
 public const MAX_ABSTRACT_OPERATIONS: u64 = 64u64;
+public const MAX_ABSTRACT_BLOCKS: u64 = MAX_ABSTRACT_OPERATIONS;
 public const MAX_ABSTRACT_CALL_ARGS: u64 = 8u64;
 
 public data AdmittedCallingPolicyInput [copy] {
@@ -215,7 +215,7 @@ public data AdmittedNativeInputProgram {
     block_count: u64;
     operation_count: u64;
     functions: [AdmittedFunctionInput; 8];
-    blocks: [AdmittedBlockInput; 16];
+    blocks: [AdmittedBlockInput; MAX_ABSTRACT_BLOCKS];
     operations: [AdmittedOpInput; 64];
 }
 
@@ -289,15 +289,15 @@ public data AbstractOperationProgram {
     block_count: u64;
     operation_count: u64;
     functions: [AbstractFunctionEntry; 8];
-    blocks: [AbstractBlockEntry; 16];
+    blocks: [AbstractBlockEntry; MAX_ABSTRACT_BLOCKS];
     operations: [AbstractOperationEntry; 64];
-    terminators: [AbstractTerminatorEntry; 16];
+    terminators: [AbstractTerminatorEntry; MAX_ABSTRACT_BLOCKS];
 }
 
 public machine abstract_program_total_operations(
     program: @AbstractOperationProgram
 ) -> u64 {
-    mutable block_rows: [|control_defs|::AbstractBlockRow; 16];
+    mutable block_rows: [|control_defs|::AbstractBlockRow; MAX_ABSTRACT_BLOCKS];
     let bounded_blocks: u64 = match program.block_count <= MAX_ABSTRACT_BLOCKS {
         true -> program.block_count,
         false -> MAX_ABSTRACT_BLOCKS
@@ -307,7 +307,7 @@ public machine abstract_program_total_operations(
 
     machine copy_block_rows(
         source_program: @AbstractOperationProgram,
-        destination_rows: @mutable [|control_defs|::AbstractBlockRow; 16],
+        destination_rows: @mutable [|control_defs|::AbstractBlockRow; MAX_ABSTRACT_BLOCKS],
         block_index: u64,
         limit: u64
     )
@@ -359,7 +359,7 @@ public machine abstract_program_find_block(
     program: @AbstractOperationProgram,
     block_id: u64
 ) -> |control_defs|::OptIndex {
-    mutable block_rows: [|control_defs|::AbstractBlockRow; 16];
+    mutable block_rows: [|control_defs|::AbstractBlockRow; MAX_ABSTRACT_BLOCKS];
     let bounded_blocks: u64 = match program.block_count <= MAX_ABSTRACT_BLOCKS {
         true -> program.block_count,
         false -> MAX_ABSTRACT_BLOCKS
@@ -369,7 +369,7 @@ public machine abstract_program_find_block(
 
     machine copy_block_rows(
         source_program: @AbstractOperationProgram,
-        destination_rows: @mutable [|control_defs|::AbstractBlockRow; 16],
+        destination_rows: @mutable [|control_defs|::AbstractBlockRow; MAX_ABSTRACT_BLOCKS],
         block_index: u64,
         limit: u64
     )

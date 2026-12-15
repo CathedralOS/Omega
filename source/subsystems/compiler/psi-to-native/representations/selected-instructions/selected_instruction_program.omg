@@ -121,8 +121,8 @@ public const REWRITE_REFUSAL_INVALID_SPAN: u32 = 204u32;
 public const REWRITE_REFUSAL_INVALID_CONDITION: u32 = 205u32;
 
 public const MAX_SELECTED_FUNCTIONS: u64 = 8u64;
-public const MAX_SELECTED_BLOCKS: u64 = 16u64;
 public const MAX_SELECTED_INSTRUCTIONS: u64 = 64u64;
+public const MAX_SELECTED_BLOCKS: u64 = MAX_SELECTED_INSTRUCTIONS;
 
 public data SelectedFunctionEntry [copy] {
     machine_id: u64;
@@ -213,9 +213,9 @@ public data SelectedInstructionProgram {
     published_flag_units: u64;
     body_facts_digest: u64;
     functions: [SelectedFunctionEntry; 8];
-    blocks: [SelectedBlockEntry; 16];
+    blocks: [SelectedBlockEntry; MAX_SELECTED_BLOCKS];
     instructions: [SelectedInstructionEntry; 64];
-    terminators: [SelectedTerminatorEntry; 16];
+    terminators: [SelectedTerminatorEntry; MAX_SELECTED_BLOCKS];
 }
 
 public machine selected_program_has_opcode(
