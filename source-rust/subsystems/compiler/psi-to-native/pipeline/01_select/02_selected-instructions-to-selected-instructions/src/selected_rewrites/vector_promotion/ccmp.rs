@@ -136,10 +136,16 @@ fn ccmp_form_for(
     #[allow(clippy::wildcard_enum_match_arm)]
     // Targeted scalar-compare to ccmp recognizer; non-compare kinds return None.
     match inst.kind {
-        SelectedInstructionKind::CompareI64Zero if inst.operands.len() == 1 => {
+        SelectedInstructionKind::CompareI64Zero
+            if inst.operands.len() == 1
+                && inst.operands[0].access == RegisterOperandAccess::Use =>
+        {
             Some((CcmpForm::Imm(0), cond))
         }
-        SelectedInstructionKind::CompareI64Immediate { immediate } if inst.operands.len() == 1 => {
+        SelectedInstructionKind::CompareI64Immediate { immediate }
+            if inst.operands.len() == 1
+                && inst.operands[0].access == RegisterOperandAccess::Use =>
+        {
             let imm5 = match immediate {
                 IntegerValue::Unsigned(v) if v <= 31 => Some(v as u8),
                 IntegerValue::Signed(v) if (0..=31).contains(&v) => Some(v as u8),
@@ -147,7 +153,11 @@ fn ccmp_form_for(
             }?;
             Some((CcmpForm::Imm(imm5), cond))
         }
-        SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
+        SelectedInstructionKind::CompareI64
+            if inst.operands.len() == 2
+                && inst.operands[0].access == RegisterOperandAccess::Use
+                && inst.operands[1].access == RegisterOperandAccess::Use =>
+        {
             if materialize_boolean_kind(cond).is_some() {
                 Some((CcmpForm::Reg { swap: false }, cond))
             } else if allow_swap && materialize_boolean_kind(cond.swap_operands()).is_some() {
@@ -317,21 +327,28 @@ fn count_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Ve
 }
 
 #[inline]
-fn is_multi_def_vreg(is_multi_def: &[bool], v: VirtualRegisterId) -> bool {
-    is_multi_def.get(v.0 as usize).copied().unwrap_or(false)
+fn is_multi_def_vreg(is_multi_def: &[bool], vreg: VirtualRegisterId) -> bool {
+    is_multi_def.get(vreg.0 as usize).copied().unwrap_or(true)
+}
+
+#[derive(Clone, Copy, Default)]
+struct FlagTrack {
+    first_index: usize,
+    last_index: usize,
+    chain_len: usize,
+    live_plain_compare: Option<usize>,
 }
 
 #[derive(Default)]
 struct CcmpBlockScratch {
     const_01: StampMap<u8>,
     bool_chains: StampMap<ActiveBoolChain>,
-    flag_chain_idxs: Vec<usize>,
     chain_metas: StampMap<ChainMeta>,
     delete: Vec<bool>,
 }
 
-fn vreg_use_count(uses: &[usize], v: VirtualRegisterId) -> usize {
-    uses.get(v.0 as usize).copied().unwrap_or(0)
+fn vreg_use_count(uses: &[usize], vreg: VirtualRegisterId) -> usize {
+    uses.get(vreg.0 as usize).copied().unwrap_or(usize::MAX)
 }
 
 fn dec_vreg_use(uses: &mut [usize], v: VirtualRegisterId) {
@@ -495,12 +512,10 @@ fn fold_one_select_in_block(
 ) -> bool {
     scratch.const_01.clear();
     scratch.bool_chains.clear();
-    scratch.flag_chain_idxs.clear();
     let const_01 = &mut scratch.const_01;
     let bool_chains = &mut scratch.bool_chains;
-    let flag_chain_idxs = &mut scratch.flag_chain_idxs;
     let chain_metas = &mut scratch.chain_metas;
-    let mut live_plain_cmp: Option<usize> = None;
+    let mut flag_track = FlagTrack::default();
 
     for i in 0..block.instructions.len() {
         let inst = &block.instructions[i];
@@ -513,8 +528,9 @@ fn fold_one_select_in_block(
             && inst.operands[1].access == RegisterOperandAccess::Use
             && inst.operands[2].access == RegisterOperandAccess::Def
             && inst_reads_nzcv(inst, nzcv_units)
+            && !inst_writes_nzcv(inst, nzcv_units)
             && is_simple_inst(inst, has_mem_accesses, mem_access_insts)
-            && let Some(cmp2_idx) = live_plain_cmp
+            && let Some(cmp2_idx) = flag_track.live_plain_compare
             && !nzcv_live_after(block, i, nzcv_units)
         {
             let t_vreg = inst.operands[0].virtual_register;
@@ -637,6 +653,12 @@ fn fold_one_select_in_block(
                             has_mem_accesses,
                             mem_access_insts,
                         )
+                        && !other_origin_depends(
+                            origin_pairs,
+                            block.instructions[head_idx].id,
+                            None,
+                            use_counts,
+                        )
                         && let Some((head_form, _)) = ccmp_form_for(
                             &block.instructions[head_idx],
                             chain1.meta.head_cond,
@@ -713,15 +735,18 @@ fn fold_one_select_in_block(
         let inst = &block.instructions[i];
         if inst_writes_nzcv(inst, nzcv_units) {
             if is_plain_compare(inst.kind) {
-                flag_chain_idxs.clear();
-                flag_chain_idxs.push(i);
-                live_plain_cmp = Some(i);
-            } else if is_ccmp(inst.kind) && !flag_chain_idxs.is_empty() {
-                flag_chain_idxs.push(i);
-                live_plain_cmp = None;
+                flag_track = FlagTrack {
+                    first_index: i,
+                    last_index: i,
+                    chain_len: 1,
+                    live_plain_compare: Some(i),
+                };
+            } else if is_ccmp(inst.kind) && flag_track.chain_len > 0 {
+                flag_track.last_index = i;
+                flag_track.chain_len += 1;
+                flag_track.live_plain_compare = None;
             } else {
-                flag_chain_idxs.clear();
-                live_plain_cmp = None;
+                flag_track = FlagTrack::default();
             }
         }
 
@@ -753,15 +778,15 @@ fn fold_one_select_in_block(
                 kind if inst.operands.len() == 1
                     && inst.operands[0].access == RegisterOperandAccess::Def
                     && inst_reads_nzcv(inst, nzcv_units)
-                    && !flag_chain_idxs.is_empty() =>
+                    && flag_track.chain_len > 0 =>
                 {
                     if let Some(cond) = SelectI64Condition::from_materialize_boolean(kind) {
                         let meta = chain_metas
                             .get(inst.id.0)
                             .copied()
-                            .filter(|m| m.chain_len == flag_chain_idxs.len())
+                            .filter(|m| m.chain_len == flag_track.chain_len)
                             .or_else(|| {
-                                (flag_chain_idxs.len() == 1).then_some(ChainMeta {
+                                (flag_track.chain_len == 1).then_some(ChainMeta {
                                     head_cond: cond,
                                     out_cond: cond,
                                     uniform_op: None,
@@ -774,8 +799,8 @@ fn fold_one_select_in_block(
                                 vreg.0,
                                 ActiveBoolChain {
                                     mat_idx: i,
-                                    first_idx: flag_chain_idxs[0],
-                                    last_idx: *flag_chain_idxs.last().unwrap(),
+                                    first_idx: flag_track.first_index,
+                                    last_idx: flag_track.last_index,
                                     meta,
                                 },
                             );
@@ -861,5 +886,49 @@ fn cleanup_dead_materialize_i64(
             idx += 1;
             keep
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_model::{RegisterClassId, RegisterConstraintKey};
+    use selected_instructions::{SelectedInstructionProvenance, SelectedOperand};
+
+    #[test]
+    fn out_of_range_vreg_lookups_fail_closed() {
+        let uses = [0usize, 1usize];
+        let is_multi_def = [false, false];
+        assert_eq!(vreg_use_count(&uses, VirtualRegisterId(0)), 0);
+        assert_eq!(vreg_use_count(&uses, VirtualRegisterId(99)), usize::MAX);
+        assert!(!is_multi_def_vreg(&is_multi_def, VirtualRegisterId(0)));
+        assert!(is_multi_def_vreg(&is_multi_def, VirtualRegisterId(99)));
+    }
+
+    #[test]
+    fn ccmp_form_for_requires_use_operands() {
+        let mut compare = SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::CompareI64Immediate {
+                immediate: IntegerValue::Unsigned(3),
+            },
+            constraint: RegisterConstraintKey::instruction(1),
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(0),
+                access: RegisterOperandAccess::Def,
+                class: RegisterClassId(0),
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: Vec::new(),
+            implicit_defs: Vec::new(),
+            clobbers: Vec::new(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        assert!(ccmp_form_for(&compare, SelectI64Condition::Equal, true).is_none());
+        compare.operands[0].access = RegisterOperandAccess::Use;
+        assert!(ccmp_form_for(&compare, SelectI64Condition::Equal, true).is_some());
     }
 }

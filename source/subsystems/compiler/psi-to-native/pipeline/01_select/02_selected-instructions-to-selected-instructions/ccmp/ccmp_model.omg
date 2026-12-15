@@ -185,6 +185,18 @@ public machine cond_aarch64_nzcv_false(
     cond_aarch64_nzcv_true(cond_invert(cond))
 }
 
+public machine is_valid_cond(
+    cond: u8
+) -> bool {
+    cond <= COND_IGT
+}
+
+public machine is_valid_combine_op(
+    combine_op: u8
+) -> bool {
+    combine_op == OP_OR || combine_op == OP_AND
+}
+
 public machine is_plain_compare(
     kind: u8
 ) -> bool {
@@ -200,10 +212,10 @@ public machine is_ccmp(
 public machine combine_uniform_op(
     chain_len: u64,
     prev: u8,
-    op: u8
+    combine_op: u8
 ) -> u8 {
-    transition chain_len == 1u64 || prev == op {
-        true -> op,
+    transition is_valid_combine_op(combine_op) && (chain_len == 1u64 || prev == combine_op) {
+        true -> combine_op,
         false -> OP_NONE
     }
 }
@@ -213,41 +225,51 @@ public machine ccmp_form_for(
     cond: u8,
     allow_swap: bool
 ) -> CcmpFormMatch {
-    transition ins.kind == INST_CMP_ZERO && ins.op_count == 1u8 {
-        true -> CcmpFormMatch { form_kind: FORM_IMM, imm5: 0u8, swap: false, eff_cond: cond },
+    transition !is_valid_cond(cond) {
+        true -> CcmpFormMatch {
+                form_kind: FORM_NONE,
+                imm5: 0u8,
+                swap: false,
+                eff_cond: COND_NONE
+            },
         false -> {
-            transition ins.kind == INST_CMP_IMM && ins.op_count == 1u8 && ins.imm_val <= 31u64 {
-                true -> CcmpFormMatch {
-                        form_kind: FORM_IMM,
-                        imm5: ins.imm_val as u8,
-                        swap: false,
-                        eff_cond: cond
-                    },
+            transition ins.kind == INST_CMP_ZERO && ins.op_count == 1u8 && ins.op0_access == ACCESS_USE {
+                true -> CcmpFormMatch { form_kind: FORM_IMM, imm5: 0u8, swap: false, eff_cond: cond },
                 false -> {
-                    transition ins.kind == INST_CMP_PAIR && ins.op_count == 2u8 {
-                        true -> {
-                            transition cond_can_materialize_boolean(cond) {
-                                true -> CcmpFormMatch { form_kind: FORM_REG, imm5: 0u8, swap: false, eff_cond: cond },
-                                false -> {
-                                    let swapped: u8 = cond_swap_operands(cond);
-                                    transition allow_swap && cond_can_materialize_boolean(swapped) {
-                                        true -> CcmpFormMatch {
-                                                form_kind: FORM_REG,
-                                                imm5: 0u8,
-                                                swap: true,
-                                                eff_cond: swapped
-                                            },
-                                        false -> CcmpFormMatch { form_kind: FORM_REG, imm5: 0u8, swap: false, eff_cond: cond }
-                                    }
-                                }
-                            }
-                        },
-                        false -> CcmpFormMatch {
-                                form_kind: FORM_NONE,
-                                imm5: 0u8,
+                    transition ins.kind == INST_CMP_IMM && ins.op_count == 1u8 && ins.op0_access == ACCESS_USE && ins.imm_val <= 31u64 {
+                        true -> CcmpFormMatch {
+                                form_kind: FORM_IMM,
+                                imm5: ins.imm_val as u8,
                                 swap: false,
-                                eff_cond: COND_NONE
+                                eff_cond: cond
+                            },
+                        false -> {
+                            transition ins.kind == INST_CMP_PAIR && ins.op_count == 2u8 && ins.op0_access == ACCESS_USE && ins.op1_access == ACCESS_USE {
+                                true -> {
+                                    transition cond_can_materialize_boolean(cond) {
+                                        true -> CcmpFormMatch { form_kind: FORM_REG, imm5: 0u8, swap: false, eff_cond: cond },
+                                        false -> {
+                                            let swapped: u8 = cond_swap_operands(cond);
+                                            transition allow_swap && cond_can_materialize_boolean(swapped) {
+                                                true -> CcmpFormMatch {
+                                                        form_kind: FORM_REG,
+                                                        imm5: 0u8,
+                                                        swap: true,
+                                                        eff_cond: swapped
+                                                    },
+                                                false -> CcmpFormMatch { form_kind: FORM_REG, imm5: 0u8, swap: false, eff_cond: cond }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> CcmpFormMatch {
+                                        form_kind: FORM_NONE,
+                                        imm5: 0u8,
+                                        swap: false,
+                                        eff_cond: COND_NONE
+                                    }
                             }
+                        }
                     }
                 }
             }
@@ -261,8 +283,8 @@ public machine nzcv_live_after(
     after_idx: u64,
     term_reads_nzcv: bool
 ) -> bool {
-    transition after_idx >= 18446744073709551615u64 || after_idx + 1u64 >= insts.length {
-        true -> term_reads_nzcv,
+    transition inst_count > insts.length || after_idx >= inst_count {
+        true -> true,
         false -> nzcv_live_loop(insts, inst_count, after_idx + 1u64, term_reads_nzcv)
     }
 }
@@ -273,10 +295,11 @@ machine nzcv_live_loop(
     inst_index: u64,
     term_reads_nzcv: bool
 ) -> bool
-    requires inst_index <= insts.length
-    terminates by insts.length - inst_index
+    requires inst_count <= insts.length
+    requires inst_index <= inst_count
+    terminates by inst_count - inst_index
 {
-    transition inst_index >= inst_count || inst_index >= insts.length {
+    transition inst_index >= inst_count {
         true -> term_reads_nzcv,
         false -> {
             let ins: InstRec = insts[inst_index];
