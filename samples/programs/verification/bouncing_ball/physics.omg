@@ -1,0 +1,89 @@
+// Energy is twice the mechanical energy per unit mass, in (mm/s)^2.
+// Height above the floor is (energy - speed^2) / (2 * gravity).
+public data Ball {
+    energy: u64;
+    speed: u64;
+    rising: bool;
+    valid: bool;
+}
+
+public machine step(
+    energy: u64,
+    speed: u64,
+    rising: bool,
+    divisor: u64
+) -> Ball
+    requires energy <= 100000000, speed <= 10000, divisor >= 1000000000
+    ensures result.energy <= energy, result.speed <= 10000, result.speed * result.speed <= result.energy
+{
+    let damped: u64 = speed * 1000000000 / divisor;
+    let kinetic: u64 = speed * speed;
+    transition {
+        energy == 0 && speed == 0 -> Ball { energy: 0, speed: 0, rising: false, valid: true },
+        kinetic > energy || damped > 10000 -> invalid(),
+        _ -> drag(energy, kinetic, damped, rising)
+    }
+}
+
+machine invalid(
+) -> Ball
+    ensures result.energy == 0, result.speed == 0, result.speed * result.speed <= result.energy
+{
+    transition {
+        _ -> Ball { energy: 0, speed: 0, rising: false, valid: false }
+    }
+}
+
+machine drag(
+    energy: u64,
+    kinetic: u64,
+    damped: u64,
+    rising: bool
+) -> Ball
+    requires kinetic <= energy, energy <= 100000000, damped <= 10000
+    ensures result.energy <= energy, result.speed <= 10000, result.speed * result.speed <= result.energy
+{
+    let budget: u64 = energy - kinetic + damped * damped;
+    transition {
+        budget > energy -> invalid(),
+        rising && damped >= 100 -> flight(budget, damped - 100, true),
+        rising -> flight(budget, 100 - damped, false),
+        _ -> flight(budget, damped + 100, false)
+    }
+}
+
+// Gravity changes velocity by 100 mm/s per tick. Keep the budget fixed
+// through the ballistic arc. Reaching the floor consumes the rest of the tick.
+machine flight(
+    budget: u64,
+    speed: u64,
+    rising: bool
+) -> Ball
+    requires budget <= 100000000, speed <= 10100
+    ensures result.energy <= budget, result.speed <= 10000, result.speed * result.speed <= result.energy
+{
+    transition {
+        speed <= 10000 && speed * speed < budget -> Ball { energy: budget, speed: speed, rising: rising, valid: true },
+        _ -> impact(budget, speed)
+    }
+}
+
+// Walk back from the free-flight speed to floor(sqrt(budget)).
+// A real crossing can overshoot by at most one gravity increment.
+machine impact(
+    budget: u64,
+    candidate: u64
+) -> Ball
+    requires budget <= 100000000, candidate <= 10100
+    ensures result.energy <= budget, result.speed <= 10000, result.speed * result.speed <= result.energy
+    terminates by candidate
+{
+    let rebound: u64 = candidate * 4 / 5;
+    let outgoing: u64 = rebound * rebound;
+    transition {
+        candidate > 0 && candidate * candidate > budget -> impact(budget, candidate - 1),
+        candidate == 0 -> Ball { energy: 0, speed: 0, rising: false, valid: true },
+        outgoing >= budget -> invalid(),
+        _ -> Ball { energy: outgoing, speed: rebound, rising: true, valid: true }
+    }
+}
