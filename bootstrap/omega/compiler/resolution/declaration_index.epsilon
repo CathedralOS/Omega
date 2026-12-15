@@ -3,12 +3,14 @@
 // source inventory and uses the ordinary scan while this index is inactive.
 data OmegaDeclarationIndex {
     active: i32;
-    heads: [i32; 20480];
+    // Groups 0..4 use declaration chains. Group 5 holds a single
+    // candidate per bucket for wide records, without reserving links.
+    heads: [i32; 24576];
     // Five disjoint ranges, sized from the actual declaration counts.
     first: [i32; 5];
     links: [i32; 45056];
     link_count: i32;
-    used: [i32; 20480];
+    used: [i32; 24576];
     used_count: i32;
 }
 
@@ -131,5 +133,42 @@ machine OmegaScalarCompiler::index_product_declarations(@mutable self, source: @
     }
     machine ready() {
         self.names.active = 1;
+    }
+}
+
+// Construction links the field rows when it loads each file. Index them
+// at layout time, when their program-wide slots and names are available.
+// Reverse order leaves the first declaration of a repeated name visible.
+machine OmegaScalarCompiler::index_record_fields(@mutable self, source: @[u8], owner: i32) {
+    transition (self.names.active == 1) && (self.parser.data_items[owner].field_count >= 16) {
+        true -> fields(self.parser.data_items[owner].first_field, self.parser.data_items[owner].field_count)
+        _ -> return
+    }
+    machine fields(first: i32, remaining: i32) {
+        transition remaining > 0 {
+            true -> field(first, remaining - 1, self.parser.data_fields[first + remaining - 1].name)
+            _ -> return
+        }
+    }
+    machine field(first: i32, offset: i32, name: OmegaRelativeSpan) {
+        transition (name.start >= 0) && (name.start < name.end) && (name.end <= source.len) {
+            true -> bucket(first, offset, omega_declaration_bucket(source, owner, name.start, name.end, 5))
+            _ -> fields(first, offset)
+        }
+    }
+    machine bucket(first: i32, offset: i32, id: i32) {
+        transition self.names.heads[id] {
+            0 -> remember(first, offset, id)
+            _ -> insert(first, offset, id)
+        }
+    }
+    machine remember(first: i32, offset: i32, id: i32) {
+        self.names.used[self.names.used_count] = id;
+        self.names.used_count = self.names.used_count + 1;
+        transition true { true -> insert(first, offset, id) }
+    }
+    machine insert(first: i32, offset: i32, id: i32) {
+        self.names.heads[id] = first + offset + 1;
+        transition true { true -> fields(first, offset) }
     }
 }

@@ -7924,9 +7924,34 @@ machine OmegaScalarCompiler::resolve_field(
 ) -> i32 {
     // A qualified linear field has a loan span but no operations for
     // projecting its contents or restoring the qualification on write.
-    transition (owner < self.parser.data_count) || (self.record_applications[owner].first > 0) {
-        true -> next(0)
-        _ -> return -1
+    transition owner < self.parser.data_count {
+        true -> declaration()
+        _ -> application()
+    }
+    machine application() {
+        transition self.record_applications[owner].first > 0 { true -> next(0) _ -> return -1 }
+    }
+    machine declaration() {
+        transition (self.parser.data_items[owner].field_count >= 16) && (self.names.active == 1) &&
+            (start >= 0) && (start < end) && (end <= source.len) {
+            true -> candidate(self.parser.data_items[owner].first_field,
+                self.names.heads[omega_declaration_bucket(source, owner, start, end, 5)] - 1)
+            _ -> next(0)
+        }
+    }
+    // Another spelling or record can occupy the bucket. Only an exact
+    // match inside this declaration can replace the source-order scan.
+    machine candidate(first: i32, slot: i32) {
+        transition (slot >= first) && (slot < first + self.parser.data_items[owner].field_count) {
+            true -> verify(slot, self.parser.data_fields[slot].name)
+            _ -> next(0)
+        }
+    }
+    machine verify(slot: i32, field: OmegaRelativeSpan) {
+        transition self.span_equals(source, start, end, source[field.start..field.end]) {
+            1 -> return slot
+            _ -> next(0)
+        }
     }
     machine next(offset: i32) {
         transition offset < self.parser.data_items[owner].field_count {
@@ -8353,6 +8378,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
     machine begin() {
         self.data_layouts[index] = OmegaDataLayoutStatus::Visiting;
         self.data_copy[index] = 0;
+        self.index_record_fields(source, index);
         self.layout_depth = self.layout_depth + 1;
         transition true { true -> field(0, 0) }
     }

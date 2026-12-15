@@ -39,6 +39,7 @@ machine Main::main(@mutable self) {
     self.compiler.index_construction_units(source, "last");
     assert self.compiler.construction.active == 0;
     assert self.compiler.construction.ineligible_coordinate == 0;
+    self.field_index();
     self.console.exit_process(42);
 }
 
@@ -55,4 +56,26 @@ machine Main::queued(@mutable self) {
         }
     }
     machine second(index: i32) { assert index == 0; }
+}
+
+// axbc and aybc share length and sampled bytes. Reverse insertion must
+// leave axbc first, and a query for aybc must still reach its own row.
+machine Main::field_index(@mutable self) {
+    let wide: @[u8] = "data Wide{axbc:u8;aybc:u8;p2:u8;p3:u8;p4:u8;p5:u8;p6:u8;p7:u8;p8:u8;p9:u8;q0:u8;q1:u8;q2:u8;q3:u8;q4:u8;end:u8;}machine last()->u8{mutable w:Wide;w.axbc=7;w.aybc=42;w.aybc}";
+    let bucket: i32 = omega_declaration_bucket(wide, 0, 10, 14, 5);
+    assert omega_declaration_bucket(wide, 0, 18, 22, 5) == bucket;
+    self.compiler.compile(wide, "last");
+    assert self.compiler.tape.finalized == 1;
+    assert self.compiler.names.heads[bucket] == 1;
+
+    self.compiler.compile("data Wide{axbc:u8;aybc:u8;p2:u8;p3:u8;p4:u8;p5:u8;p6:u8;p7:u8;p8:u8;p9:u8;q0:u8;q1:u8;q2:u8;q3:u8;q4:u8;axbc:u8;}machine last()->u8{mutable w:Wide;w.axbc=7;w.aybc=42;w.aybc}", "last");
+    assert self.compiler.outcome_tag == 1;
+    assert self.compiler.outcome_code == 10;
+    assert self.compiler.outcome_coordinate == 104;
+    assert self.compiler.tape.finalized == 0;
+
+    // A failed invocation must not leave field candidates for the next.
+    self.compiler.compile("machine last()->u8{42}", "last");
+    assert self.compiler.tape.finalized == 1;
+    assert self.compiler.names.heads[bucket] == 0;
 }
