@@ -427,18 +427,25 @@ public machine render_target_refusal(
     let start: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], 0, prefix);
     let value: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], start.next_pos, name);
     let end: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], value.next_pos, suffix);
-    transition start.ok && value.ok && end.ok {
+    transition start.ok && value.ok && end.ok && end.next_pos <= message.length {
         false -> 0u64,
-        true -> {
-            let diagnostic: |diag|::Diagnostic = |diag|::diagnostic_error(|st|::span_new(0, end.next_pos));
-            let result: |text|::FormatOut = match verbose {
-                true -> |text|::write_full_diagnostic(@message[..], @diagnostic, output, 0),
-                false -> |text|::write_one_diagnostic(@message[..], @diagnostic, output, 0)
-            };
-            match result.ok {
-                true -> result.next_pos,
-                false -> 0u64
-            }
-        }
+        true -> render_build_error(@message[..end.next_pos], verbose, output)
+    }
+}
+
+// Project preparation uses the same escaping and message limits as target selection.
+public machine render_build_error(
+    message: @[u8],
+    verbose: bool,
+    output: @mutable [u8]
+) -> u64 {
+    let diagnostic: |diag|::Diagnostic = |diag|::diagnostic_error(|st|::span_new(0, message.length));
+    let result: |text|::FormatOut = match verbose {
+        true -> |text|::write_full_diagnostic(message, @diagnostic, output, 0),
+        false -> |text|::write_one_diagnostic(message, @diagnostic, output, 0)
+    };
+    match result.ok {
+        true -> result.next_pos,
+        false -> 0u64
     }
 }

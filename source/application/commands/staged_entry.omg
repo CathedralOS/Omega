@@ -1,0 +1,184 @@
+// Host operations for LocalProjectPreparation::for_staged_entry. The
+// canonical root and the selected name share caller-owned storage.
+use {omega_package_manager}/driver/staged_entry.omg as project;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {wire}/codec_bytes.omg as wire;
+
+public data Preparation [copy] {
+    case Ready(root_end: u64, name_start: u64, end: u64);
+    case Outside(root_end: u64);
+    case MissingParent(parent_end: u64);
+    case NotDirectory(root_end: u64);
+    case Absent(root_end: u64, name_start: u64, end: u64);
+    case NotFile(end: u64);
+    case Unavailable;
+}
+
+public machine prepare(
+    entry: @[u8],
+    windows: bool,
+    storage: @mutable [u8]
+) -> Preparation
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
+    transition parts.parent_end <= entry.length && parts.name_start <= parts.name_end && parts.name_end <= entry.length {
+        false -> Preparation::Unavailable,
+        true -> {
+            let name: @[u8] = @entry[parts.name_start..parts.name_end];
+            transition parts.parent_end == 0 {
+                true -> blocks? resolve(".", name, windows, storage),
+                false -> blocks? resolve(@entry[..parts.parent_end], name, windows, storage)
+            }
+        }
+    }
+}
+
+machine terminated_length(
+    storage: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= storage.length
+    terminates by storage.length - pos
+{
+    transition pos < storage.length && storage[pos] != 0 {
+        true -> terminated_length(storage, pos + 1),
+        false -> pos
+    }
+}
+
+machine resolve(
+    parent: @[u8],
+    name: @[u8],
+    windows: bool,
+    storage: @mutable [u8]
+) -> Preparation
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(parent) {
+        false -> Preparation::Unavailable,
+        true -> blocks? resolve_parent(parent, name, windows, storage)
+    }
+}
+
+machine resolve_parent(
+    parent: @[u8],
+    name: @[u8],
+    windows: bool,
+    storage: @mutable [u8]
+) -> Preparation
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(parent)
+{
+    match blocks? |fs|::Filesystem::canonicalize(parent as + |paths|::Path, storage) {
+        |fs|::UnitResult::Error { kind } ->
+            match kind {
+                |fs|::ErrorKind::NotFound -> Preparation::MissingParent { parent_end: parent.length },
+                _ -> Preparation::Unavailable
+            },
+        |fs|::UnitResult::Ok -> {
+            let end: u64 = terminated_length(storage, 0);
+            transition {
+                end == 0 || end >= storage.length -> Preparation::Unavailable,
+                name.length == 0 -> Preparation::Outside { root_end: end },
+                _ -> blocks? select_entry(storage, end, name, windows)
+            }
+        }
+    }
+}
+
+machine select_entry(
+    storage: @mutable [u8],
+    root_end: u64,
+    name: @[u8],
+    windows: bool
+) -> Preparation
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+    requires root_end > 0 && root_end < storage.length
+{
+    transition blocks? metadata(@storage[..root_end]) {
+        |fs|::MetadataResult::Error { kind as _ } -> Preparation::Unavailable,
+        |fs|::MetadataResult::Ok { meta } -> {
+            transition |fs|::metadata_is_dir(@meta) {
+                false -> Preparation::NotDirectory { root_end: root_end },
+                true -> {
+                    let last: u8 = storage[root_end - 1];
+                    let start: u64 = match last == 47u8 || (windows && last == 92u8) {
+                        true -> root_end,
+                        false -> {
+                            storage[root_end] = match windows {
+                                true -> 92u8,
+                                false -> 47u8
+                            };
+                            root_end + 1
+                        }
+                    };
+                    let copied: |wire|::WriteResult = |wire|::write_bytes(storage, start, name);
+                    transition copied.ok && copied.next_pos <= storage.length {
+                        true -> blocks? inspect(@storage[..copied.next_pos], root_end, start),
+                        false -> Preparation::Unavailable
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The root is already canonical. Do not follow a final link during selection.
+machine metadata(
+    path: @[u8]
+) -> |fs|::MetadataResult
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        false -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+        true -> blocks? query_metadata(path)
+    }
+}
+
+machine query_metadata(
+    path: @[u8]
+) -> |fs|::MetadataResult
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path)
+{
+    blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path)
+}
+
+machine inspect(
+    path: @[u8],
+    root_end: u64,
+    start: u64
+) -> Preparation
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    match blocks? metadata(path) {
+        |fs|::MetadataResult::Error { kind } ->
+            match kind {
+                |fs|::ErrorKind::NotFound -> Preparation::Absent { root_end: root_end, name_start: start, end: path.length },
+                _ -> Preparation::Unavailable
+            },
+        |fs|::MetadataResult::Ok { meta } ->
+            match |fs|::metadata_is_file(@meta) {
+                true -> Preparation::Ready { root_end: root_end, name_start: start, end: path.length },
+                false -> Preparation::NotFile { end: path.length }
+            }
+    }
+}

@@ -4,15 +4,23 @@ use {backend_target}/explicit_target_set.omg as sets;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/stderr.omg as err;
 
-// Target selection precedes acquiring output leases and opening the root.
-// Neither operation is available in the hosted compiler yet.
+use host_target.omg as hosted;
+use commands/staged_entry.omg as staged;
+use {system}/arguments.omg as argv;
+use {system}/console.omg as out;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {wire}/codec_bytes.omg as wire;
+
 public machine run_build(
     request: |compile|::ProjectBuildRequest,
     names: @|compile|::TargetNames
 )
-    reaches |process|::StandardError
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
 {
-    match |compile|::resolve_targets(names) {
+    let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
+    match targets {
         |compile|::RequestedTargets::Refused { errors, first } -> {
             let wildcards: u64 = count_wildcards(names, 0, 0);
             let unknown: u64 = match errors >= wildcards {
@@ -42,7 +50,8 @@ public machine run_build(
             );
             |err|::ErrorConsole::write_line("");
         },
-        _ -> |err|::ErrorConsole::write_line("omega: command is not yet available in the hosted compiler")
+        |compile|::RequestedTargets::Unavailable -> unavailable(),
+        _ -> blocks? open_project(request, targets)
     }
 }
 
@@ -143,5 +152,187 @@ machine report_name(
     match written > 0 && written <= output.length {
         true -> |err|::ErrorConsole::write(@output[..written]),
         false -> |err|::ErrorConsole::write("\n  error: invalid target profile")
+    }
+}
+
+machine unavailable()
+    reaches |process|::StandardError
+{
+    |err|::ErrorConsole::write_line("omega: command is not yet available in the hosted compiler");
+}
+
+// The argument scratch has been reused by target and directory options.
+// Re-read the original spelling and prepare the project once for the batch.
+machine open_project(
+    request: |compile|::ProjectBuildRequest,
+    targets: |compile|::RequestedTargets
+)
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    mutable argument: [u8; 4096];
+    mutable path: [u8; 8192];
+    transition |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable argument[..]) {
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= argument.length {
+                false -> unavailable(),
+                true -> {
+                    let entry: @[u8] = @argument[..length];
+                    let host_id: u8 = |hosted|::HostTarget::profile();
+                    let windows: bool = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
+                    let result: |staged|::Preparation = blocks? |staged|::prepare(entry, windows, @mutable path[..]);
+                    match result {
+                        // No output lease or captured source inventory is available yet.
+                        |staged|::Preparation::Ready { root_end as _, name_start as _, end as _ } -> unavailable(),
+                        _ -> report_preparation(result, entry, @path[..], targets, request.verbose)
+                    }
+                }
+            }
+        },
+        _ -> unavailable()
+    }
+}
+
+machine report_preparation(
+    result: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    targets: |compile|::RequestedTargets,
+    verbose: bool
+)
+    reaches |process|::StandardError + |process|::StandardOutput
+{
+    mutable message: [u8; 12288];
+    let length: u64 = preparation_message(result, entry, path, @mutable message[..]);
+    transition length > 0 && length <= message.length {
+        false -> unavailable(),
+        true -> {
+            mutable rendered: [u8; 50176];
+            let size: u64 = |compile|::render_build_error(@message[..length], verbose, @mutable rendered[..]);
+            transition size > 0 && size <= rendered.length {
+                false -> unavailable(),
+                true -> {
+                    let text: @[u8] = @rendered[..size];
+                    transition targets {
+                        |compile|::RequestedTargets::Batch { count, profiles } ->
+                            match count > 0 && count <= profiles.length {
+                                true -> {
+                                    let batch: @[u8] = @profiles[..count];
+                                    report_failed_targets(batch, text, 0, false);
+                                    write_count(count);
+                                    |err|::ErrorConsole::write(" of ");
+                                    write_count(count);
+                                    |err|::ErrorConsole::write(" targets failed: ");
+                                    report_failed_targets(batch, text, 0, true);
+                                    |err|::ErrorConsole::write_line("");
+                                },
+                                false -> unavailable()
+                            },
+                        _ -> |err|::ErrorConsole::write_line(text)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine report_failed_targets(
+    profiles: @[u8],
+    text: @[u8],
+    index: u64,
+    summary: bool
+)
+    reaches |process|::StandardError + |process|::StandardOutput
+    requires index <= profiles.length
+    terminates by profiles.length - index
+{
+    transition index < profiles.length {
+        false -> {},
+        true -> {
+            let name: @[u8] = |profile|::profile_target_name(profiles[index]);
+            match summary {
+                true -> {
+                    match index > 0 {
+                        true -> |err|::ErrorConsole::write(", "),
+                        false -> {}
+                    };
+                    |err|::ErrorConsole::write(name);
+                },
+                false -> {
+                    |out|::Console::write("target ");
+                    |out|::Console::write(name);
+                    |out|::Console::write_line(":");
+                    |err|::ErrorConsole::write_line(text);
+                    |out|::Console::write("target ");
+                    |out|::Console::write(name);
+                    |out|::Console::write_line(" failed");
+                }
+            };
+            report_failed_targets(profiles, text, index + 1, summary)
+        }
+    }
+}
+
+machine preparation_message(
+    failure: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    output: @mutable [u8]
+) -> u64 {
+    match failure {
+        |staged|::Preparation::Outside { root_end } ->
+            match root_end <= path.length {
+                true -> join_message(output, "entry source ", entry, " is outside its selected project root ", @path[..root_end], ""),
+                false -> 0u64
+            },
+        |staged|::Preparation::MissingParent { parent_end } ->
+            match parent_end <= entry.length {
+                true ->
+                    join_message(
+                        output,
+                        "cannot open private source resolver storage: ",
+                        @entry[..parent_end],
+                        ": No such file or directory (os error 2)",
+                        "",
+                        ""
+                    ),
+                false -> 0u64
+            },
+        |staged|::Preparation::NotDirectory { root_end } ->
+            match root_end <= path.length {
+                true -> join_message(output, "source root `", @path[..root_end], "` is not a directory", "", ""),
+                false -> 0u64
+            },
+        |staged|::Preparation::Absent { root_end, name_start, end } ->
+            match root_end <= name_start && name_start <= end && end <= path.length {
+                true -> join_message(output, "", @path[..root_end], ": required source capture entry `", @path[name_start..end], "` is absent"),
+                false -> 0u64
+            },
+        |staged|::Preparation::NotFile { end } ->
+            match end <= path.length {
+                true -> join_message(output, "", @path[..end], ": required compilation source is absent from the caller-selected inventory", "", ""),
+                false -> 0u64
+            },
+        _ -> 0u64
+    }
+}
+
+machine join_message(
+    output: @mutable [u8],
+    prefix: @[u8],
+    first: @[u8],
+    separator: @[u8],
+    second: @[u8],
+    suffix: @[u8]
+) -> u64 {
+    let a: |wire|::WriteResult = |wire|::write_bytes(output, 0, prefix);
+    let b: |wire|::WriteResult = |wire|::write_bytes(output, a.next_pos, first);
+    let c: |wire|::WriteResult = |wire|::write_bytes(output, b.next_pos, separator);
+    let d: |wire|::WriteResult = |wire|::write_bytes(output, c.next_pos, second);
+    let e: |wire|::WriteResult = |wire|::write_bytes(output, d.next_pos, suffix);
+    match a.ok && b.ok && c.ok && d.ok && e.ok {
+        true -> e.next_pos,
+        false -> 0u64
     }
 }

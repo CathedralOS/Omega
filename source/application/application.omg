@@ -126,7 +126,7 @@ public machine run()
             |usage|::help(false);
         },
         |args|::Invocation::Build { request } -> {
-            |compile_cmd|::run_build(request, @names);
+            blocks? |compile_cmd|::run_build(request, @names);
             |process_exit|::ProcessExit::exit_process(1);
         },
         |args|::Invocation::BuildUsage { reason } -> {
