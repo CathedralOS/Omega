@@ -136,5 +136,71 @@ public machine test_bundled_record_codec_and_sorted_map_restoration()
         |br|::StrictMapEntry { key: 10u64, value: 2u64 }
     ];
     let sr2: |br|::MapRestoreOutcome = |br|::restore_sorted_strict_map(@strict_dup[..], @mutable s_out[..]);
-    require_true(sr2.status == |br|::CODEC_ERR_DUPLICATE_MAP_KEY);
+    require_true(sr2.status == |br|::CODEC_ERR_DUPLICATE_MAP_KEY && sr2.len == 0u64);
+}
+
+public machine test_atomic_map_restoration_and_buffer_bounds()
+    satisfies PackageBundledRecordTests::run
+    crashes? Trap
+{
+    // Atomic strict map restoration: duplicate or capacity error leaves `out` untouched.
+    let sentinel_s: |br|::StrictMapEntry = |br|::StrictMapEntry { key: 777u64, value: 888u64 };
+    mutable s_out: [|br|::StrictMapEntry; 2] = [sentinel_s, sentinel_s];
+    let dup_in: [|br|::StrictMapEntry; 2] = [
+        |br|::StrictMapEntry { key: 10u64, value: 1u64 },
+        |br|::StrictMapEntry { key: 10u64, value: 2u64 }
+    ];
+    let r_dup: |br|::MapRestoreOutcome = |br|::restore_sorted_strict_map(@dup_in[..], @mutable s_out[..]);
+    require_true(r_dup.status == |br|::CODEC_ERR_DUPLICATE_MAP_KEY && r_dup.len == 0u64);
+    require_true(s_out[0u64].key == 777u64 && s_out[1u64].key == 777u64);
+
+    let over_in: [|br|::StrictMapEntry; 3] = [
+        |br|::StrictMapEntry { key: 1u64, value: 1u64 },
+        |br|::StrictMapEntry { key: 2u64, value: 2u64 },
+        |br|::StrictMapEntry { key: 3u64, value: 3u64 }
+    ];
+    let r_cap: |br|::MapRestoreOutcome = |br|::restore_sorted_strict_map(@over_in[..], @mutable s_out[..]);
+    require_true(r_cap.status == |br|::CODEC_ERR_MAP_CAPACITY && r_cap.len == 0u64);
+    require_true(s_out[0u64].key == 777u64 && s_out[1u64].key == 777u64);
+
+    // Atomic handoff map restoration: distinct count > out.length leaves `out` untouched.
+    let sentinel_h: |br|::HandoffMapEntry = |br|::HandoffMapEntry { package_id: 999u64, purpose: 1u8, handoff_id: 555u64 };
+    mutable h_out: [|br|::HandoffMapEntry; 2] = [sentinel_h, sentinel_h];
+    let h_over: [|br|::HandoffMapEntry; 3] = [
+        |br|::HandoffMapEntry { package_id: 1u64, purpose: 0u8, handoff_id: 10u64 },
+        |br|::HandoffMapEntry { package_id: 2u64, purpose: 0u8, handoff_id: 20u64 },
+        |br|::HandoffMapEntry { package_id: 3u64, purpose: 0u8, handoff_id: 30u64 }
+    ];
+    let r_hcap: |br|::MapRestoreOutcome = |br|::restore_sorted_handoff_map(@h_over[..], @mutable h_out[..]);
+    require_true(r_hcap.status == |br|::CODEC_ERR_MAP_CAPACITY && r_hcap.len == 0u64);
+    require_true(h_out[0u64].package_id == 999u64 && h_out[1u64].package_id == 999u64);
+
+    // But 3 input rows with only 2 distinct keys still succeed in a 2-slot buffer!
+    let h_upsert: [|br|::HandoffMapEntry; 3] = [
+        |br|::HandoffMapEntry { package_id: 2u64, purpose: 0u8, handoff_id: 20u64 },
+        |br|::HandoffMapEntry { package_id: 1u64, purpose: 0u8, handoff_id: 10u64 },
+        |br|::HandoffMapEntry { package_id: 2u64, purpose: 0u8, handoff_id: 22u64 }
+    ];
+    let r_hok: |br|::MapRestoreOutcome = |br|::restore_sorted_handoff_map(@h_upsert[..], @mutable h_out[..]);
+    require_true(r_hok.status == |br|::CODEC_OK && r_hok.len == 2u64);
+    require_true(h_out[0u64].package_id == 1u64 && h_out[1u64].handoff_id == 22u64);
+
+    // Invalid tests_disabled bool byte fails with CODEC_ERR_BAD_BOOL.
+    mutable hdr_buf: [u8; 26];
+    let hdr: |br|::EvaluatedSettingsHeader = |br|::EvaluatedSettingsHeader {
+        application_intent: |br|::INTENT_CONSOLE,
+        has_application_identifier: false,
+        subsystem: 1u16,
+        optimization_count: 0u32,
+        x86_deployment_claim: 0u8,
+        cpu_feature_count: 0u32,
+        elf_interpreter_count: 0u32,
+        tests_disabled: false,
+        proof_index_expansion_terms: 0u64
+    };
+    let w_ok: |br|::CodecWriteOutcome = |br|::encode_evaluated_settings_header(@mutable hdr_buf[..], 0u64, hdr);
+    require_true(w_ok.status == |br|::CODEC_OK);
+    hdr_buf[17u64] = 2u8;
+    let d_bad_bool: |br|::SettingsDecodeOutcome = |br|::decode_evaluated_settings_header(@hdr_buf[..], 0u64);
+    require_true(d_bad_bool.status == |br|::CODEC_ERR_BAD_BOOL);
 }
