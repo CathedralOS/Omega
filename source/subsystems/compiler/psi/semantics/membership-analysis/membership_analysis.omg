@@ -14,6 +14,7 @@ public const STATUS_OK: u8 = 0u8;
 public const STATUS_UNMET_INPUT: u8 = 1u8;
 public const STATUS_UNCOVERED_PREMISE: u8 = 2u8;
 public const STATUS_UNMET_RESULT: u8 = 3u8;
+public const STATUS_CAPACITY_OR_INVALID: u8 = 4u8;
 
 public data DeclaredFact [copy] {
     root_place: u64;
@@ -87,8 +88,7 @@ public machine identify_join_blocks(
         true -> {
             counts[entry_block] = 1u64;
         },
-        _ -> {
-        }
+        _ -> {}
     };
     _ = count_targets(edge_targets, @mutable counts[..], 0u64);
     mark_joins(@counts[..], is_join, 0u64, 0u64)
@@ -125,6 +125,48 @@ public machine capture_return_dependencies(
 /// `entry_facts`, using straight-line carry for non-join single-successor steps
 /// and bitwise intersection at join points, then checks calls, termination premises,
 /// and normal-return promises.
+machine validate_node_edges_loop(
+    edges: @[FlowEdge],
+    node_count: u64,
+    succ_start: u64,
+    succ_len: u64,
+    edge_offset: u64
+) -> bool
+    requires succ_start <= edges.length && succ_len <= edges.length - succ_start && edge_offset <= succ_len
+    terminates by succ_len - edge_offset
+{
+    match edge_offset == succ_len {
+        true -> true,
+        false ->
+            match edges[succ_start + edge_offset].target < node_count {
+                false -> false,
+                true -> validate_node_edges_loop(edges, node_count, succ_start, succ_len, edge_offset + 1u64)
+            }
+    }
+}
+
+machine validate_flow_graph_loop(
+    nodes: @[FlowNode],
+    edges: @[FlowEdge],
+    node_index: u64
+) -> bool
+    requires node_index <= nodes.length
+    terminates by nodes.length - node_index
+{
+    match node_index == nodes.length {
+        true -> true,
+        false -> {
+            let flow_node: FlowNode = nodes[node_index];
+            let transfer_valid: bool = !flow_node.has_transfer || (flow_node.transfer_src_bit < 64u64 && flow_node.transfer_dst_bit < 64u64);
+            let edges_in_bounds: bool = flow_node.succ_start <= edges.length && flow_node.succ_len <= edges.length - flow_node.succ_start;
+            match transfer_valid && edges_in_bounds && validate_node_edges_loop(edges, nodes.length, flow_node.succ_start, flow_node.succ_len, 0u64) {
+                false -> false,
+                true -> validate_flow_graph_loop(nodes, edges, node_index + 1u64)
+            }
+        }
+    }
+}
+
 public machine run_membership_dataflow(
     nodes: @[FlowNode],
     edges: @[FlowEdge],
@@ -134,14 +176,18 @@ public machine run_membership_dataflow(
     terminates: bool,
     final_before: @mutable [u64]
 ) -> DataflowResult {
-    let err_empty: DataflowResult = DataflowResult {
-        status: STATUS_OK,
+    let invalid_result: DataflowResult = DataflowResult {
+        status: STATUS_CAPACITY_OR_INVALID,
         blamed_site: 0u64,
         iterations: 0u64,
         straight_line_steps: 0u64
     };
-    match nodes.length == 0u64 || nodes.length > MAX_NODES || entry_node >= nodes.length || final_before.length < nodes.length {
-        true -> err_empty,
+    match nodes.length == 0u64 || nodes.length > MAX_NODES || entry_node >= nodes.length || final_before.length < nodes.length || !validate_flow_graph_loop(
+            nodes,
+            edges,
+            0u64
+        ) {
+        true -> invalid_result,
         _ -> {
             mutable visited: [bool; 16] = [
                 false,
@@ -219,6 +265,24 @@ public machine run_membership_dataflow(
             _ = count_edge_arrivals(edges, @mutable arrivals[..], 0u64);
             _ = mark_joins(@arrivals[..], @mutable is_join[..], 0u64, 0u64);
 
+            mutable call_failed: [bool; 16] = [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ];
             mutable call_fail: [u64; 16] = [
                 0u64,
                 0u64,
@@ -288,12 +352,14 @@ public machine run_membership_dataflow(
                 @mutable visited[..],
                 @mutable in_worklist[..],
                 final_before,
+                @mutable call_failed[..],
                 @mutable call_fail[..],
                 @mutable ret_visited[..],
                 @mutable ret_ok[..],
                 false,
                 0u64,
                 0u64,
+                false,
                 0u64,
                 0u64,
                 0u64,
@@ -350,7 +416,7 @@ machine lattice_rank_loop(
                 false -> 0u64,
                 true -> 1u64 + (64u64 - popcount64_loop(before[idx], 0u64, 0u64))
             };
-            let next_acc: u64 = acc +% delta;
+            let next_acc: u64 = acc + delta;
             let clamped: u64 = match next_acc <= 1040u64 {
                 true -> next_acc,
                 false -> 1040u64
@@ -412,12 +478,14 @@ machine fixpoint_loop(
     visited: @mutable [bool],
     in_worklist: @mutable [bool],
     before: @mutable [u64],
+    call_failed: @mutable [bool],
     call_fail: @mutable [u64],
     ret_visited: @mutable [bool],
     ret_ok: @mutable [bool],
     has_carry: bool,
     carry_node: u64,
     carry_facts: u64,
+    has_uncovered: bool,
     uncovered_site: u64,
     iters: u64,
     straight_steps: u64,
@@ -429,6 +497,7 @@ machine fixpoint_loop(
         && is_join.length == MAX_NODES
         && visited.length == MAX_NODES
         && in_worklist.length == MAX_NODES
+        && call_failed.length == MAX_NODES
         && call_fail.length == MAX_NODES
         && ret_visited.length == MAX_NODES
         && ret_ok.length == MAX_NODES
@@ -440,7 +509,8 @@ machine fixpoint_loop(
         _ -> pop_first_pending(in_worklist, nodes.length, 0u64)
     };
     match next_pos >= nodes.length {
-        true -> finalize_result(nodes.length, @call_fail[..], @ret_visited[..], @ret_ok[..], uncovered_site, iters, straight_steps),
+        true ->
+            finalize_result(nodes.length, @call_failed[..], @call_fail[..], @ret_visited[..], @ret_ok[..], has_uncovered, uncovered_site, iters, straight_steps),
         _ -> {
             let incoming: u64 = match has_carry {
                 true -> carry_facts,
@@ -457,17 +527,19 @@ machine fixpoint_loop(
             match node.required_mask != 0u64 {
                 true -> {
                     let missing: bool = (incoming & node.required_mask) != node.required_mask;
+                    call_failed[next_pos] = missing;
                     call_fail[next_pos] = match missing {
                         true -> node.required_site,
                         _ -> 0u64
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
 
             // Check termination premises if the machine promises termination
-            let next_uncovered: u64 = match terminates && uncovered_site == 0u64 && node.premise_mask != 0u64 && (incoming & node.premise_mask) != node.premise_mask {
+            let premise_missing: bool = terminates && !has_uncovered && node.premise_mask != 0u64 && (incoming & node.premise_mask) != node.premise_mask;
+            let next_has_uncovered: bool = has_uncovered || premise_missing;
+            let next_uncovered: u64 = match premise_missing {
                 true -> node.premise_site,
                 _ -> uncovered_site
             };
@@ -489,8 +561,7 @@ machine fixpoint_loop(
                     ret_visited[next_pos] = true;
                     ret_ok[next_pos] = (after & return_promise_mask) == return_promise_mask;
                 },
-                _ -> {
-                }
+                _ -> {}
             };
 
             // Propagate along outgoing edges
@@ -507,7 +578,11 @@ machine fixpoint_loop(
             let next_chain: u64 = match carry.has_carry {
                 true ->
                     match has_carry {
-                        true -> chain_len +% 1u64,
+                        true ->
+                            match chain_len < 16u64 {
+                                true -> chain_len + 1u64,
+                                false -> 16u64
+                            },
                         false -> 1u64
                     },
                 false -> 0u64
@@ -524,19 +599,26 @@ machine fixpoint_loop(
                         visited,
                         in_worklist,
                         before,
+                        call_failed,
                         call_fail,
                         ret_visited,
                         ret_ok,
                         carry.has_carry,
                         carry.next_node,
                         carry.next_facts,
+                        next_has_uncovered,
                         next_uncovered,
                         next_iters,
                         next_straight,
                         next_chain,
                         next_pot
                     ),
-                false -> finalize_result(nodes.length, @call_fail[..], @ret_visited[..], @ret_ok[..], next_uncovered, next_iters, next_straight)
+                false -> DataflowResult {
+                        status: STATUS_CAPACITY_OR_INVALID,
+                        blamed_site: 0u64,
+                        iterations: next_iters,
+                        straight_line_steps: next_straight
+                    }
             }
         }
     }
@@ -603,8 +685,7 @@ machine propagate_edges(
                                         true -> {
                                             in_worklist[e.target] = true;
                                         },
-                                        _ -> {
-                                        }
+                                        _ -> {}
                                     };
                                     propagate_edges(nodes, edges, succ_start, succ_len, produced_mask, after, is_join, visited, in_worklist, before, off + 1u64)
                                 }
@@ -618,25 +699,32 @@ machine propagate_edges(
 
 machine finalize_result(
     num_nodes: u64,
+    call_failed: @[bool],
     call_fail: @[u64],
     ret_visited: @[bool],
     ret_ok: @[bool],
+    has_uncovered: bool,
     uncovered_site: u64,
     iters: u64,
     straight_steps: u64
 ) -> DataflowResult
-    requires num_nodes <= MAX_NODES && call_fail.length == MAX_NODES && ret_visited.length == MAX_NODES && ret_ok.length == MAX_NODES
+    requires num_nodes <= MAX_NODES
+        && call_failed.length == MAX_NODES
+        && call_fail.length == MAX_NODES
+        && ret_visited.length == MAX_NODES
+        && ret_ok.length == MAX_NODES
 {
-    let first_call_fail: u64 = find_first_nonzero(call_fail, num_nodes, 0u64);
-    match first_call_fail != 0u64 {
-        true -> DataflowResult {
+    let first_failed_index: u64 = find_first_failed_call(call_failed, num_nodes, 0u64);
+    match first_failed_index < num_nodes {
+        true ->
+            DataflowResult {
                 status: STATUS_UNMET_INPUT,
-                blamed_site: first_call_fail,
+                blamed_site: call_fail[first_failed_index],
                 iterations: iters,
                 straight_line_steps: straight_steps
             },
         _ ->
-            match uncovered_site != 0u64 {
+            match has_uncovered {
                 true -> DataflowResult {
                         status: STATUS_UNCOVERED_PREMISE,
                         blamed_site: uncovered_site,
@@ -680,20 +768,21 @@ machine pop_first_pending(
     }
 }
 
-machine find_first_nonzero(
-    arr: @[u64],
-    len: u64,
-    idx: u64
+machine find_first_failed_call(
+    call_failed: @[bool],
+    node_count: u64,
+    node_index: u64
 ) -> u64
-    requires len <= arr.length && idx <= len
-    terminates by len - idx
+    requires node_count <= call_failed.length && node_index <= node_count
+    ensures result <= node_count
+    terminates by node_count - node_index
 {
-    match idx >= len {
-        true -> 0u64,
+    match node_index >= node_count {
+        true -> node_count,
         _ ->
-            match arr[idx] != 0u64 {
-                true -> arr[idx],
-                _ -> find_first_nonzero(arr, len, idx + 1u64)
+            match call_failed[node_index] {
+                true -> node_index,
+                _ -> find_first_failed_call(call_failed, node_count, node_index + 1u64)
             }
     }
 }
@@ -736,12 +825,10 @@ machine count_targets(
                         true -> {
                             counts[t] = prev + 1u64;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             count_targets(targets, counts, idx + 1u64)
         }
@@ -767,12 +854,10 @@ machine count_edge_arrivals(
                         true -> {
                             counts[t] = prev + 1u64;
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     };
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             count_edge_arrivals(edges, counts, idx + 1u64)
         }
@@ -1003,8 +1088,7 @@ public machine pending_queue_insert(
         terminates by idx
     {
         transition idx > 0u64 {
-            false -> {
-            },
+            false -> {},
             _ -> {
                 let parent: u64 = (idx - 1u64) / 2u64;
                 match position_key_cmp(q.heap[idx], q.heap[parent]) < 0i8 {
@@ -1014,12 +1098,10 @@ public machine pending_queue_insert(
                         q.heap[idx] = tmp;
                         match parent < idx {
                             true -> sift_up(q, parent),
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
         }
@@ -1044,8 +1126,7 @@ public machine pending_queue_pop_first(
                     q.heap[0u64] = q.heap[next_len];
                     sift_down(q, 0u64, next_len);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             PendingPopResult { found: true, position: min_pos }
         }
@@ -1061,8 +1142,7 @@ public machine pending_queue_pop_first(
     {
         let left: u64 = idx * 2u64 + 1u64;
         transition left < n && left < 32u64 {
-            false -> {
-            },
+            false -> {},
             _ -> {
                 let right: u64 = left + 1u64;
                 let smallest: u64 = match right < n && right < 32u64 {
@@ -1082,11 +1162,9 @@ public machine pending_queue_pop_first(
                                 q.heap[smallest] = tmp;
                                 sift_down(q, smallest, n)
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
         }

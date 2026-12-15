@@ -403,4 +403,133 @@ public machine test_exclude_failure_routes()
 
     let guards_unknown: [|rcc|::CrashGuardRow; 1] = [|rcc|::CrashGuardRow { kind: |rcc|::GUARD_PRED_UNKNOWN, order_key: 1u64, is_formed: true }];
     require_true(|rcc|::exclude_failure_routes(@buckets_single[..], @guards_unknown[..]) == |rcc|::ERR_CRASH_UNPROVED);
+
+    // Unknown guard kind tag and wrapping guard range must fail closed as malformed.
+    let guards_bad_kind: [|rcc|::CrashGuardRow; 1] = [|rcc|::CrashGuardRow { kind: 99u64, order_key: 1u64, is_formed: true }];
+    require_true(|rcc|::exclude_failure_routes(@buckets_single[..], @guards_bad_kind[..]) == |rcc|::ERR_CRASH_MALFORMED);
+
+    let buckets_wrapping: [|rcc|::CrashBucketRow; 1] = [|rcc|::CrashBucketRow { cause: 1u64, guard_start: 18446744073709551615u64, guard_len: 2u64 }];
+    require_true(|rcc|::exclude_failure_routes(@buckets_wrapping[..], @guards_false[..]) == |rcc|::ERR_CRASH_MALFORMED);
+}
+
+public machine test_run_custody_fails_closed_on_unknown_multiplicity_and_wrapping_ranges()
+    satisfies RunCustodyCrashesTests::run
+    crashes? Trap
+{
+    let fields: [|rcc|::RunFieldRow; 2] = [
+        |rcc|::RunFieldRow {
+            id: 1u64,
+            is_erased: false,
+            kind: |rcc|::FIELD_SCALAR_U64,
+            child_type: 0u64
+        },
+        |rcc|::RunFieldRow {
+            id: 2u64,
+            is_erased: false,
+            kind: |rcc|::FIELD_SCALAR_U64,
+            child_type: 0u64
+        }
+    ];
+    let bad_types: [|rcc|::RunTypeRow; 3] = [
+        // Type 0: unknown multiplicity (0) must be rejected as restricted.
+        |rcc|::RunTypeRow {
+            shape: |rcc|::SHAPE_PRIMITIVE_ZEROABLE,
+            multiplicity: 0u64,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_erased_lifetimes: false,
+            has_requires: false,
+            has_quotient: false,
+            has_scalar_restriction: false,
+            view_access: 0u64,
+            child_type: 0u64,
+            field_start: 0u64,
+            field_len: 0u64,
+            first_case_valid: false,
+            first_case_field_start: 0u64,
+            first_case_field_len: 0u64
+        },
+        // Type 1: wrapping field range (u64::MAX + 1 wraps to 0) must fail closed.
+        |rcc|::RunTypeRow {
+            shape: |rcc|::SHAPE_RECORD,
+            multiplicity: |rcc|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_erased_lifetimes: false,
+            has_requires: false,
+            has_quotient: false,
+            has_scalar_restriction: false,
+            view_access: 0u64,
+            child_type: 0u64,
+            field_start: 18446744073709551615u64,
+            field_len: 2u64,
+            first_case_valid: false,
+            first_case_field_start: 0u64,
+            first_case_field_len: 0u64
+        },
+        // Type 2: empty record with out-of-bounds field_start must fail closed.
+        |rcc|::RunTypeRow {
+            shape: |rcc|::SHAPE_RECORD,
+            multiplicity: |rcc|::MULT_UNRESTRICTED,
+            owns_linear_claim: false,
+            has_nominal_cleanup: false,
+            no_code_affine_cleanup: true,
+            has_erased_lifetimes: false,
+            has_requires: false,
+            has_quotient: false,
+            has_scalar_restriction: false,
+            view_access: 0u64,
+            child_type: 0u64,
+            field_start: 99u64,
+            field_len: 0u64,
+            first_case_valid: false,
+            first_case_field_start: 0u64,
+            first_case_field_len: 0u64
+        }
+    ];
+    mutable stack_ty: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable stack_exit: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable active: [bool; 3] = [false, false, false];
+    mutable verified: [bool; 3] = [false, false, false];
+    require_true(|rcc|::validate_zero_initializable_type(
+        @bad_types[..],
+        @fields[..],
+        0u64,
+        @mutable stack_ty[..],
+        @mutable stack_exit[..],
+        @mutable active[..],
+        @mutable verified[..],
+        16u64
+    ) == |rcc|::ERR_ZERO_RESTRICTED);
+
+    mutable active_wrap: [bool; 3] = [false, false, false];
+    mutable verified_wrap: [bool; 3] = [false, false, false];
+    require_true(|rcc|::validate_zero_initializable_type(
+        @bad_types[..],
+        @fields[..],
+        1u64,
+        @mutable stack_ty[..],
+        @mutable stack_exit[..],
+        @mutable active_wrap[..],
+        @mutable verified_wrap[..],
+        16u64
+    ) == |rcc|::ERR_ZERO_BAD_SCALAR);
+
+    mutable active_oob: [bool; 3] = [false, false, false];
+    mutable verified_oob: [bool; 3] = [false, false, false];
+    require_true(|rcc|::validate_zero_initializable_type(
+        @bad_types[..],
+        @fields[..],
+        2u64,
+        @mutable stack_ty[..],
+        @mutable stack_exit[..],
+        @mutable active_oob[..],
+        @mutable verified_oob[..],
+        16u64
+    ) == |rcc|::ERR_ZERO_BAD_SCALAR);
+
+    require_true(|rcc|::validate_run_descriptor(@bad_types[..], @fields[..], 1u64).status == |rcc|::ERR_RUN_FIELD_COUNT);
+    require_true(|rcc|::validate_run_parts_record(@bad_types[..], @fields[..], 1u64, 0u64) == |rcc|::ERR_PARTS_INVALID);
 }

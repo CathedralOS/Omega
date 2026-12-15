@@ -288,3 +288,152 @@ public machine test_dependency_merge_and_observed_body_filter()
     let retained_count: u64 = |ma|::retain_observed_bodies_u64(@mutable bodies[..], 6u64, @observed[..], 5u64);
     require_true(retained_count == 3u64 && bodies[0u64] == 5u64 && bodies[1u64] == 14u64 && bodies[2u64] == 19u64);
 }
+
+public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_zero()
+    satisfies MembershipAnalysisTests::run
+    crashes? Trap
+{
+    let base_node: |ma|::FlowNode = |ma|::FlowNode {
+        is_block_entry: true,
+        is_return: false,
+        required_mask: 0u64,
+        required_site: 0u64,
+        premise_mask: 0u64,
+        premise_site: 0u64,
+        invalidate_mask: 0u64,
+        transfer_src_bit: 0u64,
+        transfer_dst_bit: 0u64,
+        has_transfer: false,
+        produced_mask: 0u64,
+        succ_start: 0u64,
+        succ_len: 0u64
+    };
+    let no_edges: [|ma|::FlowEdge; 0] = [];
+    let no_nodes: [|ma|::FlowNode; 0] = [];
+    mutable small_before: [u64; 1] = [0u64];
+
+    // Empty graph, invalid entry, undersized output, and > MAX_NODES must fail closed.
+    let empty_result: |ma|::DataflowResult = |ma|::run_membership_dataflow(@no_nodes[..], @no_edges[..], 0u64, 0u64, 0u64, false, @mutable small_before[..]);
+    require_true(empty_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+
+    let single_node: [|ma|::FlowNode; 1] = [base_node];
+    let bad_entry: |ma|::DataflowResult = |ma|::run_membership_dataflow(@single_node[..], @no_edges[..], 1u64, 0u64, 0u64, false, @mutable small_before[..]);
+    require_true(bad_entry.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+
+    mutable zero_before: [u64; 0] = [];
+    let short_before: |ma|::DataflowResult = |ma|::run_membership_dataflow(@single_node[..], @no_edges[..], 0u64, 0u64, 0u64, false, @mutable zero_before[..]);
+    require_true(short_before.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+
+    let oversized_nodes: [|ma|::FlowNode; 17] = [
+        base_node,
+        base_node,
+        base_node,
+        base_node,
+        base_node,
+        base_node,
+        base_node,
+        base_node,
+        base_node,
+        base_node,
+        base_node,
+        base_node,
+        base_node,
+        base_node,
+        base_node,
+        base_node,
+        base_node
+    ];
+    mutable oversized_before: [u64; 17] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let oversized_result: |ma|::DataflowResult = |ma|::run_membership_dataflow(
+        @oversized_nodes[..],
+        @no_edges[..],
+        0u64,
+        0u64,
+        0u64,
+        false,
+        @mutable oversized_before[..]
+    );
+    require_true(oversized_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+
+    // Out-of-bounds edge range and out-of-bounds target must fail closed.
+    let bad_edge_range_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 18446744073709551615u64, succ_len: 1u64 }];
+    let bad_range_result: |ma|::DataflowResult = |ma|::run_membership_dataflow(
+        @bad_edge_range_node[..],
+        @no_edges[..],
+        0u64,
+        0u64,
+        0u64,
+        false,
+        @mutable small_before[..]
+    );
+    require_true(bad_range_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+
+    let one_bad_target_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 0u64, succ_len: 1u64 }];
+    let bad_target_edge: [|ma|::FlowEdge; 1] = [|ma|::FlowEdge { target: 5u64, kill_mask: 0u64, gen_mask: 0u64 }];
+    let bad_target_result: |ma|::DataflowResult = |ma|::run_membership_dataflow(
+        @one_bad_target_node[..],
+        @bad_target_edge[..],
+        0u64,
+        0u64,
+        0u64,
+        false,
+        @mutable small_before[..]
+    );
+    require_true(bad_target_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+
+    // Invalid transfer bit index (>= 64) must fail closed.
+    let bad_transfer_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 64u64, transfer_dst_bit: 0u64, has_transfer: true, produced_mask: 0u64, succ_start: 0u64, succ_len: 0u64 }];
+    let bad_transfer_result: |ma|::DataflowResult = |ma|::run_membership_dataflow(
+        @bad_transfer_node[..],
+        @no_edges[..],
+        0u64,
+        0u64,
+        0u64,
+        false,
+        @mutable small_before[..]
+    );
+    require_true(bad_transfer_result.status == |ma|::STATUS_CAPACITY_OR_INVALID);
+
+    // Unmet required_mask or premise_mask at site 0 must still fail (never masked by 0 sentinel).
+    let site_zero_call_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 1u64, required_site: 0u64, premise_mask: 0u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 0u64, succ_len: 0u64 }];
+    let site_zero_call: |ma|::DataflowResult = |ma|::run_membership_dataflow(
+        @site_zero_call_node[..],
+        @no_edges[..],
+        0u64,
+        0u64,
+        0u64,
+        false,
+        @mutable small_before[..]
+    );
+    require_true(site_zero_call.status == |ma|::STATUS_UNMET_INPUT && site_zero_call.blamed_site == 0u64);
+
+    let site_zero_premise_node: [|ma|::FlowNode; 1] = [|ma|::FlowNode { is_block_entry: true, is_return: false, required_mask: 0u64, required_site: 0u64, premise_mask: 2u64, premise_site: 0u64, invalidate_mask: 0u64, transfer_src_bit: 0u64, transfer_dst_bit: 0u64, has_transfer: false, produced_mask: 0u64, succ_start: 0u64, succ_len: 0u64 }];
+    let site_zero_premise: |ma|::DataflowResult = |ma|::run_membership_dataflow(
+        @site_zero_premise_node[..],
+        @no_edges[..],
+        0u64,
+        0u64,
+        0u64,
+        true,
+        @mutable small_before[..]
+    );
+    require_true(site_zero_premise.status == |ma|::STATUS_UNCOVERED_PREMISE && site_zero_premise.blamed_site == 0u64);
+}
