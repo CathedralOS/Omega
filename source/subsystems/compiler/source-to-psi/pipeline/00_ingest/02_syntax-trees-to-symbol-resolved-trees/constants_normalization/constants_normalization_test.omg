@@ -93,6 +93,18 @@ public machine test_iterative_literal_initializer_validation()
         |initializer_destination_and_literals|::validate_literal_initializer_tree(@nodes[..], @child_indices[..], 0u32, @mutable work_stack[..]),
         false
     );
+
+    // Undersized work_stack (cannot hold both children of node 0) must fail closed even when children are valid.
+    child_indices[1u64] = 2u32;
+    assert_equal_bool(
+        |initializer_destination_and_literals|::validate_literal_initializer_tree(@nodes[..], @child_indices[..], 0u32, @mutable work_stack[0u64..1u64]),
+        false
+    );
+    // Truncated child_indices slice must fail closed instead of skipping unchecked children.
+    assert_equal_bool(
+        |initializer_destination_and_literals|::validate_literal_initializer_tree(@nodes[..], @child_indices[0u64..1u64], 0u32, @mutable work_stack[..]),
+        false
+    );
 }
 
 // 2. Destination propagation checks nominal identity and collects landed numeric leaves through fields.
@@ -157,6 +169,19 @@ public machine test_destination_propagation_and_name_path_eligibility()
     );
     assert_equal_bool(matched.carrier_matched, true);
     assert_equal_u32(matched.collected_numeric_leaf_count, 1u32);
+
+    // Empty work_stack must fail closed instead of returning carrier_matched = true.
+    let empty_stack_result: |initializer_destination_and_literals|::DestinationWalkResult = |initializer_destination_and_literals|::propagate_initializer_destinations(
+        @type_nodes[..],
+        @declared_fields[..],
+        @expressions[..],
+        @array_indices[..],
+        @authored_fields[..],
+        0u32,
+        0u32,
+        @mutable work_stack[0u64..0u64]
+    );
+    assert_equal_bool(empty_stack_result.carrier_matched, false);
 
     // Mismatched nominal constructor symbol rejects cleanly.
     expressions[0u64] = |initializer_destination_and_literals|::DestinationExpressionNode {

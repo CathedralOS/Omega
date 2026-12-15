@@ -162,7 +162,8 @@ public machine classify_equality_fact(
 }
 
 // Iterative DFS over binder dependency edges: returns true iff `start` reaches
-// itself through `binder == structure` edges (zero heap allocation).
+// itself through `binder == structure` edges (zero heap allocation), or fails
+// closed (returns true) if scratch capacity or step budget is exhausted.
 public machine defined_through_cycle(
     start: u32,
     edges: @[DepEdge],
@@ -172,14 +173,13 @@ public machine defined_through_cycle(
 ) -> bool {
     let cleared: u64 = clear_visited(visited, 0u64);
     let _unused: u64 = cleared;
-    let seeded: u64 = match stack.length > 0u64 {
-        true -> {
+    match stack.length == 0u64 {
+        true -> true,
+        false -> {
             stack[0u64] = start;
-            1u64
-        },
-        false -> 0u64
-    };
-    dfs(start, edges, visited, stack, seeded, step_budget)
+            dfs(start, edges, visited, stack, 1u64, step_budget)
+        }
+    }
 
     machine clear_visited(
         visited: @mutable [bool],
@@ -221,19 +221,22 @@ public machine defined_through_cycle(
                             true -> PushNeighborsResult { hit_cycle: true, next_len: stack_len },
                             false -> {
                                 let target: u64 = edge.to_binder as u64;
-                                let next_len: u64 = match target < visited.length && stack_len < stack.length {
+                                match target < visited.length {
+                                    false -> PushNeighborsResult { hit_cycle: true, next_len: stack_len },
                                     true ->
                                         match visited[target] {
-                                            true -> stack_len,
-                                            false -> {
-                                                visited[target] = true;
-                                                stack[stack_len] = edge.to_binder;
-                                                stack_len + 1u64
-                                            }
-                                        },
-                                    false -> stack_len
-                                };
-                                push_neighbors(start, node, edges, edge_idx + 1u64, visited, stack, next_len)
+                                            true -> push_neighbors(start, node, edges, edge_idx + 1u64, visited, stack, stack_len),
+                                            false ->
+                                                match stack_len < stack.length {
+                                                    false -> PushNeighborsResult { hit_cycle: true, next_len: stack_len },
+                                                    true -> {
+                                                        visited[target] = true;
+                                                        stack[stack_len] = edge.to_binder;
+                                                        push_neighbors(start, node, edges, edge_idx + 1u64, visited, stack, stack_len + 1u64)
+                                                    }
+                                                }
+                                        }
+                                }
                             }
                         }
                 }
@@ -252,17 +255,21 @@ public machine defined_through_cycle(
         requires stack_len <= stack.length
         terminates by budget
     {
-        match stack_len == 0u64 || budget == 0u64 {
+        match stack_len == 0u64 {
             true -> false,
-            false -> {
-                let top_idx: u64 = stack_len - 1u64;
-                let node: u32 = stack[top_idx];
-                let res: PushNeighborsResult = push_neighbors(start, node, edges, 0u64, visited, stack, top_idx);
-                match res.hit_cycle {
+            false ->
+                match budget == 0u64 {
                     true -> true,
-                    false -> dfs(start, edges, visited, stack, res.next_len, budget - 1u64)
+                    false -> {
+                        let top_idx: u64 = stack_len - 1u64;
+                        let node: u32 = stack[top_idx];
+                        let res: PushNeighborsResult = push_neighbors(start, node, edges, 0u64, visited, stack, top_idx);
+                        match res.hit_cycle {
+                            true -> true,
+                            false -> dfs(start, edges, visited, stack, res.next_len, budget - 1u64)
+                        }
+                    }
                 }
-            }
         }
     }
 }
@@ -829,10 +836,14 @@ public machine solve_type_equations(
                     construct_vals,
                     step_budget
                 );
+                let next_rounds: u64 = match rounds_done < 18446744073709551615u64 {
+                    true -> rounds_done + 1u64,
+                    false -> 18446744073709551615u64
+                };
                 match rr.status != SOLVE_OK {
                     true -> SolveReport {
                             status: rr.status,
-                            rounds: rounds_done +% 1u64,
+                            rounds: next_rounds,
                             offending_index: rr.offending
                         },
                     false ->
@@ -856,11 +867,11 @@ public machine solve_type_equations(
                                     construct_vals,
                                     cycle_visited,
                                     cycle_stack,
-                                    rounds_done +% 1u64,
+                                    next_rounds,
                                     rounds_left - 1u64,
                                     step_budget
                                 ),
-                            false -> finish_solve(top_count, dep_edges, params, bindings, settled, cycle_visited, cycle_stack, rounds_done +% 1u64, step_budget)
+                            false -> finish_solve(top_count, dep_edges, params, bindings, settled, cycle_visited, cycle_stack, next_rounds, step_budget)
                         }
                 }
             }

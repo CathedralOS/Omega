@@ -129,6 +129,27 @@ public machine test_zero_fold_and_data_zero_gate_evaluation()
         first_variant_fact_count: 0u32
     };
     assert_equal_bool(|domain_zero_gates|::evaluate_data_zero_gate(gated_summary, @nodes[..], @fields[..], @fact_indices[..]), true);
+
+    // Truncated expression or first-variant fact index slices must conservatively gate zero.
+    let truncated_expr_summary: |domain_zero_gates|::DeclarationFactSummary = |domain_zero_gates|::DeclarationFactSummary {
+        has_membership_fact: false,
+        all_memberships_admit_zero: true,
+        expression_fact_start: 0u32,
+        expression_fact_count: 3u32,
+        first_variant_fact_start: 0u32,
+        first_variant_fact_count: 0u32
+    };
+    assert_equal_bool(|domain_zero_gates|::evaluate_data_zero_gate(truncated_expr_summary, @nodes[..], @fields[..], @fact_indices[0u64..1u64]), true);
+
+    let truncated_variant_summary: |domain_zero_gates|::DeclarationFactSummary = |domain_zero_gates|::DeclarationFactSummary {
+        has_membership_fact: false,
+        all_memberships_admit_zero: true,
+        expression_fact_start: 0u32,
+        expression_fact_count: 0u32,
+        first_variant_fact_start: 0u32,
+        first_variant_fact_count: 1u32
+    };
+    assert_equal_bool(|domain_zero_gates|::evaluate_data_zero_gate(truncated_variant_summary, @nodes[..], @fields[..], @fact_indices[0u64..0u64]), true);
 }
 
 // 2. Guarded case payload selection rejects conflicting variants and lexical subjects preserve ambiguity.

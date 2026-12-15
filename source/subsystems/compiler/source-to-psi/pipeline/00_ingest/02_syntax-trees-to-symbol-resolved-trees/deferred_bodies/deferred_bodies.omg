@@ -151,6 +151,15 @@ machine write_u32_at(
     }
 }
 
+machine sat_inc_u32(
+    value: u32
+) -> u32 {
+    match value < 4294967295u32 {
+        true -> value + 1u32,
+        false -> 4294967295u32
+    }
+}
+
 machine propagate_callable_loop(
     machines: @[MachineCallableNode],
     by_symbol_demanded: @mutable [u8],
@@ -178,7 +187,7 @@ machine propagate_callable_loop(
             write_u8_at(out_demanded, index, flag);
             write_u8_at(by_symbol_demanded, node.symbol_id as u64, flag);
             let next_count: u32 = match demand {
-                true -> count +% 1u32,
+                true -> sat_inc_u32(count),
                 false -> count
             };
             propagate_callable_loop(machines, by_symbol_demanded, out_demanded, index + 1u64, next_count)
@@ -273,11 +282,15 @@ machine mark_selected_pending_loop(
                 true ->
                     match taken_flags[pos] != 0u8 {
                         true -> mark_selected_pending_loop(pending_symbols, selected_symbols, taken_flags, out_taken, index + 1u64, taken_count),
-                        false -> {
-                            taken_flags[pos] = 1u8;
-                            write_u32_at(out_taken, taken_count as u64, sym);
-                            mark_selected_pending_loop(pending_symbols, selected_symbols, taken_flags, out_taken, index + 1u64, taken_count +% 1u32)
-                        }
+                        false ->
+                            match taken_count < 4294967295u32 && (taken_count as u64) < out_taken.length {
+                                false -> MarkSelectedResult { ok: false, taken_count: 0u32 },
+                                true -> {
+                                    taken_flags[pos] = 1u8;
+                                    out_taken[taken_count as u64] = sym;
+                                    mark_selected_pending_loop(pending_symbols, selected_symbols, taken_flags, out_taken, index + 1u64, taken_count + 1u32)
+                                }
+                            }
                     }
             }
         }
@@ -305,7 +318,7 @@ machine collect_remaining_pending_loop(
                 true -> collect_remaining_pending_loop(pending_symbols, taken_flags, out_remaining, index + 1u64, written),
                 false -> {
                     write_u32_at(out_remaining, written as u64, pending_symbols[index]);
-                    collect_remaining_pending_loop(pending_symbols, taken_flags, out_remaining, index + 1u64, written +% 1u32)
+                    collect_remaining_pending_loop(pending_symbols, taken_flags, out_remaining, index + 1u64, sat_inc_u32(written))
                 }
             }
         }

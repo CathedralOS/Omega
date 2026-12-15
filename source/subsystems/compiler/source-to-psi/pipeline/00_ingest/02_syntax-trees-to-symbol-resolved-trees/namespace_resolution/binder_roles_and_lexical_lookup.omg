@@ -166,7 +166,7 @@ public machine lookup_binder_role_at(
                                     match position < len {
                                         false -> BINDER_ROLE_DECLARATION,
                                         true -> {
-                                            let role_idx: u64 = (row.start as u64) +% position;
+                                            let role_idx: u64 = (row.start as u64) + position;
                                             match role_idx < roles.length {
                                                 true -> roles[role_idx],
                                                 false -> BINDER_ROLE_DECLARATION

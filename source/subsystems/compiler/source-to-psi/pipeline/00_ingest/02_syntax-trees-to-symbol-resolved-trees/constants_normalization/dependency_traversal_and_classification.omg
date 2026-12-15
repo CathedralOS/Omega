@@ -180,6 +180,26 @@ data ChoiceScanResult [copy] {
     declaration: u64;
 }
 
+machine sat_inc_u32(
+    value: u32
+) -> u32 {
+    match value < 4294967295u32 {
+        true -> value + 1u32,
+        false -> 4294967295u32
+    }
+}
+
+machine sat_add_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match left <= max_u64 - right {
+        true -> left + right,
+        false -> max_u64
+    }
+}
+
 machine scan_selected_call_choices(
     selected_spans: @[u64],
     selected_decls: @[u64],
@@ -197,7 +217,11 @@ machine scan_selected_call_choices(
         true ->
             match selected_spans[index] == target_span {
                 false -> scan_selected_call_choices(selected_spans, selected_decls, target_span, index + 1u64, count, found_decl),
-                true -> scan_selected_call_choices(selected_spans, selected_decls, target_span, index + 1u64, count +% 1u32, selected_decls[index])
+                true ->
+                    match count == 0u32 {
+                        true -> scan_selected_call_choices(selected_spans, selected_decls, target_span, index + 1u64, 1u32, selected_decls[index]),
+                        false -> ChoiceScanResult { count: 2u32, declaration: 0u64 }
+                    }
             }
     }
 }
@@ -224,7 +248,11 @@ machine scan_matching_family_candidates(
         true ->
             match candidate_decls[index] == target_decl {
                 false -> scan_matching_family_candidates(candidates, candidate_decls, target_decl, index + 1u64, count, found_candidate),
-                true -> scan_matching_family_candidates(candidates, candidate_decls, target_decl, index + 1u64, count +% 1u32, candidates[index])
+                true ->
+                    match count == 0u32 {
+                        true -> scan_matching_family_candidates(candidates, candidate_decls, target_decl, index + 1u64, 1u32, candidates[index]),
+                        false -> CandidateScanResult { count: 2u32, candidate: 0u32 }
+                    }
             }
     }
 }
@@ -282,13 +310,14 @@ machine push_dep_children(
     work_stack: @mutable [u32],
     top: u64
 ) -> u64
+    requires child_start <= 4294967295u64 && remaining <= 4294967295u64
     terminates by remaining
 {
     match remaining == 0u64 {
         true -> top,
         false -> {
             let offset: u64 = remaining - 1u64;
-            let edge_idx: u64 = child_start +% offset;
+            let edge_idx: u64 = child_start + offset;
             match edge_idx < child_edges.length && top < work_stack.length {
                 true -> {
                     work_stack[top] = child_edges[edge_idx];
@@ -399,11 +428,11 @@ machine traverse_dep_loop(
                                 false -> {
                                     visited[node_idx] = 1u8;
                                     let node: DepWorkNode = nodes[node_idx];
-                                    let next_visited: u32 = visited_nodes +% 1u32;
+                                    let next_visited: u32 = sat_inc_u32(visited_nodes);
                                     match node.node_kind == DEP_NODE_EXPR {
                                         true -> {
                                             let next_ops: u32 = match node.is_initializer_op {
-                                                true -> recorded_operators +% 1u32,
+                                                true -> sat_inc_u32(recorded_operators),
                                                 false -> recorded_operators
                                             };
                                             let next_top: u64 = push_dep_children(
@@ -448,11 +477,11 @@ machine traverse_dep_loop(
                                                     ),
                                                 false -> {
                                                     let next_math: u32 = match follow_kind == 1u8 {
-                                                        true -> followed_math_or_prop +% 1u32,
+                                                        true -> sat_inc_u32(followed_math_or_prop),
                                                         false -> followed_math_or_prop
                                                     };
                                                     let next_data: u32 = match follow_kind == 2u8 {
-                                                        true -> followed_data_or_alias +% 1u32,
+                                                        true -> sat_inc_u32(followed_data_or_alias),
                                                         false -> followed_data_or_alias
                                                     };
                                                     let next_top: u64 = push_dep_children(
@@ -508,7 +537,7 @@ public machine traverse_constant_dependency_closure(
             },
         true -> {
             work_stack[0u64] = root_node;
-            let budget: u64 = (nodes.length +% child_edges.length) +% 2u64;
+            let budget: u64 = sat_add_u64(sat_add_u64(nodes.length, child_edges.length), 2u64);
             traverse_dep_loop(nodes, child_edges, follow_dependencies, declaration_readiness, visited, work_stack, 1u64, budget, 0u32, 0u32, 0u32, 0u32)
         }
     }

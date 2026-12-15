@@ -230,7 +230,7 @@ public machine collect_trait_lexical_requirements(
                 };
                 append_unique_requirements(
                     trait_requirements,
-                    requirement_start +% 1u64,
+                    requirement_start + 1u64,
                     requirement_remaining - 1u64,
                     seen_requirements_bitmap,
                     output_requirements,
@@ -247,12 +247,14 @@ public machine collect_trait_lexical_requirements(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
+        requires edge_start <= 4294967295u64 && edge_remaining <= 4294967295u64
         terminates by edge_remaining
     {
         transition edge_remaining == 0u64 || stack_depth >= work_stack.length {
             true -> stack_depth,
             false -> {
-                let edge_index: u64 = edge_start +% (edge_remaining - 1u64);
+                let offset: u64 = edge_remaining - 1u64;
+                let edge_index: u64 = edge_start + offset;
                 let next_depth: u64 = match edge_index < parent_trait_edges.length {
                     true -> {
                         work_stack[stack_depth] = parent_trait_edges[edge_index];
@@ -260,7 +262,7 @@ public machine collect_trait_lexical_requirements(
                     },
                     false -> stack_depth
                 };
-                push_parent_traits_reverse(parent_trait_edges, edge_start, edge_remaining - 1u64, work_stack, next_depth)
+                push_parent_traits_reverse(parent_trait_edges, edge_start, offset, work_stack, next_depth)
             }
         }
     }
@@ -429,12 +431,16 @@ public machine lookup_trait_lexical_requirement(
                                     true -> entry.requirement_symbol,
                                     false -> first_own_match
                                 };
+                                let next_own_count: u32 = match own_match_count < 2u32 {
+                                    true -> own_match_count + 1u32,
+                                    false -> 2u32
+                                };
                                 scan_entries(
                                     entries,
                                     owner_trait_symbol,
                                     target_name_hash,
                                     entry_index + 1u64,
-                                    own_match_count +% 1u32,
+                                    next_own_count,
                                     next_first_own,
                                     inherited_match_count,
                                     first_inherited_match
@@ -445,6 +451,10 @@ public machine lookup_trait_lexical_requirement(
                                     true -> entry.requirement_symbol,
                                     false -> first_inherited_match
                                 };
+                                let next_inherited_count: u32 = match inherited_match_count < 2u32 {
+                                    true -> inherited_match_count + 1u32,
+                                    false -> 2u32
+                                };
                                 scan_entries(
                                     entries,
                                     owner_trait_symbol,
@@ -452,7 +462,7 @@ public machine lookup_trait_lexical_requirement(
                                     entry_index + 1u64,
                                     own_match_count,
                                     first_own_match,
-                                    inherited_match_count +% 1u32,
+                                    next_inherited_count,
                                     next_first_inherited
                                 )
                             }

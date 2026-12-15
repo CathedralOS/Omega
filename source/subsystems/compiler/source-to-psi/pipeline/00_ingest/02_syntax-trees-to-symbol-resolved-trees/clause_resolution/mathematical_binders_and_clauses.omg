@@ -71,6 +71,16 @@ machine compute_step_budget(
     }
 }
 
+machine sat_inc_u64(
+    value: u64
+) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match value < max_u64 {
+        true -> value + 1u64,
+        false -> max_u64
+    }
+}
+
 // Collect local dependent-arrow binder handles in exact traversal order so symbol
 // table installation and write-back stay aligned even when binder names repeat.
 public machine collect_local_arrow_binders(
@@ -130,16 +140,16 @@ public machine collect_local_arrow_binders(
                                         let next_write: u64 = match node.has_binder && write_count < output_handles.length {
                                             true -> {
                                                 output_handles[write_count] = handle;
-                                                write_count +% 1u64
+                                                write_count + 1u64
                                             },
                                             false -> write_count
                                         };
                                         work_stack[popped_depth] = node.codomain_type;
-                                        let depth_after_codomain: u64 = popped_depth +% 1u64;
+                                        let depth_after_codomain: u64 = popped_depth + 1u64;
                                         let depth_after_domain: u64 = match depth_after_codomain < work_stack.length {
                                             true -> {
                                                 work_stack[depth_after_codomain] = node.domain_type;
-                                                depth_after_codomain +% 1u64
+                                                depth_after_codomain + 1u64
                                             },
                                             false -> depth_after_codomain
                                         };
@@ -147,7 +157,7 @@ public machine collect_local_arrow_binders(
                                     },
                                     2u32 -> {
                                         work_stack[popped_depth] = node.callee_type;
-                                        drain_work_stack(type_nodes, work_stack, popped_depth +% 1u64, output_handles, write_count, next_steps)
+                                        drain_work_stack(type_nodes, work_stack, popped_depth + 1u64, output_handles, write_count, next_steps)
                                     },
                                     _ -> drain_work_stack(type_nodes, work_stack, popped_depth, output_handles, write_count, next_steps)
                                 }
@@ -216,7 +226,7 @@ public machine bind_sort_level_expression(
             true -> stack_depth,
             false -> {
                 work_stack[stack_depth] = call_arguments[argument_offset];
-                push_call_arguments(call_arguments, argument_offset +% 1u64, argument_remaining - 1u64, work_stack, stack_depth +% 1u64)
+                push_call_arguments(call_arguments, argument_offset + 1u64, argument_remaining - 1u64, work_stack, stack_depth + 1u64)
             }
         }
     }
@@ -257,7 +267,7 @@ public machine bind_sort_level_expression(
                                                     argument_count: node.argument_count,
                                                     resolved_symbol: binder_symbol
                                                 };
-                                                resolved_count +% 1u64
+                                                sat_inc_u64(resolved_count)
                                             },
                                             false -> resolved_count
                                         };
@@ -278,7 +288,7 @@ public machine bind_sort_level_expression(
                                             work_stack,
                                             popped_depth
                                         );
-                                        drain_level_stack(binders, call_arguments, nodes, work_stack, next_depth, resolved_count +% 1u64, next_steps)
+                                        drain_level_stack(binders, call_arguments, nodes, work_stack, next_depth, sat_inc_u64(resolved_count), next_steps)
                                     },
                                     2u32 -> {
                                         nodes[expression_index as u64] = LevelExpressionNode {
@@ -295,7 +305,7 @@ public machine bind_sort_level_expression(
                                             work_stack,
                                             popped_depth
                                         );
-                                        drain_level_stack(binders, call_arguments, nodes, work_stack, next_depth, resolved_count +% 1u64, next_steps)
+                                        drain_level_stack(binders, call_arguments, nodes, work_stack, next_depth, sat_inc_u64(resolved_count), next_steps)
                                     },
                                     _ -> drain_level_stack(binders, call_arguments, nodes, work_stack, popped_depth, resolved_count, next_steps)
                                 }

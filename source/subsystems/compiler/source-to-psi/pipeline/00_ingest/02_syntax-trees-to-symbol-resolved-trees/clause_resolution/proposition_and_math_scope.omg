@@ -276,6 +276,16 @@ machine push_prop_item(
     }
 }
 
+machine sat_inc_u64(
+    value: u64
+) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match value < max_u64 {
+        true -> value + 1u64,
+        false -> max_u64
+    }
+}
+
 machine push_expr_span_items(
     child_handles: @[u32],
     span_start: u32,
@@ -300,14 +310,14 @@ machine push_expr_span_items(
         worklist: @mutable [PropWorkItem],
         work_len: u64
     ) -> u64
-        requires offset <= count && work_len <= worklist.length
+        requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count && work_len <= worklist.length
         ensures result <= worklist.length
         terminates by count - offset
     {
         match offset == count {
             true -> work_len,
             false -> {
-                let idx: u64 = start +% offset;
+                let idx: u64 = start + offset;
                 let next_len: u64 = match idx < child_handles.length {
                     true -> push_prop_item(worklist, work_len, child_handles[idx], role),
                     false -> work_len
@@ -325,7 +335,7 @@ machine push_match_patterns(
     worklist: @mutable [PropWorkItem],
     work_len: u64
 ) -> u64
-    requires work_len <= worklist.length
+    requires start <= 4294967295u64 && count <= 4294967295u64 && work_len <= worklist.length
     ensures result <= worklist.length
 {
     push_pat_step(patterns, start, count, 0u64, worklist, work_len)
@@ -338,14 +348,14 @@ machine push_match_patterns(
         worklist: @mutable [PropWorkItem],
         work_len: u64
     ) -> u64
-        requires offset <= count && work_len <= worklist.length
+        requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count && work_len <= worklist.length
         ensures result <= worklist.length
         terminates by count - offset
     {
         match offset == count {
             true -> work_len,
             false -> {
-                let idx: u64 = start +% offset;
+                let idx: u64 = start + offset;
                 let next_len: u64 = match idx < patterns.length {
                     true -> {
                         let pat: PropMatchPatternRow = patterns[idx];
@@ -371,7 +381,7 @@ machine push_match_arms(
     worklist: @mutable [PropWorkItem],
     work_len: u64
 ) -> u64
-    requires work_len <= worklist.length
+    requires start <= 4294967295u64 && count <= 4294967295u64 && work_len <= worklist.length
     ensures result <= worklist.length
 {
     push_arm_step(arms, patterns, start, count, 0u64, worklist, work_len)
@@ -385,14 +395,14 @@ machine push_match_arms(
         worklist: @mutable [PropWorkItem],
         work_len: u64
     ) -> u64
-        requires offset <= count && work_len <= worklist.length
+        requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count && work_len <= worklist.length
         ensures result <= worklist.length
         terminates by count - offset
     {
         match offset == count {
             true -> work_len,
             false -> {
-                let idx: u64 = start +% offset;
+                let idx: u64 = start + offset;
                 let next_len: u64 = match idx < arms.length {
                     true -> {
                         let arm: PropMatchArmRow = arms[idx];
@@ -628,7 +638,7 @@ public machine resolve_proposition_expression_tree(
                     nodes,
                     worklist,
                     next_work,
-                    visited +% 1u64,
+                    sat_inc_u64(visited),
                     budget - 1u64
                 )
             }
@@ -701,19 +711,19 @@ public machine resolve_mathematical_type_scope(
                 let step: MathWorkStep = worklist[top_idx];
                 match step.step_kind {
                     1u32 -> {
-                        // Enter arrow binder into lexical scope
-                        let next_scope_len: u64 = match scope_len < scope.length {
+                        // Enter arrow binder into lexical scope; stop cleanly on scope overflow
+                        // so a queued Leave step cannot pop an unrelated outer binder.
+                        match scope_len < scope.length {
+                            false -> resolved_count,
                             true -> {
                                 scope[scope_len] = BinderEntry {
                                     name_hash: step.binder_name_hash,
                                     symbol: step.binder_symbol,
                                     symbol_kind: PROP_SYM_TYPE_PARAMETER
                                 };
-                                scope_len + 1u64
-                            },
-                            false -> scope_len
-                        };
-                        drain_math(free_targets, type_nodes, scope, next_scope_len, worklist, top_idx, resolved_count, budget - 1u64)
+                                drain_math(free_targets, type_nodes, scope, scope_len + 1u64, worklist, top_idx, resolved_count, budget - 1u64)
+                            }
+                        }
                     },
                     2u32 -> {
                         // Leave arrow binder scope
@@ -756,69 +766,79 @@ public machine resolve_mathematical_type_scope(
                                             resolved_symbol: final_sym
                                         };
                                         let next_resolved: u64 = match final_sym != PROP_ABSENT {
-                                            true -> resolved_count +% 1u64,
+                                            true -> sat_inc_u64(resolved_count),
                                             false -> resolved_count
                                         };
                                         drain_math(free_targets, type_nodes, scope, scope_len, worklist, top_idx, next_resolved, budget - 1u64)
                                     },
                                     1u32 -> {
-                                        // Arrow: push Leave, Codomain, Enter (if binder), then Domain on top so Domain runs first!
-                                        let len_after_codomain: u64 = match node.has_binder {
-                                            true -> {
-                                                let l1: u64 = push_step(
-                                                    worklist,
-                                                    top_idx,
-                                                    MathWorkStep {
-                                                        step_kind: MATH_STEP_LEAVE,
-                                                        type_index: PROP_ABSENT,
-                                                        binder_name_hash: 0u64,
-                                                        binder_symbol: PROP_ABSENT
-                                                    }
-                                                );
-                                                let l2: u64 = push_step(
-                                                    worklist,
-                                                    l1,
-                                                    MathWorkStep {
-                                                        step_kind: MATH_STEP_TYPE,
-                                                        type_index: node.codomain_type,
-                                                        binder_name_hash: 0u64,
-                                                        binder_symbol: PROP_ABSENT
-                                                    }
-                                                );
-                                                push_step(
-                                                    worklist,
-                                                    l2,
-                                                    MathWorkStep {
-                                                        step_kind: MATH_STEP_ENTER,
-                                                        type_index: PROP_ABSENT,
-                                                        binder_name_hash: node.binder_name_hash,
-                                                        binder_symbol: node.binder_symbol
-                                                    }
-                                                )
-                                            },
-                                            false ->
-                                                push_step(
-                                                    worklist,
-                                                    top_idx,
-                                                    MathWorkStep {
-                                                        step_kind: MATH_STEP_TYPE,
-                                                        type_index: node.codomain_type,
-                                                        binder_name_hash: 0u64,
-                                                        binder_symbol: PROP_ABSENT
-                                                    }
-                                                )
+                                        // Arrow: push Leave, Codomain, Enter (if binder), then Domain on top so Domain runs first.
+                                        // Require full slot headroom before pushing paired Enter/Leave steps.
+                                        let needed: u64 = match node.has_binder {
+                                            true -> 4u64,
+                                            false -> 2u64
                                         };
-                                        let next_len: u64 = push_step(
-                                            worklist,
-                                            len_after_codomain,
-                                            MathWorkStep {
-                                                step_kind: MATH_STEP_TYPE,
-                                                type_index: node.domain_type,
-                                                binder_name_hash: 0u64,
-                                                binder_symbol: PROP_ABSENT
+                                        match worklist.length - top_idx < needed {
+                                            true -> resolved_count,
+                                            false -> {
+                                                let len_after_codomain: u64 = match node.has_binder {
+                                                    true -> {
+                                                        let l1: u64 = push_step(
+                                                            worklist,
+                                                            top_idx,
+                                                            MathWorkStep {
+                                                                step_kind: MATH_STEP_LEAVE,
+                                                                type_index: PROP_ABSENT,
+                                                                binder_name_hash: 0u64,
+                                                                binder_symbol: PROP_ABSENT
+                                                            }
+                                                        );
+                                                        let l2: u64 = push_step(
+                                                            worklist,
+                                                            l1,
+                                                            MathWorkStep {
+                                                                step_kind: MATH_STEP_TYPE,
+                                                                type_index: node.codomain_type,
+                                                                binder_name_hash: 0u64,
+                                                                binder_symbol: PROP_ABSENT
+                                                            }
+                                                        );
+                                                        push_step(
+                                                            worklist,
+                                                            l2,
+                                                            MathWorkStep {
+                                                                step_kind: MATH_STEP_ENTER,
+                                                                type_index: PROP_ABSENT,
+                                                                binder_name_hash: node.binder_name_hash,
+                                                                binder_symbol: node.binder_symbol
+                                                            }
+                                                        )
+                                                    },
+                                                    false ->
+                                                        push_step(
+                                                            worklist,
+                                                            top_idx,
+                                                            MathWorkStep {
+                                                                step_kind: MATH_STEP_TYPE,
+                                                                type_index: node.codomain_type,
+                                                                binder_name_hash: 0u64,
+                                                                binder_symbol: PROP_ABSENT
+                                                            }
+                                                        )
+                                                };
+                                                let next_len: u64 = push_step(
+                                                    worklist,
+                                                    len_after_codomain,
+                                                    MathWorkStep {
+                                                        step_kind: MATH_STEP_TYPE,
+                                                        type_index: node.domain_type,
+                                                        binder_name_hash: 0u64,
+                                                        binder_symbol: PROP_ABSENT
+                                                    }
+                                                );
+                                                drain_math(free_targets, type_nodes, scope, scope_len, worklist, next_len, resolved_count, budget - 1u64)
                                             }
-                                        );
-                                        drain_math(free_targets, type_nodes, scope, scope_len, worklist, next_len, resolved_count, budget - 1u64)
+                                        }
                                     },
                                     2u32 -> {
                                         // Application: visit callee

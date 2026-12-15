@@ -260,7 +260,7 @@ public machine zero_fold_expression(
                                                                     work_stack,
                                                                     popped_work_depth,
                                                                     value_stack,
-                                                                    value_depth +% 1u64,
+                                                                    value_depth + 1u64,
                                                                     remaining_steps - 1u32
                                                                 )
                                                             }
@@ -301,7 +301,7 @@ public machine zero_fold_expression(
                                                                     work_stack,
                                                                     popped_work_depth,
                                                                     value_stack,
-                                                                    value_depth +% 1u64,
+                                                                    value_depth + 1u64,
                                                                     remaining_steps - 1u32
                                                                 )
                                                             }
@@ -346,7 +346,7 @@ public machine zero_fold_expression(
                                                                     work_stack,
                                                                     popped_work_depth,
                                                                     value_stack,
-                                                                    value_depth +% 1u64,
+                                                                    value_depth + 1u64,
                                                                     remaining_steps - 1u32
                                                                 )
                                                             }
@@ -431,15 +431,19 @@ machine any_expression_gates_zero(
 ) -> bool
     terminates by remaining_count
 {
-    transition remaining_count == 0u64 || fact_offset >= fact_expression_indices.length {
+    transition remaining_count == 0u64 {
         true -> false,
-        false -> {
-            let folded: ZeroFoldValue = zero_fold_expression(nodes, data_field_symbols, fact_expression_indices[fact_offset], 32u32);
-            match folded.is_known == false || folded.value == 0i64 {
+        false ->
+            match fact_offset >= fact_expression_indices.length {
                 true -> true,
-                false -> any_expression_gates_zero(nodes, data_field_symbols, fact_expression_indices, fact_offset +% 1u64, remaining_count - 1u64)
+                false -> {
+                    let folded: ZeroFoldValue = zero_fold_expression(nodes, data_field_symbols, fact_expression_indices[fact_offset], 32u32);
+                    match folded.is_known == false || folded.value == 0i64 {
+                        true -> true,
+                        false -> any_expression_gates_zero(nodes, data_field_symbols, fact_expression_indices, fact_offset + 1u64, remaining_count - 1u64)
+                    }
+                }
             }
-        }
     }
 }
 
@@ -451,12 +455,18 @@ machine any_variant_fact_is_constant_false(
 ) -> bool
     terminates by remaining_count
 {
-    transition remaining_count == 0u64 || fact_offset >= fact_expression_indices.length {
+    transition remaining_count == 0u64 {
         true -> false,
         false ->
-            match fact_expression_is_constant_false(nodes, fact_expression_indices[fact_offset]) {
+            match fact_offset >= fact_expression_indices.length {
                 true -> true,
-                false -> any_variant_fact_is_constant_false(nodes, fact_expression_indices, fact_offset +% 1u64, remaining_count - 1u64)
+                false -> {
+                    let expr_index: u32 = fact_expression_indices[fact_offset];
+                    match (expr_index as u64) >= nodes.length || fact_expression_is_constant_false(nodes, expr_index) {
+                        true -> true,
+                        false -> any_variant_fact_is_constant_false(nodes, fact_expression_indices, fact_offset + 1u64, remaining_count - 1u64)
+                    }
+                }
             }
     }
 }
