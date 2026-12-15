@@ -1897,6 +1897,15 @@ public machine type_machine_header(
                         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
                         false -> {
                             set_sym_type(typed, machine_sym, ty);
+                            match machine_sym > 0 && (machine_sym as u64) <= typed.waiting.length {
+                                true -> {
+                                    typed.waiting[(machine_sym - 1) as u64] = |tside|::WaitingContract {
+                                        suspend_modality: declaration.suspend_modality,
+                                        block_modality: declaration.block_modality
+                                    };
+                                },
+                                false -> {}
+                            };
                             match |rside|::overloaded(resolved, machine_sym) && machine_sym > 0 && (machine_sym as u64) <= |rside|::MAX_SYMBOLS {
                                 true -> check_overload(resolved, parameters, (machine_sym - 1) as u64, ty, typed),
                                 false -> {}

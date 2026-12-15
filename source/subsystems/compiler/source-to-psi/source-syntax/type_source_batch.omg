@@ -154,7 +154,7 @@ machine type_signatures(
                     true -> {
                         |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, roots.signatures.items[slot], symbol, typed);
                         let id: u64 = symbol as u64;
-                        match boundary && id > 0 && id <= typed.boundary_owner.length && ordinary(roots, roots.signatures.items[slot]) {
+                        match boundary && id > 0 && id <= typed.boundary_owner.length && supported_requirement(roots, roots.signatures.items[slot]) {
                             true -> {
                                 typed.boundary_owner[id - 1] = owner;
                             },
@@ -169,7 +169,7 @@ machine type_signatures(
 
     // Other completions, obligations and erased arguments need their own
     // invocation evidence. Never discard those by preparing a plain call.
-    machine ordinary(
+    machine supported_requirement(
         roots: @|parser|::ParsedRootItems,
         signature: |machine_decl|::Machine
     ) -> bool {
@@ -179,9 +179,8 @@ machine type_signatures(
         let used: u64 = parameters.used as u64;
         transition {
             !signature.bodyless || signature.generics.type_parameters.count != 0 || signature.native_callback_parameters.count != 0 -> false,
-            signature.block_modality != |semantics|::MODALITY_NEVER || signature.suspend_modality != |semantics|::MODALITY_NEVER || signature.service_reach_is_installation_bound ->
-                false,
-            signature.service_reaches.count != 0 || signature.invokes.count != 0 || !empty_contract(@roots.clauses, signature.clauses, roots.tables.text.sources[0].generation) ->
+            signature.service_reach_is_installation_bound -> false,
+            signature.service_reaches.count != 0 || signature.invokes.count != 0 || !supported_clauses(@roots.clauses, signature.clauses, roots.tables.text.sources[0].generation) ->
                 false,
             count == 0 -> true,
             used > parameters.items.length || first == 0 || first > used || count > used - first + 1 -> false,
@@ -189,19 +188,41 @@ machine type_signatures(
         }
     }
 
-    // The parser retains an explicit "reaches none" as a clause, even
-    // though it contributes no effect or proof obligation to the call.
-    machine empty_contract(
+    // Waiting clauses survive on the typed signature. Reject obligations
+    // that cannot yet be represented by a boundary application.
+    machine supported_clauses(
         page: @|machine_decl|::ClausePage,
         span: |rel|::PageHandleSpan,
         generation: u32
     ) -> bool {
         let first: u64 = span.start.arena_index as u64;
+        let count: u64 = span.count as u64;
+        let used: u64 = page.used as u64;
         transition {
-            span.count == 0 -> true,
-            span.count != 1 || generation == 0 || span.start.generation != generation -> false,
-            first == 0 || first >(page.used as u64) || first > page.items.length -> false,
-            _ -> page.items[first - 1].kind in |machine_decl|::ClauseKind::ReachesNone && page.items[first - 1].facts.count == 0
+            count == 0 -> true,
+            generation == 0 || span.start.generation != generation -> false,
+            used > page.items.length || first == 0 || first > used || count > used - first + 1 -> false,
+            _ -> clauses(@page.items[..used], first - 1, count)
+        }
+    }
+
+    machine clauses(
+        items: @[|machine_decl|::OperationalClause],
+        index: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            index >= items.length || items[index].facts.count != 0 -> false,
+            _ -> {
+                let kind: |machine_decl|::ClauseKind = items[index].kind;
+                transition kind in |machine_decl|::ClauseKind::ReachesNone || kind in |machine_decl|::ClauseKind::Suspends || kind in |machine_decl|::ClauseKind::Blocks {
+                    false -> false,
+                    true -> clauses(items, index + 1, count - 1)
+                }
+            }
         }
     }
 

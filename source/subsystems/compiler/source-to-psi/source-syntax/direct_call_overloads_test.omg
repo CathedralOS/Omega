@@ -257,3 +257,46 @@ public machine test_boundary_receiver_in_a_closed_caller()
         }
     }
 }
+
+public machine test_boundary_waiting_contracts()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends? blocks?; } machine fetch(index: u64) -> u64 reaches Device invokes Device suspends? blocks? { suspends? blocks? Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none blocks; } machine fetch(index: u64) -> u64 reaches Device invokes Device blocks { blocks Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none blocks; } machine fetch(index: u64) -> u64 reaches Device invokes Device blocks? { blocks? Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends?; } machine fetch(index: u64) -> u64 reaches Device invokes Device suspends? { Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends? blocks?; } machine fetch(index: u64) -> u64 reaches Device invokes Device suspends? blocks? { blocks? Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none blocks?; } machine fetch(index: u64) -> u64 reaches Device invokes Device blocks? { blocks Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends?; } machine fetch(index: u64) -> u64 reaches Device invokes Device { suspends? Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { blocks? Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    check(|envelope|::parse_through_check_text(
+        "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { blocks Device::read(index) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+}
