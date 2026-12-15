@@ -52,6 +52,11 @@ public machine test_graph_topology_and_dominance()
     satisfies ControlFlowTests::run
     crashes? Trap
 {
+    let outer: |g|::DominanceInterval = |g|::DominanceInterval { start: 0, end: 10, depth: 0 };
+    let inner: |g|::DominanceInterval = |g|::DominanceInterval { start: 2, end: 8, depth: 1 };
+    assert_true(|g|::interval_dominates(outer, inner));
+    assert_true(!|g|::interval_dominates(|g|::DominanceInterval { start: 5, end: 10, depth: 0 }, |g|::DominanceInterval { start: 1, end: 8, depth: 1 }));
+
     // 6-block graph:
     // Reachable from entry (block 1 / slot 0):
     //   1 -> 2 (edge 1), 2 -> 3 (edge 2), 3 -> 2 (edge 3, 2-cycle), 2 -> 0 (return, edge 4)
