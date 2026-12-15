@@ -692,6 +692,56 @@ machine trimmed(
     }
 }
 
+machine word_bits(
+    word: u64,
+    negative: bool,
+    carry: bool
+) -> u64 {
+    transition {
+        !negative -> word,
+        carry -> 0u64 -% word,
+        _ -> ~word
+    }
+}
+
+// Decode exactly the carrier bits, ignoring any padding in the last word.
+machine decode_word_bits(
+    words: @mutable [u64],
+    width: u64,
+    signed: bool
+) -> MagnitudeResult
+    requires words.length > 0u64 && width > 0u64
+{
+    let count: u64 = words.length;
+    let top: u64 = words.length - 1u64;
+    let sign_bit: u64 = 1u64 << ((width - 1u64) % 64u64);
+    let negative: bool = signed && (words[top] & sign_bit) != 0u64;
+    match negative {
+        true -> negate_words(words, 0u64, true),
+        false -> {}
+    };
+    words[top] = words[top] & (sign_bit | (sign_bit - 1u64));
+    trimmed(words, count, negative)
+}
+
+machine negate_words(
+    words: @mutable [u64],
+    position: u64,
+    carry: bool
+)
+    requires position <= words.length
+    terminates by words.length - position
+{
+    match position < words.length {
+        true -> {
+            let word: u64 = words[position];
+            words[position] = word_bits(word, true, carry);
+            negate_words(words, position + 1u64, carry && word == 0u64)
+        },
+        false -> {}
+    }
+}
+
 // The arithmetic scratch holds the exact magnitude, including any high
 // product words. Apply the carrier policy before storing the reduced value.
 public machine apply_magnitude_policy(
@@ -721,12 +771,12 @@ public machine apply_magnitude_policy(
     ) -> MagnitudeResult
         requires words.length > 0u64 && width > 0u64
     {
-        let count: u64 = words.length;
-        let top: u64 = words.length - 1u64;
-        let sign_bit: u64 = 1u64 << ((width - 1u64) % 64u64);
-        let mask: u64 = sign_bit | (sign_bit - 1u64);
         match policy == |arithmetic|::ARITH_SATURATING {
             true -> {
+                let count: u64 = words.length;
+                let top: u64 = words.length - 1u64;
+                let sign_bit: u64 = 1u64 << ((width - 1u64) % 64u64);
+                let mask: u64 = sign_bit | (sign_bit - 1u64);
                 let lower: u64 = match result.negative {
                     true -> 0u64,
                     false -> 0xffffffffffffffffu64
@@ -753,13 +803,7 @@ public machine apply_magnitude_policy(
                     true -> negate_words(words, 0u64, true),
                     false -> {}
                 };
-                let negative: bool = signed && (words[top] & sign_bit) != 0u64;
-                match negative {
-                    true -> negate_words(words, 0u64, true),
-                    false -> {}
-                };
-                words[top] = words[top] & mask;
-                trimmed(words, count, negative)
+                decode_word_bits(words, width, signed)
             }
         }
     }
@@ -776,27 +820,6 @@ public machine apply_magnitude_policy(
             true -> {
                 words[position] = value;
                 fill(words, position + 1u64, value)
-            },
-            false -> {}
-        }
-    }
-
-    machine negate_words(
-        words: @mutable [u64],
-        position: u64,
-        carry: bool
-    )
-        requires position <= words.length
-        terminates by words.length - position
-    {
-        match position < words.length {
-            true -> {
-                let word: u64 = words[position];
-                words[position] = match carry {
-                    true -> 0u64 -% word,
-                    false -> ~word
-                };
-                negate_words(words, position + 1u64, carry && word == 0u64)
             },
             false -> {}
         }
@@ -1483,6 +1506,91 @@ public machine int_type_maximum_value(
     }
 }
 
+public const BITWISE_AND: u8 = 0u8;
+public const BITWISE_OR: u8 = 1u8;
+public const BITWISE_XOR: u8 = 2u8;
+public const BITWISE_NOT: u8 = 3u8;
+
+machine combine_u64(
+    left_bits: u64,
+    right_bits: u64,
+    operation: u8
+) -> u64 {
+    transition {
+        operation == BITWISE_AND -> left_bits & right_bits,
+        operation == BITWISE_OR -> left_bits | right_bits,
+        operation == BITWISE_XOR -> left_bits ^ right_bits,
+        _ -> ~left_bits
+    }
+}
+
+// Stream each operand's two's complement into the result. The carry
+// from negation survives exactly the trailing zero limbs of a magnitude.
+public machine bitwise_signed_magnitudes(
+    carrier: IntegerType,
+    operation: u8,
+    left_negative: bool,
+    left: @[u64],
+    right_negative: bool,
+    right: @[u64],
+    destination: @mutable [u64]
+) -> MagnitudeResult {
+    let width: u64 = carrier.width.bits as u64;
+    let count: u64 = (width + 63u64) / 64u64;
+    let unavailable: MagnitudeResult = MagnitudeResult { negative: false, length: 0u64 };
+    transition {
+        !int_type_has_closed_bits(carrier) || width == 0u64 || carrier.width.bits > |sc|::MAX_CLOSED_FIXED_WIDTH -> unavailable,
+        operation > BITWISE_NOT || left.length == 0u64 || (operation != BITWISE_NOT && right.length == 0u64) -> unavailable,
+        count == 0u64 || count > destination.length -> unavailable,
+        _ -> {
+            let words: @mutable [u64] = @mutable destination[0u64..count];
+            combine(operation, left_negative, left, right_negative, right, words, 0u64, left_negative, right_negative);
+            decode_word_bits(words, width, carrier.sign == |ic|::SIGN_SIGNED)
+        }
+    }
+
+    machine combine(
+        operation: u8,
+        left_negative: bool,
+        left: @[u64],
+        right_negative: bool,
+        right: @[u64],
+        words: @mutable [u64],
+        position: u64,
+        left_carry: bool,
+        right_carry: bool
+    )
+        requires position <= words.length
+        terminates by words.length - position
+    {
+        match position < words.length {
+            false -> {},
+            true -> {
+                let first: u64 = match position < left.length {
+                    true -> left[position],
+                    false -> 0u64
+                };
+                let second: u64 = match position < right.length {
+                    true -> right[position],
+                    false -> 0u64
+                };
+                words[position] = combine_u64(word_bits(first, left_negative, left_carry), word_bits(second, right_negative, right_carry), operation);
+                combine(
+                    operation,
+                    left_negative,
+                    left,
+                    right_negative,
+                    right,
+                    words,
+                    position + 1u64,
+                    left_carry && first == 0u64,
+                    right_carry && second == 0u64
+                )
+            }
+        }
+    }
+}
+
 machine bitwise_binary(
     integer_type: IntegerType,
     left: IntegerVal,
@@ -1494,18 +1602,6 @@ machine bitwise_binary(
     match valid {
         false -> none_val(),
         true -> apply(integer_type.sign, integer_type.width.bits as u64, left, right, operation)
-    }
-
-    machine combine_u64(
-        left_bits: u64,
-        right_bits: u64,
-        operation: u8
-    ) -> u64 {
-        match operation {
-            0u8 -> left_bits & right_bits,
-            1u8 -> left_bits | right_bits,
-            _ -> left_bits ^ right_bits
-        }
     }
 
     machine apply(
@@ -1533,7 +1629,7 @@ public machine int_type_bitwise_and(
     left: IntegerVal,
     right: IntegerVal
 ) -> OptIntegerVal {
-    bitwise_binary(integer_type, left, right, 0u8)
+    bitwise_binary(integer_type, left, right, BITWISE_AND)
 }
 
 public machine int_type_bitwise_or(
@@ -1541,7 +1637,7 @@ public machine int_type_bitwise_or(
     left: IntegerVal,
     right: IntegerVal
 ) -> OptIntegerVal {
-    bitwise_binary(integer_type, left, right, 1u8)
+    bitwise_binary(integer_type, left, right, BITWISE_OR)
 }
 
 public machine int_type_bitwise_xor(
@@ -1549,7 +1645,7 @@ public machine int_type_bitwise_xor(
     left: IntegerVal,
     right: IntegerVal
 ) -> OptIntegerVal {
-    bitwise_binary(integer_type, left, right, 2u8)
+    bitwise_binary(integer_type, left, right, BITWISE_XOR)
 }
 
 // Mirrors `IntegerType::exact_sub`.
