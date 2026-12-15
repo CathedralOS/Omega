@@ -92,37 +92,50 @@ machine field(
         |input|::IdentifierResult::Refused { .. } -> Result::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
-            let rename: bool = code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS;
-            let target: |input|::ParserCursor = match rename {
-                true -> |input|::cursor_advance(stream, rest),
-                false -> cursor
-            };
             transition {
                 code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON ->
                     Result::Test {
                         field: TestField { first: first, member: member, site: cursor },
                         start: |input|::cursor_advance(stream, rest)
                     },
-                |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "case") -> Result::RetiredCase { site: cursor },
+                code != |tokens|::KEYWORD_BASE + |keywords|::KW_AS -> {
+                    let action: |values|::MatchFieldAction = |values|::MatchFieldAction::Bind { binding: member };
+                    finish_binding(source, stream, cursor, pending, member, action, rest)
+                },
                 _ -> {
+                    let target: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
                     transition |input|::take_identifier(stream, target, generation) {
                         |input|::IdentifierResult::Refused { .. } -> Result::Expected { code: |tokens|::KIND_IDENTIFIER, site: target },
                         |input|::IdentifierResult::Taken { member as binding, rest as after } -> {
                             let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, target.pos);
-                            let waive: bool = rename && |keywords|::lexeme_equals(|text|::spelling(source, name), "_");
+                            let waive: bool = |keywords|::lexeme_equals(|text|::spelling(source, name), "_");
                             let action: |values|::MatchFieldAction = match waive {
                                 true -> |values|::MatchFieldAction::Waive,
                                 false -> |values|::MatchFieldAction::Bind { binding: binding }
                             };
-                            match append(pending, member, action) {
-                                true -> Result::Parsed { rest: after },
-                                false -> Result::Incomplete
-                            }
+                            finish_binding(source, stream, cursor, pending, member, action, after)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+// An incomplete alias is diagnosed before the retired member spelling.
+machine finish_binding(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    site: |input|::ParserCursor,
+    pending: @mutable Pending,
+    member: |ids|::Identifier,
+    action: |values|::MatchFieldAction,
+    rest: |input|::ParserCursor
+) -> Result {
+    transition {
+        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, site.pos)), "case") -> Result::RetiredCase { site: site },
+        append(pending, member, action) -> Result::Parsed { rest: rest },
+        _ -> Result::Incomplete
     }
 }
 

@@ -194,6 +194,66 @@ fn a_match_subject_does_not_consume_the_enclosing_arm_delimiter() {
 }
 
 #[test]
+fn nested_field_tests_publish_one_contiguous_span_per_arm() {
+    use syntax_trees::expression::MatchFieldAction;
+
+    let trees = crate::tests::parse_source(
+        "machine inspect() { match packet { Packet { header, body: match entry { Entry { payload } -> payload }, checksum: expected, tail, .. } -> tail, Empty { } -> 0 } }",
+    );
+    let table = &trees.expressions;
+    let mut matches = table.iter_expressions().filter_map(|(_, node)| match node {
+        ExpressionNode::Match(dispatch) => Some(dispatch),
+        _ => None,
+    });
+    let inner = matches.next().expect("nested match");
+    let outer = matches.next().expect("outer match");
+    let [entry] = table.match_arms(inner.arms) else {
+        panic!("expected one nested arm");
+    };
+    let [packet, empty] = table.match_arms(outer.arms) else {
+        panic!("expected two outer arms");
+    };
+    let destructure = |arm: &syntax_trees::expression::TableMatchArm| {
+        let [MatchPattern::Destructure(pattern)] = table.match_patterns(arm.patterns) else {
+            panic!("expected one destructure");
+        };
+        pattern
+    };
+    let [payload] = table.match_fields(destructure(entry).fields) else {
+        panic!("expected the nested field");
+    };
+    assert_eq!(payload.member.as_str(&trees), "payload");
+    let packet = destructure(packet);
+    let [header, body, checksum, tail] = table.match_fields(packet.fields) else {
+        panic!("expected four packet fields");
+    };
+    assert!(packet.has_rest);
+    assert_eq!(header.member.as_str(&trees), "header");
+    assert_eq!(tail.member.as_str(&trees), "tail");
+    let MatchFieldAction::Equal(value) = body.action else {
+        panic!("expected a body test");
+    };
+    assert!(matches!(table.expression(value), ExpressionNode::Match(_)));
+    assert!(matches!(checksum.action, MatchFieldAction::Equal(_)));
+    let empty = destructure(empty);
+    assert!(!empty.has_rest && !empty.fields.start().is_valid());
+}
+
+#[test]
+fn retired_field_test_points_to_the_member_after_its_operand() {
+    let source = "machine inspect() { match packet { Packet { case: expected } -> 0 } }";
+    let error = crate::tests::parse_error(source);
+    crate::tests::expect_error(&error, "`case` pattern selector is retired");
+    assert_eq!(error.source_span.span, source_text::Span::new(44, 48));
+    let missing_alias =
+        crate::tests::parse_error("machine inspect() { match packet { Packet { case as } -> 0 } }");
+    assert_eq!(
+        missing_alias.source_span.span,
+        source_text::Span::new(52, 53)
+    );
+}
+
+#[test]
 fn refused_proof_selector_suffix_leaves_the_next_span_contiguous() {
     use crate::patterns::fields::parse_destructure_fields;
 

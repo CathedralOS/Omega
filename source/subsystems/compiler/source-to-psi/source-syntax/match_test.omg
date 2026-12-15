@@ -520,17 +520,40 @@ public machine test_nested_match_in_field_keeps_each_list_contiguous()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() { match x { T { a, b: match y { U { n } -> n }, c } -> c } }";
+    let source: @[u8] = "machine inspect() { match packet { Packet { header, body: match entry { Entry { payload } -> payload }, checksum: expected, tail, .. } -> tail, Empty { } -> 0 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.match_field_count == 4);
-    check(file.roots.tables.expressions.match_fields[0].member.source_span.span.start == 48);
-    check(file.roots.tables.expressions.match_fields[1].member.source_span.span.start == 28);
-    check(file.roots.tables.expressions.match_fields[2].action in |values|::MatchFieldAction::Equal);
-    check(file.roots.tables.expressions.match_fields[3].member.source_span.span.start == 60);
-    match file.roots.tables.expressions.patterns[1] {
+    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
+    check(table.match_field_count == 5);
+    check(table.match_fields[0].member.source_span.span.start == 80);
+    check(table.match_fields[1].member.source_span.span.start == 44);
+    check(table.match_fields[2].member.source_span.span.start == 52 && table.match_fields[2].action in |values|::MatchFieldAction::Equal);
+    check(table.match_fields[3].member.source_span.span.start == 104 && table.match_fields[3].action in |values|::MatchFieldAction::Equal);
+    check(table.match_fields[4].member.source_span.span.start == 124);
+    match table.patterns[1] {
         |values|::MatchPattern::Destructure { pattern } -> {
-            check(pattern.fields.start.arena_index == 2 && pattern.fields.count == 3);
+            check(pattern.has_rest && pattern.fields.start.arena_index == 2 && pattern.fields.count == 4);
         },
+        _ -> check(false)
+    };
+    match table.patterns[2] {
+        |values|::MatchPattern::Destructure { pattern } -> {
+            check(!pattern.has_rest && pattern.fields.count == 0 && pattern.fields.start.arena_index == 0);
+        },
+        _ -> check(false)
+    }
+}
+
+public machine test_retired_field_test_points_to_the_member()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    match |syntax|::parse_text("machine inspect() { match packet { Packet { case: expected } -> 0 } }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> check(error.start == 44 && error.end == 48),
+        _ -> check(false)
+    };
+    match |syntax|::parse_text("machine inspect() { match packet { Packet { case as } -> 0 } }", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> check(error.start == 52 && error.end == 53),
         _ -> check(false)
     }
 }

@@ -24,7 +24,7 @@ pub(crate) fn check_pattern_binding(
 }
 
 pub(crate) struct DestructureFields {
-    pub(crate) fields: Vec<TableMatchField>,
+    pub(crate) fields: HandleSpan<TableMatchField>,
     pub(crate) has_rest: bool,
     pub(crate) proof_selectors: HandleSpan<TableOutcomeProofSelector>,
 }
