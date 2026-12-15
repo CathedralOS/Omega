@@ -41,8 +41,9 @@ public data TypeReferenceNode [copy] {
 
 // Node handles index syntax, resolution and typing. Path components have
 // their own offsets. A qualified name can consume more than one component.
-// The core numeric policy operators publish 2,279 of each on one file page.
-public const TYPE_NODE_CAPACITY: u64 = 2304u64;
+// The parallel lexer and the effect checker each use more than 2,300
+// type references across their machine signatures and bodies.
+public const TYPE_NODE_CAPACITY: u64 = 2880u64;
 public const TYPE_PATH_MEMBER_CAPACITY: u64 = TYPE_NODE_CAPACITY;
 
 public data TypeReferenceTable {
