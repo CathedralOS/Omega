@@ -308,18 +308,45 @@ public machine publish(
 ) -> |rel|::PageHandleSpan {
     let end: u64 = table.pending_arms;
     let used: u64 = table.arm_count as u64;
-    transition base < end && end - base <= 4294967295u64 - used && |arm_publication|::publish::<|values|::TableMatchArm>(
-            @mutable table.arms[..],
-            used,
-            end,
-            base
-        ) {
+    transition base < end && end - base <= 4294967295u64 - used && publish_rows(@mutable table.arms[..], used, end, base, 0) {
         false -> |rel|::PageHandleSpan { .. },
         true -> {
             let rows: |rel|::PageHandleSpan = |values|::appended_span(table.arm_count, generation, end - base);
             table.arm_count = (used + (end - base)) as u32;
             table.pending_arms = base;
             rows
+        }
+    }
+}
+
+machine publish_rows(
+    rows: @mutable [|values|::TableMatchArm],
+    published: u64,
+    pending: u64,
+    base: u64,
+    offset: u64
+) -> bool
+    requires offset <= rows.length
+    terminates by rows.length - offset
+{
+    transition |arm_publication|::placement(rows.length, published, pending, base, offset) {
+        |arm_publication|::Placement::Invalid -> false,
+        |arm_publication|::Placement::Done -> true,
+        |arm_publication|::Placement::Move { first, last, swap } -> {
+            transition offset < rows.length && first < last && last < rows.length {
+                false -> false,
+                true -> {
+                    let next: |values|::TableMatchArm = rows[last];
+                    match swap {
+                        true -> {
+                            rows[last] = rows[first];
+                        },
+                        false -> {}
+                    };
+                    rows[first] = next;
+                    publish_rows(rows, published, pending, base, offset + 1)
+                }
+            }
         }
     }
 }
