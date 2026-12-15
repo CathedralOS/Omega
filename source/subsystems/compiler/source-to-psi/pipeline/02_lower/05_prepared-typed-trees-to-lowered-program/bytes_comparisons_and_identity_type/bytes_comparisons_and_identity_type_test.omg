@@ -134,19 +134,74 @@ public machine test_mathematical_and_rational_classifiers()
 
     // Unary -> embed hits zero-stack fast path.
     let m_fast: |bc|::ClassifyResult = |bc|::classify_mathematical_expr(@nodes[..], @arms[..], 0u64);
-    require_ok(m_fast.matched && !m_fast.used_stack);
+    require_ok(m_fast.matched && !m_fast.used_stack && !m_fast.overflow);
 
     // Leaf other hits zero-stack fast path returning false.
     let r_leaf: |bc|::ClassifyResult = |bc|::classify_rational_expr(@nodes[..], @arms[..], 3u64);
-    require_ok(!r_leaf.matched && !r_leaf.used_stack);
+    require_ok(!r_leaf.matched && !r_leaf.used_stack && !r_leaf.overflow);
 
     // Unsuffixed float at root hits zero-stack fast path returning true.
     let r_flt: |bc|::ClassifyResult = |bc|::classify_rational_expr(@nodes[..], @arms[..], 5u64);
-    require_ok(r_flt.matched && !r_flt.used_stack);
+    require_ok(r_flt.matched && !r_flt.used_stack && !r_flt.overflow);
 
     // Add containing Divide uses inline stack and returns true.
     let r_div: |bc|::ClassifyResult = |bc|::classify_rational_expr(@nodes[..], @arms[..], 2u64);
-    require_ok(r_div.matched && r_div.used_stack);
+    require_ok(r_div.matched && r_div.used_stack && !r_div.overflow);
+
+    // Out-of-range root and child indices fail closed with overflow = true.
+    let m_oob_root: |bc|::ClassifyResult = |bc|::classify_mathematical_expr(@nodes[..], @arms[..], 99u64);
+    require_ok(m_oob_root.overflow && !m_oob_root.matched);
+
+    let bad_nodes: [|bc|::ClauseExprRow; 3] = [
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_BINARY_ADD_SUB_MUL,
+            left_or_operand: 99u64,
+            right_idx: 2u64,
+            arm_start: 0u64,
+            arm_len: 0u64
+        },
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_MATCH,
+            left_or_operand: 0u64,
+            right_idx: 0u64,
+            arm_start: 0u64,
+            arm_len: 9u64
+        },
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_OTHER,
+            left_or_operand: 0u64,
+            right_idx: 0u64,
+            arm_start: 0u64,
+            arm_len: 0u64
+        }
+    ];
+    let m_oob_child: |bc|::ClassifyResult = |bc|::classify_mathematical_expr(@bad_nodes[..], @arms[..], 0u64);
+    require_ok(m_oob_child.overflow && !m_oob_child.matched);
+    let r_bad_arms: |bc|::ClassifyResult = |bc|::classify_rational_expr(@bad_nodes[..], @arms[..], 1u64);
+    require_ok(r_bad_arms.overflow && !r_bad_arms.matched);
+
+    // Match expression with 65 arms exceeds 64-slot stack and fails closed with overflow = true.
+    mutable many_arms: [u64; 65];
+    let big_match: [|bc|::ClauseExprRow; 2] = [
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_OTHER,
+            left_or_operand: 0u64,
+            right_idx: 0u64,
+            arm_start: 0u64,
+            arm_len: 0u64
+        },
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_MATCH,
+            left_or_operand: 0u64,
+            right_idx: 0u64,
+            arm_start: 0u64,
+            arm_len: 65u64
+        }
+    ];
+    let m_stack_ovf: |bc|::ClassifyResult = |bc|::classify_mathematical_expr(@big_match[..], @many_arms[..], 1u64);
+    require_ok(m_stack_ovf.overflow && m_stack_ovf.used_stack && !m_stack_ovf.matched);
+    let r_stack_ovf: |bc|::ClassifyResult = |bc|::classify_rational_expr(@big_match[..], @many_arms[..], 1u64);
+    require_ok(r_stack_ovf.overflow && r_stack_ovf.used_stack && !r_stack_ovf.matched);
 }
 
 public machine test_identity_type_application_checks()
