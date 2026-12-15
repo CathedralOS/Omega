@@ -320,7 +320,7 @@ public machine test_ram_cpu_and_selected_checks(
     );
     require_true(ram_ok == |rm|::RAM_OK);
 
-    // Nested Install helper rejected.
+    // Nested Install helper rejected; unknown helper_kind and unknown obligation source_kind also fail closed.
     bufs.ram_helpers[0u64].helper_kind = |rm|::HELPER_KIND_INSTALL;
     let ram_inst: u32 = |rm|::validate_installed_ram(
         scope,
@@ -332,6 +332,31 @@ public machine test_ram_cpu_and_selected_checks(
         @bufs.ram_machines[0u64..2u64]
     );
     require_true(ram_inst == |rm|::RAM_ERR_NESTED_INSTALL);
+
+    bufs.ram_helpers[0u64].helper_kind = 99u8;
+    let ram_bad_helper: u32 = |rm|::validate_installed_ram(
+        scope,
+        @bufs.ram_bodies[0u64..1u64],
+        @bufs.ram_obs[0u64..2u64],
+        @bufs.ram_helpers[0u64..1u64],
+        @bufs.ram_sel_fns[0u64..1u64],
+        @bufs.ram_calls[0u64..1u64],
+        @bufs.ram_machines[0u64..2u64]
+    );
+    require_true(ram_bad_helper == |rm|::RAM_ERR_NESTED_INSTALL);
+
+    bufs.ram_helpers[0u64].helper_kind = |rm|::HELPER_KIND_CONTEXT;
+    bufs.ram_obs[1u64].source_kind = 99u8;
+    let ram_bad_src: u32 = |rm|::validate_installed_ram(
+        scope,
+        @bufs.ram_bodies[0u64..1u64],
+        @bufs.ram_obs[0u64..2u64],
+        @bufs.ram_helpers[0u64..1u64],
+        @bufs.ram_sel_fns[0u64..1u64],
+        @bufs.ram_calls[0u64..1u64],
+        @bufs.ram_machines[0u64..2u64]
+    );
+    require_true(ram_bad_src == |rm|::RAM_ERR_PLACED_BACKING);
 
     // CPU footprint & mask check.
     bufs.cpu_model[0u64] = |cp|::UnitDescriptor {
@@ -392,6 +417,16 @@ public machine test_ram_cpu_and_selected_checks(
     };
     let pt_ok: u32 = |sel|::verify_privileged_termination(true, 10u64, 1u32, 1u32, true, 10u64, 1u32, 1u32, @bufs.term_blocks[0u64..1u64]);
     require_true(pt_ok == |sel|::SEL_OK);
+
+    // Unknown terminal_kind fails closed even for non-trap terminators.
+    bufs.term_blocks[0u64] = |sel|::BlockTerminationCheckRecord {
+        has_nonterminal_privileged_crash: false,
+        is_trap_terminator: false,
+        terminal_kind: 99u8
+    };
+    let pt_bad_kind: u32 = |sel|::verify_privileged_termination(true, 10u64, 1u32, 1u32, true, 10u64, 1u32, 1u32, @bufs.term_blocks[0u64..1u64]);
+    require_true(pt_bad_kind == |sel|::SEL_ERR_TRAP_REALIZATION_DIFFERS);
+
     require_true(|sel|::classify_fault_operation(true, true, true) == |sel|::FAULT_OP_CALL);
     require_true(|sel|::classify_fault_operation(false, true, true) == |sel|::FAULT_OP_MEMORY_OR_STACK);
     require_true(|sel|::classify_fault_operation(false, false, true) == |sel|::FAULT_OP_PRIVILEGED)
