@@ -53,9 +53,30 @@ const POSITIVE: &[&str] = &[
     "aegraph::byte_replay::generated_scalar_matrix",
 ];
 const REQUIRED: &[&str] = &[
+    "aegraph::byte_matrix::misdirecting_only_the_duplicate_result_fails_validation - should panic",
+    "aegraph::byte_replay::an_omitted_shared_dependency_is_fatal - should panic",
+    "aegraph::byte_replay::correspondence::tests::second_occurrence_of_same_graph_has_wrong_input - should panic",
+    "aegraph::byte_replay::missing_cutoffs_separator_is_rejected - should panic",
+    "aegraph::byte_replay::unattainable_relaxed_cost_cannot_certify_a_rewrite - should panic",
+    "aegraph::byte_site_replay::bindings::arguments::guarded::tests::omitted_callee_needs_a_group_at_every_visit - should panic",
+    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_argument_inventory_after_visit - should panic",
+    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_changed_receiver_type - should panic",
+    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_consistent_same_width_swap - should panic",
+    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_duplicate_in_place_of_second_argument - should panic",
+    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_omitted_argument - should panic",
+    "aegraph::byte_site_replay::bindings::placement_tests::an_excluded_site_cannot_own_another_instruction - should panic",
+    "aegraph::byte_site_replay::origins::bodies::tests::losing_a_scalar_reference_is_not_a_structural_gap - should panic",
+    "aegraph::byte_site_replay::origins::tests::swapping_same_target_sibling_instructions_changes_order - should panic",
+    "aegraph::byte_site_replay::origins::tests::swapping_sibling_contract_indices_changes_occurrence - should panic",
+    "aegraph::byte_site_replay::tests::duplicating_one_visit_cannot_hide_another - should panic",
+    "aegraph::byte_site_replay::tests::empty_traces_cannot_pass_the_inventory_gate - should panic",
+    "aegraph::byte_site_replay::tests::excess_regions_for_one_visit_are_rejected - should panic",
+    "aegraph::byte_site_replay::tests::omission_of_a_barrier_is_visible_even_without_any_regions - should panic",
+    "aegraph::byte_site_replay::tests::omitting_a_whole_invocation_breaks_the_sequence - should panic",
+    "aegraph::byte_site_replay::visits::tests::an_absent_contract_cannot_be_inferred_from_a_call - should panic",
+    "aegraph::byte_site_replay::visits::tests::require_visit_summary - should panic",
     "aegraph::byte_cost::catalog::hosted_catalog",
     "aegraph::byte_cost::catalog::shifted::reject_omissions_same_length_mutations_and_wrong_prices",
-    "aegraph::byte_matrix::misdirecting_only_the_duplicate_result_fails_validation",
     "aegraph::byte_oracle::tests::a_partial_incumbent_is_not_a_certificate",
     "aegraph::byte_placement::computed_outputs_still_need_their_producers_when_deferred",
     "aegraph::byte_replay::correspondence::tests::exact_proofs_require_the_same_token_and_subjects",
@@ -72,6 +93,9 @@ fn passing<'a>(
     filtered: bool,
 ) -> Result<BTreeSet<&'a str>, String> {
     let mut names = BTreeSet::new();
+    // Match the harness outcome as well as the name. A negative test that
+    // stops expecting a panic must not satisfy its prior contract.
+    let mut outcomes = BTreeSet::new();
     for line in output
         .lines()
         .filter(|line| line.starts_with("test ") && !line.starts_with("test result:"))
@@ -80,14 +104,15 @@ fn passing<'a>(
             .strip_prefix("test ")
             .and_then(|rest| rest.strip_suffix(" ... ok"))
             .ok_or_else(|| format!("optimizer test did not pass: {line}"))?;
+        outcomes.insert(name);
         let name = name.strip_suffix(" - should panic").unwrap_or(name);
         if !names.insert(name) {
             return Err(format!("duplicate optimizer test: {name}"));
         }
     }
     for name in required {
-        if !names.contains(name) {
-            return Err(format!("missing optimizer test: {name}"));
+        if !outcomes.contains(name) {
+            return Err(format!("missing optimizer test outcome: {name}"));
         }
     }
     let summary = format!(
@@ -300,9 +325,16 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qualification_requires_optimizer_outcomes() {
+        check_roster(REQUIRED, true);
+        check_roster(POSITIVE, true);
+    }
+
     #[test]
     fn qualification_requires_the_published_object_regressions_by_name() {
-        check_unfiltered(PUBLISHED_OBJECTS);
+        check_roster(PUBLISHED_OBJECTS, false);
     }
 
     #[test]
@@ -314,10 +346,10 @@ mod tests {
                 .iter()
                 .any(|name| name.contains("::shifted_alu_fusion::"))
         );
-        check_unfiltered(&required);
+        check_roster(&required, false);
     }
 
-    fn check_unfiltered(required: &[&str]) {
+    fn check_roster(required: &[&str], filtered: bool) {
         let mut log = String::new();
         for name in required {
             log.push_str(&format!("test {name} ... ok\n"));
@@ -326,18 +358,28 @@ mod tests {
             "test result: ok. {} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
             required.len()
         ));
-        assert!(passing(&log, required, false).is_ok());
-        assert!(passing(&log.replace("0 filtered", "1 filtered"), required, false).is_err());
+        assert!(passing(&log, required, filtered).is_ok());
+        assert_eq!(
+            passing(&log.replace("0 filtered", "1 filtered"), required, filtered).is_ok(),
+            filtered
+        );
         for name in required {
             let replaced = log.replace(name, "unrelated::replacement");
-            assert!(passing(&replaced, required, false).is_err());
+            let changed = match name.strip_suffix(" - should panic") {
+                Some(ordinary) => log.replace(name, ordinary),
+                None => log.replace(name, &format!("{name} - should panic")),
+            };
+            assert!(passing(&changed, required, filtered).is_err());
+            assert!(passing(&replaced, required, filtered).is_err());
         }
     }
     #[test]
     fn qualification_requires_named_unique_passing_tests() {
         let log = "test aegraph::byte_example - should panic ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out";
-        let required = &["aegraph::byte_example"];
+        let required = &["aegraph::byte_example - should panic"];
         assert!(passing(log, required, true).is_ok());
+        assert!(passing(log, &["aegraph::byte_example"], true).is_err());
+        assert!(passing(&log.replace(" - should panic", ""), required, true).is_err());
         assert!(passing(log, &["aegraph::byte_other"], true).is_err());
         for change in [
             String::new(),
