@@ -1459,6 +1459,36 @@ machine argument_bounds(
     }
 }
 
+// The count is already bounded by the value width. For a nonnegative
+// interval the largest value at the largest count determines representability.
+// A known signed word can also be checked by reversing the shift.
+machine exact_left_fits(
+    value: u32,
+    count: u64,
+    width: u32,
+    signed: bool,
+    left: |s6_kb|::KnownBits,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool {
+    let index: u64 = value as u64;
+    let mask: u64 = |s6_kb|::all_bits_u64(width);
+    let maximum: u64 = match signed {
+        true -> mask / 2,
+        false -> mask
+    };
+    transition {
+        width == 0 || width > 64 || count >= (width as u64) -> false,
+        count == 0 -> true,
+        index > 0 && index <= |cverdict|::MAX_CHECKED_VALUES && verdict.value_has_bounds[index - 1] -> verdict.value_max[index - 1] <= (maximum >>% count),
+        left.width == width && left.mask == mask -> {
+            let shifted: |s6_kb|::KnownBits = |s6_kb|::kb_shl(left, count as u32);
+            let restored: |s6_kb|::KnownBits = |s6_kb|::kb_shr(shifted, count as u32, signed);
+            restored.mask == mask && restored.value == left.value
+        },
+        _ -> false
+    }
+}
+
 machine check_instruction(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1827,8 +1857,8 @@ machine check_instruction(
                                         true -> {
                                             let rhs_ok: bool = inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES
                                                 && verdict.value_has_bounds[(inst.arg_b - 1u32) as u64] && verdict.value_max[(inst.arg_b - 1u32) as u64] < (bit_width as u64);
-                                            match rhs_ok {
-                                                false ->
+                                            match {
+                                                !rhs_ok ->
                                                     |cverdict|::record_refusal(
                                                         verdict,
                                                         |cverdict|::CHECK_REFUSAL_SHIFT_OUT_OF_RANGE,
@@ -1837,7 +1867,17 @@ machine check_instruction(
                                                         inst_id,
                                                         inst.arg_b
                                                     ),
-                                                true -> {
+                                                inst.op == |lpir|::OP_SHL && !exact_left_fits(inst.arg_a, verdict.value_max[(inst.arg_b - 1u32) as u64], bit_width, is_signed, get_value_kb(workspace, inst.arg_a, bit_width), verdict) ->
+                                                    |cverdict|::record_refusal(
+                                                        verdict,
+                                                        |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
+                                                        machine_idx,
+                                                        block_idx,
+                                                        inst_id,
+                                                        inst.arg_a
+                                                    ),
+                                                _ -> {
+                                                    verdict.exact_arithmetic_proved[inst_slot] = true;
                                                     record_discharged_obligation(verdict);
                                                     let rhs_slot: u64 = (inst.arg_b - 1u32) as u64;
                                                     let rhs_lo: u64 = verdict.value_min[rhs_slot];
