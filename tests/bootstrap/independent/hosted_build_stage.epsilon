@@ -178,7 +178,7 @@ machine Main::observe_ground_body(@mutable self, source: @[u8], size: i32, group
         transition true { true -> tags(1) }
     }
     machine tags(tag: i32) {
-        transition tag < 64 { true -> selected(tag) _ -> return }
+        transition tag < 128 { true -> selected(tag) _ -> return }
     }
     machine selected(tag: i32) {
         transition self.compiler.build.optimizations.selected[tag] { 1 -> publish_tag(tag) _ -> tags(tag + 1) }

@@ -28,7 +28,7 @@ machine Main::verify_encoded_plan(@mutable self, encoding: DeploymentEncoding, t
         transition true { true -> tags(actual, root, 0, 0) }
     }
     machine tags(actual: GroundOptimizationProfile, root: GroundOptimizationProfile, tag: i32, count: i32) {
-        transition tag < 64 {
+        transition tag < 128 {
             true -> check(actual, root, tag, count)
             _ -> finish(count)
         }

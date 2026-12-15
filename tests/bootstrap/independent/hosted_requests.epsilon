@@ -125,7 +125,7 @@ machine Main::observe_authored_body(@mutable self, source: @[u8], row: Construct
         transition true { true -> tags(1) }
     }
     machine tags(tag: i32) {
-        transition tag < 64 { true -> selected(tag) _ -> requests() }
+        transition tag < 128 { true -> selected(tag) _ -> requests() }
     }
     machine selected(tag: i32) {
         transition self.compiler.build.optimizations.selected[tag] { 1 -> enabled(tag) _ -> tags(tag + 1) }

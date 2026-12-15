@@ -1,7 +1,7 @@
 // A Build owns one selection. Snapshot the whole value across supplier
 // replay so the canonical tags and the first authored site stay together.
 data GroundOptimizationProfile {
-    selected: [i32; 64];
+    selected: [i32; 128];
     count: i32;
     first: i32;
 }
@@ -14,7 +14,7 @@ machine OmegaScalarCompiler::reset_build_optimizations(@mutable self) {
     self.build.optimizations.first = -1;
     transition true { true -> clear(0) }
     machine clear(tag: i32) {
-        transition tag < 64 { true -> slot(tag) _ -> return }
+        transition tag < 128 { true -> slot(tag) _ -> return }
     }
     machine slot(tag: i32) {
         self.build.optimizations.selected[tag] = 0;
@@ -86,6 +86,15 @@ machine OmegaScalarCompiler::build_optimization_tag(@mutable self, source: @[u8]
             58 -> candidate(tag, "SelectedPackedVectorPromotion")
             59 -> candidate(tag, "X86ThreadDirectBranches")
             60 -> candidate(tag, "X86ElideFallthroughJumps")
+            61 -> candidate(tag, "SelectedReductionReassociation")
+            62 -> candidate(tag, "SelectedPressureAwareScheduling")
+            63 -> candidate(tag, "AdvancedSpillRecovery")
+            64 -> candidate(tag, "RematerializationAlternatives")
+            65 -> candidate(tag, "SimultaneousObstructionCoverage")
+            66 -> candidate(tag, "SelectedBoundedExactExtraction")
+            67 -> candidate(tag, "SelectedPlacementRevisiting")
+            68 -> candidate(tag, "SelectedExtendedSearchBudget")
+            69 -> candidate(tag, "SelectedRegionLookback")
             _ -> return -1
         }
     }
@@ -165,7 +174,7 @@ machine OmegaScalarCompiler::check_build_optimization(@mutable self, source: @[u
         }
     }
     machine selected(tag: i32) {
-        transition (tag > 0) && (tag < 64) { true -> valid(tag) _ -> return 0 }
+        transition (tag > 0) && (tag < 128) { true -> valid(tag) _ -> return 0 }
     }
     machine valid(tag: i32) {
         transition execute { 1 -> issued(tag) _ -> return 1 }
