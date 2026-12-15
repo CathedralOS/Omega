@@ -2236,3 +2236,61 @@ fn carry_into_distinct_high_sum_respects_liveness_and_aliasing() {
         assert_eq!(rows[2].bytes, expected);
     }
 }
+
+#[test]
+fn forward_stack_lanes_preserves_stores_and_checks_source_liveness() {
+    let insns: &[&[u8]] = &[
+        &[0x48, 0x8d, 0x8c, 0x24, 0, 2, 0, 0], // lea rcx,[rsp+512]
+        &[0xc5, 0xf8, 0x11, 0x84, 0x24, 0, 2, 0, 0],
+        &[0xc5, 0xf8, 0x11, 0x8c, 0x24, 16, 2, 0, 0],
+        &[0xc5, 0x78, 0x11, 0x8c, 0x24, 32, 2, 0, 0],
+        &[0xc5, 0x78, 0x11, 0x9c, 0x24, 48, 2, 0, 0],
+        &[0xc5, 0xfc, 0x10, 1],        // ymm0 <- [rcx]
+        &[0xc5, 0x7c, 0x10, 0x51, 32], // ymm10 <- [rcx+32]
+        &[0xc5, 0xfc, 0x10, 9],        // xmm0 no longer contains the first lane
+    ];
+    let mut fragment = make_x86_single_block_fragment(insns);
+    let rows = &mut fragment.blocks[0].instructions;
+    assert!(super::x86_peephole::forward_stack_lanes(rows));
+    for (row, original) in rows[..5].iter().zip(insns) {
+        assert_eq!(row.bytes, *original);
+    }
+    assert_eq!(rows[5].bytes, [0xc4, 0xe3, 0x7d, 0x18, 0xc1, 1]);
+    assert_eq!(rows[6].bytes, [0xc4, 0x43, 0x35, 0x18, 0xd3, 1]);
+    assert_eq!(rows[7].bytes, insns[7]);
+}
+
+#[test]
+fn forward_stack_lanes_requires_complete_uninterrupted_stack_coverage() {
+    let original: [&[u8]; 4] = [
+        &[0x48, 0x8d, 0x0c, 0x24],
+        &[0xc5, 0xf8, 0x11, 0x04, 0x24],
+        &[0xc5, 0xf8, 0x11, 0x4c, 0x24, 16],
+        &[0xc5, 0xfc, 0x10, 1],
+    ];
+    let cases: &[(usize, &[u8])] = &[
+        (0, &[0x48, 0x8d, 0x24, 0x24]),           // writes rsp
+        (0, &[0x4a, 0x8d, 0x0c, 0x24]),           // indexed
+        (1, &[0xc5, 0xfc, 0x11, 0x04, 0x24]),     // wide store
+        (2, &[0xc5, 0xf8, 0x11, 0x4c, 0x24, 15]), // overlap
+        (2, &[0xc5, 0xf8, 0x11, 0x4c, 0x24, 17]), // gap
+        (3, &[0xc5, 0xfc, 0x10, 2]),              // different pointer
+        (3, &[0xc5, 0xfc, 0x28, 1]),              // aligned load can fault
+        (3, &[0xc5, 0xfc, 0x10, 0x41, 0xf0]),     // negative offset
+        (3, &[0xc5, 0xfc, 0x10, 1, 0x90]),        // compound span
+    ];
+    for &(index, replacement) in cases {
+        let mut insns = original;
+        insns[index] = replacement;
+        let mut fragment = make_x86_single_block_fragment(&insns);
+        assert!(!super::x86_peephole::forward_stack_lanes(
+            &mut fragment.blocks[0].instructions
+        ));
+    }
+    let mut insns = original.to_vec();
+    insns.insert(3, &[0x48, 0x89, 0xd1]); // clobber rcx
+    let mut fragment = make_x86_single_block_fragment(&insns);
+    assert!(!super::x86_peephole::forward_stack_lanes(
+        &mut fragment.blocks[0].instructions
+    ));
+}
