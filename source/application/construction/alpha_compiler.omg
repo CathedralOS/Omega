@@ -2124,7 +2124,7 @@ machine compile_arm_test(
         kind == GUARD_ARM -> {
             compile_expr(st);
             |acor|::check_scalar_value(st, |acor|::SCALAR_BOOL);
-            |acor|::emit_jcc(st, |acor|::OP_JZ, 0, 0)
+            |acor|::emit_arm_skip(st, |acor|::OP_JZ)
         },
         kind == INT_ARM && (st.tok_kind == |acor|::TK_INT || st.tok_kind == |acor|::TK_PIPE) -> {
             mutable value: u64 = st.tok_val;
@@ -2145,11 +2145,11 @@ machine compile_arm_test(
         },
         kind == BOOL_ARM && |acor|::tok_is4(st, 116, 114, 117, 101) -> {
             |acor|::next_tok(st);
-            |acor|::emit_jcc(st, |acor|::OP_JZ, 0, 0)
+            |acor|::emit_arm_skip(st, |acor|::OP_JZ)
         },
         kind == BOOL_ARM && |acor|::tok_is5(st, 102, 97, 108, 115, 101) -> {
             |acor|::next_tok(st);
-            |acor|::emit_jcc(st, |acor|::OP_JNZ, 0, 0)
+            |acor|::emit_arm_skip(st, |acor|::OP_JNZ)
         },
         _ -> {
             |acor|::set_err(st, |acor|::ERR_PARSING);

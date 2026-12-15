@@ -250,6 +250,9 @@ public data CompilerState {
     used_exit: u64;
     out: [u8; 393216];
     out_len: u64;
+    comparison_end: u64;
+    comparison_patch: u64;
+    comparison_inverted: bool;
     pending_push: u64;
     pos: u64;
     err: u64;
@@ -580,6 +583,8 @@ public machine patch_here(
     st: @mutable CompilerState,
     at: u64
 ) {
+    // A second path into this point needs the materialized result.
+    st.comparison_end = 0;
     let here: u64 = st.out_len;
     patch_u64(st, at, here);
 }
@@ -6414,7 +6419,45 @@ machine emit_comparison(
     };
     emit_imm(st, 0, (!invert) as u64);
     patch_here(st, end);
+    // Mixed signed and unsigned comparisons have a second branch
+    // into these labels. Keep their materialized result intact.
+    match high == 0 {
+        true -> {
+            st.comparison_patch = branch;
+            st.comparison_inverted = invert;
+            st.comparison_end = st.out_len;
+        },
+        _ -> {}
+    };
     st.last_expr_kind = SCALAR_BOOL;
+}
+
+// Only an immediately consumed comparison can discard its Boolean
+// loads. A join (including && and ||) clears comparison_end. Keep
+// everything through the comparison target, including any sign bias.
+public machine emit_arm_skip(
+    st: @mutable CompilerState,
+    op: u8
+) -> u64 {
+    let end: u64 = st.comparison_end;
+    let branch: u64 = st.comparison_patch;
+    st.comparison_end = 0;
+    transition end != 0 && end == st.out_len && branch <= LAST_WORD {
+        true -> {
+            st.out_len = branch + 8;
+            // A taken comparison produces !inverted. If that skips
+            // the arm, patch it directly. Otherwise jump past the miss.
+            transition (op == OP_JZ) == st.comparison_inverted {
+                true -> branch,
+                _ -> {
+                    let miss: u64 = emit_jmp(st, 0);
+                    patch_here(st, branch);
+                    miss
+                }
+            }
+        },
+        _ -> emit_jcc(st, op, 0, 0)
+    }
 }
 
 machine comparison_branch(
