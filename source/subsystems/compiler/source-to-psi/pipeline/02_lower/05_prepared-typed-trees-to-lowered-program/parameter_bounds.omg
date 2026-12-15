@@ -48,11 +48,12 @@ public machine lower(
                 |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
             _ -> {
                 let target: |ir|::LoweredMachine = program.machines[owner];
-                let complete: bool = match page.facts[slot] {
+                let fact: |machines|::ProofFact = page.facts[slot];
+                let complete: bool = match fact {
                     |machines|::ProofFact::Expression { value } -> {
                         let term: |rel|::PageHandle = typed.fact_values[slot];
                         match term.arena_index == value.arena_index && term.generation == value.generation {
-                            true -> constrain(tables, resolved, typed, prepared, target, term, program),
+                            true -> constrain(tables, resolved, typed, prepared, target, term.generation, term.arena_index, program),
                             false -> {
                                 |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target.sym_id);
                                 false
@@ -79,38 +80,40 @@ machine constrain(
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     target: |ir|::LoweredMachine,
-    term: |rel|::PageHandle,
+    generation: u32,
+    index: u32,
     program: @mutable |ir|::LoweredProgram
 ) -> bool
-    terminates by term.arena_index
+    terminates by index
 {
-    let id: u64 = term.arena_index as u64;
+    let id: u64 = index as u64;
     transition {
-        id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > prepared.expr_const.length || id > typed.expr_types.length || term.generation != tables.text.sources[0].generation -> {
+        id == 0 || id > tables.expressions.count || id > tables.expressions.nodes.length || id > prepared.expr_const.length || id > typed.expr_types.length || generation != tables.text.sources[0].generation -> {
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target.sym_id);
             false
         },
         typed.expr_types[id - 1] != |tside|::TYPE_BOOL -> false,
         prepared.expr_const[id - 1].kind == |pside|::CONST_BOOL -> prepared.expr_const[id - 1].bool_val,
-        _ ->
-            match tables.expressions.nodes[id - 1] {
+        _ -> {
+            let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
+            match node {
                 |exprs|::ExpressionNode::Binary { expression } -> {
-                    let a: |rel|::PageHandle = expression.left;
-                    let b: |rel|::PageHandle = expression.right;
+                    let a: u32 = expression.left.arena_index;
+                    let b: u32 = expression.right.arena_index;
                     transition {
-                        a.generation != term.generation || b.generation != term.generation || a.arena_index == 0 || b.arena_index == 0 || a.arena_index >= term.arena_index || b.arena_index >= term.arena_index -> {
+                        expression.left.generation != generation || expression.right.generation != generation || a == 0 || b == 0 || a >= index || b >= index -> {
                             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, target.sym_id);
                             false
                         },
                         expression.negation -> false,
                         expression.operator in |exprs|::BinaryOperator::And -> {
-                            let first: bool = constrain(tables, resolved, typed, prepared, target, a, program);
-                            let second: bool = constrain(tables, resolved, typed, prepared, target, b, program);
+                            let first: bool = constrain(tables, resolved, typed, prepared, target, generation, a, program);
+                            let second: bool = constrain(tables, resolved, typed, prepared, target, generation, b, program);
                             first && second
                         },
                         _ -> {
-                            let lhs: u64 = (a.arena_index - 1) as u64;
-                            let rhs: u64 = (b.arena_index - 1) as u64;
+                            let lhs: u64 = (a - 1) as u64;
+                            let rhs: u64 = (b - 1) as u64;
                             compare(tables, resolved, typed, prepared, target, expression.operator, lhs, rhs, false, program) || compare(
                                 tables,
                                 resolved,
@@ -128,6 +131,7 @@ machine constrain(
                 },
                 _ -> false
             }
+        }
     }
 }
 
