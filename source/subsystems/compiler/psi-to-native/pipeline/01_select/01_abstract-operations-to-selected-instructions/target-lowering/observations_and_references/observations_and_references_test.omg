@@ -672,3 +672,73 @@ public machine test_byte_and_element_views_and_backings()
     let empty_prop: |oar|::ReferenceBearingPropagationResult = |oar|::propagate_reference_bearing_types_csr(4u64, @no_seeds[..], @child_edges[0..1]);
     require_true(empty_prop.marked_count == 0u64 && !empty_prop.marked[0u64] && !empty_prop.marked[1u64]);
 }
+
+public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_closed()
+    satisfies ObservationsAndReferencesTests::run
+    crashes? Trap
+    reaches none
+{
+    // 24 types (> MAX_TYPES = 16): seed at 0; chain 1->0, 2->1, ..., 19->18; isolated 20..23.
+    mutable seeds: [bool; 24];
+    seeds[0u64] = true;
+    mutable edges: [|oar|::TypeChildEdge; 19];
+    fill_chain_edges(@mutable edges[..], 0u64);
+
+    mutable marked: [bool; 24];
+    marked[23u64] = true;
+    mutable worklist: [u32; 24];
+    mutable reverse_offsets: [u64; 25];
+    reverse_offsets[0u64] = 99u64;
+    mutable write_cursors: [u64; 24];
+    mutable reverse_parents: [u32; 24];
+    let ok: |oar|::ReferenceBearingSliceOutcome = |oar|::propagate_reference_bearing_types_csr_into(
+        24u64,
+        @seeds[..],
+        @edges[..],
+        @mutable marked[..],
+        @mutable worklist[..],
+        @mutable reverse_offsets[..],
+        @mutable write_cursors[..],
+        @mutable reverse_parents[..]
+    );
+    require_true(!ok.overflow && ok.marked_count == 20u64 && marked[0u64] && marked[19u64] && !marked[20u64] && !marked[23u64]);
+
+    // Undersized scratch fails closed (overflow = true, all marked = true).
+    mutable tiny_parents: [u32; 4];
+    mutable ov_marked: [bool; 24];
+    let ov: |oar|::ReferenceBearingSliceOutcome = |oar|::propagate_reference_bearing_types_csr_into(
+        24u64,
+        @seeds[..],
+        @edges[..],
+        @mutable ov_marked[..],
+        @mutable worklist[..],
+        @mutable reverse_offsets[..],
+        @mutable write_cursors[..],
+        @mutable tiny_parents[..]
+    );
+    require_true(ov.overflow && ov.marked_count == 24u64 && ov_marked[0u64] && ov_marked[23u64]);
+
+    // 16-type fixed wrapper also fails closed when type_count > 16.
+    let fc: |oar|::ReferenceBearingPropagationResult = |oar|::propagate_reference_bearing_types_csr(24u64, @seeds[..], @edges[..]);
+    require_true(fc.marked_count == 16u64 && fc.marked[0u64] && fc.marked[15u64]);
+
+    machine fill_chain_edges(
+        buf: @mutable [|oar|::TypeChildEdge],
+        idx: u64
+    )
+        requires idx <= buf.length && buf.length == 19u64
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = |oar|::TypeChildEdge {
+                    parent_slot: (idx + 1u64) as u32,
+                    child_slot: idx as u32
+                };
+                fill_chain_edges(buf, idx + 1u64)
+            }
+        }
+    }
+}
+
