@@ -1437,3 +1437,107 @@ public machine test_unbounded_slice_dynamic_hashes(
         }
     }
 }
+
+public machine test_image_elf_fail_closed_tables_relocs_and_shared_headers(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+{
+    // 1. Zero-bucket SysV hash and zero-bucket/zero-bloom GNU hash fail closed on encode.
+    let zero_u32s: [u32; 1] = [0u32];
+    let bad_sysv_hdr: |dt|::ElfSysvHashHeader = |dt|::ElfSysvHashHeader { ok: true, bucket_count: 0u32, chain_count: 1u32 };
+    require_ok(!|dt|::encode_sysv_hash_slices(@mutable bufs.table_buf[..], 0u64, bad_sysv_hdr, @zero_u32s[..], @zero_u32s[..]).ok);
+
+    let bad_gnu_hdr: |dt|::ElfGnuHashHeader = |dt|::ElfGnuHashHeader {
+        ok: true,
+        bucket_count: 1u32,
+        symbol_offset: 1u32,
+        bloom_count: 0u32,
+        bloom_shift: 5u32,
+        bloom0: 0u64,
+        bucket0: 0u32,
+        chain_count: 0u64
+    };
+    require_ok(!|dt|::encode_gnu_hash_slices(@mutable bufs.table_buf[..], 0u64, bad_gnu_hdr, @zero_u32s[0..0]).ok);
+
+    // 2. Single-header PT_LOAD with overflowing file/memory extent fails closed.
+    let ovf_file_phdr: [|dt|::PlannedProgramHeader; 1] = [|dt|::PlannedProgramHeader { segment_type: |se|::PT_LOAD, flags: |se|::PF_R, file_offset: 18446744073709547520u64, virtual_address: 18446744073709547520u64, physical_address: 18446744073709547520u64, file_size: 8192u64, memory_size: 8192u64, alignment: 4096u64 }];
+    require_ok(|dt|::validate_pt_load_headers(@ovf_file_phdr[..], 4096u64) == |dt|::LAYOUT_ERR_FILE_OVERLAP);
+
+    let ovf_mem_phdr: [|dt|::PlannedProgramHeader; 1] = [|dt|::PlannedProgramHeader { segment_type: |se|::PT_LOAD, flags: |se|::PF_R, file_offset: 4096u64, virtual_address: 18446744073709547520u64, physical_address: 18446744073709547520u64, file_size: 64u64, memory_size: 8192u64, alignment: 4096u64 }];
+    require_ok(|dt|::validate_pt_load_headers(@ovf_mem_phdr[..], 4096u64) == |dt|::LAYOUT_ERR_MEM_OVERLAP);
+
+    // 3. apply_elf_fixup rejects invalid kind with RELOC_ERR_INVALID and misaligned AArch64 fixups with RELOC_ERR_ALIGNMENT.
+    bufs.table_buf[0u64] = 0u8;
+    bufs.table_buf[1u64] = 0u8;
+    bufs.table_buf[2u64] = 0u8;
+    bufs.table_buf[3u64] = 0u8;
+    bufs.table_buf[4u64] = 0u8;
+    bufs.table_buf[5u64] = 0u8;
+    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..8], 0u64, 99u8, 0x401000u64, 0x402000u64) == |dr|::RELOC_ERR_INVALID);
+    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..8], 2u64, |dr|::FIXUP_AARCH64_PAGE21, 0x401000u64, 0x402000u64) == |dr|::RELOC_ERR_ALIGNMENT);
+    require_ok(|dr|::apply_elf_fixup(@mutable bufs.table_buf[0..8], 0u64, |dr|::FIXUP_AARCH64_BRANCH26, 0x401000u64, 0x401002u64) == |dr|::RELOC_ERR_ALIGNMENT);
+
+    // 4. Single-element overflow or inverted span in call sites and general relocations fail closed.
+    let bad_call_single: [|dr|::DirectCallSiteSpan; 1] = [|dr|::DirectCallSiteSpan { instruction_offset: 16u64, relocation_offset: 12u64, byte_width: 4u64 }];
+    require_ok(|dr|::check_call_sites_non_overlapping(@bad_call_single[..]) == |dr|::RELOC_ERR_INVALID);
+    let ovf_call_last: [|dr|::DirectCallSiteSpan; 2] = [
+        |dr|::DirectCallSiteSpan {
+            instruction_offset: 0u64,
+            relocation_offset: 1u64,
+            byte_width: 4u64
+        },
+        |dr|::DirectCallSiteSpan {
+            instruction_offset: 18446744073709551610u64,
+            relocation_offset: 18446744073709551613u64,
+            byte_width: 4u64
+        }
+    ];
+    require_ok(|dr|::check_call_sites_non_overlapping(@ovf_call_last[..]) == |dr|::RELOC_ERR_RANGE);
+    let ovf_gen_single: [u64; 1] = [18446744073709551612u64];
+    require_ok(|dr|::check_general_relocations_non_overlapping(@ovf_gen_single[..]) == |dr|::RELOC_ERR_RANGE);
+
+    // 5. Shared component AArch64 address alignment, header validation (PT_GNU_STACK exec, p_paddr, shdr bounds), and rela encoders.
+    require_ok(|sc|::emit_component_procedure(@mutable bufs.table_buf[0..16], |tp|::ARCH_AARCH64, 0x10002u64, 0x20018u64) == |sc|::SHARED_ERR_ALIGNMENT);
+    require_ok(|sc|::encode_shared_elf_headers(
+        @mutable bufs.file_buf[..],
+        |se|::EM_X86_64,
+        0u64,
+        512u64,
+        4096u64,
+        64u64,
+        8192u64,
+        256u64,
+        320u64,
+        8256u64,
+        160u64,
+        8600u64
+    ) == |sc|::SHARED_ERR_INVALID);
+    require_ok(|sc|::encode_shared_elf_headers(
+        @mutable bufs.file_buf[..],
+        |se|::EM_X86_64,
+        4096u64,
+        512u64,
+        4096u64,
+        64u64,
+        8192u64,
+        256u64,
+        320u64,
+        8256u64,
+        160u64,
+        8600u64
+    ) == |sc|::SHARED_OK);
+    // Truncated section table (8600 + 896 > 9000) fails closed.
+    require_ok(|sc|::validate_shared_elf_header(@bufs.file_buf[0..9000], |se|::EM_X86_64, 4096u64, 8600u64) == |sc|::SHARED_ERR_INVALID);
+    // Executable PT_GNU_STACK (R+X = 5 at phdr 4 offset 292) fails closed.
+    bufs.file_buf[292u64] = 5u8;
+    require_ok(|sc|::validate_shared_elf_header(@bufs.file_buf[0..9500], |se|::EM_X86_64, 4096u64, 8600u64) == |sc|::SHARED_ERR_INVALID);
+    bufs.file_buf[292u64] = 6u8;
+    require_ok(|sc|::validate_shared_elf_header(@bufs.file_buf[0..9500], |se|::EM_X86_64, 4096u64, 8600u64) == |sc|::SHARED_OK);
+
+    // Rela encoders reject STN_UNDEF and relocation kinds > u32::MAX.
+    require_ok(|sc|::encode_rela_dyn_entry(@mutable bufs.table_buf[0..24], 8192u64, 4294967296u64, 0u64) == |sc|::SHARED_ERR_INVALID);
+    require_ok(|sc|::encode_rela_plt_entry(@mutable bufs.table_buf[0..24], 8192u64, 0u32, |sc|::R_X86_64_JUMP_SLOT) == |sc|::SHARED_ERR_INVALID);
+    require_ok(|sc|::encode_rela_plt_entry(@mutable bufs.table_buf[0..24], 8192u64, 1u32, 4294967296u64) == |sc|::SHARED_ERR_INVALID);
+}

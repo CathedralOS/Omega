@@ -144,7 +144,7 @@ public machine emit_component_procedure(
                     match arch == |tp|::ARCH_AARCH64 {
                         false -> SHARED_ERR_INVALID,
                         true ->
-                            match (got & 7u64) != 0u64 {
+                            match (address & 3u64) != 0u64 || (got & 7u64) != 0u64 {
                                 true -> SHARED_ERR_ALIGNMENT,
                                 false -> {
                                     let src_pg: u64 = address >> 12u64;
@@ -213,7 +213,7 @@ public machine encode_shared_elf_headers(
 ) -> u8
     reaches none
 {
-    match out.length < 344u64 {
+    match out.length < 344u64 || !is_power_of_two_u64(page_size) || data_file_size > data_mem_size || read_only_end > text_offset {
         true -> SHARED_ERR_INVALID,
         false -> {
             zero_head(out, 0u64);
@@ -289,8 +289,9 @@ public machine encode_shared_elf_headers(
 }
 
 // Independently validates an emitted `ET_DYN` shared-component ELF64 header
-// and all 5 program headers (no `PT_INTERP`, `p_offset == p_vaddr`, W^X,
-// bounded file extents, aligned non-overlapping `PT_LOAD` segments).
+// and all 5 program headers (no `PT_INTERP`, `p_offset == p_vaddr == p_paddr`,
+// W^X, non-executable `PT_GNU_STACK`, bounded file/section extents, aligned
+// non-overlapping `PT_LOAD` segments).
 // Mirrors `validate_header` in `shared_component/contents.rs`.
 public machine validate_shared_elf_header(
     bytes: @[u8],
@@ -300,13 +301,17 @@ public machine validate_shared_elf_header(
 ) -> u8
     reaches none
 {
-    match bytes.length < 344u64 {
+    let shdr_table_bytes: u64 = SHARED_SECTION_COUNT * 64u64;
+    match bytes.length < 344u64 || !is_power_of_two_u64(page_size) || section_offset > bytes.length || bytes.length - section_offset < shdr_table_bytes {
         true -> SHARED_ERR_INVALID,
         false ->
             match bytes[0] != 127u8 || bytes[1] != 69u8 || bytes[2] != 76u8 || bytes[3] != 70u8 || bytes[4] != 2u8 || bytes[5] != 1u8 || bytes[6] != 1u8
-                    || read_le_u16(bytes, 16u64) != |se|::ET_DYN || read_le_u16(bytes, 18u64) != machine_id || read_le_u64(bytes, 24u64) != 0u64
-                    || read_le_u64(bytes, 32u64) != 64u64 || read_le_u64(bytes, 40u64) != section_offset || read_le_u16(bytes, 56u64) != 5u16
-                    || read_le_u16(bytes, 60u64) != 14u16 || read_le_u16(bytes, 62u64) != 13u16 {
+                    || read_le_u16(bytes, 16u64) != |se|::ET_DYN || read_le_u16(bytes, 18u64) != machine_id || read_le_u32(bytes, 20u64) != 1u32
+                    || read_le_u64(bytes, 24u64) != 0u64 || read_le_u64(bytes, 32u64) != 64u64 || read_le_u64(bytes, 40u64) != section_offset
+                    || read_le_u16(bytes, 52u64) != 64u16 || read_le_u16(bytes, 54u64) != 56u16 || read_le_u16(bytes, 56u64) != 5u16 || read_le_u16(
+                    bytes,
+                    58u64
+                ) != 64u16 || read_le_u16(bytes, 60u64) != 14u16 || read_le_u16(bytes, 62u64) != 13u16 {
                 true -> SHARED_ERR_INVALID,
                 false -> check_phdrs(bytes, page_size, 0u64, 64u64, 0u64)
             }
@@ -330,16 +335,18 @@ public machine validate_shared_elf_header(
                 let flags: u32 = read_le_u32(bytes, pos + 4u64);
                 let file_off: u64 = read_le_u64(bytes, pos + 8u64);
                 let addr: u64 = read_le_u64(bytes, pos + 16u64);
+                let paddr: u64 = read_le_u64(bytes, pos + 24u64);
                 let file_sz: u64 = read_le_u64(bytes, pos + 32u64);
                 let mem_sz: u64 = read_le_u64(bytes, pos + 40u64);
                 let align: u64 = read_le_u64(bytes, pos + 48u64);
-                match kind == |se|::PT_INTERP || file_off != addr || file_sz > mem_sz || (flags & 3u32) == 3u32 || file_sz > bytes.length || file_off > bytes.length - file_sz {
+                match kind == |se|::PT_INTERP || file_off != addr || paddr != addr || file_sz > mem_sz || (flags & 3u32) == 3u32 || (kind == PT_GNU_STACK
+                        && (flags & 1u32) != 0u32) || file_sz > bytes.length || file_off > bytes.length - file_sz {
                     true -> SHARED_ERR_INVALID,
                     false ->
                         match kind == |se|::PT_LOAD {
                             false -> check_phdrs(bytes, page_size, idx + 1u64, pos + 56u64, last_load_end),
                             true ->
-                                match align != page_size || addr < last_load_end || mem_sz > 18446744073709551615u64 - addr {
+                                match (flags & |se|::PF_R) == 0u32 || align != page_size || addr < last_load_end || mem_sz > 18446744073709551615u64 - addr {
                                     true -> SHARED_ERR_INVALID,
                                     false -> check_phdrs(bytes, page_size, idx + 1u64, pos + 56u64, addr + mem_sz)
                                 }
@@ -934,7 +941,7 @@ public machine encode_rela_dyn_entry(
 ) -> u8
     reaches none
 {
-    match output.length < 24u64 || relative_kind == 0u64 {
+    match output.length < 24u64 || relative_kind == 0u64 || relative_kind > 4294967295u64 {
         true -> SHARED_ERR_INVALID,
         false -> {
             put_le_u64(output, 0u64, relocation_address);
@@ -954,7 +961,7 @@ public machine encode_rela_plt_entry(
 ) -> u8
     reaches none
 {
-    match output.length < 24u64 || jump_slot_kind == 0u64 {
+    match output.length < 24u64 || dynamic_symbol_index == 0u32 || jump_slot_kind == 0u64 || jump_slot_kind > 4294967295u64 {
         true -> SHARED_ERR_INVALID,
         false -> {
             put_le_u64(output, 0u64, got_slot_address);
