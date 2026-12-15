@@ -1,0 +1,131 @@
+// Test-only schema and calling policy shared by codec and saved-application tests.
+use {psi_publication_records}/published_entry.omg as publication;
+use canonical_publish.omg as canon;
+use program_interfaces.omg as interfaces;
+use calling_policy_requests.omg as policies;
+use {compiler_foundation}/semantic-records/identity.omg as abi_identity;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as ssw;
+
+public machine add_contracts(
+    input: @mutable |canon|::CanonicalPublishInput,
+    linux_digest: [u8; 32],
+    windows_digest: [u8; 32]
+) {
+    // SharedSurface with local identities App and Entry, one receiver,
+    // no type arguments, lifetime arguments, requirements or methods.
+    let surface: [u8; 54] = "\x02\0\0\0\x02\0\0\0\x03\0\0\0App\x05\0\0\0Entry\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    input.interfaces.schema_count = 1;
+    let declaration: |ssw|::ByteSpan = text(input, "Entry");
+    let application: |ssw|::ByteSpan = text(input, "App");
+    let data_span: |ssw|::ByteSpan = text(input, @surface[..]);
+    input.interfaces.schemas[0] = |interfaces|::ServiceSchema {
+        declaration: declaration,
+        application: application,
+        surface: data_span,
+        custody: |publication|::custody_package(input.machines[0].package_key)
+    };
+    let linux: |ssw|::ByteSpan = text(input, "linux_x86_64");
+    let windows: |ssw|::ByteSpan = text(input, "windows_x86_64");
+    input.interfaces.entry_count = 2;
+    input.interfaces.entries[0] = |interfaces|::EntryContract {
+        target: linux,
+        machine_id: 1,
+        schema_index: 0,
+        physical_source_digest: linux_digest
+    };
+    input.interfaces.entries[1] = |interfaces|::EntryContract {
+        target: windows,
+        machine_id: 1,
+        schema_index: 0,
+        physical_source_digest: windows_digest
+    };
+}
+
+public machine add_calling(
+    input: @mutable |canon|::CanonicalPublishInput
+) {
+    let declaration: |ssw|::ByteSpan = input.interfaces.schemas[0].declaration;
+    let application: |ssw|::ByteSpan = input.interfaces.schemas[0].application;
+    let requirement: |ssw|::ByteSpan = text(input, "Entry::call");
+    let operand: |ssw|::ByteSpan = text(input, "T");
+    // Framed FNV-1a of Entry::call, App and the type operand T at ordinal zero.
+    let signature: u64 = 9667183479448375686u64;
+    input.interfaces.calling.operand_count = 1;
+    input.interfaces.calling.operands[0] = |abi_identity|::CallingStaticOperandView {
+        ordinal: 0u32,
+        kind: 0u8,
+        id_start: operand.start,
+        id_len: operand.len
+    };
+    input.interfaces.calling.abi_count = 1;
+    input.interfaces.calling.abis[0] = |policies|::Abi {
+        id: signature,
+        requirement: requirement,
+        application: application,
+        operands: |policies|::Range { first: 0, count: 1 },
+        ..
+    };
+    input.interfaces.calling.request_count = 1;
+    input.interfaces.calling.requests[0] = |policies|::Request {
+        declaration: declaration,
+        custody: |publication|::custody_package(input.machines[0].package_key),
+        display_name: declaration,
+        instances: |policies|::Range { first: 0, count: 1 },
+        ..
+    };
+    input.interfaces.calling.instance_count = 1;
+    input.interfaces.calling.instances[0] = |policies|::Instance {
+        application: application,
+        declaration: 1u32,
+        machine_id: 1,
+        signatures: |policies|::Range { first: 0, count: 1 },
+        ..
+    };
+    input.interfaces.calling.signature_count = 1;
+    input.interfaces.calling.signatures[0] = signature;
+}
+public machine text(
+    input: @mutable |canon|::CanonicalPublishInput,
+    value: @[u8]
+) -> |ssw|::ByteSpan {
+    let start: u64 = |canon|::push_name_bytes(input, value);
+    |ssw|::ByteSpan { start: start, len: value.length }
+}
+public machine sample_digest(
+    fill: u8
+) -> [u8; 32] {
+    [
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill,
+        fill
+    ]
+}
