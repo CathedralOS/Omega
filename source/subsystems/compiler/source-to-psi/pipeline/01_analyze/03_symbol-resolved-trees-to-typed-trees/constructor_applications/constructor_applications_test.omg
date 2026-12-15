@@ -283,7 +283,7 @@ public machine test_assigned_place_and_array_literal_destinations()
     // 0: Constrained -> 1 (Reference -> 2: Other)
     // 3: Reference -> 4 (Constrained -> 5: Slice -> 2: Other)
     // 6: Constrained -> 7 (FixedArray -> 2: Other)
-    let types: [|construction_destinations|::DestTypeNode; 8] = [
+    let types: [|construction_destinations|::DestTypeNode; 9] = [
         |construction_destinations|::DestTypeNode {
             valid: true,
             node_kind: |construction_destinations|::DEST_TYPE_CONSTRAINED,
@@ -323,6 +323,11 @@ public machine test_assigned_place_and_array_literal_destinations()
             valid: true,
             node_kind: |construction_destinations|::DEST_TYPE_FIXED_ARRAY,
             inner_type_index: 2u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_REFERENCE,
+            inner_type_index: 6u32
         }
     ];
 
@@ -333,11 +338,66 @@ public machine test_assigned_place_and_array_literal_destinations()
     assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 3u32, true), 3u32);
 
     // Array literal destination peels Constrained (6) -> FixedArray (7) with element (2).
-    let arr_ok: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 6u32);
-    assert_equal_u32(arr_ok.carrier_index, 7u32);
-    assert_equal_u32(arr_ok.element_type_index, 2u32);
-    let arr_none: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 2u32);
-    assert_equal_u32(arr_none.carrier_index, |construction_destinations|::DEST_ABSENT);
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 8u32, true), 6u32);
+    let array: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 6u32);
+    assert_equal_bool(array.found, true);
+    assert_equal_u32(array.carrier_index, 7u32);
+    assert_equal_u32(array.element_type_index, 2u32);
+    let slice: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 4u32);
+    assert_equal_bool(slice.found, true);
+    assert_equal_u32(slice.carrier_index, 5u32);
+    assert_equal_u32(slice.element_type_index, 2u32);
+    let scalar: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 2u32);
+    assert_equal_u32(scalar.carrier_index, |construction_destinations|::DEST_ABSENT);
+}
+
+public machine test_unavailable_assignment_and_array_destinations()
+    satisfies Stage03ConstructorApplicationsTests::run
+    crashes? Trap
+{
+    let types: [|construction_destinations|::DestTypeNode; 6] = [
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_CONSTRAINED,
+            inner_type_index: 1u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_CONSTRAINED,
+            inner_type_index: 0u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_REFERENCE,
+            inner_type_index: 0u32
+        },
+        |construction_destinations|::DestTypeNode { valid: false, .. },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_SLICE,
+            inner_type_index: 3u32
+        },
+        |construction_destinations|::DestTypeNode {
+            valid: true,
+            node_kind: |construction_destinations|::DEST_TYPE_REFERENCE,
+            inner_type_index: 3u32
+        }
+    ];
+    let absent: u32 = |construction_destinations|::DEST_ABSENT;
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 0u32, true), absent);
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 0u32, false), absent);
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 2u32, true), absent);
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 3u32, true), absent);
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 5u32, true), absent);
+    assert_equal_u32(|construction_destinations|::classify_assigned_place_receiving_type(@types[..], 6u32, false), absent);
+    let cyclic: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 0u32);
+    assert_equal_bool(cyclic.found, false);
+    assert_equal_u32(cyclic.carrier_index, absent);
+    assert_equal_u32(cyclic.element_type_index, absent);
+    let stale_element: |construction_destinations|::ArrayDestinationResult = |construction_destinations|::resolve_array_literal_destination(@types[..], 4u32);
+    assert_equal_bool(stale_element.found, false);
+    assert_equal_u32(stale_element.carrier_index, absent);
+    assert_equal_u32(stale_element.element_type_index, absent);
 }
 
 // 6. Mathematical binder elision permits eliding leading level binders while rejecting elided Type binders.
@@ -374,7 +434,7 @@ public machine test_block_tail_destination_demand()
     satisfies Stage03ConstructorApplicationsTests::run
     crashes? Trap
 {
-    let exprs: [|construction_destinations|::DestExprNode; 4] = [
+    let expressions: [|construction_destinations|::DestExprNode; 4] = [
         |construction_destinations|::DestExprNode {
             valid: true,
             node_kind: |construction_destinations|::DEST_EXPR_BLOCK,
@@ -396,9 +456,11 @@ public machine test_block_tail_destination_demand()
             tail_expr_index: 0u32
         }
     ];
-    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@exprs[..], 0u32), true);
-    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@exprs[..], 2u32), false);
-    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@exprs[..], 3u32), false);
+    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@expressions[..2], 0u32), true);
+    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@expressions[..], 2u32), false);
+    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@expressions[..], 3u32), false);
+    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@expressions[..1], 0u32), false);
+    assert_equal_bool(|construction_destinations|::classify_expression_needs_destination(@expressions[..], |construction_destinations|::DEST_ABSENT), false);
 }
 
 // 8. Unreceived call carrier accepts families agreeing on one bare carrier and rejects conflicting or generic families.

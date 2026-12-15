@@ -259,6 +259,125 @@ fn a_named_machine_argument_keeps_its_exact_callable_destination() {
 }
 
 #[test]
+fn destination_demand_follows_block_tails_without_recursing() {
+    use crate::source_state::expression::TableBlockExpression;
+
+    let mut program = TypedTrees::default();
+    let block = |tail| {
+        ExpressionNode::Block(TableBlockExpression {
+            statements: Default::default(),
+            tail,
+        })
+    };
+    let literal = program
+        .expression_table
+        .insert(ExpressionNode::ArrayLiteral(Default::default()));
+    let mut outer = literal;
+    for _ in 0..1024 {
+        outer = program.expression_table.insert(block(outer));
+    }
+    assert!(needs_destination(&program, outer));
+    *program.expression_table.expression_mut(literal) = block(outer);
+    assert!(!needs_destination(&program, outer));
+    let stale = ExpressionHandle::from_parts(literal.arena_index(), literal.generation() + 1);
+    *program.expression_table.expression_mut(outer) = block(stale);
+    assert!(!needs_destination(&program, outer));
+}
+
+#[test]
+fn receiving_types_keep_constrained_referents_and_slice_descriptors() {
+    use crate::source_state::types::FixedArrayLength;
+
+    let mut program = TypedTrees::default();
+    let literal = program
+        .expression_table
+        .insert(ExpressionNode::ArrayLiteral(Default::default()));
+    let types = &mut program.type_reference_table;
+    let element_type = types.insert(TypeReferenceNode::Unit);
+    let array = types.insert(TypeReferenceNode::FixedArray {
+        element_type,
+        length: FixedArrayLength::Literal(0),
+    });
+    let slice = types.insert(TypeReferenceNode::Slice { element_type });
+    for carrier in [array, slice] {
+        let types = &mut program.type_reference_table;
+        let referent = types.insert(TypeReferenceNode::Constrained {
+            base_type: carrier,
+            constraints: Default::default(),
+        });
+        let reference = types.insert(TypeReferenceNode::Reference {
+            referee: referent,
+            access: language_core::ReferenceAccess::Mutable,
+            lifetime: None,
+        });
+        let declared = types.insert(TypeReferenceNode::Constrained {
+            base_type: reference,
+            constraints: Default::default(),
+        });
+        let receiving = if carrier == slice { declared } else { referent };
+        assert_eq!(
+            classify_assigned_place_receiving_type(&program, declared, true),
+            Some(receiving)
+        );
+        assert_eq!(
+            classify_assigned_place_receiving_type(&program, declared, false),
+            Some(declared)
+        );
+        assert_eq!(
+            array_literal_destination(&program, literal, referent),
+            Some((carrier, element_type))
+        );
+        assert_eq!(array_literal_destination(&program, literal, declared), None);
+    }
+}
+
+#[test]
+fn receiving_types_refuse_stale_rows_and_constraint_cycles() {
+    let mut program = TypedTrees::default();
+    let literal = program
+        .expression_table
+        .insert(ExpressionNode::ArrayLiteral(Default::default()));
+    let types = &mut program.type_reference_table;
+    let constrained = |base_type| TypeReferenceNode::Constrained {
+        base_type,
+        constraints: Default::default(),
+    };
+    let first = types.insert(constrained(TypeReferenceHandle::invalid()));
+    let second = types.insert(constrained(first));
+    types.replace_type_reference(first, constrained(second));
+    let stale = TypeReferenceHandle::from_parts(first.arena_index(), first.generation() + 1);
+    let stale_element = types.insert(TypeReferenceNode::Slice {
+        element_type: stale,
+    });
+    assert_eq!(
+        array_literal_destination(&program, literal, stale_element),
+        None
+    );
+    for invalid in [first, stale, TypeReferenceHandle::invalid()] {
+        let reference = program
+            .type_reference_table
+            .insert(TypeReferenceNode::Reference {
+                referee: invalid,
+                access: language_core::ReferenceAccess::Mutable,
+                lifetime: None,
+            });
+        assert_eq!(
+            classify_assigned_place_receiving_type(&program, invalid, true),
+            None
+        );
+        assert_eq!(
+            classify_assigned_place_receiving_type(&program, invalid, false),
+            None
+        );
+        assert_eq!(
+            classify_assigned_place_receiving_type(&program, reference, true),
+            None
+        );
+        assert_eq!(array_literal_destination(&program, literal, invalid), None);
+    }
+}
+
+#[test]
 fn assignment_receivers_preserve_declared_types_without_inventing_unknown_types() {
     use crate::source_state::{
         data::DataDefinition,
