@@ -1053,6 +1053,33 @@ machine read(value: @mutable Cell) -> u8 { value.x }
                 assert run_alpha_native(result.stdout) == (42, b"")
 
 
+def verify_field_limits(native: Path, rebuilt: Path) -> None:
+    """Keep field offsets and owners distinct at the end of the shared table."""
+    for count in (129, 256, 257):
+        # The same name appears on both owners. The final u8 is after a
+        # full word on Cell and at offset zero on Padding.
+        padding = "data Padding { answer: u8; " + "".join(f"f{i}: u8; " for i in range(count - 3)) + "}"
+        cell = "data Cell { word: u64; answer: u8; }"
+        main = """
+machine main() -> u8 {
+    mutable value: Cell;
+    value.word = 7;
+    value.answer = 42;
+    transition value.word == 7 { true -> value.answer, _ -> 0 }
+}
+"""
+        packet = encode_packet([("app", 0)], [], [
+            (0, "pad.omg", padding.encode()), (0, "main.omg", (cell + "\n" + main).encode())
+        ], 1, "main")
+        for compiler in (native, rebuilt):
+            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=60)
+            assert not result.stderr, (compiler, count)
+            if count == 257:
+                assert (result.returncode, result.stdout) == (252, b""), compiler
+            else:
+                assert result.returncode == 0 and run_alpha_native(result.stdout) == (42, b"")
+
+
 def verify_constant_limits(native: Path, rebuilt: Path) -> None:
     """Resolve the final constant across units and refuse the next declaration."""
     # Exercise the high bit of the 18-bit start and lengths above one byte.
@@ -1236,6 +1263,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
 
         verify_entry_units(binary, g2_exe)
         verify_machine_limits(binary, g2_exe)
+        verify_field_limits(binary, g2_exe)
         verify_constant_limits(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
         verify_stream_limit(binary, g2_exe)
