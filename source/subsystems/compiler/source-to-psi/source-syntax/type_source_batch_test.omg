@@ -511,23 +511,24 @@ public machine test_contract_embeddings_keep_the_selected_builtin_until_preparat
     let name: u32 = |side|::lookup_name_id(@workspace.resolved.names, "embed");
     let target: u32 = |side|::find_direct_child_in_namespace(@workspace.resolved, |side|::ROOT_SYMBOL, name, |side|::NS_BUILTIN_FUNCTION);
     check(target != 0 && workspace.prepared.metrics.call_sites_bound_count == 0 && workspace.prepared.open_count == 0);
-    check(count_embeddings(@workspace, target, 0) == 5);
+    check(count_embeddings(@workspace, target, 0, 0) == 5);
 
     machine count_embeddings(
         workspace: @|envelope|::Stage04Workspace,
         target: u32,
-        slot: u64
+        slot: u64,
+        found: u64
     ) -> u64
         crashes? Trap
         requires slot <= workspace.typed.call_targets.length
         terminates by workspace.typed.call_targets.length - slot
     {
         transition {
-            slot >= workspace.parsed.roots.tables.expressions.count || slot == workspace.typed.call_targets.length -> 0,
-            workspace.typed.call_targets[slot] != target -> count_embeddings(workspace, target, slot + 1),
+            slot >= workspace.parsed.roots.tables.expressions.count || slot == workspace.typed.call_targets.length -> found,
+            workspace.typed.call_targets[slot] != target -> count_embeddings(workspace, target, slot + 1, found),
             _ -> {
                 check(slot < workspace.prepared.calls.length && workspace.prepared.calls[slot].target in |prepared|::CallTarget::Missing);
-                1 +| count_embeddings(workspace, target, slot + 1)
+                count_embeddings(workspace, target, slot + 1, found +| 1)
             }
         }
     }
