@@ -54,6 +54,23 @@ timeout 3600 "$OMEGA_BIN" run --tests --group ModuleReportTests::run --target li
 2. Use a genuinely inspectable module with synchronization effects. Supply its own identity and count. Require local refusal. A broken checksum alone would exercise a different check.
 3. Trace both single-file and Build callers through the shared check. On refusal, confirm zero bytes are published even if the scratch buffer was filled. On success, require fresh admission on reload. Compare Rust roots and components independently.
 
+## Exercise a compiled return
+
+A test can pass without using the VM. In the Rust interpreter, `ProgramStorage::Fixture` makes `compiled()` return `None`. Follow `instructions/execution/cursor_tests.rs`. Publish the fixture first, retain the admitted program, and assert the actual call and terminator variants before resuming. The minimal example crosses a generic call and a compiled return.
+
+1. Pause inside the callee, then at the restored caller. An ordinary call at the last operation must resume at exactly the operation count, the separate terminator. A block with zero operations starts there. Check both valid completions.
+2. Move one offset past the end. Separately, reuse a block number in a different machine. Require refusal before a charge or host effect. Check that restoring only the offset cannot revive a failed instance. Label injected state corruption separately from a reachable program failure.
+3. For an ordinary call, locate the one increment that saves its continuation. Verify cleanup, suspension and parked workers under their own return rules. For a suspended effect, bind the operation and boundary to the retained program.
+
+With the current Lean imports and worker build configuration, run the two small checks first.
+
+```bash
+(cd "$PROOFS/soundness/synchronization" && timeout 90 lean -DwarningAsError=true --run PsiRustCursorCheck.lean "$OMEGA/source-rust/subsystems/interpreter/instructions/execution/cursor.rs" </dev/null)
+(cd "$OMEGA" && timeout 900 mbx test -p terminal-interpreter --lib cursor_tests </dev/null)
+```
+
+The Lean command reads the pure selector. Check the caller, cache and publication independently. Use the full interpreter suite and paired installations before reporting production coverage.
+
 ## Separate the program from the publication
 
 When a provider plan survives a cache hit, spill or reload, hold the semantic module fixed. Change only the optional debug section and rebuild a valid publication with its original metadata and evidence. Confirm the semantic bytes are equal, both modules pass the synchronization check, and the manifests differ. Corrupting a checksum would test decoding instead.

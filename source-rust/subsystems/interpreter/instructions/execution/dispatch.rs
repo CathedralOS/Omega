@@ -1,0 +1,154 @@
+use super::{BlockId, MachineId, TerminalExecution, TerminalInterpretError, cursor, malformed};
+use crate::embedding::program::AdmittedTerminalProgram;
+use crate::instructions::vm::{
+    CompiledBlock, CompiledMachine, CompiledOp, CompiledTerminator, FastEdge,
+};
+use terminal_psi::{Block, Operation, OperationKind, TerminalMachine, Terminator};
+
+// The source and its translation are selected together. Only the test
+// fixture representation has no compiled program.
+pub(super) struct DispatchBlock<'program> {
+    machine: &'program TerminalMachine,
+    block: &'program Block,
+    translation: Option<(&'program CompiledMachine, &'program CompiledBlock)>,
+}
+
+pub(super) struct DispatchOperation<'program> {
+    pub(super) original: &'program Operation,
+    pub(super) compiled: Option<&'program CompiledOp>,
+}
+
+impl<'program> DispatchBlock<'program> {
+    pub(super) fn resolve(
+        program: &'program AdmittedTerminalProgram<'_>,
+        machine_id: MachineId,
+        block_id: BlockId,
+    ) -> Result<Self, TerminalInterpretError> {
+        let Some(compiled) = program.compiled() else {
+            #[cfg(test)]
+            return Ok(Self {
+                machine: program.verified_machine(machine_id)?,
+                block: program.verified_block(machine_id, block_id)?,
+                translation: None,
+            });
+            #[cfg(not(test))]
+            return Err(malformed());
+        };
+        let index = compiled.machine_index(machine_id).ok_or(malformed())?;
+        let machine = program.catalogs.machines.get(index).ok_or(malformed())?;
+        if machine.id != machine_id {
+            return Err(malformed());
+        }
+        let translation = program.compiled_machine(index)?;
+        let block_index = translation
+            .block_index(machine, block_id)
+            .ok_or(malformed())?;
+        Self::indexed(machine, translation, block_index, block_id)
+    }
+
+    #[inline]
+    fn indexed(
+        machine: &'program TerminalMachine,
+        translation: &'program CompiledMachine,
+        index: usize,
+        expected: BlockId,
+    ) -> Result<Self, TerminalInterpretError> {
+        let block = machine.blocks.get(index).ok_or(malformed())?;
+        let compiled = translation.blocks.get(index).ok_or(malformed())?;
+        if translation.id != machine.id
+            || block.id != expected
+            || compiled.ops.len() != block.operations.len()
+        {
+            return Err(malformed());
+        }
+        Ok(Self {
+            machine,
+            block,
+            translation: Some((translation, compiled)),
+        })
+    }
+
+    // Validate both parts of a precomputed edge before charging it. Carry
+    // this exact pair across the transfer instead of indexing again.
+    #[inline]
+    pub(super) fn successor(&self, edge: &FastEdge) -> Result<Self, TerminalInterpretError> {
+        let (translation, _) = self.translation.ok_or(malformed())?;
+        Self::indexed(
+            self.machine,
+            translation,
+            edge.target_block_idx,
+            edge.target_id,
+        )
+    }
+
+    #[inline]
+    pub(super) fn operation(
+        &self,
+        execution: &TerminalExecution<'_>,
+    ) -> Result<Option<DispatchOperation<'program>>, TerminalInterpretError> {
+        let index = match cursor::position(
+            execution.current_machine.get(),
+            execution.current.get(),
+            execution.next_operation,
+            self.machine.id.get(),
+            self.block.id.get(),
+            self.block.operations.len(),
+        ) {
+            cursor::Position::Invalid => return Err(malformed()),
+            cursor::Position::Terminator => {
+                if execution.awaiting_effect.is_some()
+                    || execution
+                        .owned_step
+                        .as_ref()
+                        .and_then(|control| control.stopped_at())
+                        .is_some()
+                {
+                    return Err(malformed());
+                }
+                return Ok(None);
+            }
+            cursor::Position::Operation(index) => index,
+        };
+        let original = self.block.operations.get(index).ok_or(malformed())?;
+        let compiled = match self.translation {
+            Some((_, block)) => Some(block.ops.get(index).ok_or(malformed())?),
+            None => None,
+        };
+        if let Some(effect) = &execution.awaiting_effect {
+            validate_wait(execution, original, &effect.site)?;
+        }
+        if let Some(site) = execution
+            .owned_step
+            .as_ref()
+            .and_then(|control| control.stopped_at())
+        {
+            validate_wait(execution, original, site)?;
+        }
+        Ok(Some(DispatchOperation { original, compiled }))
+    }
+
+    pub(super) fn terminator(
+        &self,
+    ) -> (&'program Terminator, Option<&'program CompiledTerminator>) {
+        (
+            &self.block.terminator,
+            self.translation.map(|(_, block)| &block.terminator),
+        )
+    }
+}
+
+fn validate_wait(
+    execution: &TerminalExecution<'_>,
+    operation: &Operation,
+    site: &crate::TerminalEffectWait,
+) -> Result<(), TerminalInterpretError> {
+    if site.program != execution.program.identity
+        || site.machine != execution.current_machine
+        || site.block != execution.current
+        || site.operation != operation.id
+        || !matches!(&operation.kind, OperationKind::BoundaryCall { boundary, .. } if site.boundary == *boundary)
+    {
+        return Err(malformed());
+    }
+    Ok(())
+}
