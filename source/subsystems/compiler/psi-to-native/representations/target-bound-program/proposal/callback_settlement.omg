@@ -180,24 +180,58 @@ public machine key_eq(
     a.machine_id == b.machine_id && a.operation_id == b.operation_id
 }
 
-machine find_requested_key(
+public const CALLBACK_TABLE_OVERFLOW: u64 = 18446744073709551615u64;
+
+machine find_requested_key_bsearch(
     entries: @[RequestedCallbackOp],
     len: u64,
     key: CallbackOpKey,
-    idx: u64
+    low: u64,
+    span: u64
 ) -> u64
-    requires len <= entries.length && idx <= len
-    terminates by len - idx
+    requires len <= entries.length && low <= len && span <= len - low
+    terminates by span
 {
-    transition (idx >= len) {
+    transition (span == 0u64) {
         true -> len,
         false -> {
-            transition (key_eq(entries[idx].key, key)) {
-                true -> idx,
-                false -> find_requested_key(entries, len, key, idx + 1u64)
+            let half: u64 = span / 2u64;
+            let mid: u64 = low + half;
+            let mid_key: CallbackOpKey = entries[mid].key;
+            transition (key_eq(mid_key, key)) {
+                true -> mid,
+                false -> {
+                    transition (key_less(mid_key, key)) {
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            let step: u64 = half + 1u64;
+                            let next_span: u64 = span - step;
+                            transition (next_low <= len && next_span <= len - next_low) {
+                                true -> find_requested_key_bsearch(entries, len, key, next_low, next_span),
+                                false -> len
+                            }
+                        },
+                        false -> {
+                            transition (half <= len - low) {
+                                true -> find_requested_key_bsearch(entries, len, key, low, half),
+                                false -> len
+                            }
+                        }
+                    }
+                }
             }
         }
     }
+}
+
+machine find_requested_key(
+    entries: @[RequestedCallbackOp],
+    len: u64,
+    key: CallbackOpKey
+) -> u64
+    requires len <= entries.length
+{
+    find_requested_key_bsearch(entries, len, key, 0u64, len)
 }
 
 machine insert_key_step(
@@ -208,8 +242,7 @@ machine insert_key_step(
     terminates by pos
 {
     transition (pos == 0u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: RequestedCallbackOp = entries[pos - 1u64];
             let cur: RequestedCallbackOp = entries[pos];
@@ -219,32 +252,8 @@ machine insert_key_step(
                     entries[pos] = prev;
                     insert_key_step(entries, pos - 1u64)
                 },
-                false -> {
-                }
+                false -> {}
             }
-        }
-    }
-}
-
-machine append_unique_key(
-    entries: @mutable [RequestedCallbackOp],
-    cur_len: u64,
-    key: CallbackOpKey
-) -> u64
-    requires cur_len < entries.length
-{
-    let existing: u64 = find_requested_key(entries, cur_len, key, 0u64);
-    transition (existing < cur_len) {
-        true -> cur_len,
-        false -> {
-            entries[cur_len] = RequestedCallbackOp {
-                key: key,
-                has_first: false,
-                first_index: 0u64,
-                match_count: 0u64
-            };
-            insert_key_step(entries, cur_len);
-            cur_len + 1u64
         }
     }
 }
@@ -259,13 +268,28 @@ machine build_requested_keys_loop(
     requires key_count <= keys.length && idx <= key_count && cur_len <= entries.length
     terminates by key_count - idx
 {
-    transition (idx >= key_count || cur_len >= entries.length) {
+    transition (idx >= key_count) {
         true -> cur_len,
         false -> {
-            let next_len: u64 = append_unique_key(entries, cur_len, keys[idx]);
-            transition (next_len > entries.length) {
-                true -> entries.length,
-                false -> build_requested_keys_loop(keys, key_count, idx + 1u64, next_len, entries)
+            let key: CallbackOpKey = keys[idx];
+            let existing: u64 = find_requested_key(@entries[..], cur_len, key);
+            transition (existing < cur_len) {
+                true -> build_requested_keys_loop(keys, key_count, idx + 1u64, cur_len, entries),
+                false -> {
+                    transition (cur_len >= entries.length) {
+                        true -> CALLBACK_TABLE_OVERFLOW,
+                        false -> {
+                            entries[cur_len] = RequestedCallbackOp {
+                                key: key,
+                                has_first: false,
+                                first_index: 0u64,
+                                match_count: 0u64
+                            };
+                            insert_key_step(entries, cur_len);
+                            build_requested_keys_loop(keys, key_count, idx + 1u64, cur_len + 1u64, entries)
+                        }
+                    }
+                }
             }
         }
     }
@@ -286,7 +310,7 @@ machine record_op_match(
                 true -> prev.first_index,
                 false -> op_index
             };
-            let next_count: u64 = match prev.match_count < 1000000u64 {
+            let next_count: u64 = match prev.match_count < CALLBACK_TABLE_OVERFLOW {
                 true -> prev.match_count + 1u64,
                 false -> prev.match_count
             };
@@ -297,8 +321,7 @@ machine record_op_match(
                 match_count: next_count
             };
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -313,12 +336,11 @@ machine scan_terminal_ops_loop(
     terminates by op_count - idx
 {
     transition (idx >= op_count) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let op: TerminalOpEntry = ops[idx];
             let key: CallbackOpKey = CallbackOpKey { machine_id: op.machine_id, operation_id: op.operation_id };
-            let pos: u64 = find_requested_key(entries, table_len, key, 0u64);
+            let pos: u64 = find_requested_key(@entries[..], table_len, key);
             record_op_match(entries, table_len, pos, idx);
             scan_terminal_ops_loop(ops, op_count, idx + 1u64, table_len, entries)
         }
@@ -334,13 +356,18 @@ public machine build_callback_terminal_operations(
 ) -> u64
     requires key_count <= keys.length && op_count <= ops.length
 {
-    let len: u64 = build_requested_keys_loop(keys, key_count, 0u64, 0u64, out_entries);
-    transition (len <= out_entries.length) {
-        true -> {
-            scan_terminal_ops_loop(ops, op_count, 0u64, len, out_entries);
-            len
-        },
-        false -> out_entries.length
+    transition (out_entries.length >= CALLBACK_TABLE_OVERFLOW) {
+        true -> CALLBACK_TABLE_OVERFLOW,
+        false -> {
+            let len: u64 = build_requested_keys_loop(keys, key_count, 0u64, 0u64, out_entries);
+            transition (len == CALLBACK_TABLE_OVERFLOW || len > out_entries.length) {
+                true -> CALLBACK_TABLE_OVERFLOW,
+                false -> {
+                    scan_terminal_ops_loop(ops, op_count, 0u64, len, out_entries);
+                    len
+                }
+            }
+        }
     }
 }
 
@@ -353,7 +380,7 @@ public machine find_callback_operation(
     requires table_len <= entries.length
 {
     let key: CallbackOpKey = CallbackOpKey { machine_id: machine_id, operation_id: operation_id };
-    let pos: u64 = find_requested_key(entries, table_len, key, 0u64);
+    let pos: u64 = find_requested_key(entries, table_len, key);
     transition (pos >= table_len) {
         true -> CallbackOpLookupResult { found: false, op_index: 0u64, match_count: 0u64 },
         false -> {
@@ -540,8 +567,7 @@ machine collect_app_keys_loop(
     terminates by app_count - idx
 {
     transition (idx >= app_count) {
-        true -> {
-        },
+        true -> {},
         false -> {
             keys[idx] = CallbackOpKey {
                 machine_id: apps[idx].registrar_machine,
@@ -1005,8 +1031,7 @@ machine collect_occ_keys_loop(
     terminates by occ_count - idx
 {
     transition (idx >= occ_count) {
-        true -> {
-        },
+        true -> {},
         false -> {
             keys[idx] = CallbackOpKey {
                 machine_id: occs[idx].registrar_machine,
