@@ -538,29 +538,40 @@ machine find_seed_group_end(
     }
 }
 
+public data ExposedRegionPropagationResult [copy] {
+    emitted: u64;
+    overflow: bool;
+}
+
+data SeedPushResult [copy] {
+    stack_len: u64;
+    overflow: bool;
+}
+
 machine push_group_seeds(
     sorted_seeds: @[ExposedRegionSeed],
     pos: u64,
     end_pos: u64,
+    flow_count: u64,
     stack_len: u64,
     stack: @mutable [u64]
-) -> u64
+) -> SeedPushResult
     requires pos <= end_pos && end_pos <= sorted_seeds.length
     requires stack_len <= stack.length
-    ensures result <= stack.length
+    ensures result.stack_len <= stack.length
     terminates by end_pos - pos
 {
     match pos >= end_pos {
-        true -> stack_len,
+        true -> SeedPushResult { stack_len: stack_len, overflow: false },
         false -> {
-            let next_len: u64 = match stack_len < stack.length {
+            let seed_pos: u64 = sorted_seeds[pos].position_index;
+            match seed_pos < flow_count && stack_len < stack.length {
+                false -> SeedPushResult { stack_len: stack_len, overflow: true },
                 true -> {
-                    stack[stack_len] = sorted_seeds[pos].position_index;
-                    stack_len + 1u64
-                },
-                false -> stack_len
-            };
-            push_group_seeds(sorted_seeds, pos + 1u64, end_pos, next_len, stack)
+                    stack[stack_len] = seed_pos;
+                    push_group_seeds(sorted_seeds, pos + 1u64, end_pos, flow_count, stack_len + 1u64, stack)
+                }
+            }
         }
     }
 }
@@ -575,29 +586,42 @@ machine push_csr_successors(
     flow_count: u64,
     stack_len: u64,
     stack: @mutable [u64]
-) -> u64
+) -> SeedPushResult
     requires edge_pos <= edge_end && edge_end <= succ_targets.length
     requires flow_count <= relevant.length && flow_count <= visited_stamp.length
     requires stack_len <= stack.length
-    ensures result <= stack.length
+    ensures result.stack_len <= stack.length
     terminates by edge_end - edge_pos
 {
     match edge_pos >= edge_end {
-        true -> stack_len,
+        true -> SeedPushResult { stack_len: stack_len, overflow: false },
         false -> {
             let next_node: u64 = succ_targets[edge_pos];
-            let can_push: bool = match next_node < flow_count && next_node < relevant.length && next_node < visited_stamp.length {
-                true -> relevant[next_node] && visited_stamp[next_node] != stamp && stack_len < stack.length,
-                false -> false
-            };
-            let next_len: u64 = match can_push && stack_len < stack.length {
-                true -> {
-                    stack[stack_len] = next_node;
-                    stack_len + 1u64
-                },
-                false -> stack_len
-            };
-            push_csr_successors(edge_pos + 1u64, edge_end, succ_targets, relevant, visited_stamp, stamp, flow_count, next_len, stack)
+            match next_node < flow_count && next_node < relevant.length && next_node < visited_stamp.length {
+                false -> SeedPushResult { stack_len: stack_len, overflow: true },
+                true ->
+                    match relevant[next_node] && visited_stamp[next_node] != stamp {
+                        false -> push_csr_successors(edge_pos + 1u64, edge_end, succ_targets, relevant, visited_stamp, stamp, flow_count, stack_len, stack),
+                        true ->
+                            match stack_len < stack.length {
+                                false -> SeedPushResult { stack_len: stack_len, overflow: true },
+                                true -> {
+                                    stack[stack_len] = next_node;
+                                    push_csr_successors(
+                                        edge_pos + 1u64,
+                                        edge_end,
+                                        succ_targets,
+                                        relevant,
+                                        visited_stamp,
+                                        stamp,
+                                        flow_count,
+                                        stack_len + 1u64,
+                                        stack
+                                    )
+                                }
+                            }
+                    }
+            }
         }
     }
 }
@@ -616,74 +640,109 @@ machine propagate_one_region_dfs(
     emitted: u64,
     out_emissions: @mutable [TargetRegionEmission],
     remaining_budget: u64
-) -> u64
+) -> ExposedRegionPropagationResult
     requires flow_count <= relevant.length && flow_count <= target_slot.length
     requires flow_count <= visited_stamp.length && flow_count < succ_offsets.length
     requires stack_len <= stack.length
     requires emitted <= out_emissions.length
-    ensures result <= out_emissions.length
+    ensures result.emitted <= out_emissions.length
     terminates by remaining_budget
 {
-    match stack_len == 0u64 || remaining_budget == 0u64 {
-        true -> emitted,
-        false -> {
-            let top: u64 = stack[stack_len - 1u64];
-            let popped_len: u64 = stack_len - 1u64;
-            let should_visit: bool = match top < flow_count && top < relevant.length && top < visited_stamp.length {
-                true -> relevant[top] && visited_stamp[top] != stamp,
-                false -> false
-            };
-            match should_visit && top < flow_count && top < visited_stamp.length && top < target_slot.length && top + 1u64 < succ_offsets.length {
-                false ->
-                    propagate_one_region_dfs(
-                        flow_count,
-                        region_id,
-                        stamp,
-                        relevant,
-                        target_slot,
-                        succ_offsets,
-                        succ_targets,
-                        visited_stamp,
-                        popped_len,
-                        stack,
-                        emitted,
-                        out_emissions,
-                        remaining_budget - 1u64
-                    ),
-                true -> {
-                    visited_stamp[top] = stamp;
-                    let slot: u64 = target_slot[top];
-                    let next_emitted: u64 = match slot != NO_TARGET_SLOT && emitted < out_emissions.length {
-                        true -> {
-                            out_emissions[emitted] = TargetRegionEmission { target_slot: slot, region_id: region_id };
-                            emitted + 1u64
-                        },
-                        false -> emitted
-                    };
-                    let s_start: u64 = succ_offsets[top];
-                    let s_end: u64 = succ_offsets[top + 1u64];
-                    let pushed_len: u64 = match s_start <= s_end && s_end <= succ_targets.length {
-                        true -> push_csr_successors(s_start, s_end, succ_targets, relevant, visited_stamp, stamp, flow_count, popped_len, stack),
-                        false -> popped_len
-                    };
-                    propagate_one_region_dfs(
-                        flow_count,
-                        region_id,
-                        stamp,
-                        relevant,
-                        target_slot,
-                        succ_offsets,
-                        succ_targets,
-                        visited_stamp,
-                        pushed_len,
-                        stack,
-                        next_emitted,
-                        out_emissions,
-                        remaining_budget - 1u64
-                    )
+    match stack_len == 0u64 {
+        true -> ExposedRegionPropagationResult { emitted: emitted, overflow: false },
+        false ->
+            match remaining_budget == 0u64 {
+                true -> ExposedRegionPropagationResult { emitted: emitted, overflow: true },
+                false -> {
+                    let top: u64 = stack[stack_len - 1u64];
+                    let popped_len: u64 = stack_len - 1u64;
+                    match top < flow_count && top < relevant.length && top < visited_stamp.length && top < target_slot.length && top + 1u64 < succ_offsets.length {
+                        false -> ExposedRegionPropagationResult { emitted: emitted, overflow: true },
+                        true ->
+                            match relevant[top] && visited_stamp[top] != stamp {
+                                false ->
+                                    propagate_one_region_dfs(
+                                        flow_count,
+                                        region_id,
+                                        stamp,
+                                        relevant,
+                                        target_slot,
+                                        succ_offsets,
+                                        succ_targets,
+                                        visited_stamp,
+                                        popped_len,
+                                        stack,
+                                        emitted,
+                                        out_emissions,
+                                        remaining_budget - 1u64
+                                    ),
+                                true -> {
+                                    visited_stamp[top] = stamp;
+                                    let slot: u64 = target_slot[top];
+                                    match slot != NO_TARGET_SLOT && emitted >= out_emissions.length {
+                                        true -> ExposedRegionPropagationResult { emitted: emitted, overflow: true },
+                                        false -> {
+                                            let next_emitted: u64 = match slot != NO_TARGET_SLOT && emitted < out_emissions.length {
+                                                true -> {
+                                                    out_emissions[emitted] = TargetRegionEmission { target_slot: slot, region_id: region_id };
+                                                    emitted + 1u64
+                                                },
+                                                false -> emitted
+                                            };
+                                            let s_start: u64 = succ_offsets[top];
+                                            let s_end: u64 = succ_offsets[top + 1u64];
+                                            match s_start <= s_end && s_end <= succ_targets.length {
+                                                false -> ExposedRegionPropagationResult { emitted: next_emitted, overflow: true },
+                                                true -> {
+                                                    let pushed: SeedPushResult = push_csr_successors(
+                                                        s_start,
+                                                        s_end,
+                                                        succ_targets,
+                                                        relevant,
+                                                        visited_stamp,
+                                                        stamp,
+                                                        flow_count,
+                                                        popped_len,
+                                                        stack
+                                                    );
+                                                    match pushed.overflow {
+                                                        true -> ExposedRegionPropagationResult { emitted: next_emitted, overflow: true },
+                                                        false ->
+                                                            propagate_one_region_dfs(
+                                                                flow_count,
+                                                                region_id,
+                                                                stamp,
+                                                                relevant,
+                                                                target_slot,
+                                                                succ_offsets,
+                                                                succ_targets,
+                                                                visited_stamp,
+                                                                pushed.stack_len,
+                                                                stack,
+                                                                next_emitted,
+                                                                out_emissions,
+                                                                remaining_budget - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
                 }
             }
-        }
+    }
+}
+
+machine region_dfs_budget(
+    edge_count: u64,
+    group_size: u64
+) -> u64 {
+    match edge_count <= 1073741824u64 && group_size <= 1073741824u64 {
+        true -> edge_count + group_size + 1u64,
+        false -> 2147483649u64
     }
 }
 
@@ -702,65 +761,93 @@ machine propagate_region_groups_loop(
     emitted: u64,
     out_emissions: @mutable [TargetRegionEmission],
     remaining_groups: u64
-) -> u64
+) -> ExposedRegionPropagationResult
     requires group_start <= seed_count && seed_count <= sorted_seeds.length
     requires flow_count <= relevant.length && flow_count <= target_slot.length
     requires flow_count <= visited_stamp.length && flow_count < succ_offsets.length
     requires emitted <= out_emissions.length
-    ensures result <= out_emissions.length
+    ensures result.emitted <= out_emissions.length
     terminates by remaining_groups
 {
-    match group_start >= seed_count || remaining_groups == 0u64 {
-        true -> emitted,
+    match group_start >= seed_count {
+        true -> ExposedRegionPropagationResult { emitted: emitted, overflow: false },
+        false ->
+            match remaining_groups == 0u64 {
+                true -> ExposedRegionPropagationResult { emitted: emitted, overflow: true },
+                false -> {
+                    let region_id: u64 = sorted_seeds[group_start].region_id;
+                    let group_end: u64 = find_seed_group_end(sorted_seeds, seed_count, group_start + 1u64, region_id);
+                    let next_stamp: u32 = match stamp < 4294967294u32 {
+                        true -> stamp + 1u32,
+                        false -> 1u32
+                    };
+                    let seeded: SeedPushResult = push_group_seeds(sorted_seeds, group_start, group_end, flow_count, 0u64, stack);
+                    match seeded.overflow {
+                        true -> ExposedRegionPropagationResult { emitted: emitted, overflow: true },
+                        false -> {
+                            let budget: u64 = region_dfs_budget(succ_targets.length, group_end - group_start);
+                            let step: ExposedRegionPropagationResult = propagate_one_region_dfs(
+                                flow_count,
+                                region_id,
+                                next_stamp,
+                                relevant,
+                                target_slot,
+                                succ_offsets,
+                                succ_targets,
+                                visited_stamp,
+                                seeded.stack_len,
+                                stack,
+                                emitted,
+                                out_emissions,
+                                budget
+                            );
+                            match step.overflow {
+                                true -> step,
+                                false ->
+                                    propagate_region_groups_loop(
+                                        group_end,
+                                        seed_count,
+                                        flow_count,
+                                        next_stamp,
+                                        sorted_seeds,
+                                        relevant,
+                                        target_slot,
+                                        succ_offsets,
+                                        succ_targets,
+                                        visited_stamp,
+                                        stack,
+                                        step.emitted,
+                                        out_emissions,
+                                        remaining_groups - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine zero_visited_stamp_loop(
+    visited_stamp: @mutable [u32],
+    flow_count: u64,
+    idx: u64
+)
+    requires idx <= flow_count && flow_count <= visited_stamp.length
+    terminates by flow_count - idx
+{
+    match idx >= flow_count {
+        true -> {},
         false -> {
-            let region_id: u64 = sorted_seeds[group_start].region_id;
-            let group_end: u64 = find_seed_group_end(sorted_seeds, seed_count, group_start + 1u64, region_id);
-            let next_stamp: u32 = match stamp < 4294967294u32 {
-                true -> stamp + 1u32,
-                false -> 1u32
-            };
-            let stack_len: u64 = push_group_seeds(sorted_seeds, group_start, group_end, 0u64, stack);
-            let budget: u64 = match stack.length <= 1048576u64 {
-                true -> stack.length * 4u64,
-                false -> 4194304u64
-            };
-            let next_emitted: u64 = propagate_one_region_dfs(
-                flow_count,
-                region_id,
-                next_stamp,
-                relevant,
-                target_slot,
-                succ_offsets,
-                succ_targets,
-                visited_stamp,
-                stack_len,
-                stack,
-                emitted,
-                out_emissions,
-                budget
-            );
-            propagate_region_groups_loop(
-                group_end,
-                seed_count,
-                flow_count,
-                next_stamp,
-                sorted_seeds,
-                relevant,
-                target_slot,
-                succ_offsets,
-                succ_targets,
-                visited_stamp,
-                stack,
-                next_emitted,
-                out_emissions,
-                remaining_groups - 1u64
-            )
+            visited_stamp[idx] = 0u32;
+            zero_visited_stamp_loop(visited_stamp, flow_count, idx + 1u64)
         }
     }
 }
 
 // Mirrors `views/view_writes.rs` grouped exposed-backing propagation over pre-indexed
 // forward CSR successor edges using a single reused stack and stamp array.
+// Sets `overflow = true` on stack/output overflow, OOB flow indices, or malformed CSR.
 public machine propagate_exposed_regions_csr(
     flow_count: u64,
     seeds: @mutable [ExposedRegionSeed],
@@ -772,15 +859,16 @@ public machine propagate_exposed_regions_csr(
     visited_stamp: @mutable [u32],
     stack: @mutable [u64],
     out_emissions: @mutable [TargetRegionEmission]
-) -> u64
+) -> ExposedRegionPropagationResult
     requires seed_count <= seeds.length
     requires flow_count <= relevant.length && flow_count <= target_slot.length
     requires flow_count <= visited_stamp.length && flow_count < succ_offsets.length
-    ensures result <= out_emissions.length
+    ensures result.emitted <= out_emissions.length
 {
     match seed_count == 0u64 {
-        true -> 0u64,
+        true -> ExposedRegionPropagationResult { emitted: 0u64, overflow: false },
         false -> {
+            zero_visited_stamp_loop(visited_stamp, flow_count, 0u64);
             match seed_count > 1u64 {
                 true -> sort_exposed_seeds_heapsort(seeds, seed_count),
                 false -> {}
@@ -814,6 +902,7 @@ public data BlockWriteRow [copy] {
 public data BlockWriteMeta [copy] {
     root_count: u64;
     write_count: u64;
+    overflow: bool;
 }
 
 machine block_write_lt(
@@ -923,6 +1012,12 @@ machine sort_block_writes_heapsort(
     }
 }
 
+data BlockWriteEmitResult [copy] {
+    cursor: u64;
+    write_count: u64;
+    overflow: bool;
+}
+
 machine emit_block_root_writes(
     entry_cursor: u64,
     row_count: u64,
@@ -931,19 +1026,27 @@ machine emit_block_root_writes(
     write_count: u64,
     sorted_rows: @[BlockWriteRow],
     writes: @mutable [u64]
-) -> SliceRange
+) -> BlockWriteEmitResult
     requires entry_cursor <= row_count && row_count <= sorted_rows.length
     requires write_count <= writes.length
-    ensures result.start >= entry_cursor && result.start <= row_count
-    ensures result.end <= writes.length
+    ensures result.cursor >= entry_cursor && result.cursor <= row_count
+    ensures result.write_count <= writes.length
     terminates by row_count - entry_cursor
 {
     match entry_cursor >= row_count {
-        true -> SliceRange { start: entry_cursor, end: write_count },
+        true -> BlockWriteEmitResult {
+                cursor: entry_cursor,
+                write_count: write_count,
+                overflow: false
+            },
         false -> {
             let cur: BlockWriteRow = sorted_rows[entry_cursor];
             match cur.block_slot == block_slot && cur.root_place == root_place {
-                false -> SliceRange { start: entry_cursor, end: write_count },
+                false -> BlockWriteEmitResult {
+                        cursor: entry_cursor,
+                        write_count: write_count,
+                        overflow: false
+                    },
                 true -> {
                     let is_dup: bool = match write_count == 0u64 {
                         true -> false,
@@ -951,14 +1054,21 @@ machine emit_block_root_writes(
                             entry_cursor > 0u64 && sorted_rows[entry_cursor - 1u64].block_slot == block_slot && sorted_rows[entry_cursor - 1u64].root_place == root_place
                                 && sorted_rows[entry_cursor - 1u64].log_index == cur.log_index
                     };
-                    let next_wc: u64 = match !is_dup && write_count < writes.length {
-                        true -> {
-                            writes[write_count] = cur.log_index;
-                            write_count + 1u64
-                        },
-                        false -> write_count
-                    };
-                    emit_block_root_writes(entry_cursor + 1u64, row_count, block_slot, root_place, next_wc, sorted_rows, writes)
+                    match is_dup {
+                        true -> emit_block_root_writes(entry_cursor + 1u64, row_count, block_slot, root_place, write_count, sorted_rows, writes),
+                        false ->
+                            match write_count < writes.length {
+                                false -> BlockWriteEmitResult {
+                                        cursor: entry_cursor,
+                                        write_count: write_count,
+                                        overflow: true
+                                    },
+                                true -> {
+                                    writes[write_count] = cur.log_index;
+                                    emit_block_root_writes(entry_cursor + 1u64, row_count, block_slot, root_place, write_count + 1u64, sorted_rows, writes)
+                                }
+                            }
+                    }
                 }
             }
         }
@@ -969,6 +1079,7 @@ data BlockCompressStep [copy] {
     entry_cursor: u64;
     root_count: u64;
     write_count: u64;
+    overflow: bool;
 }
 
 machine compress_one_block_roots(
@@ -992,45 +1103,77 @@ machine compress_one_block_roots(
     ensures result.write_count <= writes.length
     terminates by remaining_roots
 {
-    match entry_cursor >= row_count || remaining_roots == 0u64 {
+    match entry_cursor >= row_count {
         true -> BlockCompressStep {
                 entry_cursor: entry_cursor,
                 root_count: root_count,
-                write_count: write_count
+                write_count: write_count,
+                overflow: false
             },
-        false -> {
-            let cur: BlockWriteRow = sorted_rows[entry_cursor];
-            match cur.block_slot != block_slot {
+        false ->
+            match remaining_roots == 0u64 {
                 true -> BlockCompressStep {
                         entry_cursor: entry_cursor,
                         root_count: root_count,
-                        write_count: write_count
+                        write_count: write_count,
+                        overflow: true
                     },
                 false -> {
-                    let next_rc: u64 = match root_count < roots.length && root_count + 1u64 < root_write_offsets.length {
-                        true -> {
-                            roots[root_count] = cur.root_place;
-                            root_write_offsets[root_count] = write_count;
-                            root_count + 1u64
-                        },
-                        false -> root_count
-                    };
-                    let after_writes: SliceRange = emit_block_root_writes(entry_cursor, row_count, block_slot, cur.root_place, write_count, sorted_rows, writes);
-                    compress_one_block_roots(
-                        after_writes.start,
-                        row_count,
-                        block_slot,
-                        next_rc,
-                        after_writes.end,
-                        sorted_rows,
-                        roots,
-                        root_write_offsets,
-                        writes,
-                        remaining_roots - 1u64
-                    )
+                    let cur: BlockWriteRow = sorted_rows[entry_cursor];
+                    match cur.block_slot != block_slot {
+                        true -> BlockCompressStep {
+                                entry_cursor: entry_cursor,
+                                root_count: root_count,
+                                write_count: write_count,
+                                overflow: false
+                            },
+                        false ->
+                            match root_count < roots.length && root_count + 1u64 < root_write_offsets.length {
+                                false -> BlockCompressStep {
+                                        entry_cursor: entry_cursor,
+                                        root_count: root_count,
+                                        write_count: write_count,
+                                        overflow: true
+                                    },
+                                true -> {
+                                    roots[root_count] = cur.root_place;
+                                    root_write_offsets[root_count] = write_count;
+                                    let after_writes: BlockWriteEmitResult = emit_block_root_writes(
+                                        entry_cursor,
+                                        row_count,
+                                        block_slot,
+                                        cur.root_place,
+                                        write_count,
+                                        sorted_rows,
+                                        writes
+                                    );
+                                    match after_writes.overflow {
+                                        true ->
+                                            BlockCompressStep {
+                                                entry_cursor: after_writes.cursor,
+                                                root_count: root_count + 1u64,
+                                                write_count: after_writes.write_count,
+                                                overflow: true
+                                            },
+                                        false ->
+                                            compress_one_block_roots(
+                                                after_writes.cursor,
+                                                row_count,
+                                                block_slot,
+                                                root_count + 1u64,
+                                                after_writes.write_count,
+                                                sorted_rows,
+                                                roots,
+                                                root_write_offsets,
+                                                writes,
+                                                remaining_roots - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                    }
                 }
             }
-        }
     }
 }
 
@@ -1060,7 +1203,11 @@ machine compress_all_blocks_loop(
         true -> {
             block_root_offsets[block_count] = root_count;
             root_write_offsets[root_count] = write_count;
-            BlockWriteMeta { root_count: root_count, write_count: write_count }
+            BlockWriteMeta {
+                root_count: root_count,
+                write_count: write_count,
+                overflow: entry_cursor < row_count
+            }
         },
         false -> {
             block_root_offsets[block_slot] = root_count;
@@ -1076,25 +1223,38 @@ machine compress_all_blocks_loop(
                 writes,
                 row_count
             );
-            compress_all_blocks_loop(
-                block_slot + 1u64,
-                block_count,
-                step.entry_cursor,
-                row_count,
-                step.root_count,
-                step.write_count,
-                sorted_rows,
-                block_root_offsets,
-                roots,
-                root_write_offsets,
-                writes
-            )
+            match step.overflow {
+                true -> {
+                    block_root_offsets[block_count] = step.root_count;
+                    root_write_offsets[step.root_count] = step.write_count;
+                    BlockWriteMeta {
+                        root_count: step.root_count,
+                        write_count: step.write_count,
+                        overflow: true
+                    }
+                },
+                false ->
+                    compress_all_blocks_loop(
+                        block_slot + 1u64,
+                        block_count,
+                        step.entry_cursor,
+                        row_count,
+                        step.root_count,
+                        step.write_count,
+                        sorted_rows,
+                        block_root_offsets,
+                        roots,
+                        root_write_offsets,
+                        writes
+                    )
+            }
         }
     }
 }
 
 // Mirrors `log/log.rs::BlockWriteIndex::build`: builds a flat two-level CSR mapping
 // `(block_slot, root_place) -> writes[start..end]` in ascending `log_index` order.
+// Sets `overflow = true` if roots/writes buffers are insufficient or any row's block_slot >= block_count.
 public machine build_block_write_csr(
     block_count: u64,
     rows: @mutable [BlockWriteRow],
@@ -1992,28 +2152,32 @@ machine find_inline_lineage_loop(
     }
 }
 
+public const LINEAGE_INSERT_DUPLICATE: u8 = 0u8;
+public const LINEAGE_INSERT_NEW: u8 = 1u8;
+public const LINEAGE_INSERT_FULL: u8 = 2u8;
+
 machine insert_open_lineage_slot_loop(
     slots: @mutable [ArrivalLineageSlot],
     key_hash: u64,
     key: ArrivalLineageKey,
     slot_index: u64,
     remaining_probes: u64
-) -> bool
+) -> u8
     requires slots.length > 0u64 && slot_index < slots.length
     terminates by remaining_probes
 {
     match remaining_probes == 0u64 {
-        true -> false,
+        true -> LINEAGE_INSERT_FULL,
         false -> {
             let current: ArrivalLineageSlot = slots[slot_index];
             match current.occupied {
                 false -> {
                     slots[slot_index] = ArrivalLineageSlot { occupied: true, key_hash: key_hash, key: key };
-                    true
+                    LINEAGE_INSERT_NEW
                 },
                 true ->
                     match current.key_hash == key_hash && arrival_lineage_key_equal(current.key, key) {
-                        true -> false,
+                        true -> LINEAGE_INSERT_DUPLICATE,
                         false -> {
                             let next_slot: u64 = match slot_index + 1u64 < slots.length {
                                 true -> slot_index + 1u64,
@@ -2031,7 +2195,7 @@ machine insert_open_lineage_slot(
     slots: @mutable [ArrivalLineageSlot],
     key_hash: u64,
     key: ArrivalLineageKey
-) -> bool
+) -> u8
     requires slots.length > 0u64
 {
     let slot_count: u64 = slots.length;
@@ -2045,19 +2209,18 @@ machine spill_inline_lineages_loop(
     count: u64,
     slots: @mutable [ArrivalLineageSlot],
     entry_index: u64
-)
+) -> bool
     requires slots.length > 0u64 && count <= hashes.length && count <= keys.length && entry_index <= count
     terminates by count - entry_index
 {
     match entry_index < count {
-        false -> {},
+        false -> true,
         true -> {
-            let ignored: bool = insert_open_lineage_slot(slots, hashes[entry_index], keys[entry_index]);
-            match ignored {
-                true -> {},
-                false -> {}
-            };
-            spill_inline_lineages_loop(hashes, keys, count, slots, entry_index + 1u64)
+            let status: u8 = insert_open_lineage_slot(slots, hashes[entry_index], keys[entry_index]);
+            match status == LINEAGE_INSERT_FULL {
+                true -> false,
+                false -> spill_inline_lineages_loop(hashes, keys, count, slots, entry_index + 1u64)
+            }
         }
     }
 }
@@ -2066,7 +2229,7 @@ public machine seen_lineage_table_insert(
     table: @mutable SeenLineageTable,
     overflow_slots: @mutable [ArrivalLineageSlot],
     key: ArrivalLineageKey
-) -> bool
+) -> u8
     requires overflow_slots.length > 0u64
 {
     let key_hash: u64 = arrival_lineage_hash(key);
@@ -2077,7 +2240,7 @@ public machine seen_lineage_table_insert(
                 false -> INLINE_SEEN_LINEAGE_LIMIT
             };
             match find_inline_lineage_loop(@table.inline_hashes[..], @table.inline_keys[..], current_inline, key_hash, key, 0u64) {
-                true -> false,
+                true -> LINEAGE_INSERT_DUPLICATE,
                 false ->
                     match current_inline < INLINE_SEEN_LINEAGE_LIMIT {
                         true -> {
@@ -2085,31 +2248,34 @@ public machine seen_lineage_table_insert(
                             table.inline_keys[current_inline] = key;
                             table.inline_count = current_inline + 1u64;
                             table.occupied_count = table.inline_count;
-                            true
+                            LINEAGE_INSERT_NEW
                         },
-                        false -> {
-                            spill_inline_lineages_loop(@table.inline_hashes[..], @table.inline_keys[..], current_inline, overflow_slots, 0u64);
-                            table.spilled = true;
-                            let inserted: bool = insert_open_lineage_slot(overflow_slots, key_hash, key);
-                            match inserted {
+                        false ->
+                            match spill_inline_lineages_loop(@table.inline_hashes[..], @table.inline_keys[..], current_inline, overflow_slots, 0u64) {
+                                false -> LINEAGE_INSERT_FULL,
                                 true -> {
-                                    match table.occupied_count < 18446744073709551615u64 {
+                                    table.spilled = true;
+                                    let status: u8 = insert_open_lineage_slot(overflow_slots, key_hash, key);
+                                    match status == LINEAGE_INSERT_NEW {
                                         true -> {
-                                            table.occupied_count = table.occupied_count + 1u64;
+                                            match table.occupied_count < 18446744073709551615u64 {
+                                                true -> {
+                                                    table.occupied_count = table.occupied_count + 1u64;
+                                                },
+                                                false -> {}
+                                            };
                                         },
                                         false -> {}
                                     };
-                                },
-                                false -> {}
-                            };
-                            inserted
-                        }
+                                    status
+                                }
+                            }
                     }
             }
         },
         true -> {
-            let inserted: bool = insert_open_lineage_slot(overflow_slots, key_hash, key);
-            match inserted {
+            let status: u8 = insert_open_lineage_slot(overflow_slots, key_hash, key);
+            match status == LINEAGE_INSERT_NEW {
                 true -> {
                     match table.occupied_count < 18446744073709551615u64 {
                         true -> {
@@ -2120,7 +2286,7 @@ public machine seen_lineage_table_insert(
                 },
                 false -> {}
             };
-            inserted
+            status
         }
     }
 }
