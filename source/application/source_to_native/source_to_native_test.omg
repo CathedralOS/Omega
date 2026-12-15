@@ -5,9 +5,12 @@
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as saved_psi;
 use source_to_native.omg as pipeline;
+use application_image.omg as application;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 
 public data SourceToNativeTestBuffers {
     workspace: |pipeline|::SourceToNativeWorkspace;
+    application_workspace: |application|::Workspace;
     image_output: [u8; 65536];
 }
 
@@ -180,4 +183,50 @@ public machine test_refuses_unsupported_target_after_psi_publish(
     require_ok(bad_target.psiart_byte_length > 0u64);
     require_ok(bad_target.native_status == |saved_psi|::COMPILE_ERR_UNSUPPORTED_TARGET);
     require_ok(bad_target.image_byte_length == 0u64);
+}
+
+public machine test_checked_application_batch_and_entry_refusals(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    let windows: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_WINDOWS_X64);
+    require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    require_ok(buffers.image_output[0] == 127 && buffers.image_output[1] == 69);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        windows,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    require_ok(buffers.image_output[0] == 77 && buffers.image_output[1] == 90);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..1]
+    ) in |application|::Outcome::EmissionFailed);
+
+    require_ok(|frontend|::parse_through_check_text("machine main() -> u64 { 1u64 }", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::PublicationFailed);
+    require_ok(|frontend|::parse_through_check_text("machine helper() {}", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::UnsupportedEntry);
 }

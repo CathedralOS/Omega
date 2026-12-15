@@ -6,6 +6,13 @@ use {product_publication}/output_directory.omg as output;
 use {product_publication}/components_wasm.omg as names;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use commands/build_lease.omg as lease;
+use host_target.omg as hosted;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {system}/stderr.omg as err;
+use {system}/console.omg as out;
 
 public data Directory {
     target: u8;
@@ -141,5 +148,121 @@ machine release_one(
             blocks? |lease|::release(file, path);
         },
         _ -> {}
+    }
+}
+
+// Stage the image beside its destination while this invocation owns the directory.
+// The final name becomes visible only after the complete file has closed.
+public machine publish(
+    row: @Directory,
+    image: @[u8]
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    let installed: bool = match row.acquisition {
+        |lease|::Acquisition::Held { file as _, directory_end, marker_end as _ } ->
+            match directory_end > 0 && directory_end <= row.storage.length && image.length > 0 {
+                true -> blocks? install(@row.storage[..directory_end], row.target, image),
+                false -> false
+            },
+        _ -> false
+    };
+    match !installed {
+        true -> |err|::ErrorConsole::write_line("omega: could not publish native output"),
+        false -> {}
+    };
+    installed
+}
+
+machine install(
+    directory: @[u8],
+    target: u8,
+    image: @[u8]
+) -> bool
+    reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    let host: u8 = |hosted|::HostTarget::profile();
+    let windows: bool = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
+    let leaf: @[u8] = match target == |profile|::PROFILE_WINDOWS_X64 || target == |profile|::PROFILE_WINDOWS_ARM64 {
+        true -> "omega-program.exe",
+        false -> "omega-program"
+    };
+    mutable temporary: [u8; 16896];
+    mutable destination: [u8; 16896];
+    let staging: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-program.pending", windows, @mutable temporary[..]);
+    let final_name: |names|::WriteNameResult = |output|::build_directory_path("", directory, leaf, windows, @mutable destination[..]);
+    transition staging.ok && staging.len <= temporary.length && final_name.ok && final_name.len <= destination.length {
+        false -> false,
+        true -> blocks? validate_paths(@temporary[..staging.len], @destination[..final_name.len], windows, image)
+    }
+}
+
+machine validate_paths(
+    pending: @[u8],
+    path: @[u8],
+    windows: bool,
+    image: @[u8]
+) -> bool
+    reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    match |bytes|::no_nul(pending) && |bytes|::no_nul(path) {
+        false -> false,
+        true -> blocks? write_image(pending, path, windows, image)
+    }
+}
+
+machine write_image(
+    pending: @[u8],
+    path: @[u8],
+    windows: bool,
+    image: @[u8]
+) -> bool
+    reaches |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(pending)
+    requires |bytes|::no_nul(path)
+{
+    transition blocks? |lease|::create_new(pending) {
+        |fs|::OpenResult::Error { kind as _ } -> false,
+        |fs|::OpenResult::Ok { file } -> {
+            let written: bool = blocks? |lease|::write_all(file, image, 0);
+            let ready: bool = match written && !windows {
+                true ->
+                    match blocks? |fs|::Filesystem::set_file_permissions(file, |fs|::Permissions::Posix { mode: 493u32 }) {
+                        |fs|::UnitResult::Ok -> true,
+                        _ -> false
+                    },
+                false -> written
+            };
+            let closed: bool = match blocks? |fs|::Filesystem::close(file) {
+                |fs|::UnitResult::Ok -> true,
+                _ -> false
+            };
+            let installed: bool = match ready && closed {
+                true ->
+                    match blocks? |fs|::Filesystem::rename(pending as + |paths|::Path, path as + |paths|::Path) {
+                        |fs|::UnitResult::Ok -> true,
+                        _ -> false
+                    },
+                false -> false
+            };
+            match installed {
+                true -> {
+                    |out|::Console::write("published native output to ");
+                    |out|::Console::write_line(path);
+                },
+                false -> {
+                    _ = blocks? |fs|::Filesystem::remove(pending as + |paths|::Path);
+                }
+            };
+            installed
+        }
     }
 }

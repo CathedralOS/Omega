@@ -126,8 +126,11 @@ public machine run()
             |usage|::help(false);
         },
         |args|::Invocation::Build { request } -> {
-            blocks? |compile_cmd|::run_build(request, @names);
-            |process_exit|::ProcessExit::exit_process(1);
+            let success: bool = blocks? |compile_cmd|::run_build(request, @names);
+            match success {
+                true -> {},
+                false -> |process_exit|::ProcessExit::exit_process(1)
+            };
         },
         |args|::Invocation::BuildUsage { reason } -> {
             build_usage_error(reason, @argument[..]);

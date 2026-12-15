@@ -1,0 +1,64 @@
+// A default Build selects main in the named file. Use its checked publication
+// for each target. The general scalar compiler also accepts non-application
+// results, so it cannot stand in for entry-contract admission here.
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as backend;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {backend_target}/target_profile.omg as targets;
+
+public data Workspace {
+    publication: |frontend|::ApplicationPublicationWorkspace;
+    artifact: [u8; 65536];
+    backend_workspace: |backend|::SavedPsiCompileWorkspace;
+}
+
+public data Outcome [copy] {
+    case UnsupportedEntry;
+    case PublicationFailed;
+    case EmissionFailed;
+    case IdentityMismatch;
+    case Ready(length: u64);
+}
+
+public machine emit_default_application(
+    checked: @|frontend|::Stage06Workspace,
+    slot: |targets|::EntrySlotInfo,
+    workspace: @mutable Workspace,
+    image: @mutable [u8]
+) -> Outcome
+    crashes? Trap
+{
+    transition {
+        !slot.exists || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0 ->
+            Outcome::UnsupportedEntry,
+        |frontend|::has_free_machine(checked, "build") || !|frontend|::has_free_machine(checked, "main") -> Outcome::UnsupportedEntry,
+        _ -> {
+            let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+                "main",
+                slot.owner,
+                checked,
+                @mutable workspace.publication,
+                @mutable workspace.artifact[..]
+            );
+            transition !published.ok || published.written == 0 || published.written > workspace.artifact.length {
+                true -> Outcome::PublicationFailed,
+                false -> {
+                    let emitted: |backend|::CompiledNativeImage = |backend|::compile_saved_psi_to_native_executable(
+                        @workspace.artifact[..published.written],
+                        |closed|::default_load_limits(),
+                        slot.owner,
+                        @mutable workspace.backend_workspace,
+                        image
+                    );
+                    transition {
+                        emitted.status != |backend|::COMPILE_OK || emitted.image_byte_length == 0 || emitted.image_byte_length > image.length ->
+                            Outcome::EmissionFailed,
+                        emitted.target_profile != slot.owner || emitted.entry_machine_id != published.entry_machine_id || !|closed|::digest32_eq(@emitted.program_fingerprint, @published.fingerprint) ->
+                            Outcome::IdentityMismatch,
+                        _ -> Outcome::Ready { length: emitted.image_byte_length }
+                    }
+                }
+            }
+        }
+    }
+}

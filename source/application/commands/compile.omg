@@ -6,6 +6,8 @@ use {system}/stderr.omg as err;
 
 use host_target.omg as hosted;
 use commands/build.omg;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
 use {system}/virtual_memory.omg as vm;
 use commands/staged_entry.omg as staged;
 use commands/build_directory.omg as output;
@@ -19,7 +21,7 @@ use {wire}/codec_bytes.omg as wire;
 public machine run_build(
     request: |compile|::ProjectBuildRequest,
     names: @|compile|::TargetNames
-)
+) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -27,7 +29,7 @@ public machine run_build(
     crashes? Abort
 {
     let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
-    match targets {
+    transition targets {
         |compile|::RequestedTargets::Refused { errors, first } -> {
             let wildcards: u64 = count_wildcards(names, 0, 0);
             let unknown: u64 = match errors >= wildcards {
@@ -56,8 +58,12 @@ public machine run_build(
                 0
             );
             |err|::ErrorConsole::write_line("");
+            false
         },
-        |compile|::RequestedTargets::Unavailable -> unavailable(),
+        |compile|::RequestedTargets::Unavailable -> {
+            unavailable();
+            false
+        },
         _ -> blocks? open_project(request, targets)
     }
 }
@@ -173,7 +179,7 @@ machine unavailable()
 machine open_project(
     request: |compile|::ProjectBuildRequest,
     targets: |compile|::RequestedTargets
-)
+) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -184,7 +190,10 @@ machine open_project(
     transition |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, @mutable argument[..]) {
         |argv|::ArgumentRead::Ok { length } -> {
             transition length <= argument.length {
-                false -> unavailable(),
+                false -> {
+                    unavailable();
+                    false
+                },
                 true -> {
                     let entry: @[u8] = @argument[..length];
                     mutable directory: [u8; 4096];
@@ -196,15 +205,24 @@ machine open_project(
                         |argv|::ArgumentRead::Ok { length as used } -> {
                             transition used <= directory.length && (used > 0 || request.directory_arg_index == 0) {
                                 true -> blocks? execute_targets(entry, @directory[..used], targets, request),
-                                false -> unavailable()
+                                false -> {
+                                    unavailable();
+                                    false
+                                }
                             }
                         },
-                        _ -> unavailable()
+                        _ -> {
+                            unavailable();
+                            false
+                        }
                     }
                 }
             }
         },
-        _ -> unavailable()
+        _ -> {
+            unavailable();
+            false
+        }
     }
 }
 
@@ -213,7 +231,7 @@ machine execute_targets(
     directory: @[u8],
     targets: |compile|::RequestedTargets,
     request: |compile|::ProjectBuildRequest
-)
+) -> bool
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
@@ -226,70 +244,158 @@ machine execute_targets(
     mutable dirs: |output|::Directories = |output|::Directories { .. };
     mutable path: [u8; 8192];
     transition parts.parent_end <= entry.length {
-        false -> unavailable(),
+        false -> {
+            unavailable();
+            false
+        },
         true -> {
             blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, windows, @mutable dirs);
             transition dirs.count > 0 && dirs.count <= dirs.rows.length {
-                false -> unavailable(),
+                false -> {
+                    unavailable();
+                    false
+                },
                 true -> {
                     let result: |staged|::Preparation = match dirs.any_active {
                         true -> blocks? |staged|::prepare(parts, entry, windows, @mutable path[..]),
                         false -> |staged|::Preparation::Unavailable
                     };
-                    mutable project: |build|::Project;
-                    project.loaded = false;
-                    match result {
-                        |staged|::Preparation::Ready { root_end as _, name_start as _, end } -> {
-                            match end <= path.length {
-                                true -> blocks? |build|::load(@path[..end], entry, @mutable project),
-                                false -> unavailable()
-                            }
-                        },
-                        _ -> {}
-                    };
                     let rows: @[|output|::Directory] = @dirs.rows[..dirs.count];
-                    plan_targets(rows, dirs.batch, result, entry, @path[..], request, @project, 0);
+                    let ok: bool = blocks? compile_batch(rows, dirs.batch, result, entry, @path[..], request);
                     blocks? |output|::release(rows, 0);
-                    match dirs.batch {
-                        false -> {},
-                        true -> {
-                            write_count(rows.length);
-                            |err|::ErrorConsole::write(" of ");
-                            write_count(rows.length);
-                            |err|::ErrorConsole::write(" targets failed: ");
-                            report_names(rows, 0);
-                            |err|::ErrorConsole::write_line("");
-                        }
-                    }
+                    ok
                 }
             }
         }
     }
 }
 
+domain<T> T::ProjectMemory;
+
+machine compile_batch(
+    rows: @[|output|::Directory],
+    batch: bool,
+    result: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    request: |compile|::ProjectBuildRequest
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let size: u64 = size_of::<|build|::Project>();
+    let rounded: u64 = |vm|::page_round_up_4k(size);
+    transition rounded >= size && rounded > 0 {
+        false -> {
+            unavailable();
+            false
+        },
+        true -> {
+            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+                |vm|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
+                    false
+                },
+                |vm|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<|build|::Project in ProjectMemory, |build|::Project> in |run|::Run::Live<|build|::Project in ProjectMemory, |build|::Project> = |run|::Run::initialize_zeroed::<|build|::Project in ProjectMemory, |build|::Project>(move extent);
+                    let ok: bool = blocks? compile_in_slots(
+                        rows,
+                        batch,
+                        result,
+                        entry,
+                        path,
+                        request,
+                        |run|::Run::as_mut_slice::<|build|::Project in ProjectMemory, |build|::Project>(@mutable storage)
+                    );
+                    let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|build|::Project in ProjectMemory, |build|::Project>(move storage);
+                    |vm|::VirtualMemoryHost::deallocate(move retired);
+                    ok
+                }
+            }
+        }
+    }
+}
+
+machine compile_in_slots(
+    rows: @[|output|::Directory],
+    batch: bool,
+    result: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    request: |compile|::ProjectBuildRequest,
+    slots: @mutable [|build|::Project]
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition slots.length > 0 && rows.length <= 15 {
+        false -> {
+            unavailable();
+            false
+        },
+        true -> {
+            let loaded: bool = match result {
+                |staged|::Preparation::Ready { root_end as _, name_start as _, end } ->
+                    match end <= path.length {
+                        true -> blocks? |build|::load(@path[..end], entry, @mutable slots[0]),
+                        false -> false
+                    },
+                _ -> false
+            };
+            slots[0].loaded = loaded;
+            mutable failed: [bool; 15];
+            let count: u64 = blocks? plan_targets(rows, batch, result, entry, path, request, @mutable slots[0], @mutable failed, 0, 0);
+            match batch && count > 0 {
+                true -> {
+                    write_count(count);
+                    |err|::ErrorConsole::write(" of ");
+                    write_count(rows.length);
+                    |err|::ErrorConsole::write(" targets failed: ");
+                    report_names(rows, @failed, 0, false);
+                    |err|::ErrorConsole::write_line("");
+                },
+                false -> {}
+            };
+            count == 0
+        }
+    }
+}
+
 machine report_names(
     rows: @[|output|::Directory],
-    index: u64
+    failed: @[bool; 15],
+    index: u64,
+    separated: bool
 )
     reaches |process|::StandardError
     requires index <= rows.length
+    requires rows.length <= 15
     terminates by rows.length - index
 {
     transition index < rows.length {
         false -> {},
         true -> {
-            match index > 0 {
-                true -> |err|::ErrorConsole::write(", "),
+            match failed[index] {
+                true -> {
+                    match separated {
+                        true -> |err|::ErrorConsole::write(", "),
+                        false -> {}
+                    };
+                    |err|::ErrorConsole::write(|profile|::profile_target_name(rows[index].target));
+                },
                 false -> {}
             };
-            |err|::ErrorConsole::write(|profile|::profile_target_name(rows[index].target));
-            report_names(rows, index + 1)
+            report_names(rows, failed, index + 1, separated || failed[index])
         }
     }
 }
 
-// A failed directory takes precedence over the shared project result.
-// All targets still fail until a validated plan can produce a product.
 machine plan_targets(
     rows: @[|output|::Directory],
     batch: bool,
@@ -297,15 +403,21 @@ machine plan_targets(
     entry: @[u8],
     path: @[u8],
     request: |compile|::ProjectBuildRequest,
-    project: @|build|::Project,
-    index: u64
-)
-    reaches |process|::StandardError + |process|::StandardOutput
+    project: @mutable |build|::Project,
+    failed: @mutable [bool; 15],
+    index: u64,
+    failures: u64
+) -> u64
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    requires failures <= index
     requires index <= rows.length
-    terminates by rows.length - index
+    requires rows.length <= 15
+    terminates?
+    crashes? Trap
 {
     transition index < rows.length {
-        false -> {},
+        false -> failures,
         true -> {
             let name: @[u8] = |profile|::profile_target_name(rows[index].target);
             match batch {
@@ -320,16 +432,19 @@ machine plan_targets(
                 true -> result,
                 false -> |staged|::Preparation::Unavailable
             };
-            match selected {
-                |staged|::Preparation::Ready { root_end as _, name_start, end } -> {
+            let ok: bool = match selected {
+                |staged|::Preparation::Ready { root_end as _, name_start, end } ->
                     match project.loaded && name_start <= end && end <= path.length {
-                        true -> |build|::plan_target(project, entry, @path[name_start..end], name, request),
-                        false -> {}
-                    };
-                },
-                _ -> report_preparation(@rows[index], selected, entry, path, request.verbose)
+                        true -> blocks? |build|::plan_target(project, entry, @path[name_start..end], @rows[index], request),
+                        false -> false
+                    },
+                _ -> {
+                    report_preparation(@rows[index], selected, entry, path, request.verbose);
+                    false
+                }
             };
-            match batch {
+            failed[index] = !ok;
+            match batch && !ok {
                 true -> {
                     |out|::Console::write("target ");
                     |out|::Console::write(name);
@@ -337,7 +452,10 @@ machine plan_targets(
                 },
                 false -> {}
             };
-            plan_targets(rows, batch, result, entry, path, request, project, index + 1)
+            transition ok {
+                true -> blocks? plan_targets(rows, batch, result, entry, path, request, project, failed, index + 1, failures),
+                false -> blocks? plan_targets(rows, batch, result, entry, path, request, project, failed, index + 1, failures + 1)
+            }
         }
     }
 }
