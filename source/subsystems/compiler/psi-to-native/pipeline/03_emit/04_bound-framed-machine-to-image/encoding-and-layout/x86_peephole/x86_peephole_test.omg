@@ -263,3 +263,53 @@ public machine test_avx_stack_lane_forwarding_and_split_reload()
     assert_true(overlap_rows[6u64].len == 6u8);
     assert_true(overlap_rows[8u64].len == 5u8 && overlap_rows[8u64].bytes[2u64] == 0x10u8);
 }
+
+// Mirrors `tests.rs::x86_folds_same_width_loads_into_integer_multiply` (`#16580`)
+// plus Rule C `test` and `add` load-folding checks.
+public machine test_rule_c_load_folding_into_alu_cmp_and_imul()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // 1. r14 = [rsp+32]; r13 *= r14 (live = r13 only) -> 4c 0f af 6c 24 20.
+    let load_r14: [u8; 5] = [0x4cu8, 0x8bu8, 0x74u8, 0x24u8, 0x20u8];
+    let mul_r13_r14: [u8; 4] = [0x4du8, 0x0fu8, 0xafu8, 0xeeu8];
+    let f1: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_r13_r14[..], 1u16 << 13u16);
+    assert_true(f1.len == 6u8 && f1.bytes[0u64] == 0x4cu8 && f1.bytes[1u64] == 0x0fu8 && f1.bytes[2u64] == 0xafu8 && f1.bytes[3u64] == 0x6cu8
+        && f1.bytes[4u64] == 0x24u8 && f1.bytes[5u64] == 0x20u8);
+
+    // 2. Immediate IMUL replaces its own input even when r14 is live after -> 4c 6b 74 24 20 ed.
+    let imul_imm8: [u8; 4] = [0x4du8, 0x6bu8, 0xf6u8, 0xedu8];
+    let f2: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @imul_imm8[..], 1u16 << 14u16);
+    assert_true(f2.len == 6u8 && f2.bytes[0u64] == 0x4cu8 && f2.bytes[1u64] == 0x6bu8 && f2.bytes[2u64] == 0x74u8 && f2.bytes[3u64] == 0x24u8
+        && f2.bytes[4u64] == 0x20u8 && f2.bytes[5u64] == 0xedu8);
+
+    // 3. 32-bit load with extended address registers + 32-bit immediate IMUL -> 43 69 14 88 01 02 03 04.
+    let load_eax_ext: [u8; 4] = [0x43u8, 0x8bu8, 0x04u8, 0x88u8];
+    let imul_imm32: [u8; 6] = [0x69u8, 0xd0u8, 1u8, 2u8, 3u8, 4u8];
+    let f3: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_eax_ext[..], @imul_imm32[..], 1u16 << 2u16);
+    assert_true(f3.len == 8u8 && f3.bytes[0u64] == 0x43u8 && f3.bytes[1u64] == 0x69u8 && f3.bytes[2u64] == 0x14u8 && f3.bytes[3u64] == 0x88u8
+        && f3.bytes[4u64] == 1u8 && f3.bytes[5u64] == 2u8 && f3.bytes[6u64] == 3u8 && f3.bytes[7u64] == 4u8);
+
+    // 4. Negative twins from #16580:
+    //    (a) loaded register escapes (live = 0xffff)
+    assert_true(|xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_r13_r14[..], 0xffffu16).len == 0u8);
+    //    (b) square reads destination (`imul r14, r14`)
+    let mul_sq: [u8; 4] = [0x4du8, 0x0fu8, 0xafu8, 0xf6u8];
+    assert_true(|xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_sq[..], 0u16).len == 0u8);
+    //    (c) different operand widths (64-bit load vs 32-bit imul)
+    let mul_w32: [u8; 4] = [0x45u8, 0x0fu8, 0xafu8, 0xeeu8];
+    assert_true(|xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_w32[..], 0u16).len == 0u8);
+    //    (d) load feeds left/destination operand (`imul r14, r13`)
+    let mul_left: [u8; 4] = [0x4du8, 0x0fu8, 0xafu8, 0xf5u8];
+    assert_true(|xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_left[..], 0u16).len == 0u8);
+
+    // 5. Rule C `test %r14, %r14` -> `cmp $0, [rsp+32]` and `add %r14, %r13` -> `add [rsp+32], %r13`.
+    let test_r14: [u8; 3] = [0x4du8, 0x85u8, 0xf6u8];
+    let f_test: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @test_r14[..], 0u16);
+    assert_true(f_test.len == 6u8 && f_test.bytes[0u64] == 0x48u8 && f_test.bytes[1u64] == 0x83u8 && f_test.bytes[2u64] == 0x7cu8 && f_test.bytes[3u64] == 0x24u8
+        && f_test.bytes[4u64] == 0x20u8 && f_test.bytes[5u64] == 0x00u8);
+    let add_r14_r13: [u8; 3] = [0x4du8, 0x01u8, 0xf5u8];
+    let f_add: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @add_r14_r13[..], 1u16 << 13u16);
+    assert_true(f_add.len == 5u8 && f_add.bytes[0u64] == 0x4cu8 && f_add.bytes[1u64] == 0x03u8 && f_add.bytes[2u64] == 0x6cu8 && f_add.bytes[3u64] == 0x24u8
+        && f_add.bytes[4u64] == 0x20u8);
+}
