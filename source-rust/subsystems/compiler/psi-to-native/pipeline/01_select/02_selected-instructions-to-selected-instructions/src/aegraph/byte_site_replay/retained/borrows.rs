@@ -1,11 +1,12 @@
 //! Relate the selected transport place to the sealed caller's typed argument.
-//! This is an origin proof. A copy can share a root without retaining its contents.
+//! Check the intervening Psi operations for shared copies used as stack arguments.
+mod interval;
 use super::super::visits::{field, list};
 use super::{sealed, source};
 use semantic_vocabulary::{
     CallableInvocationSite, InvocationSite, MachineId, OperationId, PlaceId, StructuralPlaceKind,
 };
-use terminal_psi::{OperationKind, TerminalMachine};
+use terminal_psi::{OperationKind, TerminalMachine, TerminalModule};
 
 #[derive(Default)]
 pub(in crate::aegraph::byte_site_replay) struct Borrows(Vec<Call>);
@@ -58,8 +59,10 @@ impl Borrows {
             return;
         }
         let (module, fingerprint) = psi.decode();
+
         let mut checked = 0;
         let mut copies = 0;
+        let mut intervening = 0;
         let mut forwarded = 0;
         for record in &self.0 {
             let main = inventory.main(record.owner, *fingerprint);
@@ -138,7 +141,7 @@ impl Borrows {
                     format!("{:?}", formal.structural_type)
                 );
                 assert_eq!(field(target, "shape: "), field(destination, "shape: "));
-                let home = whole_place(caller, actual.place);
+                let home = whole_place(module, caller, actual.place);
                 assert_eq!(
                     field(semantic, "place: "),
                     format!("{home:?}"),
@@ -162,11 +165,15 @@ impl Borrows {
                             path.is_empty() && field(semantic, "access: ") == "SharedBorrow",
                             "unsupported copied borrow"
                         );
-                        root = whole_place(caller, *source);
+                        root = whole_place(module, caller, *source);
                         assert_eq!(
                             caller.structural_place_type(root),
                             caller.structural_place_type(home)
                         );
+                        let (block, offset) = reached.invocation.position;
+                        let body = caller.block(&block).unwrap();
+                        let prior = &body.operations[..offset as usize];
+                        intervening += interval::check(module, caller, prior, producer);
                         copies += 1;
                     }
                 } else if let Some(parameter) = caller.signature_structural_parameter(home) {
@@ -197,7 +204,7 @@ impl Borrows {
             );
         }
         eprintln!(
-            "DAG Psi stack pointer calls={} checked={checked} forwarded={forwarded} copies={copies}",
+            "DAG Psi stack pointer calls={} checked={checked} forwarded={forwarded} copies={copies} intervening={intervening}",
             self.0.len()
         );
     }
@@ -205,7 +212,7 @@ impl Borrows {
 
 // Inspect every edge to a block parameter. A loop may carry itself, but
 // it must have an independent initializer and all paths must agree.
-fn whole_place(machine: &TerminalMachine, place: PlaceId) -> PlaceId {
+fn whole_place(module: &TerminalModule, machine: &TerminalMachine, place: PlaceId) -> PlaceId {
     unique_root(place, |current| {
         let StructuralPlaceKind::BlockParameter { block, position } =
             machine.structural_place(current).unwrap().kind
@@ -217,11 +224,15 @@ fn whole_place(machine: &TerminalMachine, place: PlaceId) -> PlaceId {
         let formal = &parameters[index];
         assert_eq!(formal.place, current);
         let mut parents = Vec::new();
-        for (_, _, arguments) in machine
+        for (predecessor, (edge, _, arguments)) in machine
             .blocks
             .iter()
-            .flat_map(|body| body.terminator.successor_edge_transfers())
-            .filter(|(_, target, _)| *target == block)
+            .flat_map(|body| {
+                body.terminator
+                    .successor_edge_transfers()
+                    .map(move |transfer| (body, transfer))
+            })
+            .filter(|(_, (_, target, _))| *target == block)
         {
             assert_eq!(arguments.len(), parameters.len());
             let incoming = &arguments[index];
@@ -248,6 +259,16 @@ fn whole_place(machine: &TerminalMachine, place: PlaceId) -> PlaceId {
                     machine.structural_place_type(*source),
                     Some(formal.structural_type)
                 );
+                let mut rosters = predecessor
+                    .terminator
+                    .cleanup_rosters()
+                    .filter(|(identity, _)| *identity == edge);
+                let (_, actions) = rosters.next().expect("missing copy edge cleanup roster");
+                assert!(
+                    rosters.next().is_none() && interval::safe_cleanup(actions, parent),
+                    "unproved cleanup after shared copy"
+                );
+                interval::check(module, machine, &predecessor.operations, producer);
                 parent = *source;
             }
             parents.push(parent);

@@ -409,10 +409,20 @@ uninitialized cycles and missing evidence. The forwarded count covers
 arguments whose Psi place differs from the transport root. The copy count
 covers explicit copies at the argument home.
 
-This proves origin under the captured Psi and register declarations.
-It leaves the contents at the time of the call, physical address generation,
-frame layout and machine encoding for separate verification. The retained-call
-gate continues to refuse x86 stack inputs.
+For plain shared copies, require the exact producer before its use in
+the same block. Check the operations between the copy and the call or
+outgoing edge. Allow the audited scalar computations and reads, fresh
+scalar arrays and direct calls to storage-free scalar leaf functions.
+Inspect every block of a leaf function, including its exits and cleanup.
+On the transfer edge only the temporary itself may retire. Reject
+unrecognized effects, suspensions and cross-block copy intervals.
+The `intervening` count measures operations between explicit argument
+copies and calls. It excludes the separate checks on loop transfers.
+
+This establishes origin and the absence of intervening writes in those
+Psi intervals. Native memory effects, physical address generation, frame
+layout and machine encoding still require separate verification. The
+retained-call gate continues to refuse x86 stack inputs.
 This register audit does not cover Windows x64 or vector calling conventions.
 
 An argument with a known literal at the visit requires the same
