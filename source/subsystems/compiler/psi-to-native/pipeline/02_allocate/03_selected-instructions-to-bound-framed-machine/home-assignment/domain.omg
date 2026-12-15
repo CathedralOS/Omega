@@ -103,10 +103,29 @@ data PosLookup [copy] {
     pos: u64;
 }
 
-machine find_vreg_pos_loop(
+machine regs_are_dense_identity_loop(
+    regs: @[VirtualRegLegalityDesc],
+    idx: u64
+) -> bool
+    requires idx <= regs.length
+    terminates by regs.length - idx
+{
+    transition idx < regs.length {
+        false -> true,
+        true ->
+            match (regs[idx].virtual_register as u64) == idx {
+                true -> regs_are_dense_identity_loop(regs, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine find_vreg_pos_unique_loop(
     regs: @[VirtualRegLegalityDesc],
     vreg: u32,
-    idx: u64
+    idx: u64,
+    found: bool,
+    found_pos: u64
 ) -> PosLookup
     requires idx <= regs.length
     terminates by regs.length - idx
@@ -114,28 +133,39 @@ machine find_vreg_pos_loop(
     transition idx < regs.length {
         true -> {
             match regs[idx].virtual_register == vreg {
-                true -> PosLookup { found: true, pos: idx },
-                _ -> find_vreg_pos_loop(regs, vreg, idx + 1u64)
+                true ->
+                    match found {
+                        true -> PosLookup { found: false, pos: 0u64 },
+                        false -> find_vreg_pos_unique_loop(regs, vreg, idx + 1u64, true, idx)
+                    },
+                false -> find_vreg_pos_unique_loop(regs, vreg, idx + 1u64, found, found_pos)
             }
         },
-        _ -> PosLookup { found: false, pos: 0u64 }
+        _ -> PosLookup { found: found, pos: found_pos }
     }
 }
 
 machine find_vreg_pos(
     regs: @[VirtualRegLegalityDesc],
-    vreg: u32
+    vreg: u32,
+    dense_identity: bool
 ) -> PosLookup {
-    let dense: u64 = vreg as u64;
-    match dense < regs.length && regs[dense].virtual_register == vreg {
-        true -> PosLookup { found: true, pos: dense },
-        _ -> find_vreg_pos_loop(regs, vreg, 0u64)
+    match dense_identity {
+        true -> {
+            let dense: u64 = vreg as u64;
+            match dense < regs.length && regs[dense].virtual_register == vreg {
+                true -> PosLookup { found: true, pos: dense },
+                _ -> PosLookup { found: false, pos: 0u64 }
+            }
+        },
+        false -> find_vreg_pos_unique_loop(regs, vreg, 0u64, false, 0u64)
     }
 }
 
 machine validate_ties_loop(
     regs: @[VirtualRegLegalityDesc],
     ties: @[TiedPairDesc],
+    dense_identity: bool,
     idx: u64
 ) -> DomainStatus
     requires idx <= ties.length
@@ -144,14 +174,14 @@ machine validate_ties_loop(
     transition idx < ties.length {
         true -> {
             let t: TiedPairDesc = ties[idx];
-            let up: PosLookup = find_vreg_pos(regs, t.use_vreg);
-            let dp: PosLookup = find_vreg_pos(regs, t.def_vreg);
+            let up: PosLookup = find_vreg_pos(regs, t.use_vreg, dense_identity);
+            let dp: PosLookup = find_vreg_pos(regs, t.def_vreg, dense_identity);
             match up.found && dp.found && up.pos < regs.length && dp.pos < regs.length {
                 false -> dom_err(ERR_UNSUPPORTED_TIE, t.instruction, 0u32),
                 _ -> {
                     let ok: bool = up.pos != dp.pos && regs[up.pos].class_id == t.class_id && regs[dp.pos].class_id == t.class_id;
                     match ok {
-                        true -> validate_ties_loop(regs, ties, idx + 1u64),
+                        true -> validate_ties_loop(regs, ties, dense_identity, idx + 1u64),
                         _ -> dom_err(ERR_UNSUPPORTED_TIE, t.instruction, 0u32)
                     }
                 }
@@ -164,6 +194,7 @@ machine validate_ties_loop(
 machine validate_edges_loop(
     regs: @[VirtualRegLegalityDesc],
     edges: @[EdgeTransferDesc],
+    dense_identity: bool,
     idx: u64
 ) -> DomainStatus
     requires idx <= edges.length
@@ -172,14 +203,14 @@ machine validate_edges_loop(
     transition idx < edges.length {
         true -> {
             let e: EdgeTransferDesc = edges[idx];
-            let ap: PosLookup = find_vreg_pos(regs, e.argument);
-            let pp: PosLookup = find_vreg_pos(regs, e.parameter);
+            let ap: PosLookup = find_vreg_pos(regs, e.argument, dense_identity);
+            let pp: PosLookup = find_vreg_pos(regs, e.parameter, dense_identity);
             match ap.found && pp.found && ap.pos < regs.length && pp.pos < regs.length {
                 false -> dom_err(ERR_UNSUPPORTED_EDGE_TRANSFER, e.psi_edge, 0u32),
                 _ -> {
                     let ok: bool = regs[ap.pos].class_id == e.class_id && regs[pp.pos].class_id == e.class_id;
                     match ok {
-                        true -> validate_edges_loop(regs, edges, idx + 1u64),
+                        true -> validate_edges_loop(regs, edges, dense_identity, idx + 1u64),
                         _ -> dom_err(ERR_UNSUPPORTED_EDGE_TRANSFER, e.psi_edge, 0u32)
                     }
                 }
@@ -194,10 +225,11 @@ public machine validate_ties_and_edges(
     ties: @[TiedPairDesc],
     edges: @[EdgeTransferDesc]
 ) -> DomainStatus {
-    let ts: DomainStatus = validate_ties_loop(regs, ties, 0u64);
+    let dense_identity: bool = regs_are_dense_identity_loop(regs, 0u64);
+    let ts: DomainStatus = validate_ties_loop(regs, ties, dense_identity, 0u64);
     match ts.error_code != DOM_OK {
         true -> ts,
-        _ -> validate_edges_loop(regs, edges, 0u64)
+        _ -> validate_edges_loop(regs, edges, dense_identity, 0u64)
     }
 }
 
@@ -279,7 +311,8 @@ public machine common_candidates_for_register(
     span_candidate_masks: @[u64],
     early_clobber_masks: @[u64]
 ) -> CommonCandidatesResult {
-    match reg.span_start >= reg.span_end || reg.span_end > span_candidate_masks.length {
+    let ec_invalid: bool = reg.early_clobber_start > reg.early_clobber_end || reg.early_clobber_end > early_clobber_masks.length;
+    match reg.span_start >= reg.span_end || reg.span_end > span_candidate_masks.length || ec_invalid {
         true -> CommonCandidatesResult {
                 status: dom_err(ERR_NO_LIVE_POINTS, reg.virtual_register, 0u32),
                 candidates_mask: 0u64
@@ -287,14 +320,8 @@ public machine common_candidates_for_register(
         _ -> {
             let spans: @[u64] = @span_candidate_masks[reg.span_start..reg.span_end];
             let s_acc: IntersectAcc = intersect_masks_loop(spans, 0u64, U64_ALL_ONES, false);
-            let ec_valid: bool = reg.early_clobber_start <= reg.early_clobber_end && reg.early_clobber_end <= early_clobber_masks.length;
-            let final_acc: IntersectAcc = match ec_valid {
-                true -> {
-                    let ecs: @[u64] = @early_clobber_masks[reg.early_clobber_start..reg.early_clobber_end];
-                    intersect_masks_loop(ecs, 0u64, s_acc.mask, s_acc.any_empty_input)
-                },
-                _ -> s_acc
-            };
+            let ecs: @[u64] = @early_clobber_masks[reg.early_clobber_start..reg.early_clobber_end];
+            let final_acc: IntersectAcc = intersect_masks_loop(ecs, 0u64, s_acc.mask, s_acc.any_empty_input);
             match final_acc.mask != 0u64 {
                 true -> CommonCandidatesResult { status: dom_ok(), candidates_mask: final_acc.mask },
                 _ ->
@@ -527,6 +554,23 @@ machine fold_component_members_loop(
     }
 }
 
+machine members_strictly_increasing_loop(
+    members: @[VirtualRegLegalityDesc],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= members.length
+    terminates by members.length - idx
+{
+    transition idx < members.length {
+        false -> true,
+        true ->
+            match members[idx - 1u64].virtual_register < members[idx].virtual_register {
+                true -> members_strictly_increasing_loop(members, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
 public machine build_component_domain(
     members: @mutable [VirtualRegLegalityDesc],
     span_candidate_masks: @[u64],
@@ -538,45 +582,54 @@ public machine build_component_domain(
         _ -> {
             normalize_component_members(members);
             let leader: u32 = members[0u64].virtual_register;
-            let count: u32 = match members.length <= 4294967295u64 {
-                true -> {
-                    members.length as u32
-                },
-                _ -> 4294967295u32
+            let unique_ok: bool = match members.length <= 1u64 {
+                true -> true,
+                false -> members_strictly_increasing_loop(members, 1u64)
             };
-            let fold: DomainFoldAcc = fold_component_members_loop(
-                members,
-                span_candidate_masks,
-                early_clobber_masks,
-                0u64,
-                false,
-                LiveRangePoint { block: 0u32, step: 0u32 },
-                U64_ALL_ONES
-            );
-            match fold.status.error_code != DOM_OK {
-                true -> empty_built_domain(fold.status),
-                _ ->
-                    match fold.shared_mask != 0u64 {
-                        true ->
-                            BuiltDomain {
-                                status: dom_ok(),
-                                leader_vreg: leader,
-                                member_count: count,
-                                first_point: fold.first_point,
-                                candidates_mask: fold.shared_mask
-                            },
+            match !unique_ok {
+                true -> empty_built_domain(dom_err(ERR_NO_LIVE_POINTS, leader, 0u32)),
+                _ -> {
+                    let count: u32 = match members.length <= 4294967295u64 {
+                        true -> {
+                            members.length as u32
+                        },
+                        _ -> 4294967295u32
+                    };
+                    let fold: DomainFoldAcc = fold_component_members_loop(
+                        members,
+                        span_candidate_masks,
+                        early_clobber_masks,
+                        0u64,
+                        false,
+                        LiveRangePoint { block: 0u32, step: 0u32 },
+                        U64_ALL_ONES
+                    );
+                    match fold.status.error_code != DOM_OK {
+                        true -> empty_built_domain(fold.status),
                         _ ->
-                            match members.length > 1u64 {
-                                true -> {
-                                    let et: OptEdgeId = find_edge_transfer_for_component_loop(members, edge_transfers, 0u64);
-                                    match et.found {
-                                        true -> empty_built_domain(dom_err(ERR_UNSUPPORTED_EDGE_TRANSFER, et.psi_edge, 0u32)),
-                                        _ -> empty_built_domain(dom_err(ERR_NO_COMMON_TIED_COMPONENT, leader, count))
+                            match fold.shared_mask != 0u64 {
+                                true ->
+                                    BuiltDomain {
+                                        status: dom_ok(),
+                                        leader_vreg: leader,
+                                        member_count: count,
+                                        first_point: fold.first_point,
+                                        candidates_mask: fold.shared_mask
+                                    },
+                                _ ->
+                                    match members.length > 1u64 {
+                                        true -> {
+                                            let et: OptEdgeId = find_edge_transfer_for_component_loop(members, edge_transfers, 0u64);
+                                            match et.found {
+                                                true -> empty_built_domain(dom_err(ERR_UNSUPPORTED_EDGE_TRANSFER, et.psi_edge, 0u32)),
+                                                _ -> empty_built_domain(dom_err(ERR_NO_COMMON_TIED_COMPONENT, leader, count))
+                                            }
+                                        },
+                                        _ -> empty_built_domain(dom_err(ERR_NO_COMMON_CANDIDATE, leader, 0u32))
                                     }
-                                },
-                                _ -> empty_built_domain(dom_err(ERR_NO_COMMON_CANDIDATE, leader, 0u32))
                             }
                     }
+                }
             }
         }
     }

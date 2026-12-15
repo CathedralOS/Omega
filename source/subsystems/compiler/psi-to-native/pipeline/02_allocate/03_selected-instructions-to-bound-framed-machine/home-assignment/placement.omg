@@ -569,6 +569,49 @@ machine assign_loop(
     }
 }
 
+machine check_spec_symmetry_inner_loop(
+    specs: @[DomainSpec],
+    i: u64,
+    mask_i: u64,
+    j: u64
+) -> bool
+    requires specs.length <= 16u64 && i < specs.length && j <= specs.length
+    terminates by specs.length - j
+{
+    transition j < specs.length {
+        false -> true,
+        true -> {
+            let ij: bool = ((mask_i >> j) & 1u64) != 0u64;
+            let ji: bool = ((specs[j].conflict_mask >> i) & 1u64) != 0u64;
+            match ij == ji {
+                false -> false,
+                true -> check_spec_symmetry_inner_loop(specs, i, mask_i, j + 1u64)
+            }
+        }
+    }
+}
+
+machine specs_conflicts_valid_loop(
+    specs: @[DomainSpec],
+    idx: u64
+) -> bool
+    requires specs.length <= 16u64 && idx <= specs.length
+    terminates by specs.length - idx
+{
+    transition idx < specs.length {
+        false -> true,
+        true -> {
+            let mask: u64 = specs[idx].conflict_mask;
+            let self_hit: bool = (mask & (1u64 << idx)) != 0u64;
+            let oob_bits: bool = (mask >> specs.length) != 0u64;
+            match self_hit || oob_bits || !check_spec_symmetry_inner_loop(specs, idx, mask, idx + 1u64) {
+                true -> false,
+                false -> specs_conflicts_valid_loop(specs, idx + 1u64)
+            }
+        }
+    }
+}
+
 public machine assign_homes_packed(
     specs: @[DomainSpec],
     callee_saved_mask: u64,
@@ -576,125 +619,130 @@ public machine assign_homes_packed(
 ) -> u32
     requires specs.length <= 16u64 && specs.length <= homes_out.length
 {
-    mutable active: [bool; 16] = [
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false,
-        false
-    ];
-    mutable viable_masks: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
-    ];
-    mutable degrees: [u16; 16] = [
-        0u16,
-        0u16,
-        0u16,
-        0u16,
-        0u16,
-        0u16,
-        0u16,
-        0u16,
-        0u16,
-        0u16,
-        0u16,
-        0u16,
-        0u16,
-        0u16,
-        0u16,
-        0u16
-    ];
-    mutable init_keys: [u64; 16] = [
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY
-    ];
-    mutable tree: [u64; 32] = [
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY,
-        PACKED_EMPTY
-    ];
-    init_domains_loop(specs, 0u64, @mutable active[..], @mutable viable_masks[..], @mutable degrees[..], @mutable init_keys[..], homes_out);
-    tree_init(@init_keys[..], 16u64, @mutable tree[..]);
-    assign_loop(
-        specs,
-        callee_saved_mask,
-        0u64,
-        @mutable active[..],
-        @mutable viable_masks[..],
-        @mutable degrees[..],
-        @mutable tree[..],
-        homes_out,
-        specs.length
-    )
+    match !specs_conflicts_valid_loop(specs, 0u64) {
+        true -> ASSIGN_NO_COMPATIBLE_HOME,
+        false -> {
+            mutable active: [bool; 16] = [
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false
+            ];
+            mutable viable_masks: [u64; 16] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable degrees: [u16; 16] = [
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u16,
+                0u16
+            ];
+            mutable init_keys: [u64; 16] = [
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY
+            ];
+            mutable tree: [u64; 32] = [
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY,
+                PACKED_EMPTY
+            ];
+            init_domains_loop(specs, 0u64, @mutable active[..], @mutable viable_masks[..], @mutable degrees[..], @mutable init_keys[..], homes_out);
+            tree_init(@init_keys[..], 16u64, @mutable tree[..]);
+            assign_loop(
+                specs,
+                callee_saved_mask,
+                0u64,
+                @mutable active[..],
+                @mutable viable_masks[..],
+                @mutable degrees[..],
+                @mutable tree[..],
+                homes_out,
+                specs.length
+            )
+        }
+    }
 }
 
 // =========================================================================
@@ -709,14 +757,9 @@ machine domains_conflict(
 ) -> bool {
     let a: u64 = first_domain as u64;
     let b: u64 = second_domain as u64;
-    transition a < conflict_masks.length {
-        false -> false,
-        true -> {
-            transition b < 64u64 {
-                true -> ((conflict_masks[a] >> b) & 1u64) != 0u64,
-                false -> false
-            }
-        }
+    transition a < conflict_masks.length && b < 64u64 {
+        false -> true,
+        true -> ((conflict_masks[a] >> b) & 1u64) != 0u64
     }
 }
 

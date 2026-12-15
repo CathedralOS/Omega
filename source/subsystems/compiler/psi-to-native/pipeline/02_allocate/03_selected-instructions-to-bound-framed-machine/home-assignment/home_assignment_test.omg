@@ -477,6 +477,24 @@ public machine test_domain_construction_interference_and_edge_mapping()
     mutable members2: [|dm|::VirtualRegLegalityDesc; 2] = [regs[1u64], regs[0u64]];
     let failed: |dm|::BuiltDomain = |dm|::build_component_domain(@mutable members2[..], @span_masks[..], @ec_disjoint[..], @edges[..]);
     require_ok(failed.status.error_code == |dm|::ERR_UNSUPPORTED_EDGE_TRANSFER && failed.status.detail_a == 42u32);
+
+    // 6. Malformed early-clobber range fails closed instead of dropping early-clobber constraints.
+    mutable bad_ec_reg: |dm|::VirtualRegLegalityDesc = regs[1u64];
+    bad_ec_reg.early_clobber_end = 9u64;
+    let cc_oob_ec: |dm|::CommonCandidatesResult = |dm|::common_candidates_for_register(bad_ec_reg, @span_masks[..], @ec_masks[..]);
+    require_ok(cc_oob_ec.status.error_code == |dm|::ERR_NO_LIVE_POINTS && cc_oob_ec.candidates_mask == 0u64);
+    bad_ec_reg.early_clobber_start = 1u64;
+    bad_ec_reg.early_clobber_end = 0u64;
+    let cc_inv_ec: |dm|::CommonCandidatesResult = |dm|::common_candidates_for_register(bad_ec_reg, @span_masks[..], @ec_masks[..]);
+    require_ok(cc_inv_ec.status.error_code == |dm|::ERR_NO_LIVE_POINTS && cc_inv_ec.candidates_mask == 0u64);
+
+    // 7. Duplicate virtual_register in regs or component members fails closed.
+    let dup_regs: [|dm|::VirtualRegLegalityDesc; 3] = [regs[0u64], regs[1u64], regs[0u64]];
+    let dup_tie_status: |dm|::DomainStatus = |dm|::validate_ties_and_edges(@dup_regs[..], @good_ties[..], @edges[..]);
+    require_ok(dup_tie_status.error_code == |dm|::ERR_UNSUPPORTED_TIE);
+    mutable dup_members: [|dm|::VirtualRegLegalityDesc; 2] = [regs[0u64], regs[0u64]];
+    let dup_built: |dm|::BuiltDomain = |dm|::build_component_domain(@mutable dup_members[..], @span_masks[..], @ec_masks[..], @edges[..]);
+    require_ok(dup_built.status.error_code == |dm|::ERR_NO_LIVE_POINTS);
 }
 
 public machine test_physical_requirement_validation_and_two_address_narrow_mask()
@@ -512,12 +530,19 @@ public machine test_physical_requirement_validation_and_two_address_narrow_mask(
     class_mismatch.range_class = 1u16;
     mutable entry_trans: |pt|::PhysicalReqFacts = empty_unreferenced;
     entry_trans.entry_transition_count = 2u32;
+    mutable oob_vreg_ref: |pt|::PhysicalReqFacts = empty_unreferenced;
+    oob_vreg_ref.legality_vreg = 200u32;
+    oob_vreg_ref.range_vreg = 200u32;
     require_ok(|pt|::validate_physical_requirement(empty_unreferenced, @ref_words[..], true) == |pt|::REQ_OK && |pt|::validate_physical_requirement(
         empty_referenced,
         @ref_words[..],
         true
     ) == |pt|::REQ_ERR_NO_LIVE_POINTS && |pt|::validate_physical_requirement(class_mismatch, @ref_words[..], true) == |pt|::REQ_ERR_VREG_MISMATCH
-        && |pt|::validate_physical_requirement(entry_trans, @ref_words[..], true) == |pt|::REQ_ERR_UNRESOLVED_ENTRY_TRANSITIONS);
+        && |pt|::validate_physical_requirement(entry_trans, @ref_words[..], true) == |pt|::REQ_ERR_UNRESOLVED_ENTRY_TRANSITIONS && |pt|::validate_physical_requirement(
+        oob_vreg_ref,
+        @ref_words[..],
+        true
+    ) == |pt|::REQ_ERR_NO_LIVE_POINTS);
 
     // 2. Two-address CSR build & `narrow_mask` (exact 1:1 mirror of Rust `narrow_mask_tests`):
     //    Domain 0: +1 hint to unassigned domain 1 (vreg 1), -2 hint to assigned vreg 2 at view 0.
@@ -570,6 +595,61 @@ public machine test_physical_requirement_validation_and_two_address_narrow_mask(
         @empty_assigned[..]
     );
     require_ok(total == 3u64 && chosen == 4u64 && chosen_inactive == 14u64);
+
+    // 3. Undersized CSR buffers fail closed (return 0 and leave offsets zeroed) in both two-address and affinities CSR builders.
+    mutable tiny_hints: [|pt|::TwoAddressHint; 2] = [zh, zh];
+    mutable tiny_offs: [u32; 3] = [0u32, 0u32, 0u32];
+    let tiny_total: u64 = |pt|::build_two_address_csr(2u64, @raw_edges[..], @mutable tiny_offs[..], @mutable tiny_hints[..]);
+    require_ok(tiny_total == 0u64 && tiny_offs[0u64] == 0u32 && tiny_offs[1u64] == 0u32 && tiny_offs[2u64] == 0u32);
+
+    let dom_of_small: [u32; 2] = [0u32, 1u32];
+    let aff_pair: [|pa|::CopyAffinityDesc; 1] = [|pa|::CopyAffinityDesc { source: 0u32, destination: 1u32 }];
+    let za: |pa|::DomainAffinity = |pa|::empty_affinity();
+    mutable tiny_affs: [|pa|::DomainAffinity; 1] = [za];
+    let tiny_aff_total: u64 = |pa|::build_prepared_affinities(2u64, @dom_of_small[..], @aff_pair[..], @mutable tiny_offs[..], @mutable tiny_affs[..]);
+    require_ok(tiny_aff_total == 0u64 && tiny_offs[0u64] == 0u32 && tiny_offs[1u64] == 0u32 && tiny_offs[2u64] == 0u32);
+
+    // 4. Placement fail-closed checks: asymmetric conflict mask, self-conflict, and OOB two-address domain.
+    let asym_specs: [|pl|::DomainSpec; 2] = [
+        |pl|::DomainSpec {
+            viable_mask: 3u64,
+            conflict_mask: 2u64,
+            first_point: 0u32,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 3u64,
+            conflict_mask: 0u64,
+            first_point: 1u32,
+            affinity_partner: |pl|::NO_PARTNER
+        }
+    ];
+    let self_specs: [|pl|::DomainSpec; 2] = [
+        |pl|::DomainSpec {
+            viable_mask: 3u64,
+            conflict_mask: 1u64,
+            first_point: 0u32,
+            affinity_partner: |pl|::NO_PARTNER
+        },
+        |pl|::DomainSpec {
+            viable_mask: 3u64,
+            conflict_mask: 0u64,
+            first_point: 1u32,
+            affinity_partner: |pl|::NO_PARTNER
+        }
+    ];
+    mutable pl_homes: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
+    require_ok(|pl|::assign_homes_packed(@asym_specs[..], 0u64, @mutable pl_homes[..]) == |pl|::ASSIGN_NO_COMPATIBLE_HOME && |pl|::assign_homes_packed(
+        @self_specs[..],
+        0u64,
+        @mutable pl_homes[..]
+    ) == |pl|::ASSIGN_NO_COMPATIBLE_HOME);
+
+    let oob_inst: [|pl|::TwoAddressInst; 1] = [|pl|::TwoAddressInst { kind: |pl|::TWO_ADDR_KIND_NON_COMMUTATIVE_INT, first_source_domain: 99u32, second_source_domain: 0u32, destination_domain: 1u32 }];
+    let c_masks: [u64; 2] = [0u64, 0u64];
+    let ze: |pl|::TwoAddressPreferenceEdge = |pl|::TwoAddressPreferenceEdge { source_domain: 0u32, destination_domain: 0u32, weight: 0u32 };
+    mutable out_edges: [|pl|::TwoAddressPreferenceEdge; 2] = [ze, ze];
+    require_ok(|pl|::collect_x86_64_two_address_preferences(@oob_inst[..], @c_masks[..], @mutable out_edges[..]) == 0u64);
 }
 
 public machine test_singleton_domain_csr_propagation_worklist()

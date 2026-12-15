@@ -115,8 +115,7 @@ public machine referenced_insert(
         true -> {
             words[word] = words[word] | BIT64[bit];
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -147,8 +146,7 @@ machine mark_pairs_loop(
             referenced_insert(words, p.second);
             mark_pairs_loop(pairs, idx + 1u64, words)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -173,7 +171,11 @@ public machine validate_physical_requirement(
                     match facts.entry_transition_count != 0u32 {
                         true -> REQ_ERR_UNRESOLVED_ENTRY_TRANSITIONS,
                         _ -> {
-                            let is_ref: bool = has_referenced_table && referenced_contains(referenced_words, facts.legality_vreg);
+                            let word: u64 = (facts.legality_vreg >> 6u32) as u64;
+                            let is_ref: bool = has_referenced_table && (word >= referenced_words.length || referenced_contains(
+                                referenced_words,
+                                facts.legality_vreg
+                            ));
                             let live_evidence: bool = facts.early_clobber_point_count != 0u32 || facts.occurrence_count != 0u32 || facts.fragment_count != 0u32
                                 || facts.edge_connector_count != 0u32 || facts.fixed_constraint_count != 0u32 || is_ref;
                             match live_evidence {
@@ -222,8 +224,7 @@ machine zero_u32_loop(
             arr[idx] = 0u32;
             zero_u32_loop(arr, len, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -242,12 +243,10 @@ machine maybe_bump_hint_count(
                 true -> {
                     offsets[d64 + 1u64] = cur + 1u32;
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -267,8 +266,7 @@ machine count_raw_edges_loop(
             maybe_bump_hint_count(offsets, domain_count, e.db);
             count_raw_edges_loop(raw_edges, domain_count, idx + 1u64, offsets)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -284,8 +282,7 @@ machine maybe_add_offset(
         true -> {
             offsets[slot] = cur + prev;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -303,8 +300,7 @@ machine prefix_sum_offsets_loop(
             maybe_add_offset(offsets, idx + 1u64, prev);
             prefix_sum_offsets_loop(offsets, domain_count, idx + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -333,12 +329,10 @@ machine maybe_scatter_hint(
                     };
                     offsets[d64] = pos + 1u32;
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -359,8 +353,7 @@ machine scatter_raw_edges_loop(
             maybe_scatter_hint(offsets, entries, domain_count, e.db, e.a, e.da, e.weight);
             scatter_raw_edges_loop(raw_edges, domain_count, idx + 1u64, offsets, entries)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -399,8 +392,11 @@ public machine build_two_address_csr(
             count_raw_edges_loop(raw_edges, domain_count, 0u64, offsets);
             prefix_sum_offsets_loop(offsets, domain_count, 0u64);
             let total: u64 = offsets[domain_count] as u64;
-            match total == 0u64 {
-                true -> 0u64,
+            match total == 0u64 || total > entries.length {
+                true -> {
+                    zero_u32_loop(offsets, domain_count + 1u64, 0u64);
+                    0u64
+                },
                 _ -> {
                     scatter_raw_edges_loop(raw_edges, domain_count, 0u64, offsets, entries);
                     shift_offsets_right_loop(offsets, domain_count);
