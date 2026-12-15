@@ -274,6 +274,37 @@ timeout 1800 python3 -B verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN"
 
 A later success cannot cancel an earlier refusal. Keep the first unsupported field, publication agreement, direct and saved results and theorem for each root. A Build selection count gives no product source or launch credit. Split batches when the SDK, target or provider authority changes.
 
+## Check project identity before launch
+
+Two valid projects can publish `main.omg::entry_start` with the same services. Keep one image and its control fixed. Swap only the Build, then copy the original Build into a different directory. This tests the independent attachment to a project without rebuilding or running the guest.
+
+Use matching Lean imports including `PsiCompatibilityCheck.olean` on `LEAN_PATH` from a revision with `ServiceAdmission.mismatch`. Set `PROOFS` to the proofs checkout. Use the original canonical paths of the two projects. For CLI MVP, set `BUILD` to its `build.omg` and `OTHER_BUILD` to Construction's `build.omg`. Set `IMAGE`, `CONTROL` and `ENTRY` from CLI MVP's independent publication, control file and selected entry number. Reverse the roles for a retained Construction publication. Use absolute file paths.
+
+```bash
+check_psi_project_owner() (
+  set -eu
+  cd "$PROOFS/soundness/synchronization"
+  trial=$(mktemp -d)
+  printf 'import PsiCompatibilityCheck\n' > "$trial/Check.lean"
+  check=(timeout 180 lean -DwarningAsError=true --run "$trial/Check.lean" --service-translation)
+  inputs=("$ENTRY" "$IMAGE" "$CONTROL")
+  "${check[@]}" "$BUILD" "${inputs[@]}" </dev/null > "$trial/ok"
+  grep -F 'service-translation profile=console' "$trial/ok"
+  cp "$BUILD" "$trial/build.omg"
+  for other in "$OTHER_BUILD" "$trial/build.omg"; do
+    status=0
+    "${check[@]}" "$other" "${inputs[@]}" </dev/null > "$trial/refusal" 2>&1 || status=$?
+    test "$status" -eq 1
+    grep -F 'wrong project owner' "$trial/refusal"
+  done
+)
+check_psi_project_owner
+```
+
+Require one success and two refusals for the stated reason. A malformed Build, missing input, unsupported SDK or timeout invalidates the experiment. If the original fails, compare the canonical directory at publication with the current directory before changing any policy. For full checks, keep the published and installed bytes fixed and repeat the swap with `--service-build`. Also replace the key in all semantic copies together. `--psi-mandatory` with a compiler exercises these changes.
+
+An edit in the same directory under the same product name can leave the local project key unchanged. Check the source snapshot, executable bytes and receiving grant independently. Never use equal keys to infer unchanged source, or a Build survey as proof that a guest can run.
+
 ## Test a narrower service grant
 
 An output-only Build can publish the same console candidates as an interactive application. Removing the input root must also remove permission to read. Use `samples/programs/algorithms/topological_order` with the reviewed library as the positive case. In omega-proofs follow `PsiOutputExamples.lean` and `service_fixture` in `psi_compiler.py`.
