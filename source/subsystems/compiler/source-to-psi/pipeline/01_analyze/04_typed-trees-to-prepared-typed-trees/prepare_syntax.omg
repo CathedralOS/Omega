@@ -3332,9 +3332,15 @@ machine prepare_proof_subjects(
                                     false,
                                 owner == first + (|builtin|::CORE_TYPE as u64) && identity.found && target == first +| identity.ordinal ->
                                     subjects(tables, resolved, typed, value.generation, target, call, stack, prepared),
-                                owner == first + (|builtin|::CORE_STRICT as u64) && target > 0 && target <= typed.sym_types.length && typed.sym_types[target -1] == sort && call.machine_arguments.count == 0 -> {
-                                    push_expr_handles(@tables.expressions.expression_handles[..used], call.arguments, false, stack, prepared);
-                                    true
+                                owner == first + (|builtin|::CORE_STRICT as u64) && call.machine_arguments.count == 0 -> {
+                                    transition {
+                                        target == 0 || target > typed.sym_types.length -> false,
+                                        typed.sym_types[target -1] != sort -> false,
+                                        _ -> {
+                                            push_expr_handles(@tables.expressions.expression_handles[..used], call.arguments, false, stack, prepared);
+                                            true
+                                        }
+                                    }
                                 },
                                 _ -> false
                             }
