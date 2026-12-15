@@ -103,6 +103,7 @@ public machine test_package_selection_contracts_and_product_operand()
     require_true(|sel|::contract_bit(|sel|::CONTRACT_WASM64_FREESTANDING) == 2048u16);
     require_true(|sel|::contract_closure_len(|sel|::CONTRACT_UEFI_X64) == 8u64);
     require_true(|sel|::contract_closure_len(|sel|::CONTRACT_LINUX_X86_64) == 3u64);
+    require_true(|sel|::contract_closure_len(|sel|::CONTRACT_COUNT) == 0u64);
 
     let cands_unique: [|sel|::PackageContractCandidate; 2] = [
         |sel|::PackageContractCandidate {
@@ -143,6 +144,13 @@ public machine test_package_selection_contracts_and_product_operand()
     require_true(seed_ok.package_seeded_count == 1u64 && out_pkg[0u64] == |sel|::CONTRACT_MACOS_ARM64);
     require_true(seed_ok.toolchain_seeded_count == 2u64);
     require_true(out_tc[0u64] == |sel|::CONTRACT_LINUX_X86_64 && out_tc[1u64] == |sel|::CONTRACT_UEFI_X64);
+
+    // Partition capacity failure must not partially mutate out_pkg or out_tc.
+    mutable guard_pkg: [u8; 2] = [77u8, 88u8];
+    mutable guard_tc: [u8; 1] = [99u8];
+    let seed_cap_err: |sel|::SeedPlanOutcome = |sel|::partition_seed_contracts(@selected, @suppliers, @mutable guard_pkg[..], @mutable guard_tc[..]);
+    require_true(seed_cap_err.status == |sel|::SEED_ERR_CAPACITY);
+    require_true(guard_pkg[0u64] == 77u8 && guard_tc[0u64] == 99u8);
 
     // 6. finalize_captured_entries_last_wins (keeps later entry on duplicate keys).
     mutable cap_entries: [|sel|::CapturedEntryKeyed; 4];
@@ -254,7 +262,8 @@ public machine test_generated_files_mount_and_build_libraries()
     );
     require_true(build_scope_res.status == |gen|::GEN_OK && build_scope_res.entry_count == 3u64);
 
-    // Duplicate `(logical_name, scope)` collides!
+    // Duplicate `(logical_name, scope)` collides without mutating entries/occupied!
+    entries[0u64].package_id = 555u64;
     let dup_own: [|gen|::GeneratedSourceInput; 2] = [own[1u64], own[1u64]];
     let dup_res: |gen|::MountOutcome = |gen|::mount_generated_sources(
         @pool[..],
@@ -269,7 +278,67 @@ public machine test_generated_files_mount_and_build_libraries()
         @mutable occupied[..],
         0u64
     );
-    require_true(dup_res.status == |gen|::GEN_ERR_COLLISION);
+    require_true(dup_res.status == |gen|::GEN_ERR_COLLISION && dup_res.entry_count == 0u64 && entries[0u64].package_id == 555u64);
+
+    // Invalid scope, stratum, purpose, or unsorted occupied index fails closed.
+    require_true(|gen|::mount_generated_sources(
+        @pool[..],
+        true,
+        100u64,
+        9u8,
+        |gen|::STRATUM_CURRENT_ACTIVATION,
+        @own[..],
+        0u64,
+        1u64,
+        @mutable entries[..],
+        @mutable occupied[..],
+        0u64
+    ).status == |gen|::GEN_ERR_INVALID_INPUT);
+    require_true(|gen|::mount_for_package(
+        @pool[..],
+        100u64,
+        true,
+        @own[..],
+        1u64,
+        9u8,
+        @handoffs[..],
+        0u64,
+        @dep_sources[..],
+        @mutable entries[..],
+        @mutable occupied[..]
+    ).status == |gen|::GEN_ERR_INVALID_INPUT);
+
+    // Unsorted pre-existing occupied table fails closed.
+    let ok_seed: |gen|::MountOutcome = |gen|::mount_generated_sources(
+        @pool[..],
+        true,
+        100u64,
+        |sel|::SCOPE_PRODUCT,
+        |gen|::STRATUM_CURRENT_ACTIVATION,
+        @own[..],
+        0u64,
+        2u64,
+        @mutable entries[..],
+        @mutable occupied[..],
+        0u64
+    );
+    require_true(ok_seed.status == |gen|::GEN_OK && ok_seed.entry_count == 2u64);
+    let tmp_occ: u64 = occupied[0u64];
+    occupied[0u64] = occupied[1u64];
+    occupied[1u64] = tmp_occ;
+    require_true(|gen|::mount_generated_sources(
+        @pool[..],
+        true,
+        100u64,
+        |sel|::SCOPE_PRODUCT,
+        |gen|::STRATUM_CURRENT_ACTIVATION,
+        @dep_sources[..],
+        0u64,
+        1u64,
+        @mutable entries[..],
+        @mutable occupied[..],
+        2u64
+    ).status == |gen|::GEN_ERR_INVALID_INPUT);
 
     // Invalid UTF-8 rejected.
     let bad_utf8: [|gen|::GeneratedSourceInput; 1] = [|gen|::GeneratedSourceInput { logical_name: p_a.span, is_valid_utf8: false, collides_with_captured_or_fs: false, source_handle: 1u64 }];
@@ -325,6 +394,20 @@ public machine test_generated_files_mount_and_build_libraries()
         @mutable mounted_pkgs[..]
     );
     require_true(lib_res.status == |gen|::GEN_OK && lib_res.entry_count == 1u64 && lib_res.mounted_pkg_count == 1u64);
+
+    // Failing handoff in mount_for_build_libraries does not increment mounted_pkg_count or mutate mounted_pkgs.
+    let bad_lib_handoffs: [|gen|::DependencyHandoffBatch; 1] = [|gen|::DependencyHandoffBatch { package_id: 400u64, has_package_root: false, purpose: |sel|::PURPOSE_BUILD, source_offset: 0u64, source_len: 1u64 }];
+    mounted_pkgs[0u64] = 999u64;
+    let bad_lib_res: |gen|::MountOutcome = |gen|::mount_for_build_libraries(
+        @pool[..],
+        @bad_lib_handoffs[..],
+        1u64,
+        @dep_sources[..],
+        @mutable entries[..],
+        @mutable occupied[..],
+        @mutable mounted_pkgs[..]
+    );
+    require_true(bad_lib_res.status == |gen|::GEN_ERR_MISSING_PACKAGE_ROOT && bad_lib_res.mounted_pkg_count == 0u64 && mounted_pkgs[0u64] == 999u64);
 
     // Out-of-bounds logical_name spans fail closed in compare_spans and mount_generated_sources.
     let oob_name: |gen|::TextSpan = |gen|::TextSpan { offset: pool.length + 1u64, len: 2u64 };

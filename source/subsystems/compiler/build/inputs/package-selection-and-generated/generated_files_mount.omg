@@ -11,6 +11,7 @@ public const GEN_ERR_MISSING_PACKAGE_ROOT: u8 = 1u8;
 public const GEN_ERR_INVALID_UTF8: u8 = 2u8;
 public const GEN_ERR_COLLISION: u8 = 3u8;
 public const GEN_ERR_CAPACITY: u8 = 4u8;
+public const GEN_ERR_INVALID_INPUT: u8 = 5u8;
 
 public data TextSpan [copy] {
     offset: u64;
@@ -213,7 +214,158 @@ machine shift_u64_right(
     }
 }
 
+machine is_valid_scope(
+    scope: u8
+) -> bool {
+    scope == |sel|::SCOPE_PRODUCT || scope == |sel|::SCOPE_BUILD
+}
+
+machine is_valid_purpose(
+    purpose: u8
+) -> bool {
+    purpose == |sel|::PURPOSE_PRODUCT || purpose == |sel|::PURPOSE_BUILD
+}
+
+machine is_valid_stratum(
+    stratum: u8
+) -> bool {
+    stratum == STRATUM_CURRENT_ACTIVATION || stratum == STRATUM_DEPENDENCY_ACTIVATION
+}
+
+machine span_in_pool(
+    span: TextSpan,
+    pool_len: u64
+) -> bool {
+    match span.offset <= pool_len {
+        true -> span.len <= pool_len - span.offset,
+        false -> false
+    }
+}
+
+machine occupied_table_valid_loop(
+    pool: @[u8],
+    entries: @[GeneratedFileRecord],
+    entry_count: u64,
+    occupied: @[u64],
+    idx: u64
+) -> bool
+    requires entry_count <= entries.length
+    requires entry_count <= occupied.length
+    requires idx <= entry_count
+    terminates by entry_count - idx
+{
+    transition idx == entry_count {
+        true -> true,
+        false -> {
+            let cur_idx: u64 = occupied[idx];
+            transition cur_idx < entry_count && cur_idx < entries.length {
+                false -> false,
+                true -> {
+                    let cur: GeneratedFileRecord = entries[cur_idx];
+                    transition !span_in_pool(cur.logical_name, pool.length) || !is_valid_scope(cur.scope) {
+                        true -> false,
+                        false -> {
+                            transition idx > 0u64 {
+                                false -> occupied_table_valid_loop(pool, entries, entry_count, occupied, idx + 1u64),
+                                true -> {
+                                    let prev_idx: u64 = occupied[idx - 1u64];
+                                    transition prev_idx < entry_count && prev_idx < entries.length {
+                                        false -> false,
+                                        true -> {
+                                            transition compare_occupied_key(pool, entries[prev_idx], cur.logical_name, cur.scope) == 1u8 {
+                                                true -> occupied_table_valid_loop(pool, entries, entry_count, occupied, idx + 1u64),
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine batch_has_duplicate_name_before(
+    pool: @[u8],
+    prefix: @[GeneratedSourceInput],
+    target_name: TextSpan,
+    idx: u64
+) -> bool
+    requires idx <= prefix.length
+    terminates by prefix.length - idx
+{
+    transition idx == prefix.length {
+        true -> false,
+        false -> {
+            transition compare_spans(pool, prefix[idx].logical_name, target_name) == 0u8 {
+                true -> true,
+                false -> batch_has_duplicate_name_before(pool, prefix, target_name, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine precheck_mount_batch(
+    pool: @[u8],
+    scope: u8,
+    sources: @[GeneratedSourceInput],
+    source_offset: u64,
+    source_len: u64,
+    idx: u64,
+    entries: @[GeneratedFileRecord],
+    occupied: @[u64],
+    entry_count: u64,
+    rem_cap: u64
+) -> u8
+    requires source_offset <= sources.length
+    requires source_len <= sources.length - source_offset
+    requires idx <= source_len
+    requires entry_count <= entries.length
+    requires entry_count <= occupied.length
+    terminates by source_len - idx
+{
+    transition idx == source_len {
+        true -> GEN_OK,
+        false -> {
+            let src: GeneratedSourceInput = sources[source_offset + idx];
+            transition !src.is_valid_utf8 || !span_in_pool(src.logical_name, pool.length) {
+                true -> GEN_ERR_INVALID_UTF8,
+                false -> {
+                    let pos: u64 = lower_bound_occupied(pool, entries, entry_count, occupied, 0u64, entry_count, src.logical_name, scope);
+                    let already_occupied: bool = is_occupied_match(pool, entries, entry_count, occupied, pos, src.logical_name, scope);
+                    let dup_in_batch: bool = batch_has_duplicate_name_before(pool, @sources[source_offset..source_offset + idx], src.logical_name, 0u64);
+                    transition src.collides_with_captured_or_fs || already_occupied || dup_in_batch {
+                        true -> GEN_ERR_COLLISION,
+                        false -> {
+                            transition rem_cap == 0u64 {
+                                true -> GEN_ERR_CAPACITY,
+                                false ->
+                                    precheck_mount_batch(
+                                        pool,
+                                        scope,
+                                        sources,
+                                        source_offset,
+                                        source_len,
+                                        idx + 1u64,
+                                        entries,
+                                        occupied,
+                                        entry_count,
+                                        rem_cap - 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `GeneratedFiles::mount` in `generated.rs`.
+// Pre-validates tags, sorted occupied index, and the entire batch before mutating `entries` or `occupied`.
 public machine mount_generated_sources(
     pool: @[u8],
     has_package_root: bool,
@@ -234,13 +386,58 @@ public machine mount_generated_sources(
     ensures result.entry_count <= entries.length
     ensures result.entry_count <= occupied.length
 {
-    transition !has_package_root {
+    transition !is_valid_scope(scope) || !is_valid_stratum(stratum) {
         true -> MountOutcome {
-                status: GEN_ERR_MISSING_PACKAGE_ROOT,
+                status: GEN_ERR_INVALID_INPUT,
                 entry_count: entry_count,
                 mounted_pkg_count: 0u64
             },
-        false -> mount_loop(pool, package_id, scope, stratum, sources, source_offset, source_len, 0u64, entries, occupied, entry_count)
+        false -> {
+            transition !has_package_root {
+                true -> MountOutcome {
+                        status: GEN_ERR_MISSING_PACKAGE_ROOT,
+                        entry_count: entry_count,
+                        mounted_pkg_count: 0u64
+                    },
+                false -> {
+                    transition !occupied_table_valid_loop(pool, @entries[..], entry_count, @occupied[..], 0u64) {
+                        true -> MountOutcome {
+                                status: GEN_ERR_INVALID_INPUT,
+                                entry_count: entry_count,
+                                mounted_pkg_count: 0u64
+                            },
+                        false -> {
+                            let entries_rem: u64 = entries.length - entry_count;
+                            let occupied_rem: u64 = occupied.length - entry_count;
+                            let rem_cap: u64 = match entries_rem < occupied_rem {
+                                true -> entries_rem,
+                                false -> occupied_rem
+                            };
+                            let pre_status: u8 = precheck_mount_batch(
+                                pool,
+                                scope,
+                                sources,
+                                source_offset,
+                                source_len,
+                                0u64,
+                                @entries[..],
+                                @occupied[..],
+                                entry_count,
+                                rem_cap
+                            );
+                            transition pre_status != GEN_OK {
+                                true -> MountOutcome {
+                                        status: pre_status,
+                                        entry_count: entry_count,
+                                        mounted_pkg_count: 0u64
+                                    },
+                                false -> mount_loop(pool, package_id, scope, stratum, sources, source_offset, source_len, 0u64, entries, occupied, entry_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -274,11 +471,7 @@ machine mount_loop(
             },
         false -> {
             let src: GeneratedSourceInput = sources[source_offset + idx];
-            let name_in_bounds: bool = match src.logical_name.offset <= pool.length {
-                true -> src.logical_name.len <= pool.length - src.logical_name.offset,
-                false -> false
-            };
-            transition !src.is_valid_utf8 || !name_in_bounds {
+            transition !src.is_valid_utf8 || !span_in_pool(src.logical_name, pool.length) {
                 true -> MountOutcome {
                         status: GEN_ERR_INVALID_UTF8,
                         entry_count: entry_count,
@@ -379,22 +572,32 @@ public machine mount_for_package(
     ensures result.entry_count <= entries.length
     ensures result.entry_count <= occupied.length
 {
-    let own_res: MountOutcome = mount_generated_sources(
-        pool,
-        root_has_package_root,
-        root_package_id,
-        |sel|::SCOPE_PRODUCT,
-        STRATUM_CURRENT_ACTIVATION,
-        own_sources,
-        0u64,
-        own_len,
-        entries,
-        occupied,
-        0u64
-    );
-    transition own_res.status != GEN_OK {
-        true -> own_res,
-        false -> mount_package_handoffs_loop(pool, requested_scope, handoffs, handoff_len, 0u64, handoff_sources, entries, occupied, own_res.entry_count)
+    transition !is_valid_scope(requested_scope) {
+        true -> MountOutcome {
+                status: GEN_ERR_INVALID_INPUT,
+                entry_count: 0u64,
+                mounted_pkg_count: 0u64
+            },
+        false -> {
+            let own_res: MountOutcome = mount_generated_sources(
+                pool,
+                root_has_package_root,
+                root_package_id,
+                |sel|::SCOPE_PRODUCT,
+                STRATUM_CURRENT_ACTIVATION,
+                own_sources,
+                0u64,
+                own_len,
+                entries,
+                occupied,
+                0u64
+            );
+            transition own_res.status != GEN_OK {
+                true -> own_res,
+                false ->
+                    mount_package_handoffs_loop(pool, requested_scope, handoffs, handoff_len, 0u64, handoff_sources, entries, occupied, own_res.entry_count)
+            }
+        }
     }
 }
 
@@ -425,54 +628,74 @@ machine mount_package_handoffs_loop(
             },
         false -> {
             let h: DependencyHandoffBatch = handoffs[idx];
-            let dep_scope: u8 = match h.purpose == |sel|::PURPOSE_BUILD {
-                true -> |sel|::SCOPE_BUILD,
-                _ -> |sel|::SCOPE_PRODUCT
-            };
-            transition requested_scope == |sel|::SCOPE_PRODUCT || dep_scope == |sel|::SCOPE_BUILD {
-                false -> mount_package_handoffs_loop(pool, requested_scope, handoffs, handoff_len, idx + 1u64, handoff_sources, entries, occupied, entry_count),
-                true -> {
-                    transition h.source_offset <= handoff_sources.length {
-                        false -> MountOutcome {
-                                status: GEN_ERR_CAPACITY,
-                                entry_count: entry_count,
-                                mounted_pkg_count: 0u64
-                            },
+            transition !is_valid_purpose(h.purpose) {
+                true -> MountOutcome {
+                        status: GEN_ERR_INVALID_INPUT,
+                        entry_count: entry_count,
+                        mounted_pkg_count: 0u64
+                    },
+                false -> {
+                    let dep_scope: u8 = match h.purpose == |sel|::PURPOSE_BUILD {
+                        true -> |sel|::SCOPE_BUILD,
+                        _ -> |sel|::SCOPE_PRODUCT
+                    };
+                    transition requested_scope == |sel|::SCOPE_PRODUCT || dep_scope == |sel|::SCOPE_BUILD {
+                        false ->
+                            mount_package_handoffs_loop(
+                                pool,
+                                requested_scope,
+                                handoffs,
+                                handoff_len,
+                                idx + 1u64,
+                                handoff_sources,
+                                entries,
+                                occupied,
+                                entry_count
+                            ),
                         true -> {
-                            transition h.source_len <= handoff_sources.length - h.source_offset {
+                            transition h.source_offset <= handoff_sources.length {
                                 false -> MountOutcome {
                                         status: GEN_ERR_CAPACITY,
                                         entry_count: entry_count,
                                         mounted_pkg_count: 0u64
                                     },
                                 true -> {
-                                    let r: MountOutcome = mount_generated_sources(
-                                        pool,
-                                        h.has_package_root,
-                                        h.package_id,
-                                        dep_scope,
-                                        STRATUM_DEPENDENCY_ACTIVATION,
-                                        handoff_sources,
-                                        h.source_offset,
-                                        h.source_len,
-                                        entries,
-                                        occupied,
-                                        entry_count
-                                    );
-                                    transition r.status != GEN_OK {
-                                        true -> r,
-                                        false ->
-                                            mount_package_handoffs_loop(
+                                    transition h.source_len <= handoff_sources.length - h.source_offset {
+                                        false -> MountOutcome {
+                                                status: GEN_ERR_CAPACITY,
+                                                entry_count: entry_count,
+                                                mounted_pkg_count: 0u64
+                                            },
+                                        true -> {
+                                            let r: MountOutcome = mount_generated_sources(
                                                 pool,
-                                                requested_scope,
-                                                handoffs,
-                                                handoff_len,
-                                                idx + 1u64,
+                                                h.has_package_root,
+                                                h.package_id,
+                                                dep_scope,
+                                                STRATUM_DEPENDENCY_ACTIVATION,
                                                 handoff_sources,
+                                                h.source_offset,
+                                                h.source_len,
                                                 entries,
                                                 occupied,
-                                                r.entry_count
-                                            )
+                                                entry_count
+                                            );
+                                            transition r.status != GEN_OK {
+                                                true -> r,
+                                                false ->
+                                                    mount_package_handoffs_loop(
+                                                        pool,
+                                                        requested_scope,
+                                                        handoffs,
+                                                        handoff_len,
+                                                        idx + 1u64,
+                                                        handoff_sources,
+                                                        entries,
+                                                        occupied,
+                                                        r.entry_count
+                                                    )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -566,16 +789,14 @@ machine mount_build_libs_loop(
             },
         false -> {
             let h: DependencyHandoffBatch = handoffs[idx];
-            transition h.source_len == 0u64 {
-                true ->
-                    mount_build_libs_loop(pool, handoffs, handoff_len, idx + 1u64, handoff_sources, entries, occupied, entry_count, mounted_pkgs, mounted_count),
+            transition !is_valid_purpose(h.purpose) {
+                true -> MountOutcome {
+                        status: GEN_ERR_INVALID_INPUT,
+                        entry_count: entry_count,
+                        mounted_pkg_count: mounted_count
+                    },
                 false -> {
-                    let pos: u64 = lower_bound_u64(mounted_pkgs, 0u64, mounted_count, h.package_id);
-                    let already_mounted: bool = match pos < mounted_count {
-                        true -> mounted_pkgs[pos] == h.package_id,
-                        _ -> false
-                    };
-                    transition already_mounted {
+                    transition h.source_len == 0u64 {
                         true ->
                             mount_build_libs_loop(
                                 pool,
@@ -590,62 +811,86 @@ machine mount_build_libs_loop(
                                 mounted_count
                             ),
                         false -> {
-                            transition mounted_count == mounted_pkgs.length {
-                                true -> MountOutcome {
-                                        status: GEN_ERR_CAPACITY,
-                                        entry_count: entry_count,
-                                        mounted_pkg_count: mounted_count
-                                    },
+                            let pos: u64 = lower_bound_u64(mounted_pkgs, 0u64, mounted_count, h.package_id);
+                            let already_mounted: bool = match pos < mounted_count {
+                                true -> mounted_pkgs[pos] == h.package_id,
+                                _ -> false
+                            };
+                            transition already_mounted {
+                                true ->
+                                    mount_build_libs_loop(
+                                        pool,
+                                        handoffs,
+                                        handoff_len,
+                                        idx + 1u64,
+                                        handoff_sources,
+                                        entries,
+                                        occupied,
+                                        entry_count,
+                                        mounted_pkgs,
+                                        mounted_count
+                                    ),
                                 false -> {
-                                    shift_u64_right(mounted_pkgs, pos, mounted_count);
-                                    mounted_pkgs[pos] = h.package_id;
-                                    let next_mounted: u64 = mounted_count + 1u64;
-                                    transition h.source_offset <= handoff_sources.length {
-                                        false -> MountOutcome {
+                                    transition mounted_count == mounted_pkgs.length {
+                                        true -> MountOutcome {
                                                 status: GEN_ERR_CAPACITY,
                                                 entry_count: entry_count,
-                                                mounted_pkg_count: next_mounted
+                                                mounted_pkg_count: mounted_count
                                             },
-                                        true -> {
-                                            transition h.source_len <= handoff_sources.length - h.source_offset {
+                                        false -> {
+                                            transition h.source_offset <= handoff_sources.length {
                                                 false -> MountOutcome {
                                                         status: GEN_ERR_CAPACITY,
                                                         entry_count: entry_count,
-                                                        mounted_pkg_count: next_mounted
+                                                        mounted_pkg_count: mounted_count
                                                     },
                                                 true -> {
-                                                    let r: MountOutcome = mount_generated_sources(
-                                                        pool,
-                                                        h.has_package_root,
-                                                        h.package_id,
-                                                        |sel|::SCOPE_BUILD,
-                                                        STRATUM_DEPENDENCY_ACTIVATION,
-                                                        handoff_sources,
-                                                        h.source_offset,
-                                                        h.source_len,
-                                                        entries,
-                                                        occupied,
-                                                        entry_count
-                                                    );
-                                                    transition r.status != GEN_OK {
-                                                        true -> MountOutcome {
-                                                                status: r.status,
-                                                                entry_count: r.entry_count,
-                                                                mounted_pkg_count: next_mounted
-                                                            },
+                                                    transition h.source_len <= handoff_sources.length - h.source_offset {
                                                         false ->
-                                                            mount_build_libs_loop(
+                                                            MountOutcome {
+                                                                status: GEN_ERR_CAPACITY,
+                                                                entry_count: entry_count,
+                                                                mounted_pkg_count: mounted_count
+                                                            },
+                                                        true -> {
+                                                            let r: MountOutcome = mount_generated_sources(
                                                                 pool,
-                                                                handoffs,
-                                                                handoff_len,
-                                                                idx + 1u64,
+                                                                h.has_package_root,
+                                                                h.package_id,
+                                                                |sel|::SCOPE_BUILD,
+                                                                STRATUM_DEPENDENCY_ACTIVATION,
                                                                 handoff_sources,
+                                                                h.source_offset,
+                                                                h.source_len,
                                                                 entries,
                                                                 occupied,
-                                                                r.entry_count,
-                                                                mounted_pkgs,
-                                                                next_mounted
-                                                            )
+                                                                entry_count
+                                                            );
+                                                            transition r.status != GEN_OK {
+                                                                true ->
+                                                                    MountOutcome {
+                                                                        status: r.status,
+                                                                        entry_count: r.entry_count,
+                                                                        mounted_pkg_count: mounted_count
+                                                                    },
+                                                                false -> {
+                                                                    shift_u64_right(mounted_pkgs, pos, mounted_count);
+                                                                    mounted_pkgs[pos] = h.package_id;
+                                                                    mount_build_libs_loop(
+                                                                        pool,
+                                                                        handoffs,
+                                                                        handoff_len,
+                                                                        idx + 1u64,
+                                                                        handoff_sources,
+                                                                        entries,
+                                                                        occupied,
+                                                                        r.entry_count,
+                                                                        mounted_pkgs,
+                                                                        mounted_count + 1u64
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

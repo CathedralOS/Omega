@@ -165,10 +165,15 @@ public machine test_completed_manifest_framing_and_identity()
     let r2: |cm|::ManifestBuildResult = |cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @rows2[..], 2u64, @mutable buf2[..]);
     require_true(r2.status == |cm|::MANIFEST_OK && !digests_equal(@r1.identity, @r2.identity));
 
-    // 5. Buffer too small fails cleanly; double-publish guard refuses second publish.
+    // 5. Buffer too small fails cleanly without mutating out_manifest; OOB content span and unknown kind fail closed.
     mutable tiny: [u8; 64];
+    tiny[0u64] = 99u8;
     let r_small: |cm|::ManifestBuildResult = |cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @rows1[..], 2u64, @mutable tiny[..]);
-    require_true(r_small.status == |cm|::MANIFEST_ERR_BUFFER_TOO_SMALL);
+    require_true(r_small.status == |cm|::MANIFEST_ERR_BUFFER_TOO_SMALL && tiny[0u64] == 99u8);
+    let oob_content_row: [|cm|::StagedOutputRow; 1] = [|cm|::StagedOutputRow { kind: |cm|::ENTRY_FILE, rel_name: w_file.span, content: |cm|::ByteSliceRef { offset: pool.length + 1u64, len: 4u64 }, executable: false }];
+    require_true(|cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @oob_content_row[..], 1u64, @mutable buf2[..]).status == |cm|::MANIFEST_ERR_INVALID_INPUT);
+    let bad_kind_row: [|cm|::StagedOutputRow; 1] = [|cm|::StagedOutputRow { kind: 99u8, rel_name: w_file.span, content: w_body.span, executable: false }];
+    require_true(|cm|::build_completed_outputs_manifest(@obs, @tree_d, @pool[..], @bad_kind_row[..], 1u64, @mutable buf2[..]).status == |cm|::MANIFEST_ERR_INVALID_INPUT);
     require_true(|cm|::check_publish_once(false) == |cm|::MANIFEST_OK);
     require_true(|cm|::check_publish_once(true) == |cm|::MANIFEST_ERR_ALREADY_PUBLISHED);
 }
@@ -286,7 +291,7 @@ public machine test_expected_entry_table_and_file_verification()
     drifted.ino = 43u64;
     require_true(|cv|::verify_completed_file_entry(base, base, base, drifted, "ABCD", true, "ABCD") == |cv|::VERIFY_ERR_METADATA_CHANGED);
 
-    // Out-of-bounds spans fail closed in cmp_byte_refs, take_expected_entry, and build_expected_entry_table.
+    // Out-of-bounds spans, invalid kinds, capacity overflow (without mutating out), and unsorted tables fail closed.
     let oob_ref: |cm|::ByteSliceRef = |cm|::ByteSliceRef { offset: pool.length + 1u64, len: 2u64 };
     require_true(|cv|::cmp_byte_refs(@pool[..], w_a.span, oob_ref) == 2i8);
     let tb_fresh: |cv|::TableBuildResult = |cv|::build_expected_entry_table(@pool[..], @raw_rows[..], 5u64, @mutable table[..]);
@@ -294,4 +299,15 @@ public machine test_expected_entry_table_and_file_verification()
     require_true(!|cv|::take_expected_entry(@pool[..], @mutable table[..], 4u64, oob_ref).found);
     let oob_rows: [|cv|::ExpectedEntryRow; 1] = [|cv|::ExpectedEntryRow { key: oob_ref, present: true, kind: |cm|::ENTRY_FILE, content: w_a.span, executable: false }];
     require_true(|cv|::build_expected_entry_table(@pool[..], @oob_rows[..], 1u64, @mutable table[..]).status == |cv|::VERIFY_ERR_INVALID_SPAN);
+    let oob_content: [|cv|::ExpectedEntryRow; 1] = [|cv|::ExpectedEntryRow { key: w_a.span, present: true, kind: |cm|::ENTRY_FILE, content: oob_ref, executable: false }];
+    require_true(|cv|::build_expected_entry_table(@pool[..], @oob_content[..], 1u64, @mutable table[..]).status == |cv|::VERIFY_ERR_INVALID_SPAN);
+    let bad_kind: [|cv|::ExpectedEntryRow; 1] = [|cv|::ExpectedEntryRow { key: w_a.span, present: true, kind: 99u8, content: w_a.span, executable: false }];
+    require_true(|cv|::build_expected_entry_table(@pool[..], @bad_kind[..], 1u64, @mutable table[..]).status == |cv|::VERIFY_ERR_WRONG_KIND);
+    let saved_key_offset: u64 = table[0u64].key.offset;
+    require_true(|cv|::build_expected_entry_table(@pool[..], @raw_rows[..], 5u64, @mutable table[0u64..2u64]).status == |cv|::VERIFY_ERR_CAPACITY);
+    require_true(table[0u64].key.offset == saved_key_offset);
+
+    // Unsorted table rejected by take_expected_entry.
+    mutable unsorted_table: [|cv|::ExpectedEntryRow; 2] = [raw_rows[0u64], raw_rows[2u64]];
+    require_true(!|cv|::take_expected_entry(@pool[..], @mutable unsorted_table[..], 2u64, w_man.span).found);
 }

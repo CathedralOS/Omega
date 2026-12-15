@@ -165,9 +165,13 @@ public machine contract_bit(
 public machine contract_closure_len(
     contract: u8
 ) -> u64 {
-    match contract == CONTRACT_UEFI_X64 {
-        true -> 8u64,
-        _ -> 3u64
+    transition contract >= CONTRACT_COUNT {
+        true -> 0u64,
+        false ->
+            match contract == CONTRACT_UEFI_X64 {
+                true -> 8u64,
+                _ -> 3u64
+            }
     }
 }
 
@@ -379,6 +383,102 @@ machine compute_contract_mask(
     }
 }
 
+machine validate_partition_plan(
+    collected: @[u8],
+    count: u64,
+    idx: u64,
+    seen_mask: u16,
+    supplier_status_by_contract: @[u8],
+    pkg_rem: u64,
+    tc_rem: u64
+) -> SeedPlanOutcome
+    requires count <= collected.length
+    requires idx <= count
+    requires supplier_status_by_contract.length >= 12u64
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> SeedPlanOutcome {
+                status: SEED_OK,
+                package_seeded_count: 0u64,
+                toolchain_seeded_count: 0u64,
+                seen_mask: seen_mask
+            },
+        false -> {
+            let c: u8 = collected[idx];
+            let ci: u64 = c as u64;
+            let bit: u16 = contract_bit(c);
+            transition ci >= 12u64 || (seen_mask & bit) != 0 {
+                true -> SeedPlanOutcome {
+                        status: SEED_ERR_UNKNOWN_SLOT,
+                        package_seeded_count: 0u64,
+                        toolchain_seeded_count: 0u64,
+                        seen_mask: seen_mask
+                    },
+                false -> {
+                    let st: u8 = supplier_status_by_contract[ci];
+                    transition {
+                        st > SUPPLIER_ERR_AMBIGUOUS -> SeedPlanOutcome { status: SEED_ERR_INVALID_SUPPLIER, seen_mask: seen_mask, .. },
+                        st == SUPPLIER_ERR_AMBIGUOUS ->
+                            SeedPlanOutcome {
+                                status: SEED_ERR_AMBIGUOUS_SUPPLIER,
+                                package_seeded_count: 0u64,
+                                toolchain_seeded_count: 0u64,
+                                seen_mask: seen_mask
+                            },
+                        _ -> {
+                            transition st == SUPPLIER_UNIQUE {
+                                true -> {
+                                    transition pkg_rem == 0u64 {
+                                        true ->
+                                            SeedPlanOutcome {
+                                                status: SEED_ERR_CAPACITY,
+                                                package_seeded_count: 0u64,
+                                                toolchain_seeded_count: 0u64,
+                                                seen_mask: seen_mask
+                                            },
+                                        false ->
+                                            validate_partition_plan(
+                                                collected,
+                                                count,
+                                                idx + 1u64,
+                                                seen_mask | bit,
+                                                supplier_status_by_contract,
+                                                pkg_rem - 1u64,
+                                                tc_rem
+                                            )
+                                    }
+                                },
+                                false -> {
+                                    transition tc_rem == 0u64 {
+                                        true ->
+                                            SeedPlanOutcome {
+                                                status: SEED_ERR_CAPACITY,
+                                                package_seeded_count: 0u64,
+                                                toolchain_seeded_count: 0u64,
+                                                seen_mask: seen_mask
+                                            },
+                                        false ->
+                                            validate_partition_plan(
+                                                collected,
+                                                count,
+                                                idx + 1u64,
+                                                seen_mask | bit,
+                                                supplier_status_by_contract,
+                                                pkg_rem,
+                                                tc_rem - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine partition_seed_contracts(
     selected: @EntryContractSelection,
     supplier_status_by_contract: @[u8; 12],
@@ -388,18 +488,32 @@ public machine partition_seed_contracts(
     transition {
         selected.count > selected.contracts.length -> SeedPlanOutcome { status: SEED_ERR_CAPACITY, .. },
         contract_mask(@selected.contracts[..selected.count]) != selected.mask -> SeedPlanOutcome { status: SEED_ERR_UNKNOWN_SLOT, .. },
-        _ ->
-            partition_seeded_contracts(
+        _ -> {
+            let check: SeedPlanOutcome = validate_partition_plan(
                 @selected.contracts[..],
                 selected.count,
                 0,
                 0,
                 @supplier_status_by_contract[..],
-                out_package_contracts,
-                0,
-                out_toolchain_contracts,
-                0
-            )
+                out_package_contracts.length,
+                out_toolchain_contracts.length
+            );
+            transition check.status != SEED_OK {
+                true -> check,
+                false ->
+                    partition_seeded_contracts(
+                        @selected.contracts[..],
+                        selected.count,
+                        0,
+                        0,
+                        @supplier_status_by_contract[..],
+                        out_package_contracts,
+                        0,
+                        out_toolchain_contracts,
+                        0
+                    )
+            }
+        }
     }
 }
 
