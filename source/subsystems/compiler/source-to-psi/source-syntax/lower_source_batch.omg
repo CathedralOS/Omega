@@ -1,6 +1,8 @@
 // Lower a prepared module in selection order. Symbol and specialization IDs
 // are shared. Only the syntax-indexed facts change at a page boundary.
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use {prepared_typed_trees_to_lowered_program}/parameter_bounds.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
@@ -31,6 +33,28 @@ machine emit(
         true -> {
             let root: |parser|::Root = roots.items[index];
             match root {
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } ->
+                            match definition.requires_facts.count > 0 {
+                                true -> {
+                                    let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DATA);
+                                    let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
+                                    |parameter_bounds|::lower(
+                                        @roots.tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        @roots.clauses,
+                                        definition.requires_facts,
+                                        |parameter_bounds|::Target::Record { symbol: symbol, subject: subject },
+                                        program
+                                    );
+                                },
+                                false -> {}
+                            },
+                        _ -> {}
+                    },
                 |parser|::Root::Machine { declaration } -> {
                     let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
                     match symbol == |rside|::SYMBOL_NONE {

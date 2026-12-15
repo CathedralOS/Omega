@@ -2782,13 +2782,33 @@ machine lower_instance(
                 match clause.kind {
                     |machines|::ClauseKind::Requires -> {
                         match machine_id > 0 {
-                            true -> |parameter_bounds|::lower(tables, resolved, typed, prepared, page, clause.facts, (machine_id - 1) as u64, false, program),
+                            true ->
+                                |parameter_bounds|::lower(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    page,
+                                    clause.facts,
+                                    |parameter_bounds|::Target::Machine { machine_index: (machine_id - 1) as u64, postcondition: false },
+                                    program
+                                ),
                             false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
                         };
                     },
                     |machines|::ClauseKind::Ensures -> {
                         match machine_id > 0 {
-                            true -> |parameter_bounds|::lower(tables, resolved, typed, prepared, page, clause.facts, (machine_id - 1) as u64, true, program),
+                            true ->
+                                |parameter_bounds|::lower(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    page,
+                                    clause.facts,
+                                    |parameter_bounds|::Target::Machine { machine_index: (machine_id - 1) as u64, postcondition: true },
+                                    program
+                                ),
                             false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym)
                         };
                     },

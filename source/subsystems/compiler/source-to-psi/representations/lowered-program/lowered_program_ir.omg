@@ -179,7 +179,23 @@ public data LoweredCrashRoute [copy] {
     guaranteed: bool;
 }
 
+// A constraint belongs to a data symbol, independently of its source page.
+// Offsets run from the leaf to the owner. A zero depth retains an obligation
+// outside the scalar fragment, which a write cannot silently discharge.
+public const MAX_FIELD_BOUNDS: u64 = 128;
+public data FieldBound [copy] {
+    owner: u32;
+    offsets: [u32; 16];
+    depth: u64;
+    lower: bool;
+    upper: bool;
+    strict: bool;
+    endpoint: u64;
+}
+
 public data LoweredProgram {
+    field_bounds: [FieldBound; MAX_FIELD_BOUNDS];
+    field_bound_count: u64;
     literal_bytes: [u8; MAX_LITERAL_BYTES];
     literal_count: u64;
     crash_routes: [LoweredCrashRoute; MAX_CRASH_ROUTES];
@@ -237,6 +253,7 @@ public machine init_lowered_program(
     program.identity_count = 0;
     program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
     program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
+    program.field_bound_count = 0;
     program.residual_requires = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.crash_route_count = 0;
     program.local_count = 0u32;
