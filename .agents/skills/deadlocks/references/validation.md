@@ -370,7 +370,25 @@ For the reviewed Linux x86-64 console, use a proofs revision containing `PsiCons
 
 Require the original pair to pass and the independent and coordinated substitutions to fail. If this check fails, keep the original image and compare the provider and selector inputs first. If it passes, verify the installed slot and the exact method at the waiting instruction. The check establishes neither which adapter the host actually installed nor whether a host response will arrive.
 
+## Compare the executable providers
+
+A provider can appear in the declaration section, an executable candidate table and a dispatch report. Two of these can agree while the third sends a call to a different machine. For each candidate, compare the unshifted executable slot and target with the offered pair. In the reviewed service profile the declaration numbers the slot after the local machines. Add that count to the slot only. Check the owner of the provider, its custodian and the source candidate's package independently. An offer alone never authorizes dispatch.
+
+Use the original reviewed Linux console image from Construction or CLI MVP. Set `IMAGE` to its absolute path and `PROOFS` to the proofs checkout. Use matching imports on `LEAN_PATH` from a revision with `ServiceAdmission.roster`.
+
+```bash
+(
+  set -eu
+  cd "$PROOFS/soundness/synchronization"
+  timeout 380 lean -DwarningAsError=true --run PsiSiteWireCheck.lean --providers "$IMAGE" </dev/null
+)
+```
+
+Require the original roster to match and the changed rosters to fail with the declarations intact. The printed exit position belongs to this image only. Then run `--psi-mandatory` with the matching compiler to test a redirected exit across every installed copy. For a multi-target exit Build, also exchange two inactive target names of equal length. The active provider and all offers still agree. Require rejection for disagreement with the ordered Build.
+
 ## Check project identity before launch
+
+A path move tests two independent decisions. The checked Build product must still trigger the same source and provider checks. The external-local key includes the canonical project directory, so the new location needs a new publication. Compare a moved copy of the Build with a different product requesting the very same services. Only the moved copy should retain the original product's additional checks. Repeat admission with fresh direct and saved evidence before counting the new location.
 
 Two valid projects can publish `main.omg::entry_start` with the same services. Keep one image and its control fixed. Swap only the Build, then copy the original Build into a different directory. This tests the independent attachment to a project without rebuilding or running the guest.
 
