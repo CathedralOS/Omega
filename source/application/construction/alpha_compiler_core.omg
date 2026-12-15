@@ -204,6 +204,11 @@ public data CompilerState {
     src_end: u64;
     entry_start: u64;
     entry_end: u64;
+    // Authored units are dense. Zero means the selected packet row was skipped.
+    entry_slot: u64;
+    in_entry_unit: bool;
+    entry_idx: u64;
+    entry_addr: u64;
     has_build: u64;
     has_alpha_entry: u64;
     has_alpha_console: u64;
@@ -1687,11 +1692,12 @@ machine find_data_step(
 public machine add_src_unit(
     st: @mutable CompilerState,
     s: u64,
-    e: u64
+    e: u64,
+    selected: bool
 ) {
     let idx: u64 = st.u_count;
     transition idx < MAX_SRC_UNITS && s <= e && e - s <= MAX_UNIT_BYTES {
-        true -> add_src_unit_ok(st, idx, s, e),
+        true -> add_src_unit_ok(st, idx, s, e, selected),
         _ -> set_err(st, ERR_CAPACITY)
     }
 }
@@ -1700,13 +1706,20 @@ machine add_src_unit_ok(
     st: @mutable CompilerState,
     idx: u64,
     s: u64,
-    e: u64
+    e: u64,
+    selected: bool
 )
     requires idx < MAX_SRC_UNITS
 {
     st.u_start[idx] = s;
     st.u_end[idx] = e;
     st.u_count = idx + 1;
+    match selected {
+        true -> {
+            st.entry_slot = idx + 1;
+        },
+        _ -> {}
+    };
 }
 
 public machine add_field(

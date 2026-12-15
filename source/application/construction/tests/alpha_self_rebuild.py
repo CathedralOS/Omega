@@ -686,6 +686,7 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
             nat_code, nat_out = run_alpha_native(comp.stdout, b"")
             assert nat_code == val and nat_out == b""
 
+        verify_entry_units(binary, gen2_exe)
         verify_expression_types(binary, gen2_exe)
 
         bad_type_pkt = encode_packet(
@@ -929,6 +930,41 @@ public machine main() -> u8 {
     )
 
 
+def verify_entry_units(native: Path, rebuilt: Path) -> None:
+    """The selected packet row must define the top-level entry itself."""
+    seven = b"machine main() -> u8 { 7 }"
+    answer = b"public machine main() -> u8 { 42 }"
+    helper = b"machine helper() -> u8 { 1 }"
+    via_import = b"use other.omg; machine caller() -> u8 { |other|::main() }"
+    nested = b"machine outer() -> u8 { 1 machine main() -> u8 { 42 } }"
+    parameter = b"machine main(x: u8) -> u8 { x }"
+    for first, second, entry, status, value in (
+        (seven, answer, 0, 0, 7),
+        (seven, answer, 1, 0, 42),
+        (via_import, answer, 0, 248, None),
+        (via_import, answer, 1, 0, 42),
+        (answer, helper, 1, 248, None),
+        (nested, answer, 0, 248, None),
+        (seven + answer, helper, 0, 248, None),
+        (parameter, helper, 0, 249, None),
+        (seven + b" machine caller() -> u8 { main() }", answer, 0, 248, None),
+    ):
+        packet = encode_packet([("app", 0)], [], [
+            (0, "main.omg", first), (0, "other.omg", second)
+        ], entry, "main")
+        tapes = []
+        for compiler in (native, rebuilt):
+            result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=60)
+            assert not result.stderr and result.returncode == status, (compiler, first, entry, result)
+            if status:
+                assert not result.stdout
+            else:
+                assert run_alpha_native(result.stdout) == (value, b"")
+                tapes.append(result.stdout)
+        if tapes:
+            assert tapes[0] == tapes[1]
+
+
 def verify_shared_offsets(native: Path, rebuilt: Path) -> None:
     """Use the full register range and larger offsets on both sides of calls."""
     def packet(arity: int) -> bytes:
@@ -1024,7 +1060,7 @@ def verify_constant_limits(native: Path, rebuilt: Path) -> None:
     for extra, expected in ((b"", 0), (b"const EXTRA: u8 = 0;\n", 252)):
         packet = encode_packet([("app", 0)], [], [
             (0, "first.omg", declarations), (0, "last.omg", last + extra), (0, "main.omg", main)
-        ], 0, "main")
+        ], 2, "main")
         for compiler in (native, rebuilt):
             result = subprocess.run([str(compiler)], input=packet, capture_output=True, timeout=120)
             assert not result.stderr and result.returncode == expected, (compiler, expected, result.returncode)
@@ -1193,6 +1229,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         nat_code, nat_out = run_alpha_native(f_g2.stdout, b"")
         assert nat_code == 42 and nat_out == b""
 
+        verify_entry_units(binary, g2_exe)
         verify_machine_limits(binary, g2_exe)
         verify_constant_limits(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
