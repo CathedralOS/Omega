@@ -171,11 +171,12 @@ machine resolve_roots(
             false -> {},
             true -> {
                 let at: u64 = (declaration.machines.start.arena_index as u64) + (offset as u64);
-                transition at > 0 && at <= roots.signatures.items.length && at <= (roots.signatures.used as u64) {
+                transition at > 0 && at <= (roots.signatures.used as u64) {
                     false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                     true -> {
-                        let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, (at - 1) as u32, |rside|::KIND_STATE);
-                        transition symbol != |rside|::SYMBOL_NONE {
+                        let slot: u64 = at - 1;
+                        let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
+                        transition symbol != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length {
                             false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                             true -> {
                                 |stage02_resolve|::resolve_machine_body(
@@ -185,7 +186,7 @@ machine resolve_roots(
                                     @roots.parameters,
                                     @roots.clauses,
                                     members,
-                                    roots.signatures.items[at - 1],
+                                    roots.signatures.items[slot],
                                     symbol,
                                     resolved
                                 );

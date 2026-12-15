@@ -130,14 +130,15 @@ machine type_signatures(
         transition {
             offset == signatures.count || !|tside|::is_ok(typed) -> {},
             signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation
-                || at == 0 || at > roots.signatures.items.length || at > (roots.signatures.used as u64) ->
+                || at == 0 || at > (roots.signatures.used as u64) ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
             _ -> {
-                let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, (at - 1) as u32, |rside|::KIND_STATE);
-                transition symbol != |rside|::SYMBOL_NONE {
+                let slot: u64 = at - 1;
+                let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
+                transition symbol != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length {
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                     true -> {
-                        |stage03_type|::type_machine_signature(@roots.tables, resolved, @roots.parameters, roots.signatures.items[at - 1], symbol, typed);
+                        |stage03_type|::type_machine_signature(@roots.tables, resolved, @roots.parameters, roots.signatures.items[slot], symbol, typed);
                         type_requirements(roots, resolved, signatures, owner, offset + 1, typed)
                     }
                 }
