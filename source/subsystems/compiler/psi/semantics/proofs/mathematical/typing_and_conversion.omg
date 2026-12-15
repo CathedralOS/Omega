@@ -258,8 +258,7 @@ machine zero_frames(
             buf[slot_index] = empty_frame();
             zero_frames(buf, slot_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -275,8 +274,7 @@ machine zero_u32_buf(
             buf[slot_index] = 0u32;
             zero_u32_buf(buf, slot_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -360,37 +358,46 @@ public machine terms_structurally_equal(
     left: u32,
     right: u32
 ) -> bool {
-    match left == right {
-        true -> true,
-        _ -> {
-            let eff: u64 = match (term_len as u64) <= terms.length {
-                true -> term_len as u64,
-                _ -> terms.length
-            };
-            mutable stack_l: [u32; 64];
-            mutable stack_r: [u32; 64];
-            mutable seen_l: [u32; 256];
-            mutable seen_r: [u32; 256];
-            zero_u32_buf(@mutable stack_l[..], 0u64);
-            zero_u32_buf(@mutable stack_r[..], 0u64);
-            zero_u32_buf(@mutable seen_l[..], 0u64);
-            zero_u32_buf(@mutable seen_r[..], 0u64);
-            walk(
-                terms,
-                eff,
-                levels,
-                level_len,
-                left,
-                right,
-                @mutable stack_l[..],
-                @mutable stack_r[..],
-                0u64,
-                @mutable seen_l[..],
-                @mutable seen_r[..],
-                0u64,
-                256u64
-            )
-        }
+    let eff: u64 = match (term_len as u64) <= terms.length {
+        true -> term_len as u64,
+        _ -> terms.length
+    };
+    let li0: u64 = left as u64;
+    let ri0: u64 = right as u64;
+    match li0 >= eff || ri0 >= eff {
+        true -> false,
+        _ ->
+            match left == right {
+                true -> {
+                    let n: |tw|::TermNode = terms[li0];
+                    n.tag != |tw|::TERM_DUMMY && n.tag <= |tw|::TERM_CONSTANT && (n.tag != |tw|::TERM_SORT || n.payload <= 1u32)
+                },
+                _ -> {
+                    mutable stack_l: [u32; 64];
+                    mutable stack_r: [u32; 64];
+                    mutable seen_l: [u32; 256];
+                    mutable seen_r: [u32; 256];
+                    zero_u32_buf(@mutable stack_l[..], 0u64);
+                    zero_u32_buf(@mutable stack_r[..], 0u64);
+                    zero_u32_buf(@mutable seen_l[..], 0u64);
+                    zero_u32_buf(@mutable seen_r[..], 0u64);
+                    walk(
+                        terms,
+                        eff,
+                        levels,
+                        level_len,
+                        left,
+                        right,
+                        @mutable stack_l[..],
+                        @mutable stack_r[..],
+                        0u64,
+                        @mutable seen_l[..],
+                        @mutable seen_r[..],
+                        0u64,
+                        256u64
+                    )
+                }
+            }
     }
 
     machine push_rest(
@@ -449,70 +456,85 @@ public machine terms_structurally_equal(
             && rem_seen <= 256u64
         terminates by 65u64 * rem_seen + top
     {
-        match cur_l == cur_r || pair_seen(@seen_l[..], @seen_r[..], seen_len, cur_l, cur_r, 0u64) {
-            true ->
-                match top == 0u64 {
-                    true -> true,
-                    _ -> {
-                        let nt: u64 = top - 1u64;
-                        walk(terms, eff, levels, level_len, stack_l[nt], stack_r[nt], stack_l, stack_r, nt, seen_l, seen_r, seen_len, rem_seen)
-                    }
-                },
+        let li: u64 = cur_l as u64;
+        let ri: u64 = cur_r as u64;
+        match li >= eff || ri >= eff {
+            true -> false,
             _ -> {
-                let li: u64 = cur_l as u64;
-                let ri: u64 = cur_r as u64;
-                match li >= eff || ri >= eff {
-                    true -> false,
+                let same_valid: bool = match cur_l == cur_r {
+                    true -> {
+                        let n: |tw|::TermNode = terms[li];
+                        n.tag != |tw|::TERM_DUMMY && n.tag <= |tw|::TERM_CONSTANT && (n.tag != |tw|::TERM_SORT || n.payload <= 1u32)
+                    },
+                    _ -> false
+                };
+                match same_valid || pair_seen(@seen_l[..], @seen_r[..], seen_len, cur_l, cur_r, 0u64) {
+                    true ->
+                        match top == 0u64 {
+                            true -> true,
+                            _ -> {
+                                let nt: u64 = top - 1u64;
+                                walk(terms, eff, levels, level_len, stack_l[nt], stack_r[nt], stack_l, stack_r, nt, seen_l, seen_r, seen_len, rem_seen)
+                            }
+                        },
                     _ -> {
                         let ln: |tw|::TermNode = terms[li];
                         let rn: |tw|::TermNode = terms[ri];
-                        match ln.tag != rn.tag {
+                        match ln.tag != rn.tag || ln.tag == |tw|::TERM_DUMMY || ln.tag > |tw|::TERM_CONSTANT {
                             true -> false,
                             _ ->
                                 match ln.tag == |tw|::TERM_SORT {
-                                    true -> {
-                                        let ls: |lv|::Sort = |lv|::Sort {
-                                            kind: match ln.payload == 0u32 {
-                                                true -> |lv|::SORT_TYPE,
-                                                _ -> |lv|::SORT_STRICT
-                                            },
-                                            level: ln.c0
-                                        };
-                                        let rs: |lv|::Sort = |lv|::Sort {
-                                            kind: match rn.payload == 0u32 {
-                                                true -> |lv|::SORT_TYPE,
-                                                _ -> |lv|::SORT_STRICT
-                                            },
-                                            level: rn.c0
-                                        };
-                                        match |lv|::sorts_equal(levels, level_len, ls, rs) {
-                                            false -> false,
-                                            _ ->
-                                                match top == 0u64 {
-                                                    true -> true,
-                                                    _ -> {
-                                                        let nt: u64 = top - 1u64;
-                                                        walk(
-                                                            terms,
-                                                            eff,
-                                                            levels,
-                                                            level_len,
-                                                            stack_l[nt],
-                                                            stack_r[nt],
-                                                            stack_l,
-                                                            stack_r,
-                                                            nt,
-                                                            seen_l,
-                                                            seen_r,
-                                                            seen_len,
-                                                            rem_seen
-                                                        )
-                                                    }
+                                    true ->
+                                        match ln.payload > 1u32 || rn.payload > 1u32 {
+                                            true -> false,
+                                            _ -> {
+                                                let ls: |lv|::Sort = |lv|::Sort {
+                                                    kind: match ln.payload == 0u32 {
+                                                        true -> |lv|::SORT_TYPE,
+                                                        _ -> |lv|::SORT_STRICT
+                                                    },
+                                                    level: ln.c0
+                                                };
+                                                let rs: |lv|::Sort = |lv|::Sort {
+                                                    kind: match rn.payload == 0u32 {
+                                                        true -> |lv|::SORT_TYPE,
+                                                        _ -> |lv|::SORT_STRICT
+                                                    },
+                                                    level: rn.c0
+                                                };
+                                                match |lv|::sorts_equal(levels, level_len, ls, rs) {
+                                                    false -> false,
+                                                    _ ->
+                                                        match top == 0u64 {
+                                                            true -> true,
+                                                            _ -> {
+                                                                let nt: u64 = top - 1u64;
+                                                                walk(
+                                                                    terms,
+                                                                    eff,
+                                                                    levels,
+                                                                    level_len,
+                                                                    stack_l[nt],
+                                                                    stack_r[nt],
+                                                                    stack_l,
+                                                                    stack_r,
+                                                                    nt,
+                                                                    seen_l,
+                                                                    seen_r,
+                                                                    seen_len,
+                                                                    rem_seen
+                                                                )
+                                                            }
+                                                        }
                                                 }
-                                        }
-                                    },
-                                    _ ->
-                                        match ln.payload != rn.payload {
+                                            }
+                                        },
+                                    _ -> {
+                                        let payload_ok: bool = match ln.tag == |tw|::TERM_CONSTANT {
+                                            true -> ln.payload == rn.payload && ln.c0 == rn.c0 && ln.c1 == rn.c1,
+                                            _ -> ln.payload == rn.payload
+                                        };
+                                        match !payload_ok {
                                             true -> false,
                                             _ -> {
                                                 let cc: u64 = |tw|::term_child_count(ln.tag);
@@ -571,6 +593,7 @@ public machine terms_structurally_equal(
                                                 }
                                             }
                                         }
+                                    }
                                 }
                         }
                     }
@@ -957,15 +980,26 @@ public machine check_inferred_sort(
                     let hn: |tw|::TermNode = terms[hi];
                     match hn.tag == |tw|::TERM_SORT {
                         true ->
-                            SortCheckResult {
-                                status: TYPE_OK,
-                                sort_kind: match hn.payload == 0u32 {
-                                    true -> |lv|::SORT_TYPE,
-                                    _ -> |lv|::SORT_STRICT
-                                },
-                                level: hn.c0,
-                                next_term_len: w.next_len,
-                                budget: w.budget
+                            match hn.payload <= 1u32 {
+                                true ->
+                                    SortCheckResult {
+                                        status: TYPE_OK,
+                                        sort_kind: match hn.payload == 0u32 {
+                                            true -> |lv|::SORT_TYPE,
+                                            _ -> |lv|::SORT_STRICT
+                                        },
+                                        level: hn.c0,
+                                        next_term_len: w.next_len,
+                                        budget: w.budget
+                                    },
+                                _ ->
+                                    SortCheckResult {
+                                        status: TYPE_ERR_INVALID_HANDLE,
+                                        sort_kind: 0u8,
+                                        level: 0u32,
+                                        next_term_len: w.next_len,
+                                        budget: w.budget
+                                    }
                             },
                         _ -> SortCheckResult {
                                 status: TYPE_ERR_NOT_A_SORT,
@@ -1026,37 +1060,41 @@ public machine infer_leaf_type(
                         }
                     }
                 },
-                2u8 -> {
-                    let ar: u32 = |lv|::level_parameter_arity(@levels[..], level_len, node.c0);
-                    match ar > level_arity {
-                        true -> err_result(TYPE_ERR_UNBOUND_LEVEL, term_len, level_len, budget),
+                2u8 ->
+                    match node.payload > 1u32 {
+                        true -> err_result(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget),
                         _ -> {
-                            let succ: |lv|::LevelAllocResult = |lv|::level_successor(levels, level_len, node.c0);
-                            match succ.status != |lv|::LEVEL_OK {
-                                true ->
-                                    match succ.status == |lv|::LEVEL_ERR_OVERFLOW {
-                                        true -> err_result(TYPE_ERR_LEVEL_OVERFLOW, term_len, succ.next_len, budget),
-                                        _ -> err_result(TYPE_ERR_ARENA_FULL, term_len, succ.next_len, budget)
-                                    },
+                            let ar: u32 = |lv|::level_parameter_arity(@levels[..], level_len, node.c0);
+                            match ar > level_arity {
+                                true -> err_result(TYPE_ERR_UNBOUND_LEVEL, term_len, level_len, budget),
                                 _ -> {
-                                    let ps: PushTermOutcome = push_sort_node(terms, term_len, |lv|::SORT_TYPE, succ.handle);
-                                    match ps.ok {
+                                    let succ: |lv|::LevelAllocResult = |lv|::level_successor(levels, level_len, node.c0);
+                                    match succ.status != |lv|::LEVEL_OK {
                                         true ->
-                                            JudgmentResult {
-                                                status: TYPE_OK,
-                                                term: ps.handle,
-                                                converted: false,
-                                                next_term_len: ps.next_len,
-                                                next_level_len: succ.next_len,
-                                                budget: budget
+                                            match succ.status == |lv|::LEVEL_ERR_OVERFLOW {
+                                                true -> err_result(TYPE_ERR_LEVEL_OVERFLOW, term_len, succ.next_len, budget),
+                                                _ -> err_result(TYPE_ERR_ARENA_FULL, term_len, succ.next_len, budget)
                                             },
-                                        _ -> err_result(TYPE_ERR_ARENA_FULL, ps.next_len, succ.next_len, budget)
+                                        _ -> {
+                                            let ps: PushTermOutcome = push_sort_node(terms, term_len, |lv|::SORT_TYPE, succ.handle);
+                                            match ps.ok {
+                                                true ->
+                                                    JudgmentResult {
+                                                        status: TYPE_OK,
+                                                        term: ps.handle,
+                                                        converted: false,
+                                                        next_term_len: ps.next_len,
+                                                        next_level_len: succ.next_len,
+                                                        budget: budget
+                                                    },
+                                                _ -> err_result(TYPE_ERR_ARENA_FULL, ps.next_len, succ.next_len, budget)
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                },
+                    },
                 10u8 -> {
                     let c0: |lv|::LevelAllocResult = |lv|::level_constant(levels, level_len, 0u32);
                     match c0.status != |lv|::LEVEL_OK {
@@ -1198,7 +1236,7 @@ machine enter_heads_once(
     requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
     ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
 {
-    match left == right || terms_structurally_equal(@terms[..], term_len, levels, level_len, left, right) {
+    match terms_structurally_equal(@terms[..], term_len, levels, level_len, left, right) {
         true -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, budget),
         _ -> {
             let li: u64 = left as u64;
@@ -1211,34 +1249,38 @@ machine enter_heads_once(
                     match ln.tag == rn.tag {
                         true ->
                             match ln.tag {
-                                2u8 -> {
-                                    let ls: |lv|::Sort = |lv|::Sort {
-                                        kind: match ln.payload == 0u32 {
-                                            true -> |lv|::SORT_TYPE,
-                                            _ -> |lv|::SORT_STRICT
-                                        },
-                                        level: ln.c0
-                                    };
-                                    let rs: |lv|::Sort = |lv|::Sort {
-                                        kind: match rn.payload == 0u32 {
-                                            true -> |lv|::SORT_TYPE,
-                                            _ -> |lv|::SORT_STRICT
-                                        },
-                                        level: rn.c0
-                                    };
-                                    step_val(
-                                        ValueState {
-                                            kind: VAL_CONVERTED,
-                                            term: 0u32,
-                                            flag: |lv|::sorts_equal(levels, level_len, ls, rs)
-                                        },
-                                        term_len,
-                                        level_len,
-                                        ctx_len,
-                                        top,
-                                        budget
-                                    )
-                                },
+                                2u8 ->
+                                    match ln.payload > 1u32 || rn.payload > 1u32 {
+                                        true -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: false }, term_len, level_len, ctx_len, top, budget),
+                                        _ -> {
+                                            let ls: |lv|::Sort = |lv|::Sort {
+                                                kind: match ln.payload == 0u32 {
+                                                    true -> |lv|::SORT_TYPE,
+                                                    _ -> |lv|::SORT_STRICT
+                                                },
+                                                level: ln.c0
+                                            };
+                                            let rs: |lv|::Sort = |lv|::Sort {
+                                                kind: match rn.payload == 0u32 {
+                                                    true -> |lv|::SORT_TYPE,
+                                                    _ -> |lv|::SORT_STRICT
+                                                },
+                                                level: rn.c0
+                                            };
+                                            step_val(
+                                                ValueState {
+                                                    kind: VAL_CONVERTED,
+                                                    term: 0u32,
+                                                    flag: |lv|::sorts_equal(levels, level_len, ls, rs)
+                                                },
+                                                term_len,
+                                                level_len,
+                                                ctx_len,
+                                                top,
+                                                budget
+                                            )
+                                        }
+                                    },
                                 10u8 -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, budget),
                                 11u8 -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, budget),
                                 12u8 -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, budget),
@@ -1261,7 +1303,7 @@ machine enter_heads_once(
                                         ValueState {
                                             kind: VAL_CONVERTED,
                                             term: 0u32,
-                                            flag: ln.payload == rn.payload
+                                            flag: ln.payload == rn.payload && ln.c0 == rn.c0 && ln.c1 == rn.c1
                                         },
                                         term_len,
                                         level_len,
@@ -2249,12 +2291,12 @@ machine step_op_once(
                 }
             }
         },
-        _ ->
-            match op.a == op.b || terms_structurally_equal(@terms[..], term_len, @levels[..], level_len, op.a, op.b) {
+        2u8 ->
+            match terms_structurally_equal(@terms[..], term_len, @levels[..], level_len, op.a, op.b) {
                 true -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, budget),
                 _ -> {
                     let si: u64 = op.c as u64;
-                    match si < (term_len as u64) && si < terms.length && terms[si].tag == |tw|::TERM_SORT {
+                    match si < (term_len as u64) && si < terms.length && terms[si].tag == |tw|::TERM_SORT && terms[si].payload <= 1u32 {
                         true -> start_non_strict_once(terms, term_len, @levels[..], level_len, decls, ctx, ctx_len, frames, top, op.a, op.b, op.c, budget),
                         _ ->
                             push_frame_and_next(
@@ -2277,7 +2319,8 @@ machine step_op_once(
                             )
                     }
                 }
-            }
+            },
+        _ -> step_err(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, top, budget)
     }
 }
 
@@ -2770,7 +2813,7 @@ machine resume_inferred_once(
             }
         },
         18u8 -> step_val(ValueState { kind: VAL_INFERRED, term: fr.a, flag: false }, term_len, level_len, ctx_len, nt, budget),
-        _ ->
+        19u8 ->
             match val.term == fr.a {
                 true -> step_val(ValueState { kind: VAL_CHECKED, term: 0u32, flag: true }, term_len, level_len, ctx_len, nt, budget),
                 _ -> {
@@ -2804,7 +2847,8 @@ machine resume_inferred_once(
                         }
                     }
                 }
-            }
+            },
+        _ -> step_err(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, nt, budget)
     }
 }
 
@@ -3043,8 +3087,7 @@ public machine drive_judgment(
                 dst[ctx_index] = src[ctx_index];
                 copy_ctx(src, dst, ctx_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

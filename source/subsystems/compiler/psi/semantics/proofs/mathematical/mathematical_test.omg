@@ -2269,3 +2269,232 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
     let eh: u64 = eff_app.handle as u64;
     require_true(eh < 256u64 && terms[eh].tag == |tw|::TERM_APPLY && terms[eh].c1 == r_v0.handle);
 }
+
+public machine test_levels_structural_eq_and_conversion_fail_closed()
+    satisfies PsiMathematicalKernelTests::run
+    crashes? Trap
+{
+    mutable levels: [|lv|::LevelNode; 16];
+    zero_nodes(@mutable levels[..], 0u64);
+    let l0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable levels[..], 0u32, 0u32);
+    require_true(l0.status == |lv|::LEVEL_OK);
+    let l1: |lv|::LevelAllocResult = |lv|::level_constant(@mutable levels[..], l0.next_len, 1u32);
+    require_true(l1.status == |lv|::LEVEL_OK);
+    // Malformed compound level node (LEVEL_MAXIMUM pointing to an out-of-bounds child).
+    let bad_idx: u64 = l1.next_len as u64;
+    match bad_idx < 16u64 {
+        true -> {
+            levels[bad_idx] = |lv|::LevelNode {
+                tag: |lv|::LEVEL_MAXIMUM,
+                payload: 0u32,
+                left: 99u32,
+                right: l0.handle
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let bad_level_h: u32 = l1.next_len;
+    let llen: u32 = l1.next_len +% 1u32;
+
+    // 0 <= malformed compound level must fail closed rather than short-circuiting.
+    require_true(!|lv|::level_leq(@levels[..], llen, l0.handle, bad_level_h));
+
+    // Unknown sort kind must fail closed even when both sorts carry the same invalid kind.
+    let bad_sort_kind: |lv|::Sort = |lv|::Sort { kind: 99u8, level: l0.handle };
+    require_true(!|lv|::sorts_equal(@levels[..], llen, bad_sort_kind, bad_sort_kind));
+
+    mutable terms: [|tw|::TermNode; 32];
+    zero_terms(@mutable terms[..], 0u64);
+    mutable tlen: u32 = 0u32;
+
+    let r_two: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_TWO,
+            payload: 0u32,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_two.next_len;
+    let r_dummy: |tw|::TermOpResult = |tw|::term_push(@mutable terms[..], tlen, |tw|::term_node_dummy());
+    tlen = r_dummy.next_len;
+    let r_bad_sort: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SORT,
+            payload: 2u32,
+            c0: l0.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_bad_sort.next_len;
+    let r_c0_l0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 0u32,
+            c0: l0.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_c0_l0.next_len;
+    let r_c0_l1: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 0u32,
+            c0: l1.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_c0_l1.next_len;
+    let r_c0_l0_dup: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_CONSTANT,
+            payload: 0u32,
+            c0: l0.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_c0_l0_dup.next_len;
+    let r_type0: |tw|::TermOpResult = |tw|::term_push(
+        @mutable terms[..],
+        tlen,
+        |tw|::TermNode {
+            tag: |tw|::TERM_SORT,
+            payload: 0u32,
+            c0: l0.handle,
+            c1: 0u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    tlen = r_type0.next_len;
+
+    // `terms_structurally_equal` rejects equal OOB, dummy, invalid sort payload, and mismatched constant universe levels.
+    require_true(!|tc|::terms_structurally_equal(@terms[..], tlen, @levels[..], llen, 99u32, 99u32));
+    require_true(!|tc|::terms_structurally_equal(@terms[..], tlen, @levels[..], llen, r_dummy.handle, r_dummy.handle));
+    require_true(!|tc|::terms_structurally_equal(@terms[..], tlen, @levels[..], llen, r_bad_sort.handle, r_bad_sort.handle));
+    require_true(!|tc|::terms_structurally_equal(@terms[..], tlen, @levels[..], llen, r_c0_l0.handle, r_c0_l1.handle));
+    require_true(|tc|::terms_structurally_equal(@terms[..], tlen, @levels[..], llen, r_c0_l0.handle, r_c0_l0_dup.handle));
+
+    let decls: [|tw|::Declaration; 1] = [|tw|::Declaration { level_arity: 0u32, ty: r_two.handle, has_body: false, body: 0u32, kind: |tw|::DECL_ORDINARY }];
+    let empty_ctx: [u32; 0] = [];
+
+    // `check_inferred_sort` and `infer_leaf_type` reject malformed `TERM_SORT` payload > 1.
+    let sc_bad: |tc|::SortCheckResult = |tc|::check_inferred_sort(@mutable terms[..], tlen, @decls[..], r_bad_sort.handle, |tw|::budget_default());
+    require_true(sc_bad.status == |tc|::TYPE_ERR_INVALID_HANDLE);
+    let inf_bad: |tc|::JudgmentResult = |tc|::infer_leaf_type(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u64,
+        0u32,
+        r_bad_sort.handle,
+        |tw|::budget_default()
+    );
+    require_true(inf_bad.status == |tc|::TYPE_ERR_INVALID_HANDLE);
+
+    // `OP_CONVERT` fails closed on dummy-to-dummy, OOB-to-OOB, and constants with differing universe levels.
+    let conv_dummy: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_CONVERT,
+        r_dummy.handle,
+        r_dummy.handle,
+        r_two.handle,
+        |tw|::budget_default()
+    );
+    require_true(conv_dummy.status != |tc|::TYPE_OK || !conv_dummy.converted);
+
+    let conv_oob: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_CONVERT,
+        99u32,
+        99u32,
+        r_two.handle,
+        |tw|::budget_default()
+    );
+    require_true(conv_oob.status == |tc|::TYPE_ERR_INVALID_HANDLE);
+
+    let conv_const_diff: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_CONVERT,
+        r_c0_l0.handle,
+        r_c0_l1.handle,
+        r_two.handle,
+        |tw|::budget_default()
+    );
+    require_true(conv_const_diff.status == |tc|::TYPE_OK && !conv_const_diff.converted);
+
+    let conv_const_same: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_CONVERT,
+        r_c0_l0.handle,
+        r_c0_l0_dup.handle,
+        r_two.handle,
+        |tw|::budget_default()
+    );
+    require_true(conv_const_same.status == |tc|::TYPE_OK && conv_const_same.converted);
+
+    let conv_bad_sort: |tc|::JudgmentResult = |tc|::drive_judgment(
+        @mutable terms[..],
+        tlen,
+        @mutable levels[..],
+        llen,
+        @decls[..],
+        @empty_ctx[..],
+        0u32,
+        |tc|::OP_CONVERT,
+        r_bad_sort.handle,
+        r_bad_sort.handle,
+        r_type0.handle,
+        |tw|::budget_default()
+    );
+    require_true(conv_bad_sort.status == |tc|::TYPE_OK && !conv_bad_sort.converted);
+}

@@ -183,13 +183,22 @@ public machine seq_structurally_equal_dag(
     right: u32,
     scratch: @mutable StructuralEqScratch
 ) -> bool {
-    match left == right {
-        true -> true,
-        _ -> {
-            let eff: u64 = effective_term_len(terms, term_len);
-            scratch.pending[0u64] = PendingEntry { finish: false, left: left, right: right, depth: 0u32 };
-            walk(terms, eff, levels, level_len, scratch, 1u64, 0u64, 1024u64)
-        }
+    let eff: u64 = effective_term_len(terms, term_len);
+    let li: u64 = left as u64;
+    let ri: u64 = right as u64;
+    match li >= eff || ri >= eff {
+        true -> false,
+        _ ->
+            match left == right {
+                true -> {
+                    let n: |tw|::TermNode = terms[li];
+                    n.tag != |tw|::TERM_DUMMY && n.tag <= |tw|::TERM_CONSTANT && (n.tag != |tw|::TERM_SORT || n.payload <= 1u32)
+                },
+                _ -> {
+                    scratch.pending[0u64] = PendingEntry { finish: false, left: left, right: right, depth: 0u32 };
+                    walk(terms, eff, levels, level_len, scratch, 1u64, 0u64, 1024u64)
+                }
+            }
     }
 
     machine walk(
@@ -213,22 +222,28 @@ public machine seq_structurally_equal_dag(
                     _ -> {
                         let next_pending: u64 = pending_len - 1u64;
                         let top: PendingEntry = scratch.pending[next_pending];
-                        match top.left == top.right {
-                            true -> walk(terms, eff, levels, level_len, scratch, next_pending, complete_len, remaining_steps - 1u64),
+                        let li: u64 = top.left as u64;
+                        let ri: u64 = top.right as u64;
+                        match li >= eff || ri >= eff {
+                            true -> false,
                             _ ->
-                                match complete_contains_pair(@scratch.complete[..], complete_len, top.left, top.right, 0u32) {
-                                    true -> walk(terms, eff, levels, level_len, scratch, next_pending, complete_len, remaining_steps - 1u64),
+                                match top.left == top.right {
+                                    true -> {
+                                        let n: |tw|::TermNode = terms[li];
+                                        match n.tag != |tw|::TERM_DUMMY && n.tag <= |tw|::TERM_CONSTANT && (n.tag != |tw|::TERM_SORT || n.payload <= 1u32) {
+                                            true -> walk(terms, eff, levels, level_len, scratch, next_pending, complete_len, remaining_steps - 1u64),
+                                            _ -> false
+                                        }
+                                    },
                                     _ ->
-                                        match complete_len >= SEQ_MAX_COMPLETE {
-                                            true -> false,
-                                            _ -> {
-                                                scratch.complete[complete_len] = ShiftedKey { left: top.left, right: top.right, depth: 0u32 };
-                                                let next_complete: u64 = complete_len + 1u64;
-                                                let li: u64 = top.left as u64;
-                                                let ri: u64 = top.right as u64;
-                                                match li >= eff || ri >= eff {
+                                        match complete_contains_pair(@scratch.complete[..], complete_len, top.left, top.right, 0u32) {
+                                            true -> walk(terms, eff, levels, level_len, scratch, next_pending, complete_len, remaining_steps - 1u64),
+                                            _ ->
+                                                match complete_len >= SEQ_MAX_COMPLETE {
                                                     true -> false,
                                                     _ -> {
+                                                        scratch.complete[complete_len] = ShiftedKey { left: top.left, right: top.right, depth: 0u32 };
+                                                        let next_complete: u64 = complete_len + 1u64;
                                                         let ln: |tw|::TermNode = terms[li];
                                                         let rn: |tw|::TermNode = terms[ri];
                                                         match seq_payloads_equal(levels, level_len, ln, rn, 0u32, 0u32) {
@@ -238,7 +253,7 @@ public machine seq_structurally_equal_dag(
                                                                 match next_pending + cc > SEQ_MAX_PENDING {
                                                                     true -> false,
                                                                     _ -> {
-                                                                        let pushed: u64 = push_children_dag(ln, rn, cc, scratch, next_pending);
+                                                                        let pushed: u64 = push_children_dag(terms, eff, ln, rn, cc, scratch, next_pending);
                                                                         walk(
                                                                             terms,
                                                                             eff,
@@ -255,7 +270,6 @@ public machine seq_structurally_equal_dag(
                                                         }
                                                     }
                                                 }
-                                            }
                                         }
                                 }
                         }
@@ -266,13 +280,15 @@ public machine seq_structurally_equal_dag(
     }
 
     machine push_children_dag(
+        terms: @[|tw|::TermNode],
+        eff: u64,
         ln: |tw|::TermNode,
         rn: |tw|::TermNode,
         rem: u64,
         scratch: @mutable StructuralEqScratch,
         pending_len: u64
     ) -> u64
-        requires rem <= 4u64 && pending_len <= SEQ_MAX_PENDING && pending_len + rem <= SEQ_MAX_PENDING
+        requires eff <= terms.length && rem <= 4u64 && pending_len <= SEQ_MAX_PENDING && pending_len + rem <= SEQ_MAX_PENDING
         ensures result <= SEQ_MAX_PENDING
         terminates by rem
     {
@@ -282,12 +298,20 @@ public machine seq_structurally_equal_dag(
                 let slot: u64 = rem - 1u64;
                 let lc: u32 = |tw|::term_child_at(ln, slot);
                 let rc: u32 = |tw|::term_child_at(rn, slot);
-                match lc != rc {
+                let lci: u64 = lc as u64;
+                let can_skip: bool = match lc == rc && lci < eff {
+                    true -> {
+                        let cn: |tw|::TermNode = terms[lci];
+                        cn.tag != |tw|::TERM_DUMMY && cn.tag <= |tw|::TERM_CONSTANT && (cn.tag != |tw|::TERM_SORT || cn.payload <= 1u32)
+                    },
+                    _ -> false
+                };
+                match !can_skip {
                     true -> {
                         scratch.pending[pending_len] = PendingEntry { finish: false, left: lc, right: rc, depth: 0u32 };
-                        push_children_dag(ln, rn, slot, scratch, pending_len + 1u64)
+                        push_children_dag(terms, eff, ln, rn, slot, scratch, pending_len + 1u64)
                     },
-                    _ -> push_children_dag(ln, rn, slot, scratch, pending_len)
+                    _ -> push_children_dag(terms, eff, ln, rn, slot, scratch, pending_len)
                 }
             }
         }
