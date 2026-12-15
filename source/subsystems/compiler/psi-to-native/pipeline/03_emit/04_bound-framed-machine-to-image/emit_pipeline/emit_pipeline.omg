@@ -39,6 +39,7 @@ const MAX_TEXT_BYTES: u64 = 4096u64;
 const ARM64_OPC_ADD_X: u32 = 2332033024u32; // 0x8B00_0000
 const ARM64_OPC_SUB_X: u32 = 3405774848u32; // 0xCB00_0000
 const ARM64_OPC_MUL_X: u32 = 2600500224u32; // 0x9B00_7C00
+const ARM64_OPC_MNEG_X: u32 = 2600532992u32; // 0x9B00_FC00 (MSUB Xd, Xn, Xm, XZR)
 const ARM64_OPC_AND_X: u32 = 2315255808u32; // 0x8A00_0000
 const ARM64_OPC_ORR_X: u32 = 2852126720u32; // 0xAA00_0000
 const ARM64_OPC_ORN_X_ZR: u32 = 2854224864u32; // 0xAA20_03E0 (MVN Xd, Xm)
@@ -3672,7 +3673,7 @@ machine encode_aarch64_instruction(
                 }
             }
         },
-        op == |selected_ir|::SEL_OP_ADD_RR || op == |selected_ir|::SEL_OP_SUB_RR || op == |selected_ir|::SEL_OP_MUL_RR || op == |selected_ir|::SEL_OP_AND_RR || op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR -> {
+        op == |selected_ir|::SEL_OP_ADD_RR || op == |selected_ir|::SEL_OP_SUB_RR || op == |selected_ir|::SEL_OP_MUL_RR || op == |selected_ir|::SEL_OP_MNEG || op == |selected_ir|::SEL_OP_AND_RR || op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR -> {
             transition dst > 30u8 || lhs > 30u8 || rhs > 30u8 {
                 true -> EncodeCursor {
                         status: EMIT_REFUSAL_INVALID_PREG,
@@ -3767,6 +3768,7 @@ machine encode_aarch64_instruction(
                                 |selected_ir|::SEL_OP_ADD_RR -> ARM64_OPC_ADD_X,
                                 |selected_ir|::SEL_OP_SUB_RR -> ARM64_OPC_SUB_X,
                                 |selected_ir|::SEL_OP_MUL_RR -> ARM64_OPC_MUL_X,
+                                |selected_ir|::SEL_OP_MNEG -> ARM64_OPC_MNEG_X,
                                 |selected_ir|::SEL_OP_AND_RR -> ARM64_OPC_AND_X,
                                 |selected_ir|::SEL_OP_OR_RR -> ARM64_OPC_ORR_X,
                                 _ -> ARM64_OPC_EOR_X

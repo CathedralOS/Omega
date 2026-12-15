@@ -3381,3 +3381,35 @@ public machine test_emit_x86_64_push_pop_callee_saved_prologue_and_epilogue(
         && bufs.workspace.text_bytes[8] == 131u8 && bufs.workspace.text_bytes[9] == 196u8 && bufs.workspace.text_bytes[10] == 16u8 && bufs.workspace.text_bytes[11] == 65u8
         && bufs.workspace.text_bytes[12] == 92u8 && bufs.workspace.text_bytes[13] == 91u8 && bufs.workspace.text_bytes[14] == 195u8,);
 }
+
+public machine test_emit_aarch64_sel_op_mneg(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // AArch64: MNEG X0, X1, X2 (MSUB X0, X1, X2, XZR) = 0x9B02_FC20 (20 FC 02 9B, 4B) + RET (4B) = 8 bytes!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 1u64;
+    bufs.bound.blocks[0].instructions_len = 1u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MNEG,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(img.admitted && img.text_byte_length == 8u64);
+    require_ok(bufs.workspace.text_bytes[0] == 32u8 && bufs.workspace.text_bytes[1] == 252u8 && bufs.workspace.text_bytes[2] == 2u8 && bufs.workspace.text_bytes[3] == 155u8,);
+}
