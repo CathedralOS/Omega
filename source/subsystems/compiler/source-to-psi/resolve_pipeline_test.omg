@@ -489,7 +489,7 @@ public machine test_indexed_domain_folds_and_binds_multiple_constants()
     require_ok(workspace.lowered.insts[4].op == |lpir|::OP_LE && workspace.lowered.insts[4].arg_b == 3);
 }
 
-public machine test_indexed_domain_rejects_overflow_and_unbound_arguments()
+public machine test_indexed_domain_rejects_overflow_and_undefined_constants()
     satisfies ResolvePipelineTests::run
     crashes? Trap
 {
@@ -501,8 +501,18 @@ public machine test_indexed_domain_rejects_overflow_and_unbound_arguments()
         |envelope|::ParseThroughCheckResult::PrepareRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_DIV_BY_ZERO),
         _ -> require_ok(false)
     };
-    let symbolic: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f<const K: u64>(x: u64) -> bool { x in AtMost::<K> }";
-    require_ok(|envelope|::parse_through_check_text(symbolic, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+}
+
+public machine test_indexed_domain_keeps_an_uninstantiated_parameter_symbolic()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let symbolic: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f<const K: u64>(x: u64) -> bool { x in AtMost::<K> } machine g() -> u64 { 42u64 }";
+    require_ok(|envelope|::parse_through_check_text(symbolic, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.prepared.metrics.domain_checks_count == 1);
+    require_ok(workspace.lowered.machine_count == 1 && workspace.lowered.inst_count == 1);
+    require_ok(workspace.lowered.insts[0].op == |lpir|::OP_CONST_UINT && workspace.lowered.insts[0].imm_u64 == 42);
 }
 
 public machine test_indexed_domain_requires_parameters_in_declaration_order()
