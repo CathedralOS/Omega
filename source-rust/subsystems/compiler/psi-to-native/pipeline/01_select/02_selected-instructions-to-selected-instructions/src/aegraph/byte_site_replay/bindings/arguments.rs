@@ -1,5 +1,6 @@
 //! Compare direct parameter copies against ordered arguments captured
 //! before inlining. A matching word range never identifies an argument.
+mod guarded;
 use super::Input;
 
 type Key = (u64, u64, usize);
@@ -81,6 +82,7 @@ pub(in super::super) struct Arguments {
     unresolved: usize,
     unresolved_disagreements: usize,
     slots: Vec<Argument>,
+    groups: Vec<guarded::Group>,
 }
 
 fn scalar_field<Value: std::str::FromStr>(text: &str, prefix: &str, suffix: &str) -> Option<Value> {
@@ -138,6 +140,7 @@ impl Arguments {
         );
         Self {
             total,
+            groups: Vec::new(),
             slots,
             disagreements: 0,
             unresolved: 0,
@@ -151,6 +154,18 @@ impl Arguments {
         let slots = &mut self.slots[start..end];
         if slots.is_empty() {
             return;
+        }
+        let mut guarded = Vec::new();
+        for group in self
+            .groups
+            .iter_mut()
+            .filter(|group| group.caller == caller)
+        {
+            group.attempts += 1;
+            if let Some(copies) = group.check(input, stream) {
+                group.visits += 1;
+                guarded.extend(copies);
+            }
         }
         let registers = stream
             .split('!')
@@ -250,7 +265,11 @@ impl Arguments {
                     && [incoming, parent, result]
                         .iter()
                         .all(|fields| fields[1] == result[1] && fields[2] == argument.scalar);
-                if !argument.anchor.identifies(body, offset, *destination) {
+                let matched = guarded.iter().position(|copy| *copy == (row.id, slot));
+                if let Some(index) = matched {
+                    guarded.swap_remove(index);
+                }
+                if matched.is_none() && !argument.anchor.identifies(body, offset, *destination) {
                     self.unresolved += 1;
                     self.unresolved_disagreements += usize::from(!agrees);
                 } else if agrees {
@@ -264,6 +283,7 @@ impl Arguments {
                 }
             }
         }
+        assert!(guarded.is_empty(), "unmatched guarded scalar copy");
     }
 
     pub(in super::super) fn check_totals(&self, slots: usize, forwarded: usize) {

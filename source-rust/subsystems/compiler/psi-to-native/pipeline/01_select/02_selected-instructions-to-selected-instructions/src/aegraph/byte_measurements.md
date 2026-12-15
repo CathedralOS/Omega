@@ -190,6 +190,21 @@ A candidate copy has a single operation in common with its block terminator and 
 
 Nested expansions can inherit their parent's operation and formal numbering. The entry field records `leaf` when the callee has no reached invocations. Otherwise, for an entry beginning with consecutive copies followed by an immediate or zero comparison, the compared parameter can carry the copy count, zero-based ordinal and comparison opcode. Replay looks for the same sequence, operation, immediate and direct use of the receiver. All other nested cases carry `nested` or lack a matching sequence. Count these copies and their differences separately as unresolved. A disagreement on an identified copy stops the audit for inspection.
 
+On x86-64, combine `OMEGA_DAG_PSI_ENTRIES=1`, `OMEGA_DAG_REQUIRE_SEALED=1`,
+`OMEGA_DAG_REQUIRE_VISITS=1` and `OMEGA_DAG_REQUIRE_FINAL_OPERANDS=1`
+with the argument audit to resolve groups of nested copies. The verifier
+derives the ordered arguments and a callee entry test of the form
+`unsigned_constant < u64_parameter` from sealed Psi. The adjusted threshold
+must fit in 16 bits. For direct calls with register forwards in this domain,
+a published caller with an omitted callee needs a unique matching group
+at every visit and at publication. The verifier checks consecutive copies,
+caller entry views, unique writers, formal positions, the compared receiver,
+the immediate, the flag dependency and the unsigned branch. A computed
+comparison input identifies the group by its value and writer. This check
+does not establish the computation of that input. Other computed arguments
+are outside the group. The `DAG guarded scalar groups` line counts these
+calls and their forwarded slots once, regardless of visit count.
+
 The `DAG inline arguments` line counts distinct slots with agreement and observed copies separately. The `without_inline_copy` count includes retained calls. A slot can have multiple copies. This structural check cannot distinguish identical nested sequences, detect every missing copy, establish a bijection of expansions or prove physical ABI delivery. It supplies no range premise or additional credit in region, token or price measurements.
 
 ### Invocation evidence before claiming entry bounds

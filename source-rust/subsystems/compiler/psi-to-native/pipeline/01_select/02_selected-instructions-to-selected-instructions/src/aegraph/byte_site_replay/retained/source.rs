@@ -140,7 +140,10 @@ pub(in crate::aegraph::byte_site_replay) fn check_site(
     );
 }
 
-pub(super) fn definition(machine: &TerminalMachine, value: ValueId) -> Option<&OperationKind> {
+pub(in crate::aegraph::byte_site_replay) fn definition(
+    machine: &TerminalMachine,
+    value: ValueId,
+) -> Option<&OperationKind> {
     machine
         .operations()
         .find(|operation| {
