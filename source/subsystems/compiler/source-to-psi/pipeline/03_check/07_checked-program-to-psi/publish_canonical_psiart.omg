@@ -758,7 +758,10 @@ machine emit_field(
                 |storage|::fixed_storage_scalar(inst.type_id) == |typed_table|::TYPE_NONE -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE) ->
                     invalid,
-                write && (stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types, inst.arg_b))) -> invalid,
+                write && ((inst.arg_b as u64) > slot || stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types, inst.arg_b))) ->
+                    invalid,
+                count > 16 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || count > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first ->
+                    block_state_error(CANONICAL_PUB_CAPACITY),
                 target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length || !|projection|::append_prefix(@path, @mutable workspace.input, count) ->
                     block_state_error(CANONICAL_PUB_CAPACITY),
                 _ -> {

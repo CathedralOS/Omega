@@ -1430,7 +1430,19 @@ public machine test_record_parameters_publish_child_storage_once(
     let read: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_READ, |typed_table|::TYPE_U64, nested, 0, 0);
     _ = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_FIELD_WRITE, |typed_table|::TYPE_U64, nested, read, 0);
     program.blocks[0].term_val_a = read;
-    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    let publication: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    let n: u64 = publication.result.written;
+    require_ok(publication.result.ok && n > 0 && n <= bufs.out_bytes.length);
+    require_ok(local_admission(@bufs.out_bytes[..n], @publication.closed_module.identity, 1, 1));
     require_ok(bufs.workspace.input.struct_op_count == 2);
     let load: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[0];
     let store: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[1];
@@ -1441,6 +1453,14 @@ public machine test_record_parameters_publish_child_storage_once(
     program.insts[5].arg_b = 1;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     program.insts[5].arg_b = 0;
+
+    // A shared root may be read, but it cannot authorize this store.
+    let shared: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, parent, |typed_table|::REF_ACCESS_SHARED, 0);
+    program.locals[0].type_id = shared;
+    program.insts[3].type_id = shared;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.locals[0].type_id = borrow;
+    program.insts[3].type_id = borrow;
 
     // The next publication must derive its own storage, even with reused type IDs.
     program.fields[1].symbol = payload;
