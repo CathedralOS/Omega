@@ -5,14 +5,14 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "admit_native_pipeline" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../abstract-lowering" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../calling-policy-plans" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../calling-policy-selection" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../abstract_lowering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../calling_policy_plans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../calling_policy_plans/calling-policy-selection" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../execution-scope" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../machine-and-scalar-lowering" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../program-entry" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../storage-lowering" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-supply" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../abstract_lowering/machine-and-scalar-lowering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../program_entry" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../abstract_lowering/storage-lowering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target_supply" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/abstract-operations" }));
     _ = builder.tests.group::<|test|::AdmitPipelineTests::run, |test|::with_admit_bufs>();
 }
