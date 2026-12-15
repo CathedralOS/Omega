@@ -32,6 +32,7 @@ Write the [experiment record](references/experiment.md) before changing code. Se
 | Source analysis takes minutes | Compare source publication with explicit admission and inspection of its Psi. Optimize the phase that consumed the time. |
 | Many packages repeat the same work | Count distinct immutable inputs, exact matches, misses, restores and bytes copied. Vary package count and shared fan-out independently. |
 | A costly helper runs twice | Time construction and repeat lookups separately. Trace which parts each later consumer reads. Check whether deferral avoids work or moves it to another stage. |
+| A batch waits for its slowest job | [Check the proposed schedule](references/experiment.md#check-the-worker-budget) against the actual workers, dependency order and live inputs before changing the scheduler. |
 | Peak RSS rises during lowering | Inspect owners live across the transition. Release one proven last use and check whether the high-water mark moved to a different stage. |
 | Wall time falls while CPU work rises | Compare serial and bounded concurrent execution, worker overlap, retained inputs and the first refusal in traversal order. |
 | A tuned build wins once | Recheck the ordinary profile, repeat in reversed order and inspect the full distribution. Keep the complete settings of each observation. |

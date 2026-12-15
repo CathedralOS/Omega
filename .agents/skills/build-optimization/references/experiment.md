@@ -63,6 +63,16 @@ test "$status" -eq 0 && test -s "$run/report.omanalysis"
 
 Read the status even if there are timings. For unchanged source correspondence, compare reports with `cmp "$baseline/report.omanalysis" "$candidate/report.omanalysis"`. Compare emitted Psi separately with identical emission options. For proof counts select the same Product on both sides. For refusals, verify the failing stage, reason, source span, exit code and absence of a new artifact. For a warm pair, prime each variant separately and retain its own cache while writing observations to fresh output directories.
 
+## Check the worker budget
+
+Before building a scheduling change, replay one representative trace on paper or with the existing profiler.
+
+1. Record when each job becomes eligible, opens, starts work, finishes and releases its inputs. Mark why the group waited, including dependency reads and ordered commits. Count the coordinator and nested work against the same pool when they use it.
+2. Reconstruct the observed wall time first. Use intervals on a common clock. Summing overlapping job durations overstates elapsed time. Gaps between jobs can contain nested work, so verify idle time with CPU evidence.
+3. Try the proposed order with the observed durations. Bound both active workers and retained inputs. A completed job waiting to commit can still occupy a slot. Preserve dependency and refusal order. Compare the estimated saving with the target gap and identify omitted costs. Only paired executions can establish a speedup.
+
+Suppose four independent jobs each occupy one worker for 10 ms. Opening the next job takes 3 ms of CPU time on the same four-worker pool. A prediction that all five operations finish in 10 ms requires 43 ms of CPU time when only 40 ms are available. If the four jobs start together and run uninterrupted, opening must wait for a worker and finishes at 13 ms.
+
 ## Replay a populated cache
 
 Test each variant separately in a disposable checkout or fixture. Keep the input path fixed, start a fresh process for each observation and use a new output directory every time.
