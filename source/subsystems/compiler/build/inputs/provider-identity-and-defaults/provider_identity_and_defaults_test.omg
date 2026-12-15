@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -228,4 +227,78 @@ machine test_default_reach_and_custody()
         2u64
     );
     assert_true(sliced_miss.defaults_status == |provider_identity_and_defaults|::DEFAULTS_READY && !sliced_miss.reached && sliced_miss.requires_subject_filter);
+}
+
+machine test_fail_closed_owner_tags_and_anonymous_digest_normalization()
+    satisfies BuildProviderIdentityAndDefaultsTests::run
+    crashes? Trap
+{
+    // Invalid owner frame zeroes all tags.
+    let bad_frame: |provider_identity_and_defaults|::SourceOwnerFrame = |provider_identity_and_defaults|::encode_source_owner(true, 9u8, 9u8, 9u8);
+    assert_true(!bad_frame.valid && bad_frame.byte_count == 0u64 && bad_frame.presence_tag == 0u8 && bad_frame.scope_tag == 0u8 && bad_frame.origin_tag == 0u8
+        && bad_frame.stratum_tag == 0u8);
+
+    let empty_entry: |provider_identity_and_defaults|::SourceIdentityEntry = |provider_identity_and_defaults|::SourceIdentityEntry {
+        source_identifier: 0u64,
+        path_digest: 0u64,
+        package_root_digest: 0u64,
+        has_package_identity: false,
+        package_identity_digest: 0u64,
+        dependency_scope: 0u8,
+        source_origin: 0u8,
+        resolution_stratum: 0u8,
+        content_digest: 0u64
+    };
+    mutable pool: [|provider_identity_and_defaults|::SourceIdentityEntry; 2] = [empty_entry, empty_entry];
+
+    // Invalid owner tag fails closed without mutating pool.
+    let bad_source: |provider_identity_and_defaults|::SourceIdentityEntry = |provider_identity_and_defaults|::SourceIdentityEntry {
+        source_identifier: 1u64,
+        path_digest: 10u64,
+        package_root_digest: 20u64,
+        has_package_identity: false,
+        package_identity_digest: 0u64,
+        dependency_scope: 0u8,
+        source_origin: 99u8,
+        resolution_stratum: 0u8,
+        content_digest: 30u64
+    };
+    let bad_res: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
+        @mutable pool[..],
+        0u64,
+        bad_source
+    );
+    assert_true(bad_res.status == |provider_identity_and_defaults|::INTERN_STATUS_INVALID_OWNER && bad_res.next_pool_count == 0u64);
+
+    // Anonymous sources ignore stale package_identity_digest and normalize stored digest to 0.
+    let anon_a: |provider_identity_and_defaults|::SourceIdentityEntry = |provider_identity_and_defaults|::SourceIdentityEntry {
+        source_identifier: 1u64,
+        path_digest: 10u64,
+        package_root_digest: 20u64,
+        has_package_identity: false,
+        package_identity_digest: 777u64,
+        dependency_scope: |provider_identity_and_defaults|::DEPENDENCY_SCOPE_PRODUCT,
+        source_origin: |provider_identity_and_defaults|::SOURCE_ORIGIN_USER,
+        resolution_stratum: |provider_identity_and_defaults|::STRATUM_BASE,
+        content_digest: 30u64
+    };
+    let anon_b: |provider_identity_and_defaults|::SourceIdentityEntry = |provider_identity_and_defaults|::SourceIdentityEntry {
+        source_identifier: 2u64,
+        path_digest: 10u64,
+        package_root_digest: 20u64,
+        has_package_identity: false,
+        package_identity_digest: 888u64,
+        dependency_scope: |provider_identity_and_defaults|::DEPENDENCY_SCOPE_PRODUCT,
+        source_origin: |provider_identity_and_defaults|::SOURCE_ORIGIN_USER,
+        resolution_stratum: |provider_identity_and_defaults|::STRATUM_BASE,
+        content_digest: 30u64
+    };
+    let r1: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(@mutable pool[..], 0u64, anon_a);
+    assert_true(r1.status == |provider_identity_and_defaults|::INTERN_STATUS_INSERTED && pool[0u64].package_identity_digest == 0u64);
+    let r2: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
+        @mutable pool[..],
+        r1.next_pool_count,
+        anon_b
+    );
+    assert_true(r2.status == |provider_identity_and_defaults|::INTERN_STATUS_HIT && r2.slot_identifier == 0u64 && r2.next_pool_count == 1u64);
 }
