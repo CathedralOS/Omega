@@ -35,7 +35,14 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
         )
     } else if after_let.at_punctuation(PunctuationKind::LeftParen) {
         if opens_proof_output_binding(after_let) {
-            return Ok(try_parse_proof_output_binding(syntax_trees, after_let));
+            // The selectors precede the call. A non-call or a missing terminator
+            // must discard both before the ordinary local parser takes over.
+            let checkpoint = syntax_trees.append_checkpoint();
+            let binding = try_parse_proof_output_binding(syntax_trees, after_let);
+            if binding.is_none() {
+                syntax_trees.rewind_appended(checkpoint);
+            }
+            return Ok(binding);
         }
         let (pattern, rest) =
             crate::patterns::positional::parse_positional_pattern(syntax_trees, after_let)?;
@@ -304,14 +311,16 @@ fn try_parse_proof_output_binding<'tokens, 'source>(
     let mut rest = after_let
         .take_punctuation(PunctuationKind::LeftParen, "(")
         .ok()?;
-    let mut bindings = Vec::new();
+    let mut bindings = HandleSpan::empty();
 
     if !rest.at_punctuation(PunctuationKind::Semicolon) {
         let (binding, next) = rest.take_identifier().ok()?;
-        bindings.push(TableProofOutputSelector {
-            output_field: Identifier::generated("value"),
-            binding,
-        });
+        bindings.push_contiguous(syntax_trees.statements.insert_proof_output_selector(
+            TableProofOutputSelector {
+                output_field: Identifier::generated("value"),
+                binding,
+            },
+        ));
         rest = next;
     }
     if !rest.at_punctuation(PunctuationKind::Semicolon) {
@@ -328,10 +337,12 @@ fn try_parse_proof_output_binding<'tokens, 'source>(
         }
         rest = next.take_punctuation(PunctuationKind::Colon, ":").ok()?;
         let (binding, next) = rest.take_identifier().ok()?;
-        bindings.push(TableProofOutputSelector {
-            output_field,
-            binding,
-        });
+        bindings.push_contiguous(syntax_trees.statements.insert_proof_output_selector(
+            TableProofOutputSelector {
+                output_field,
+                binding,
+            },
+        ));
         if next.at_punctuation(PunctuationKind::Comma) {
             rest = next.take_punctuation(PunctuationKind::Comma, ",").ok()?;
         } else if next.at_punctuation(PunctuationKind::RightParen) {
@@ -363,10 +374,7 @@ fn try_parse_proof_output_binding<'tokens, 'source>(
     let statement = syntax_trees
         .statements
         .insert(StatementNode::ProofOutputBindingStatement(
-            TableProofOutputBindingStatement {
-                bindings: bindings.into_boxed_slice(),
-                call,
-            },
+            TableProofOutputBindingStatement { bindings, call },
         ));
     let statement = syntax_trees.items.append_statement_handle(statement);
     Some((HandleSpan::from_parts(statement, 1), rest))
@@ -396,6 +404,48 @@ mod tests {
     use super::*;
     use crate::frontend_fixture::Lexer;
     use source_text::SourceId;
+
+    #[test]
+    fn rejected_proof_outputs_leave_no_selector_or_call_rows() {
+        let source_id = SourceId::default();
+        let mut trees = SyntaxTrees::new(source_id);
+        let mut parse = |source: &str| {
+            let tokens = Lexer::new(source).tokenize().unwrap();
+            let input = Input::new(source_id, &tokens, &mut trees);
+            let before = trees.expressions.expression_count();
+            let Some((statements, _)) = parse_data_pattern_let(&mut trees, input).unwrap() else {
+                assert_eq!(trees.expressions.expression_count(), before);
+                return None;
+            };
+            let [statement] = trees.items.statements(statements) else {
+                panic!("expected one proof output statement");
+            };
+            let StatementNode::ProofOutputBindingStatement(output) =
+                trees.statements.statement(*statement)
+            else {
+                panic!("expected proof outputs");
+            };
+            Some(output.bindings)
+        };
+        let first = parse("let (result;) = produce();").unwrap();
+        assert!(parse("let (ignored; proof: ) = produce();").is_none());
+        assert!(parse("let (ignored;) = produce().field;").is_none());
+        assert!(parse("let (; proof: ignored) = produce()").is_none());
+        let next = parse("let (; proof: checked) = produce();").unwrap();
+        assert_eq!(next.start().arena_index(), first.start().arena_index() + 1);
+        assert_eq!(
+            trees.statements.proof_output_selectors(first)[0]
+                .binding
+                .as_str(&trees),
+            "result"
+        );
+        assert_eq!(
+            trees.statements.proof_output_selectors(next)[0]
+                .binding
+                .as_str(&trees),
+            "checked"
+        );
+    }
 
     #[test]
     fn named_rows_limit_duplicate_checks_to_the_current_pattern() {

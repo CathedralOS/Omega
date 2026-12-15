@@ -352,8 +352,11 @@ mod statement_nodes {
             StatementNode::ProofOutputBindingStatement(binding) => {
                 let call = lower_statement_expression(lowerer, syntax_trees, binding.call)?;
                 let mut runtime_value = None;
-                let mut selectors = Vec::with_capacity(binding.bindings.len());
-                for entry in &binding.bindings {
+                let outputs = syntax_trees
+                    .statements
+                    .proof_output_selectors(binding.bindings);
+                let mut selectors = Vec::with_capacity(outputs.len());
+                for entry in outputs {
                     let output_field_str = entry.output_field.as_str(syntax_trees);
                     let binding_str = entry.binding.as_str(syntax_trees);
                     if binding_str != "_" {

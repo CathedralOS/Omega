@@ -168,6 +168,23 @@ public data StatementTable {
     generated_names: |ids|::IdentifierTextArena;
 }
 
+// Proof outputs share one statement page. A full page leaves the previous
+// bindings intact so the sequence can rewind to its saved selector count.
+public machine insert_proof_output_selector(
+    table: @mutable StatementTable,
+    selector: TableProofOutputSelector
+) -> bool {
+    let slot: u32 = table.selector_count;
+    transition (slot as u64) < table.selectors.length && slot < 4294967295u32 {
+        false -> false,
+        true -> {
+            table.selectors[slot as u64] = selector;
+            table.selector_count = slot + 1u32;
+            true
+        }
+    }
+}
+
 public data TableAssignment [copy] {
     target: |rel|::PageHandle;
     value: |rel|::PageHandle;

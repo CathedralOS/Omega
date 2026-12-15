@@ -474,7 +474,13 @@ impl SyntaxCopy<'_> {
             }),
             StatementNode::ProofOutputBindingStatement(binding) => {
                 StatementNode::ProofOutputBindingStatement(TableProofOutputBindingStatement {
-                    bindings: binding.bindings.clone(),
+                    bindings: self.statements.insert_proof_output_selectors(
+                        other
+                            .statements
+                            .proof_output_selectors(binding.bindings)
+                            .iter()
+                            .cloned(),
+                    ),
                     call: self.copy_expression_handle(other, binding.call),
                 })
             }

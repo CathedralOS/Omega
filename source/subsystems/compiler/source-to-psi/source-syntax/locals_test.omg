@@ -166,7 +166,7 @@ public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "machine f() { let (v; proof: p, proof: q,) = |lib|::g(1; fact); let (; ok: x) = f(); let (n;) = f(); } use lib.omg;";
+    let source: @[u8] = "machine inspect() { let (result; proof: checked, proof: verified,) = |support|::produce(1; fact); let (; ok: accepted) = produce(); let (total;) = produce(); } use support.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.count == 3 && file.roots.tables.statements.selector_count == 5);
     let mixed: |flow|::TableProofOutputBindingStatement = outputs(file.roots.tables.statements.statements[0]);
@@ -174,19 +174,19 @@ public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
     let first: |flow|::TableProofOutputSelector = file.roots.tables.statements.selectors[0];
     check(first.output_field.kind == |ids|::IDENT_KIND_OWNED && first.output_field.owned_start == 0 && first.output_field.owned_len == 5);
     check(|keywords|::lexeme_equals(@file.roots.tables.statements.generated_names.owned_bytes[..5], "value"));
-    check(first.binding.source_span.span.start == 19 && first.binding.source_gen == 1);
-    check(file.roots.tables.statements.selectors[1].output_field.source_span.span.start == 22);
-    check(file.roots.tables.statements.selectors[1].binding.source_span.span.start == 29);
-    check(file.roots.tables.statements.selectors[2].binding.source_span.span.start == 39);
-    let id: u64 = mixed.call.arena_index as u64;
-    check(id > 0 && id <= file.roots.tables.expressions.nodes.length && (file.roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Call));
+    check(first.binding.source_span.span.start == 25 && first.binding.source_gen == 1);
+    check(file.roots.tables.statements.selectors[1].output_field.source_span.span.start == 33);
+    check(file.roots.tables.statements.selectors[1].binding.source_span.span.start == 40);
+    check(file.roots.tables.statements.selectors[2].binding.source_span.span.start == 56);
+    let call_index: u64 = mixed.call.arena_index as u64;
+    check(call_index > 0 && call_index <= file.roots.tables.expressions.nodes.length && (file.roots.tables.expressions.nodes[call_index - 1] in |values|::ExpressionNode::Call));
     check(file.roots.tables.expressions.evidence_count == 1 && file.roots.imports[0].qualifiers.count == 1);
     let proof_only: |flow|::TableProofOutputBindingStatement = outputs(file.roots.tables.statements.statements[1]);
     let value_only: |flow|::TableProofOutputBindingStatement = outputs(file.roots.tables.statements.statements[2]);
     check(proof_only.bindings.start.arena_index == 4 && proof_only.bindings.count == 1);
     check(value_only.bindings.start.arena_index == 5 && value_only.bindings.count == 1);
     check(file.roots.tables.statements.selectors[4].output_field.owned_start == 5);
-    check(|syntax|::parse_text("machine g() {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine reset() {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.selector_count == 0 && file.roots.tables.statements.generated_names.owned_len == 0);
 
     machine outputs(
@@ -208,9 +208,9 @@ public machine test_failed_proof_output_sequence_restores_selector_page()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("machine g() { let (v;) = f(); }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("machine inspect() { let (result;) = produce(); }", @mutable file) in |syntax|::ParseResult::Complete);
     let before: u64 = file.roots.tables.expressions.count;
-    let source: @[u8] = "let (x; p: y) = g(); let (z;) = f().x; }";
+    let source: @[u8] = "let (result; proof: checked) = produce(); let (ignored;) = produce().field; }";
     let scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable file.tokens);
     check(scan.status == |lexer|::OK);
     let start: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
@@ -220,6 +220,13 @@ public machine test_failed_proof_output_sequence_restores_selector_page()
     file.roots.tables.statements.selector_count = 127u32;
     check(|sequence|::parse_statements(source, @file.tokens, start, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Incomplete);
     check(file.roots.tables.statements.selector_count == 127 && file.roots.tables.statements.generated_names.owned_len == 5);
+    let retry: @[u8] = "let (; proof: checked) = produce(); }";
+    let retry_scan: |lexer|::LexResult = |lexer|::lex_unit_reusing(retry, @mutable file.tokens);
+    check(retry_scan.status == |lexer|::OK);
+    let opening: |input|::ParserCursor = |input|::cursor_new(@file.tokens, 1u32);
+    check(|sequence|::parse_statements(retry, @file.tokens, opening, 1u32, false, @mutable file.roots.tables) in |sequence|::Result::Parsed);
+    check(file.roots.tables.statements.selector_count == 128);
+    check(file.roots.tables.statements.selectors[127].binding.source_span.span.start == 14);
 }
 
 public machine test_positional_binding_captures_computed_subject_once()

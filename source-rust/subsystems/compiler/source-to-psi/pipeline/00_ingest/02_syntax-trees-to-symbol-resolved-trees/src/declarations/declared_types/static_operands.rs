@@ -420,8 +420,9 @@ impl Expansion<'_, '_> {
                 Self::retain_opening_names(syntax, local.type_reference, bound);
             }
             StatementNode::ProofOutputBindingStatement(output) => bound.extend(
-                output
-                    .bindings
+                syntax
+                    .statements
+                    .proof_output_selectors(output.bindings)
                     .iter()
                     .map(|selector| selector.binding.as_str(syntax).to_owned()),
             ),

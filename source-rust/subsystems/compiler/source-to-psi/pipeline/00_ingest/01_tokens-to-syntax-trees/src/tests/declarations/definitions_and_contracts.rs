@@ -1638,11 +1638,25 @@ fn proof_output_binding_separates_type_and_prop_lanes() {
             _ => None,
         })
         .expect("one internal proof-output binding carrier");
-    assert_eq!(package.bindings.len(), 2);
-    assert_eq!(package.bindings[0].output_field.as_str(&parsed), "value");
-    assert_eq!(package.bindings[0].binding.as_str(&parsed), "value");
-    assert_eq!(package.bindings[1].output_field.as_str(&parsed), "proof");
-    assert_eq!(package.bindings[1].binding.as_str(&parsed), "local_proof");
+    let selectors = parsed.statements.proof_output_selectors(package.bindings);
+    assert_eq!(selectors.len(), 2);
+    assert_eq!(selectors[0].output_field.as_str(&parsed), "value");
+    assert_eq!(selectors[0].binding.as_str(&parsed), "value");
+    assert_eq!(selectors[1].output_field.as_str(&parsed), "proof");
+    assert_eq!(selectors[1].binding.as_str(&parsed), "local_proof");
+
+    let mut copied = syntax_trees::SyntaxTrees::new(Default::default());
+    let statements = parsed.items.statements(state.statements);
+    copied.copy_statements_from(&parsed, statements);
+    let second = copied.copy_statements_from(&parsed, statements);
+    let StatementNode::ProofOutputBindingStatement(output) = copied.statements.statement(second[0])
+    else {
+        panic!("expected a copied proof output binding");
+    };
+    assert_eq!(output.bindings.start().arena_index(), 3);
+    let selectors = copied.statements.proof_output_selectors(output.bindings);
+    assert_eq!(selectors[0].output_field.as_str(&copied), "value");
+    assert_eq!(selectors[1].binding.as_str(&copied), "local_proof");
 }
 
 #[test]
