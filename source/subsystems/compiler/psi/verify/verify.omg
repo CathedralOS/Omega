@@ -127,7 +127,7 @@ machine to_closed_identity(
     }
 }
 
-public machine build_manifest_from_summary(
+machine build_manifest_from_summary(
     artifact_bytes: @[u8],
     summary: @|module_inspection|::ModuleSummary,
     digest: @mutable |digest_encoder|::DomainDigestEncoder
@@ -197,12 +197,18 @@ machine verify_manifest_matches_expected(
     }
 }
 
-// Compute the canonical BLAKE3 artifact manifest for a valid PSIART artifact.
-public machine compute_artifact_manifest(
+public data ManifestInspection {
+    case Inspected(value: |artifact_envelope|::TerminalArtifactManifest);
+    case Failed(reason: |module_inspection|::ModuleInspection);
+}
+
+// Return the original codec refusal so callers can report the same failure
+// as inspection, without decoding again or projecting verifier scratch.
+public machine inspect_artifact_manifest(
     artifact_bytes: @[u8],
     limits: |closed_module|::PsiLoadLimits,
     workspace: @mutable PsiVerifyWorkspace
-) -> |artifact_envelope|::TerminalArtifactManifest {
+) -> ManifestInspection {
     match |module_inspection|::read(
             artifact_bytes,
             limits,
@@ -211,8 +217,23 @@ public machine compute_artifact_manifest(
             @mutable workspace.published_metadata,
             @mutable workspace.catalog_tables
         ) {
-        |module_inspection|::ModuleInspection::Module { summary } -> build_manifest_from_summary(artifact_bytes, @summary, @mutable workspace.digest),
-        _ -> zero_value::<|artifact_envelope|::TerminalArtifactManifest>()
+        |module_inspection|::ModuleInspection::Module { summary } ->
+            ManifestInspection::Inspected {
+                value: build_manifest_from_summary(artifact_bytes, @summary, @mutable workspace.digest)
+            },
+        reason -> ManifestInspection::Failed { reason: reason }
+    }
+}
+
+// Compute the canonical BLAKE3 artifact manifest for a valid PSIART artifact.
+public machine compute_artifact_manifest(
+    artifact_bytes: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    workspace: @mutable PsiVerifyWorkspace
+) -> |artifact_envelope|::TerminalArtifactManifest {
+    match inspect_artifact_manifest(artifact_bytes, limits, workspace) {
+        ManifestInspection::Inspected { value } -> value,
+        ManifestInspection::Failed { reason as _ } -> zero_value::<|artifact_envelope|::TerminalArtifactManifest>()
     }
 }
 
