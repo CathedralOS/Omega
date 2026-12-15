@@ -6,6 +6,7 @@ public const PREP_ERR_NO_OWNER_GEOMETRY: u32 = 1u32;
 public const PREP_ERR_OPEN_LEASE_NEEDS_PREP: u32 = 2u32;
 public const PREP_ERR_STEP_NEEDS_UNIQUE_PREP: u32 = 3u32;
 public const PREP_ERR_CAPACITY: u32 = 4u32;
+public const PREP_ERR_INVALID_OP_KIND: u32 = 5u32;
 
 public const ACT_OP_NONE: u8 = 0u8;
 public const ACT_OP_PREPARE: u8 = 1u8;
@@ -245,76 +246,113 @@ machine process_boundaries_iter(
         true -> OwnerHomesOutcome { status: PREP_OK, homes_len: homes_len, steps_len: steps_len },
         false -> {
             let b: ReachedBoundaryActivation = boundaries[idx];
-            transition (b.op_kind == ACT_OP_OPEN_LEASE) {
-                true -> {
-                    let has_prep: bool = has_worker_with_prep_iter(workers, b.matched_prep_boundary_id, 0u64);
-                    transition (has_prep) {
-                        true -> {
-                            transition (homes_len >= out_homes.length) {
-                                true -> OwnerHomesOutcome {
-                                        status: PREP_ERR_CAPACITY,
-                                        homes_len: homes_len,
-                                        steps_len: steps_len
-                                    },
-                                false -> {
-                                    out_homes[homes_len] = b.lease_or_suspended_owner_type_id;
-                                    process_boundaries_iter(
-                                        boundaries,
-                                        workers,
-                                        has_parent,
-                                        idx + 1u64,
-                                        out_homes,
-                                        homes_len + 1u64,
-                                        out_step_boundaries,
-                                        steps_len
-                                    )
-                                }
-                            }
-                        },
-                        false -> {
-                            transition (!has_parent) {
-                                true -> OwnerHomesOutcome {
-                                        status: PREP_ERR_OPEN_LEASE_NEEDS_PREP,
-                                        homes_len: homes_len,
-                                        steps_len: steps_len
-                                    },
-                                false ->
-                                    process_boundaries_iter(boundaries, workers, has_parent, idx + 1u64, out_homes, homes_len, out_step_boundaries, steps_len)
-                            }
-                        }
-                    }
-                },
+            transition (b.op_kind > ACT_OP_STEP) {
+                true -> OwnerHomesOutcome {
+                        status: PREP_ERR_INVALID_OP_KIND,
+                        homes_len: homes_len,
+                        steps_len: steps_len
+                    },
                 false -> {
-                    transition (b.op_kind != ACT_OP_STEP) {
-                        true -> process_boundaries_iter(boundaries, workers, has_parent, idx + 1u64, out_homes, homes_len, out_step_boundaries, steps_len),
-                        false -> {
-                            let cnt: u64 = count_workers_for_owner_iter(workers, b.first_owner_type_id, 0u64, 0u64);
-                            transition (!b.has_first_owner_param || (!has_parent && cnt != 1u64)) {
-                                true -> OwnerHomesOutcome {
-                                        status: PREP_ERR_STEP_NEEDS_UNIQUE_PREP,
-                                        homes_len: homes_len,
-                                        steps_len: steps_len
-                                    },
-                                false -> {
-                                    transition (homes_len >= out_homes.length || steps_len >= out_step_boundaries.length) {
+                    transition (b.op_kind == ACT_OP_OPEN_LEASE) {
+                        true -> {
+                            let has_prep: bool = has_worker_with_prep_iter(workers, b.matched_prep_boundary_id, 0u64);
+                            transition (has_prep) {
+                                true -> {
+                                    transition (b.lease_or_suspended_owner_type_id == 0u32) {
                                         true -> OwnerHomesOutcome {
-                                                status: PREP_ERR_CAPACITY,
+                                                status: PREP_ERR_NO_OWNER_GEOMETRY,
                                                 homes_len: homes_len,
                                                 steps_len: steps_len
                                             },
                                         false -> {
-                                            out_homes[homes_len] = b.lease_or_suspended_owner_type_id;
-                                            out_step_boundaries[steps_len] = b.boundary_id;
+                                            transition (homes_len >= out_homes.length) {
+                                                true -> OwnerHomesOutcome {
+                                                        status: PREP_ERR_CAPACITY,
+                                                        homes_len: homes_len,
+                                                        steps_len: steps_len
+                                                    },
+                                                false -> {
+                                                    out_homes[homes_len] = b.lease_or_suspended_owner_type_id;
+                                                    process_boundaries_iter(
+                                                        boundaries,
+                                                        workers,
+                                                        has_parent,
+                                                        idx + 1u64,
+                                                        out_homes,
+                                                        homes_len + 1u64,
+                                                        out_step_boundaries,
+                                                        steps_len
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    transition (!has_parent) {
+                                        true -> OwnerHomesOutcome {
+                                                status: PREP_ERR_OPEN_LEASE_NEEDS_PREP,
+                                                homes_len: homes_len,
+                                                steps_len: steps_len
+                                            },
+                                        false ->
                                             process_boundaries_iter(
                                                 boundaries,
                                                 workers,
                                                 has_parent,
                                                 idx + 1u64,
                                                 out_homes,
-                                                homes_len + 1u64,
+                                                homes_len,
                                                 out_step_boundaries,
-                                                steps_len + 1u64
+                                                steps_len
                                             )
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (b.op_kind != ACT_OP_STEP) {
+                                true ->
+                                    process_boundaries_iter(boundaries, workers, has_parent, idx + 1u64, out_homes, homes_len, out_step_boundaries, steps_len),
+                                false -> {
+                                    let cnt: u64 = count_workers_for_owner_iter(workers, b.first_owner_type_id, 0u64, 0u64);
+                                    transition (!b.has_first_owner_param || (!has_parent && cnt != 1u64)) {
+                                        true -> OwnerHomesOutcome {
+                                                status: PREP_ERR_STEP_NEEDS_UNIQUE_PREP,
+                                                homes_len: homes_len,
+                                                steps_len: steps_len
+                                            },
+                                        false -> {
+                                            transition (b.lease_or_suspended_owner_type_id == 0u32) {
+                                                true -> OwnerHomesOutcome {
+                                                        status: PREP_ERR_NO_OWNER_GEOMETRY,
+                                                        homes_len: homes_len,
+                                                        steps_len: steps_len
+                                                    },
+                                                false -> {
+                                                    transition (homes_len >= out_homes.length || steps_len >= out_step_boundaries.length) {
+                                                        true -> OwnerHomesOutcome {
+                                                                status: PREP_ERR_CAPACITY,
+                                                                homes_len: homes_len,
+                                                                steps_len: steps_len
+                                                            },
+                                                        false -> {
+                                                            out_homes[homes_len] = b.lease_or_suspended_owner_type_id;
+                                                            out_step_boundaries[steps_len] = b.boundary_id;
+                                                            process_boundaries_iter(
+                                                                boundaries,
+                                                                workers,
+                                                                has_parent,
+                                                                idx + 1u64,
+                                                                out_homes,
+                                                                homes_len + 1u64,
+                                                                out_step_boundaries,
+                                                                steps_len + 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
