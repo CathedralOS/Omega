@@ -37,8 +37,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -59,8 +58,7 @@ machine copy_lit_loop(
             dst[base + idx] = lit[idx];
             copy_lit_loop(dst, base, lit, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -673,9 +671,10 @@ machine test_negative_rows_and_git_fields(
     );
     require_true(bad_case.err == |pp|::ERR_UNSUPPORTED_SOURCE_CASE);
 
-    // 6. Invalid UTF-8 in `Source::Path.location` -> ERR_SOURCE_FIELD_NOT_UTF8.
+    // 6. Invalid UTF-8 in `Source::Path.location` -> ERR_SOURCE_FIELD_NOT_UTF8 and projected_out untouched.
     bufs.exprs[2] = make_str_expr(bufs, "bad", false);
     bufs.exprs[3] = make_struct_expr(bufs, "Source::Path", 0, 1);
+    bufs.projected[0].source_expr = 987654u64;
     let bad_utf8: |pp|::ProjectionSummary = |pp|::project_editable_build_dependencies(
         @bufs.pool[..],
         @bufs.items[..],
@@ -691,5 +690,44 @@ machine test_negative_rows_and_git_fields(
         @mutable bufs.accepted_calls,
         @mutable bufs.projected
     );
-    require_true(bad_utf8.err == |pp|::ERR_SOURCE_FIELD_NOT_UTF8);
+    require_true(bad_utf8.err == |pp|::ERR_SOURCE_FIELD_NOT_UTF8 && bad_utf8.row_count == 0u64 && bad_utf8.accepted_call_count == 0u64 && bufs.projected[0].source_expr == 987654u64);
+
+    // 7. More than MAX_ROWS (16) `selection` fields in accepted sources must return ERR_CAPACITY_EXCEEDED.
+    let sel_name: |pp|::TextSpan = push_str(bufs, "selection");
+    fill_selection_fields(@mutable bufs.fields[..], sel_name, 0u64, 17u64);
+    bufs.exprs[3] = make_struct_expr(bufs, "Source::Git", 0, 17);
+    let one_src: [u64; 1] = [3u64];
+    let no_calls: [u64; 1] = [0u64];
+    let cap_err: u8 = |pp|::reject_unprojected_dependency_syntax(
+        @bufs.pool[..],
+        @bufs.items[..],
+        2,
+        @bufs.exprs[..],
+        5,
+        @bufs.fields[..],
+        @one_src[..],
+        1u64,
+        @no_calls[..],
+        0u64,
+        @mutable bufs.accepted_sels
+    );
+    require_true(cap_err == |pp|::ERR_CAPACITY_EXCEEDED);
+
+    machine fill_selection_fields(
+        fields: @mutable [|pp|::StructFieldNode],
+        sel_name: |pp|::TextSpan,
+        idx: u64,
+        count: u64
+    )
+        requires idx <= count && count <= fields.length
+        terminates by count - idx
+    {
+        transition idx < count {
+            false -> {},
+            true -> {
+                fields[idx] = |pp|::StructFieldNode { name: sel_name, value_expr: 0u64 };
+                fill_selection_fields(fields, sel_name, idx + 1u64, count)
+            }
+        }
+    }
 }

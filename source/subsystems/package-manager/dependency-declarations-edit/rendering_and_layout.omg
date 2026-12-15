@@ -157,6 +157,23 @@ machine emit_rev_digits(
     }
 }
 
+data FitResult [copy] {
+    ok: bool;
+    rem: u64;
+}
+
+machine u32_decimal_len(
+    val: u32
+) -> u64 {
+    match val == 0u32 {
+        true -> 1u64,
+        false -> {
+            mutable digits: [u8; 10];
+            append_u32_digits_rev(val, @mutable digits, 0u64)
+        }
+    }
+}
+
 public machine append_u32_decimal(
     out: @mutable [u8],
     pos: u64,
@@ -169,11 +186,53 @@ public machine append_u32_decimal(
         false -> {
             mutable digits: [u8; 10];
             let cnt: u64 = append_u32_digits_rev(val, @mutable digits, 0u64);
-            match cnt <= 10u64 {
+            match cnt <= 10u64 && cnt <= out.length - pos {
                 true -> emit_rev_digits(out, pos, @digits, cnt),
                 false -> WriteResult { ok: false, len: pos }
             }
         }
+    }
+}
+
+machine display_literal_fits_loop(
+    raw: @[u8],
+    idx: u64,
+    rem: u64
+) -> FitResult
+    requires idx <= raw.length
+    terminates by raw.length - idx
+{
+    transition idx >= raw.length {
+        true ->
+            match rem >= 1u64 {
+                true -> FitResult { ok: true, rem: rem - 1u64 },
+                false -> FitResult { ok: false, rem: 0u64 }
+            },
+        false -> {
+            let b: u8 = raw[idx];
+            let need: u64 = match b >= 32u8 && b <= 126u8 && b != 92u8 && b != 34u8 {
+                true -> 1u64,
+                false ->
+                    match b == 92u8 || b == 34u8 || b == 10u8 || b == 13u8 || b == 9u8 {
+                        true -> 2u64,
+                        false -> 4u64
+                    }
+            };
+            match need <= rem {
+                true -> display_literal_fits_loop(raw, idx + 1u64, rem - need),
+                false -> FitResult { ok: false, rem: 0u64 }
+            }
+        }
+    }
+}
+
+machine display_literal_fits(
+    raw: @[u8],
+    rem: u64
+) -> FitResult {
+    match rem >= 1u64 {
+        true -> display_literal_fits_loop(raw, 0u64, rem - 1u64),
+        false -> FitResult { ok: false, rem: 0u64 }
     }
 }
 
@@ -239,10 +298,22 @@ public machine append_display_literal_bytes(
 ) -> WriteResult
     requires pos <= out.length
 {
-    let open: WriteResult = append_byte(out, pos, 34u8);
-    match open.ok && open.len <= out.length {
-        true -> display_literal_loop(raw, 0u64, out, open.len),
-        false -> WriteResult { ok: false, len: pos }
+    let fit: FitResult = display_literal_fits(raw, out.length - pos);
+    match !fit.ok {
+        true -> WriteResult { ok: false, len: pos },
+        false -> {
+            let open: WriteResult = append_byte(out, pos, 34u8);
+            match open.ok && open.len <= out.length {
+                true -> {
+                    let res: WriteResult = display_literal_loop(raw, 0u64, out, open.len);
+                    match res.ok {
+                        true -> res,
+                        false -> WriteResult { ok: false, len: pos }
+                    }
+                },
+                false -> WriteResult { ok: false, len: pos }
+            }
+        }
     }
 }
 
@@ -555,22 +626,130 @@ public machine fresh_local(
     out: @mutable [u8]
 ) -> WriteResult {
     let scan: SuffixScan = scan_fresh_local_loop(source, 0u64, name, SuffixScan { base_taken: false, used_mask: 0u64 });
-    let r0: WriteResult = append_bytes(out, 0u64, name);
-    match !r0.ok || r0.len > out.length {
-        true -> WriteResult { ok: false, len: 0u64 },
-        false ->
-            match !scan.base_taken {
+    match !scan.base_taken {
+        true -> {
+            let r0: WriteResult = append_bytes(out, 0u64, name);
+            match r0.ok && r0.len <= out.length {
                 true -> r0,
+                false -> WriteResult { ok: false, len: 0u64 }
+            }
+        },
+        false ->
+            match scan.used_mask == 0xffffffffffffffffu64 {
+                true -> WriteResult { ok: false, len: 0u64 },
                 false -> {
-                    let r1: WriteResult = append_byte(out, r0.len, 95u8);
-                    match !r1.ok || r1.len > out.length {
-                        true -> WriteResult { ok: false, len: 0u64 },
-                        false -> {
-                            let next_num: u32 = first_free_suffix_loop(scan.used_mask, 0u64);
-                            append_u32_decimal(out, r1.len, next_num)
+                    let next_num: u32 = first_free_suffix_loop(scan.used_mask, 0u64);
+                    let dlen: u64 = u32_decimal_len(next_num);
+                    match name.length <= out.length && 1u64 <= out.length - name.length && dlen <= out.length - name.length - 1u64 {
+                        false -> WriteResult { ok: false, len: 0u64 },
+                        true -> {
+                            let r0: WriteResult = append_bytes(out, 0u64, name);
+                            match !r0.ok || r0.len > out.length {
+                                true -> WriteResult { ok: false, len: 0u64 },
+                                false -> {
+                                    let r1: WriteResult = append_byte(out, r0.len, 95u8);
+                                    match !r1.ok || r1.len > out.length {
+                                        true -> WriteResult { ok: false, len: 0u64 },
+                                        false -> {
+                                            let r2: WriteResult = append_u32_decimal(out, r1.len, next_num);
+                                            match r2.ok {
+                                                true -> r2,
+                                                false -> WriteResult { ok: false, len: 0u64 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+            }
+    }
+}
+
+machine fit_fixed_bytes(
+    rem: u64,
+    need: u64
+) -> FitResult {
+    match need <= rem {
+        true -> FitResult { ok: true, rem: rem - need },
+        false -> FitResult { ok: false, rem: 0u64 }
+    }
+}
+
+machine source_literal_fits(
+    rem: u64,
+    src_kind: u8,
+    primary: @[u8],
+    revision: @[u8],
+    sel_kind: u8,
+    sel_package: @[u8]
+) -> bool {
+    match src_kind == SRC_BUNDLED {
+        true -> {
+            let f1: FitResult = fit_fixed_bytes(rem, 24u64);
+            match !f1.ok {
+                true -> false,
+                false -> {
+                    let f2: FitResult = display_literal_fits(primary, f1.rem);
+                    f2.ok && f2.rem >= 2u64
+                }
+            }
+        },
+        false ->
+            match src_kind == SRC_PATH {
+                true -> {
+                    let f1: FitResult = fit_fixed_bytes(rem, 25u64);
+                    match !f1.ok {
+                        true -> false,
+                        false -> {
+                            let f2: FitResult = display_literal_fits(primary, f1.rem);
+                            f2.ok && f2.rem >= 2u64
+                        }
+                    }
+                },
+                false ->
+                    match src_kind == SRC_GIT {
+                        true -> {
+                            let f1: FitResult = fit_fixed_bytes(rem, 26u64);
+                            match !f1.ok {
+                                true -> false,
+                                false -> {
+                                    let f2: FitResult = display_literal_fits(primary, f1.rem);
+                                    match !f2.ok {
+                                        true -> false,
+                                        false -> {
+                                            let f3: FitResult = fit_fixed_bytes(f2.rem, 12u64);
+                                            match !f3.ok {
+                                                true -> false,
+                                                false -> {
+                                                    let f4: FitResult = display_literal_fits(revision, f3.rem);
+                                                    match !f4.ok {
+                                                        true -> false,
+                                                        false ->
+                                                            match sel_kind == SEL_NAMED {
+                                                                true -> {
+                                                                    let f5: FitResult = fit_fixed_bytes(f4.rem, 48u64);
+                                                                    match !f5.ok {
+                                                                        true -> false,
+                                                                        false -> {
+                                                                            let f6: FitResult = display_literal_fits(sel_package, f5.rem);
+                                                                            f6.ok && f6.rem >= 4u64
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> sel_kind == SEL_ROOT && f4.rem >= 2u64
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> false
+                    }
             }
     }
 }
@@ -587,37 +766,12 @@ public machine append_source_literal(
 ) -> WriteResult
     requires pos <= out.length
 {
-    match src_kind == SRC_BUNDLED {
-        true -> {
-            let r1: WriteResult = append_bytes(out, pos, @"Source::Bundled { name: " [..]);
-            match !r1.ok || r1.len > out.length {
-                true -> WriteResult { ok: false, len: pos },
-                false -> {
-                    let r2: WriteResult = append_display_literal_bytes(out, r1.len, primary);
-                    match !r2.ok || r2.len > out.length {
-                        true -> WriteResult { ok: false, len: pos },
-                        false -> append_bytes(out, r2.len, @" }" [..])
-                    }
-                }
-            }
-        },
+    match !source_literal_fits(out.length - pos, src_kind, primary, revision, sel_kind, sel_package) {
+        true -> WriteResult { ok: false, len: pos },
         false ->
-            match src_kind == SRC_PATH {
+            match src_kind == SRC_BUNDLED {
                 true -> {
-                    let r1: WriteResult = append_bytes(out, pos, @"Source::Path { location: " [..]);
-                    match !r1.ok || r1.len > out.length {
-                        true -> WriteResult { ok: false, len: pos },
-                        false -> {
-                            let r2: WriteResult = append_display_literal_bytes(out, r1.len, primary);
-                            match !r2.ok || r2.len > out.length {
-                                true -> WriteResult { ok: false, len: pos },
-                                false -> append_bytes(out, r2.len, @" }" [..])
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    let r1: WriteResult = append_bytes(out, pos, @"Source::Git { repository: " [..]);
+                    let r1: WriteResult = append_bytes(out, pos, @"Source::Bundled { name: " [..]);
                     match !r1.ok || r1.len > out.length {
                         true -> WriteResult { ok: false, len: pos },
                         false -> {
@@ -625,42 +779,103 @@ public machine append_source_literal(
                             match !r2.ok || r2.len > out.length {
                                 true -> WriteResult { ok: false, len: pos },
                                 false -> {
-                                    let r3: WriteResult = append_bytes(out, r2.len, @", revision: " [..]);
-                                    match !r3.ok || r3.len > out.length {
-                                        true -> WriteResult { ok: false, len: pos },
-                                        false -> {
-                                            let r4: WriteResult = append_display_literal_bytes(out, r3.len, revision);
-                                            match !r4.ok || r4.len > out.length {
-                                                true -> WriteResult { ok: false, len: pos },
-                                                false ->
-                                                    match sel_kind == SEL_NAMED {
-                                                        true -> {
-                                                            let r5: WriteResult = append_bytes(
-                                                                out,
-                                                                r4.len,
-                                                                @", selection: PackageSelection::Named { package: " [..]
-                                                            );
-                                                            match !r5.ok || r5.len > out.length {
-                                                                true -> WriteResult { ok: false, len: pos },
-                                                                false -> {
-                                                                    let r6: WriteResult = append_display_literal_bytes(out, r5.len, sel_package);
-                                                                    match !r6.ok || r6.len > out.length {
-                                                                        true -> WriteResult { ok: false, len: pos },
-                                                                        false -> append_bytes(out, r6.len, @" } }" [..])
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> append_bytes(out, r4.len, @" }" [..])
-                                                    }
-                                            }
-                                        }
+                                    let r3: WriteResult = append_bytes(out, r2.len, @" }" [..]);
+                                    match r3.ok {
+                                        true -> r3,
+                                        false -> WriteResult { ok: false, len: pos }
                                     }
                                 }
                             }
                         }
                     }
-                }
+                },
+                false ->
+                    match src_kind == SRC_PATH {
+                        true -> {
+                            let r1: WriteResult = append_bytes(out, pos, @"Source::Path { location: " [..]);
+                            match !r1.ok || r1.len > out.length {
+                                true -> WriteResult { ok: false, len: pos },
+                                false -> {
+                                    let r2: WriteResult = append_display_literal_bytes(out, r1.len, primary);
+                                    match !r2.ok || r2.len > out.length {
+                                        true -> WriteResult { ok: false, len: pos },
+                                        false -> {
+                                            let r3: WriteResult = append_bytes(out, r2.len, @" }" [..]);
+                                            match r3.ok {
+                                                true -> r3,
+                                                false -> WriteResult { ok: false, len: pos }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            match src_kind == SRC_GIT {
+                                true -> {
+                                    let r1: WriteResult = append_bytes(out, pos, @"Source::Git { repository: " [..]);
+                                    match !r1.ok || r1.len > out.length {
+                                        true -> WriteResult { ok: false, len: pos },
+                                        false -> {
+                                            let r2: WriteResult = append_display_literal_bytes(out, r1.len, primary);
+                                            match !r2.ok || r2.len > out.length {
+                                                true -> WriteResult { ok: false, len: pos },
+                                                false -> {
+                                                    let r3: WriteResult = append_bytes(out, r2.len, @", revision: " [..]);
+                                                    match !r3.ok || r3.len > out.length {
+                                                        true -> WriteResult { ok: false, len: pos },
+                                                        false -> {
+                                                            let r4: WriteResult = append_display_literal_bytes(out, r3.len, revision);
+                                                            match !r4.ok || r4.len > out.length {
+                                                                true -> WriteResult { ok: false, len: pos },
+                                                                false ->
+                                                                    match sel_kind == SEL_NAMED {
+                                                                        true -> {
+                                                                            let r5: WriteResult = append_bytes(
+                                                                                out,
+                                                                                r4.len,
+                                                                                @", selection: PackageSelection::Named { package: " [..]
+                                                                            );
+                                                                            match !r5.ok || r5.len > out.length {
+                                                                                true -> WriteResult { ok: false, len: pos },
+                                                                                false -> {
+                                                                                    let r6: WriteResult = append_display_literal_bytes(out, r5.len, sel_package);
+                                                                                    match !r6.ok || r6.len > out.length {
+                                                                                        true -> WriteResult { ok: false, len: pos },
+                                                                                        false -> {
+                                                                                            let r7: WriteResult = append_bytes(out, r6.len, @" } }" [..]);
+                                                                                            match r7.ok {
+                                                                                                true -> r7,
+                                                                                                false -> WriteResult { ok: false, len: pos }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        },
+                                                                        false ->
+                                                                            match sel_kind == SEL_ROOT {
+                                                                                true -> {
+                                                                                    let r5: WriteResult = append_bytes(out, r4.len, @" }" [..]);
+                                                                                    match r5.ok {
+                                                                                        true -> r5,
+                                                                                        false -> WriteResult { ok: false, len: pos }
+                                                                                    }
+                                                                                },
+                                                                                false -> WriteResult { ok: false, len: pos }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> WriteResult { ok: false, len: pos }
+                            }
+                    }
             }
     }
 }
@@ -969,7 +1184,7 @@ public machine layout_insert_statement(
     statement: @[u8],
     out: @mutable [u8]
 ) -> WriteResult {
-    match layout.body_open_end <= layout.body_close_start && layout.body_close_start <= source.length && layout.entry_end_start <= source.length
+    match layout.body_open_end <= layout.entry_end_start && layout.entry_end_start <= layout.body_close_start && layout.body_close_start <= source.length
             && layout.indent_start <= source.length && layout.indent_len <= source.length - layout.indent_start {
         false -> WriteResult { ok: false, len: 0u64 },
         true -> {
@@ -1050,6 +1265,7 @@ public machine layout_insert_statement(
 
 // 1:1 port of `editable_build/dependency_import.rs::DependencyImport::for_edit` and `include_in`.
 data ImportScan [copy] {
+    invalid: bool;
     found_installed: bool;
     installed_start: u64;
     installed_len: u64;
@@ -1073,15 +1289,36 @@ machine scan_imports_loop(
             let s: u64 = a.start;
             let l: u64 = a.len;
             match s <= pool.length && l <= pool.length - s {
-                false -> scan_imports_loop(aliases, idx + 1u64, pool, acc),
+                false -> ImportScan {
+                        invalid: true,
+                        found_installed: false,
+                        installed_start: 0u64,
+                        installed_len: 0u64,
+                        base_taken: false,
+                        used_mask: 0u64
+                    },
                 true ->
                     match a.is_dependency_import {
-                        true -> ImportScan {
-                                found_installed: true,
-                                installed_start: s,
-                                installed_len: l,
-                                base_taken: acc.base_taken,
-                                used_mask: acc.used_mask
+                        true ->
+                            match l == 0u64 {
+                                true ->
+                                    ImportScan {
+                                        invalid: true,
+                                        found_installed: false,
+                                        installed_start: 0u64,
+                                        installed_len: 0u64,
+                                        base_taken: false,
+                                        used_mask: 0u64
+                                    },
+                                false ->
+                                    ImportScan {
+                                        invalid: false,
+                                        found_installed: true,
+                                        installed_start: s,
+                                        installed_len: l,
+                                        base_taken: acc.base_taken,
+                                        used_mask: acc.used_mask
+                                    }
                             },
                         false -> {
                             let dep_lit: [u8; 10] = "dependency";
@@ -1090,6 +1327,7 @@ machine scan_imports_loop(
                                     match bytes_eq_loop(pool, s, @dep_lit[..], 0u64, 10u64) {
                                         true ->
                                             ImportScan {
+                                                invalid: false,
                                                 found_installed: false,
                                                 installed_start: 0u64,
                                                 installed_len: 0u64,
@@ -1116,6 +1354,7 @@ machine scan_imports_loop(
                                                     match suf >= 2u64 && suf <= 65u64 {
                                                         true ->
                                                             ImportScan {
+                                                                invalid: false,
                                                                 found_installed: false,
                                                                 installed_start: 0u64,
                                                                 installed_len: 0u64,
@@ -1150,6 +1389,7 @@ public machine dependency_import_for_edit(
         0u64,
         pool,
         ImportScan {
+            invalid: false,
             found_installed: false,
             installed_start: 0u64,
             installed_len: 0u64,
@@ -1157,32 +1397,55 @@ public machine dependency_import_for_edit(
             used_mask: 0u64
         }
     );
-    match scan.found_installed {
-        true ->
-            match scan.installed_start <= pool.length && scan.installed_len <= pool.length - scan.installed_start {
-                true -> {
-                    let r: WriteResult = append_bytes(out_alias, 0u64, @pool[scan.installed_start..(scan.installed_start + scan.installed_len)]);
-                    DependencyImportChoice { ok: r.ok, alias_len: r.len, insert: false }
-                },
-                false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false }
-            },
+    match scan.invalid {
+        true -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false },
         false ->
-            match !scan.base_taken {
-                true -> {
-                    let r: WriteResult = append_bytes(out_alias, 0u64, @"dependency" [..]);
-                    DependencyImportChoice { ok: r.ok, alias_len: r.len, insert: required }
-                },
-                false -> {
-                    let r1: WriteResult = append_bytes(out_alias, 0u64, @"dependency_" [..]);
-                    match r1.ok && r1.len <= out_alias.length {
+            match scan.found_installed {
+                true ->
+                    match scan.installed_len > 0u64 && scan.installed_start <= pool.length && scan.installed_len <= pool.length - scan.installed_start {
                         true -> {
-                            let n: u32 = first_free_suffix_loop(scan.used_mask, 0u64);
-                            let r2: WriteResult = append_u32_decimal(out_alias, r1.len, n);
-                            DependencyImportChoice { ok: r2.ok, alias_len: r2.len, insert: required }
+                            let r: WriteResult = append_bytes(out_alias, 0u64, @pool[scan.installed_start..(scan.installed_start + scan.installed_len)]);
+                            match r.ok {
+                                true -> DependencyImportChoice { ok: true, alias_len: r.len, insert: false },
+                                false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false }
+                            }
                         },
                         false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false }
+                    },
+                false ->
+                    match !scan.base_taken {
+                        true -> {
+                            let r: WriteResult = append_bytes(out_alias, 0u64, @"dependency" [..]);
+                            match r.ok {
+                                true -> DependencyImportChoice { ok: true, alias_len: r.len, insert: required },
+                                false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false }
+                            }
+                        },
+                        false ->
+                            match scan.used_mask == 0xffffffffffffffffu64 {
+                                true -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false },
+                                false -> {
+                                    let n: u32 = first_free_suffix_loop(scan.used_mask, 0u64);
+                                    let dlen: u64 = u32_decimal_len(n);
+                                    match 11u64 <= out_alias.length && dlen <= out_alias.length - 11u64 {
+                                        false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false },
+                                        true -> {
+                                            let r1: WriteResult = append_bytes(out_alias, 0u64, @"dependency_" [..]);
+                                            match r1.ok && r1.len <= out_alias.length {
+                                                true -> {
+                                                    let r2: WriteResult = append_u32_decimal(out_alias, r1.len, n);
+                                                    match r2.ok {
+                                                        true -> DependencyImportChoice { ok: true, alias_len: r2.len, insert: required },
+                                                        false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false }
+                                                    }
+                                                },
+                                                false -> DependencyImportChoice { ok: false, alias_len: 0u64, insert: false }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                     }
-                }
             }
     }
 }

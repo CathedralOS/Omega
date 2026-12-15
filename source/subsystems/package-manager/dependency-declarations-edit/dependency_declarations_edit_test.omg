@@ -39,8 +39,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -298,6 +297,39 @@ machine test_layout_insert_statement_and_source_digest(
     };
     let r_inline: |rl|::WriteResult = |rl|::layout_insert_statement(lay_inline, @src_inline[..], @stmt1[..], @mutable bufs.out[..]);
     require_true(!r_inline.ok);
+
+    // Out-of-order entry_end_start outside [body_open_end, body_close_start] must fail closed.
+    let lay_oob_entry: |rl|::BuildLayout = |rl|::BuildLayout {
+        indent_start: 0u64,
+        indent_len: 0u64,
+        body_open_end: 17u64,
+        body_close_start: 27u64,
+        entry_end_start: 10u64
+    };
+    require_true(!|rl|::layout_insert_statement(lay_oob_entry, @src_crlf2[..], @stmt1[..], @mutable bufs.out[..]).ok);
+
+    // Unknown src_kind and unknown sel_kind fail closed without mutating output.
+    let empty: [u8; 0] = "";
+    let repo: [u8; 4] = "repo";
+    let rev: [u8; 2] = "v1";
+    mutable tiny: [u8; 4] = [0x55u8, 0x66u8, 0x77u8, 0x88u8];
+    let bad_src: |rl|::WriteResult = |rl|::append_source_literal(@mutable tiny[..], 0u64, 9u8, @repo[..], @rev[..], |rl|::SEL_ROOT, @empty[..]);
+    require_true(!bad_src.ok && bad_src.len == 0u64 && tiny[0u64] == 0x55u8);
+    let bad_sel: |rl|::WriteResult = |rl|::append_source_literal(@mutable bufs.out[..], 0u64, |rl|::SRC_GIT, @repo[..], @rev[..], 9u8, @empty[..]);
+    require_true(!bad_sel.ok && bad_sel.len == 0u64);
+
+    // Display literal overflow leaves caller buffer untouched and restores pos.
+    let overflow_lit: |rl|::WriteResult = |rl|::append_display_literal_bytes(@mutable tiny[..], 0u64, @repo[..]);
+    require_true(!overflow_lit.ok && overflow_lit.len == 0u64 && tiny[0u64] == 0x55u8);
+
+    // OOB or empty dependency AliasSpan fails closed in dependency_import_for_edit.
+    let pool: [u8; 3] = "pkg";
+    bufs.aliases[0u64] = |rl|::AliasSpan { start: 2u64, len: 5u64, is_dependency_import: false };
+    let bad_oob: |rl|::DependencyImportChoice = |rl|::dependency_import_for_edit(@bufs.aliases[0u64..1u64], @pool[..], true, @mutable bufs.alias_out[..]);
+    require_true(!bad_oob.ok && bad_oob.alias_len == 0u64 && !bad_oob.insert);
+    bufs.aliases[0u64] = |rl|::AliasSpan { start: 0u64, len: 0u64, is_dependency_import: true };
+    let bad_empty: |rl|::DependencyImportChoice = |rl|::dependency_import_for_edit(@bufs.aliases[0u64..1u64], @pool[..], true, @mutable bufs.alias_out[..]);
+    require_true(!bad_empty.ok && bad_empty.alias_len == 0u64 && !bad_empty.insert);
 
     // source_digest distinguishes original vs edited source
     let d1: [u8; 32] = |rl|::source_digest(@src_empty[..]);

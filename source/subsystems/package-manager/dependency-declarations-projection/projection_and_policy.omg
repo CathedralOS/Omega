@@ -1921,11 +1921,15 @@ machine collect_selection_fields_loop(
         false -> sel_count,
         true -> {
             let f: StructFieldNode = fields[fstart + idx];
-            match span_eq_lit(pool, f.name, "selection") && sel_count < MAX_ROWS {
-                true -> {
-                    accepted_sels[sel_count] = f.value_expr;
-                    collect_selection_fields_loop(pool, fields, fstart, flen, idx + 1u64, sel_count + 1u64, accepted_sels)
-                },
+            match span_eq_lit(pool, f.name, "selection") {
+                true ->
+                    match sel_count < MAX_ROWS {
+                        true -> {
+                            accepted_sels[sel_count] = f.value_expr;
+                            collect_selection_fields_loop(pool, fields, fstart, flen, idx + 1u64, sel_count + 1u64, accepted_sels)
+                        },
+                        false -> MAX_ROWS + 1u64
+                    },
                 false -> collect_selection_fields_loop(pool, fields, fstart, flen, idx + 1u64, sel_count, accepted_sels)
             }
         }
@@ -1971,7 +1975,7 @@ machine collect_accepted_selections_loop(
                                         next_sel,
                                         accepted_sels
                                     ),
-                                false -> sel_count
+                                false -> MAX_ROWS + 1u64
                             }
                         },
                         false ->
@@ -2196,10 +2200,32 @@ machine append_row_calls(
                             accepted_calls[call_count + 2u64] = row.calls[2];
                             call_count + 3u64
                         },
-                        false -> call_count
+                        false -> MAX_ACCEPTED_CALLS + 1u64
                     }
                 }
             }
+        }
+    }
+}
+
+data StagedProjected {
+    rows: [ProjectedRow; 16];
+}
+
+machine copy_projected_rows_loop(
+    src: @[ProjectedRow; 16],
+    dst: @mutable [ProjectedRow; 16],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= MAX_ROWS
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            dst[idx] = src[idx];
+            copy_projected_rows_loop(src, dst, idx + 1u64, count)
         }
     }
 }
@@ -2236,8 +2262,8 @@ machine project_rows_to_requests_loop(
             match alias_res.err != PROJ_OK {
                 true -> ProjectionSummary {
                         err: alias_res.err,
-                        row_count: idx,
-                        accepted_call_count: call_count,
+                        row_count: 0u64,
+                        accepted_call_count: 0u64,
                         duplicate_count: 1
                     },
                 false -> {
@@ -2245,8 +2271,8 @@ machine project_rows_to_requests_loop(
                     match src_res.err != PROJ_OK {
                         true -> ProjectionSummary {
                                 err: src_res.err,
-                                row_count: idx,
-                                accepted_call_count: call_count,
+                                row_count: 0u64,
+                                accepted_call_count: 0u64,
                                 duplicate_count: 1
                             },
                         false -> {
@@ -2270,8 +2296,8 @@ machine project_rows_to_requests_loop(
                                     ),
                                 false -> ProjectionSummary {
                                         err: ERR_CAPACITY_EXCEEDED,
-                                        row_count: idx,
-                                        accepted_call_count: call_count,
+                                        row_count: 0u64,
+                                        accepted_call_count: 0u64,
                                         duplicate_count: 1
                                     }
                             }
@@ -2339,56 +2365,82 @@ public machine project_editable_build_dependencies(
         },
         false -> {
             let rows_res: RowsResult = project_dependency_rows(pool, items, item_count, exprs, expr_count, args, stmts, entry, raw_rows_scratch);
-            match rows_res.err != PROJ_OK || rows_res.count > MAX_ROWS {
+            match rows_res.err != PROJ_OK {
                 true -> ProjectionSummary {
                         err: rows_res.err,
                         row_count: 0,
                         accepted_call_count: 0,
                         duplicate_count: 1
                     },
-                false -> {
-                    let reqs: ProjectionSummary = project_rows_to_requests_loop(
-                        pool,
-                        exprs,
-                        expr_count,
-                        fields,
-                        @raw_rows_scratch[..],
-                        rows_res.count,
-                        0u64,
-                        0u64,
-                        projected_out,
-                        accepted_sources_scratch,
-                        accepted_calls_scratch
-                    );
-                    match reqs.err != PROJ_OK || reqs.row_count > MAX_ROWS || reqs.accepted_call_count > MAX_ACCEPTED_CALLS {
-                        true -> reqs,
+                false ->
+                    match rows_res.count > MAX_ROWS {
+                        true -> ProjectionSummary {
+                                err: ERR_CAPACITY_EXCEEDED,
+                                row_count: 0,
+                                accepted_call_count: 0,
+                                duplicate_count: 1
+                            },
                         false -> {
-                            let policy_err: u8 = reject_unprojected_dependency_syntax(
+                            mutable staged: StagedProjected = StagedProjected { .. };
+                            let reqs: ProjectionSummary = project_rows_to_requests_loop(
                                 pool,
-                                items,
-                                item_count,
                                 exprs,
                                 expr_count,
                                 fields,
-                                @accepted_sources_scratch[..],
-                                reqs.row_count,
-                                @accepted_calls_scratch[..],
-                                reqs.accepted_call_count,
-                                accepted_sels_scratch
+                                @raw_rows_scratch[..],
+                                rows_res.count,
+                                0u64,
+                                0u64,
+                                @mutable staged.rows,
+                                accepted_sources_scratch,
+                                accepted_calls_scratch
                             );
-                            match policy_err != PROJ_OK {
-                                true ->
-                                    ProjectionSummary {
-                                        err: policy_err,
-                                        row_count: reqs.row_count,
-                                        accepted_call_count: reqs.accepted_call_count,
+                            match reqs.err != PROJ_OK {
+                                true -> ProjectionSummary {
+                                        err: reqs.err,
+                                        row_count: 0,
+                                        accepted_call_count: 0,
                                         duplicate_count: 1
                                     },
-                                false -> reqs
+                                false ->
+                                    match reqs.row_count > MAX_ROWS || reqs.accepted_call_count > MAX_ACCEPTED_CALLS {
+                                        true -> ProjectionSummary {
+                                                err: ERR_CAPACITY_EXCEEDED,
+                                                row_count: 0,
+                                                accepted_call_count: 0,
+                                                duplicate_count: 1
+                                            },
+                                        false -> {
+                                            let policy_err: u8 = reject_unprojected_dependency_syntax(
+                                                pool,
+                                                items,
+                                                item_count,
+                                                exprs,
+                                                expr_count,
+                                                fields,
+                                                @accepted_sources_scratch[..],
+                                                reqs.row_count,
+                                                @accepted_calls_scratch[..],
+                                                reqs.accepted_call_count,
+                                                accepted_sels_scratch
+                                            );
+                                            match policy_err != PROJ_OK {
+                                                true -> ProjectionSummary {
+                                                        err: policy_err,
+                                                        row_count: 0,
+                                                        accepted_call_count: 0,
+                                                        duplicate_count: 1
+                                                    },
+                                                false -> {
+                                                    copy_projected_rows_loop(@staged.rows, projected_out, 0u64, reqs.row_count);
+                                                    reqs
+                                                }
+                                            }
+                                        }
+                                    }
                             }
                         }
                     }
-                }
             }
         }
     }
