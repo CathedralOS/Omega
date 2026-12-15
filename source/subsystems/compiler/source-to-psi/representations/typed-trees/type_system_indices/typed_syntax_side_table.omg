@@ -182,7 +182,16 @@ public data RankingExpressionCustody [copy] {
     rank_range: |rel|::PageHandle;
 }
 
+// Indexed by the declared operator machine, not by its unqualified spelling.
+public data PolicyOperator [copy] {
+    owner: u32;
+    spelling: u8;
+    left: bool;
+    right: bool;
+}
+
 public data TypedSyntaxSideTable {
+    policy_operators: [PolicyOperator; MAX_TYPED_SYMBOLS];
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
     numeric_policy_modules: [bool; MAX_TYPED_SYMBOLS];
@@ -735,6 +744,7 @@ public machine append_type_arg(
 public machine init_typed_side_table(
     typed: @mutable TypedSyntaxSideTable
 ) {
+    typed.policy_operators = zero_value::<[PolicyOperator; MAX_TYPED_SYMBOLS]>();
     typed.numeric_policy_modules = zero_value::<[bool; MAX_TYPED_SYMBOLS]>();
     typed.pool.count = 0u32;
     typed.pool.length_count = 0;

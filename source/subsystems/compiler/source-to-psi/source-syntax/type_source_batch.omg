@@ -14,6 +14,7 @@ use {syntax_trees_text}/expressions/values.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {symbol_resolved_trees_to_typed_trees}/type_declarations.omg;
+use {symbol_resolved_trees_to_typed_trees}/policy_operators.omg;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
 
 public machine type_resolved_file(
@@ -470,6 +471,55 @@ machine select_cast_domains(
     }
 }
 
+machine retain_policy_operators(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    symbols: @[u32],
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    index: u64
+)
+    requires index <= roots.items.length
+    terminates by roots.items.length - index
+{
+    transition index < roots.count && index < roots.items.length && index < symbols.length {
+        false -> {},
+        true -> {
+            let item: |parser|::Root = roots.items[index];
+            match item {
+                |parser|::Root::Machine { declaration } -> {
+                    let first: u64 = declaration.path.start.arena_index as u64;
+                    match declaration.spelling.found && declaration.path.count == 2 && first > 0 && first < roots.members.length && first < (roots.used as u64) {
+                        true -> {
+                            let name: u32 = |declarations|::identifier_name(
+                                source,
+                                @roots.tables.type_references.generated_names,
+                                roots.members[first - 1],
+                                false,
+                                resolved
+                            );
+                            let owner: u32 = |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, name, |rside|::KIND_DOMAIN);
+                            |policy_operators|::retain(
+                                source,
+                                @roots.tables.type_references,
+                                @roots.parameters,
+                                declaration,
+                                owner,
+                                symbols[index],
+                                resolved,
+                                typed
+                            );
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+            retain_policy_operators(source, roots, resolved, symbols, typed, index + 1)
+        }
+    }
+}
+
 machine visit(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -504,6 +554,10 @@ machine visit(
                 Pass::Signatures -> {
                     load_page(page, typed);
                     type_signatures(roots, resolved, @binding.root_syms[..], 0, count, typed);
+                    match |policy_operators|::installed(typed, binding.module_scope) && |tside|::is_ok(typed) {
+                        true -> retain_policy_operators(source, roots, resolved, @binding.root_syms[..], typed, 0),
+                        false -> {}
+                    };
                 },
                 Pass::Bodies -> {
                     load_page(page, typed);

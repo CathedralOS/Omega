@@ -1619,6 +1619,81 @@ fn inlines_stack_passed_argument_between_outgoing_and_incoming_and_refuses_unmat
         byte_offset: 0,
     };
 
+    // Inspect the expansion before cleanup can remove address computations.
+    let site = super::CallSitePosition::Body(1);
+    let witness = super::copied_calls::Source::capture(&caller, 0, site).unwrap();
+    let inline_env = super::baseline_simd::build_inline_env(&environment).unwrap();
+    let mut expanded = caller.clone();
+    assert!(
+        super::try_inline_call_site(&mut expanded, &callee, 0, site, 1, &mut 0, &inline_env)
+            .unwrap()
+    );
+    let check = |body: &SelectedFunction| witness.check(body, &callee, &environment);
+    assert_eq!(check(&expanded), Ok(()));
+    let first = caller.blocks.len();
+    let mut changed = expanded.clone();
+    let destination = changed.blocks[first].instructions[0]
+        .kind
+        .frame_slot_mut()
+        .unwrap();
+    *destination.1 = 0;
+    assert_eq!(check(&changed), Err("changed cloned stack access"));
+    let mut changed = expanded.clone();
+    changed.blocks[first].instructions[0].operands[0].virtual_register = VirtualRegisterId(0);
+    assert_eq!(check(&changed), Err("changed cloned stack access"));
+    let mut changed = expanded.clone();
+    let previous = changed.local_storage_slots[caller.local_storage_slots.len()].id;
+    *changed.blocks[0].instructions[0]
+        .kind
+        .frame_slot_mut()
+        .unwrap()
+        .0 = FrameStorageSlotId::Local(previous);
+    assert_eq!(check(&changed), Err("changed outgoing stack access"));
+    let mut changed = expanded.clone();
+    changed.local_storage_slots.last_mut().unwrap().id = previous;
+    assert_eq!(
+        check(&changed),
+        Err("changed or aliased private stack slot")
+    );
+    let mut changed = expanded.clone();
+    changed.local_storage_slots.last_mut().unwrap().byte_size = 8;
+    assert_eq!(
+        check(&changed),
+        Err("changed or aliased private stack slot")
+    );
+    let mut different_parameter = callee.clone();
+    different_parameter.blocks[0].instructions[0].kind = SelectedInstructionKind::FrameAddress {
+        slot: FrameStorageSlotId::Incoming {
+            parameter_index: 5,
+            abi_stack_byte_offset: 40,
+        },
+        byte_offset: 0,
+    };
+    assert_eq!(
+        witness.check(&expanded, &different_parameter, &environment),
+        Err("missing matching stack argument")
+    );
+    different_parameter.blocks[0].instructions[0].kind = SelectedInstructionKind::Load64Frame {
+        slot: FrameStorageSlotId::Incoming {
+            parameter_index: 4,
+            abi_stack_byte_offset: 40,
+        },
+        byte_offset: 1,
+    };
+    assert_eq!(
+        witness.check(&expanded, &different_parameter, &environment),
+        Err("stack access outside private slot")
+    );
+    *different_parameter.blocks[0].instructions[0]
+        .kind
+        .frame_slot_mut()
+        .unwrap()
+        .1 = 0;
+    assert_eq!(
+        witness.check(&expanded, &different_parameter, &environment),
+        Err("incoming load without stack store")
+    );
+
     // This site clones eight callee-local bytes and converts a 16-byte outgoing slot.
     let limit = super::MAX_CALLER_LOCAL_BYTES_AFTER_INLINE as u32;
     for (available, should_inline) in [(24, true), (16, false)] {

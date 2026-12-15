@@ -1906,9 +1906,11 @@ machine finish_prep_expr(
                             let left: |pside|::ConstValue = get_expr_const(prepared, expression.left);
                             let right: |pside|::ConstValue = get_expr_const(prepared, expression.right);
                             let result_type: u32 = typed.expr_types[expr_slot];
-                            let refusal: u8 = match result_type == |tside|::TYPE_BOOL && is_integer(left) && is_integer(right) {
-                                true -> comparison_refusal(typed, expression, left, right),
-                                false -> |pside|::PREP_REFUSAL_NONE
+                            // A selected machine must be specialized before its operation can be folded.
+                            let refusal: u8 = match {
+                                typed.call_targets[expr_slot] != 0 -> |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
+                                result_type == |tside|::TYPE_BOOL && is_integer(left) && is_integer(right) -> comparison_refusal(typed, expression, left, right),
+                                _ -> |pside|::PREP_REFUSAL_NONE
                             };
                             let folded: |pside|::ConstValue = match refusal != |pside|::PREP_REFUSAL_NONE {
                                 true -> {

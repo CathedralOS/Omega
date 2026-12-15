@@ -789,6 +789,146 @@ public machine test_wide_division_policies_keep_truncation_and_reject_zero(
     }
 }
 
+machine check_arithmetic_policies(
+    buffers: @mutable PropositionsTestBufs,
+    carrier: |integer_types|::IntegerType,
+    wrapping_kind: u8,
+    saturating_kind: u8,
+    left: u16,
+    right: u16,
+    wrapped: u16,
+    saturated: u16
+)
+    crashes? Trap
+{
+    let modular: u16 = push_integer_binary(buffers, wrapping_kind, carrier, left, right);
+    let clamped: u16 = push_integer_binary(buffers, saturating_kind, carrier, left, right);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, modular, wrapped, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, clamped, saturated, true);
+}
+
+public machine test_wide_arithmetic_policies_respect_a_partial_sign_word(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let carrier: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 129u16).value;
+    let power: [u64; 3] = [0u64, 0u64, 1u64];
+    let minimum: u16 = push_limbs(@mutable buffers.scalars_a, carrier, true, @power[..]);
+    let maximum: u16 = push_wide(@mutable buffers.scalars_a, carrier, false, 0xffffffffffffffffu64, 0xffffffffffffffffu64);
+    let successor: u16 = push_wide(@mutable buffers.scalars_a, carrier, true, 0xffffffffffffffffu64, 0xffffffffffffffffu64);
+    let one: u16 = push_compact(buffers, carrier, |integer_types|::int_val_s(1i64));
+    let minus_one: u16 = push_compact(buffers, carrier, |integer_types|::int_val_s(-1i64));
+    check_arithmetic_policies(
+        buffers,
+        carrier,
+        |scalar_terms|::SCALAR_KIND_WRAPPING_ADD,
+        |scalar_terms|::SCALAR_KIND_SATURATING_ADD,
+        maximum,
+        one,
+        minimum,
+        maximum
+    );
+    check_arithmetic_policies(
+        buffers,
+        carrier,
+        |scalar_terms|::SCALAR_KIND_WRAPPING_SUBTRACT,
+        |scalar_terms|::SCALAR_KIND_SATURATING_SUBTRACT,
+        minimum,
+        one,
+        maximum,
+        minimum
+    );
+    check_arithmetic_policies(
+        buffers,
+        carrier,
+        |scalar_terms|::SCALAR_KIND_WRAPPING_MULTIPLY,
+        |scalar_terms|::SCALAR_KIND_SATURATING_MULTIPLY,
+        minimum,
+        minus_one,
+        minimum,
+        maximum
+    );
+    check_arithmetic_policies(
+        buffers,
+        carrier,
+        |scalar_terms|::SCALAR_KIND_WRAPPING_MULTIPLY,
+        |scalar_terms|::SCALAR_KIND_SATURATING_MULTIPLY,
+        maximum,
+        maximum,
+        one,
+        maximum
+    );
+    check_arithmetic_policies(
+        buffers,
+        carrier,
+        |scalar_terms|::SCALAR_KIND_WRAPPING_MULTIPLY,
+        |scalar_terms|::SCALAR_KIND_SATURATING_MULTIPLY,
+        minimum,
+        maximum,
+        minimum,
+        minimum
+    );
+    check_arithmetic_policies(
+        buffers,
+        carrier,
+        |scalar_terms|::SCALAR_KIND_WRAPPING_ADD,
+        |scalar_terms|::SCALAR_KIND_SATURATING_ADD,
+        minimum,
+        one,
+        successor,
+        successor
+    );
+}
+
+public machine test_wide_arithmetic_policies_handle_unsigned_underflow(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let carrier: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 128u16).value;
+    let maximum: u16 = push_wide(@mutable buffers.scalars_a, carrier, false, 0xffffffffffffffffu64, 0xffffffffffffffffu64);
+    let one: u16 = push_compact(buffers, carrier, |integer_types|::int_val_u(1u64));
+    let zero: u16 = push_compact(buffers, carrier, |integer_types|::int_val_u(0u64));
+    check_arithmetic_policies(
+        buffers,
+        carrier,
+        |scalar_terms|::SCALAR_KIND_WRAPPING_ADD,
+        |scalar_terms|::SCALAR_KIND_SATURATING_ADD,
+        maximum,
+        one,
+        zero,
+        maximum
+    );
+    check_arithmetic_policies(
+        buffers,
+        carrier,
+        |scalar_terms|::SCALAR_KIND_WRAPPING_SUBTRACT,
+        |scalar_terms|::SCALAR_KIND_SATURATING_SUBTRACT,
+        zero,
+        one,
+        maximum,
+        zero
+    );
+    check_arithmetic_policies(
+        buffers,
+        carrier,
+        |scalar_terms|::SCALAR_KIND_WRAPPING_MULTIPLY,
+        |scalar_terms|::SCALAR_KIND_SATURATING_MULTIPLY,
+        maximum,
+        maximum,
+        one,
+        maximum
+    );
+    let overflow: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, carrier, maximum, one);
+    let invalid: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_WRAPPING_MULTIPLY, carrier, overflow, zero);
+    check_unknown(buffers, carrier, invalid);
+}
+
 public machine test_wide_scalar_limbs_survive_comparison_and_clone(
     buffers: @mutable PropositionsTestBufs
 )
@@ -898,6 +1038,8 @@ public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
     // The sum and product each use 64 words of evaluation storage.
     let product: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_MULTIPLY, unsigned, sum, one);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, product, maximum, true);
+    let square: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_WRAPPING_MULTIPLY, unsigned, maximum, maximum);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, square, one, true);
 
     machine fill_maximum(
         limbs: @mutable [u64; 64],

@@ -186,6 +186,8 @@ machine walk_fuse_copy_chain_loop(
     dead_chain_alive: bool
 ) -> ChainWalk
     requires scan <= insts.length
+    requires copy_count <= insts.length - scan
+    requires dead_copies <= copy_count
     terminates by scan
 {
     match scan == 0u64 {
@@ -199,7 +201,7 @@ machine walk_fuse_copy_chain_loop(
         false -> {
             let prev_idx: u64 = scan - 1u64;
             let prev: InstNode = insts[prev_idx];
-            match prev.kind == OP_COPY_I64 && prev.dst == cur_reg && !prev.has_fixed_or_tied && !prev.has_mem_access {
+            match prev.kind == OP_COPY_I64 && prev.dst == cur_reg && !prev.has_fixed_or_tied && !prev.has_obligations && !prev.has_mem_access {
                 false -> ChainWalk {
                         scan: scan,
                         cur_reg: cur_reg,
@@ -209,15 +211,11 @@ machine walk_fuse_copy_chain_loop(
                     },
                 true -> {
                     let is_dead: bool = dead_chain_alive && prev.dst_is_inst_origin && cur_reg < uses.length && uses[cur_reg] == 1u64;
-                    let next_dead: u64 = match is_dead && dead_copies < 1000000u64 {
+                    let next_dead: u64 = match is_dead {
                         true -> dead_copies + 1u64,
                         false -> dead_copies
                     };
-                    let next_count: u64 = match copy_count < 1000000u64 {
-                        true -> copy_count + 1u64,
-                        false -> copy_count
-                    };
-                    walk_fuse_copy_chain_loop(insts, uses, prev_idx, prev.src0, next_count, next_dead, is_dead)
+                    walk_fuse_copy_chain_loop(insts, uses, prev_idx, prev.src0, copy_count + 1u64, next_dead, is_dead)
                 }
             }
         }
@@ -230,15 +228,19 @@ machine invert_branch_kind(
     match kind == TERM_COND_ZERO {
         true -> TERM_COND_NONZERO,
         false ->
-            match kind == TERM_COND_U64_LT {
-                true -> TERM_COND_U64_GE,
+            match kind == TERM_COND_NONZERO {
+                true -> TERM_COND_ZERO,
                 false ->
-                    match kind == TERM_COND_I64_LT {
-                        true -> TERM_COND_I64_GE,
+                    match kind == TERM_COND_U64_LT {
+                        true -> TERM_COND_U64_GE,
                         false ->
-                            match kind == TERM_COND_U64_GE {
-                                true -> TERM_COND_U64_LT,
-                                false -> TERM_COND_I64_LT
+                            match kind == TERM_COND_I64_LT {
+                                true -> TERM_COND_I64_GE,
+                                false ->
+                                    match kind == TERM_COND_U64_GE {
+                                        true -> TERM_COND_U64_LT,
+                                        false -> TERM_COND_I64_LT
+                                    }
                             }
                     }
             }
@@ -281,7 +283,7 @@ public machine fuse_materialized_boolean_branch(
         false -> {
             let cmp_zero_idx: u64 = len - 1u64;
             let cmp_zero: InstNode = insts[cmp_zero_idx];
-            match cmp_zero.kind != OP_COMPARE_I64_ZERO || cmp_zero.has_fixed_or_tied || cmp_zero.has_mem_access {
+            match cmp_zero.kind != OP_COMPARE_I64_ZERO || cmp_zero.has_fixed_or_tied || cmp_zero.has_obligations || cmp_zero.has_mem_access {
                 true -> no_fuse(len, term_kind, when_true, when_false),
                 false -> {
                     let walk: ChainWalk = walk_fuse_copy_chain_loop(insts, uses, cmp_zero_idx, cmp_zero.src0, 0u64, 0u64, true);
@@ -292,7 +294,8 @@ public machine fuse_materialized_boolean_branch(
                             let settlement_blocks: bool = max_settlement_idx != NO_INDEX && max_settlement_idx >= mat_idx;
                             let mat: InstNode = insts[mat_idx];
                             let is_mat_bool: bool = mat.kind >= OP_MAT_BOOL_EQ && mat.kind <= OP_MAT_BOOL_I64_LE;
-                            match settlement_blocks || !is_mat_bool || mat.dst != walk.cur_reg || mat.has_fixed_or_tied || mat.has_mem_access {
+                            match settlement_blocks || !is_mat_bool || mat.dst != walk.cur_reg || mat.has_fixed_or_tied || mat.has_obligations
+                                    || mat.has_mem_access {
                                 true -> no_fuse(len, term_kind, when_true, when_false),
                                 false -> {
                                     let mat_is_dead: bool = walk.dead_copies == walk.copy_count && mat.dst_is_inst_origin && walk.cur_reg < uses.length
@@ -326,7 +329,10 @@ public machine fuse_materialized_boolean_branch(
                                                                     let signed: bool = mat.kind == OP_MAT_BOOL_I64_LE;
                                                                     let prev_cmp_idx: u64 = mat_idx - 1u64;
                                                                     let prev_cmp: InstNode = insts[prev_cmp_idx];
-                                                                    match prev_cmp.kind == OP_COMPARE_I64 && !prev_cmp.has_fixed_or_tied {
+                                                                    let prev_settlement_blocks: bool = max_settlement_idx != NO_INDEX && max_settlement_idx >= prev_cmp_idx;
+                                                                    let prev_cmp_safe: bool = !prev_settlement_blocks && !prev_cmp.has_fixed_or_tied
+                                                                        && !prev_cmp.has_obligations && !prev_cmp.has_mem_access;
+                                                                    match prev_cmp.kind == OP_COMPARE_I64 && prev_cmp_safe {
                                                                         true -> {
                                                                             insts[prev_cmp_idx] = InstNode {
                                                                                 kind: prev_cmp.kind,
@@ -346,7 +352,8 @@ public machine fuse_materialized_boolean_branch(
                                                                             };
                                                                         },
                                                                         false ->
-                                                                            match prev_cmp.kind == OP_COMPARE_I64_IMM && prev_cmp.imm_value < 4095u64 {
+                                                                            match prev_cmp.kind == OP_COMPARE_I64_IMM && prev_cmp.imm_value < 4095u64
+                                                                                    && prev_cmp_safe {
                                                                                 true -> {
                                                                                     let bumped: u64 = prev_cmp.imm_value + 1u64;
                                                                                     insts[prev_cmp_idx] = InstNode {

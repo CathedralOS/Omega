@@ -1,6 +1,7 @@
 use crate::contracts::invocations::lower_authored_invocations;
 use crate::declaration_selection::AuthoredDeclarationSelectionExposure;
 use crate::declaration_selection::AuthoredDeclarationSelectionKind;
+use crate::declarations::items::conformance::{LifetimeOrdinalError, bind_trait_lifetimes};
 use crate::declarations::items::state::{complete_state_body, lower_state_declaration};
 use crate::expressions::expression::lower_expression_handle;
 use crate::lowerer::Lowerer;
@@ -382,38 +383,25 @@ fn lower_machine_contents(
             .typed_trees
             .type_reference_table
             .insert_type_reference_handles(operands);
-        let trait_lifetime_arguments = if conformance.lifetime_arguments.is_empty() {
-            Vec::new()
-        } else {
-            conformance
-                .lifetime_arguments
-                .iter()
-                .map(|argument| {
-                    machine
-                        .lifetime_parameters
-                        .iter()
-                        .position(|parameter| parameter.as_str() == argument.as_str())
-                        .ok_or_else(|| {
-                            Diagnostic::error(format!(
-                                "machine `{}` satisfies `{}` with lifetime `'{}'` outside its lifetime telescope",
-                                machine.name, conformance.name, argument,
-                            ))
-                            .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
-                            .with_source_span(argument.source_span())
-                        })
-                        .and_then(|ordinal| {
-                            u32::try_from(ordinal).map_err(|_| {
-                                Diagnostic::error(format!(
-                                    "machine `{}` lifetime telescope exceeds the supported ordinal range",
-                                    machine.name,
-                                ))
-                                .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
-                                .with_source_span(argument.source_span())
-                            })
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?
-        };
+        let trait_lifetime_arguments = bind_trait_lifetimes(
+            &machine.lifetime_parameters,
+            &conformance.lifetime_arguments,
+        )
+        .map_err(|error| {
+            let (argument, message) = match error {
+                LifetimeOrdinalError::Unbound(argument) => (argument, format!(
+                    "machine `{}` satisfies `{}` with lifetime `'{}'` outside its lifetime telescope",
+                    machine.name, conformance.name, argument,
+                )),
+                LifetimeOrdinalError::Overflow(argument) => (argument, format!(
+                    "machine `{}` lifetime telescope exceeds the supported ordinal range",
+                    machine.name,
+                )),
+            };
+            Diagnostic::error(message)
+                .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
+                .with_source_span(argument.source_span())
+        })?;
         let via_expression = typed::expression::ExpressionHandle::invalid();
         lowerer.typed_trees.push_machine_trait_conformance(
             &mut typed_machine,

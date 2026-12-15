@@ -116,6 +116,84 @@ machine lower_pair(
     )
 }
 
+public machine test_closed_machine_structured_types()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    exercise(
+        "machine keep<T>(v: @T) -> @T { v } machine run(x: @u64) -> @u64 { keep::<u64>(x) }",
+        "machine keep<T>(v: @T) -> @T { v } machine run(x: @u64) -> @u64 { keep::<bool>(x) }",
+        |types|::TY_KIND_REFERENCE,
+        @mutable work
+    );
+    exercise(
+        "machine keep<'a, T>(v: @'a T) -> @'a T { v } machine run<'a>(x: @'a u64) -> @'a u64 { keep::<u64>(x) }",
+        "machine keep<'a, T>(v: @'a T) -> @'a T { v } machine run<'a>(x: @'a u64) -> @'a u64 { keep::<bool>(x) }",
+        |types|::TY_KIND_REFERENCE,
+        @mutable work
+    );
+    exercise(
+        "machine keep<'a, T>(v: @'a mutable T) -> @'a mutable T { v } machine run<'a>(x: @'a mutable u64) -> @'a mutable u64 { keep::<u64>(x) }",
+        "machine keep<'a, T>(v: @'a mutable T) -> @'a mutable T { v } machine run<'a>(x: @'a mutable u64) -> @'a mutable u64 { keep::<bool>(x) }",
+        |types|::TY_KIND_REFERENCE,
+        @mutable work
+    );
+    exercise(
+        "machine keep<'a, T>(v: @'a [T]) -> @'a [T] { v } machine run<'a>(x: @'a [u64]) -> @'a [u64] { keep::<u64>(x) }",
+        "machine keep<'a, T>(v: @'a [T]) -> @'a [T] { v } machine run<'a>(x: @'a [u64]) -> @'a [u64] { keep::<bool>(x) }",
+        |types|::TY_KIND_REFERENCE,
+        @mutable work
+    );
+    exercise(
+        "machine keep<T>(v: [T; 2]) -> [T; 2] { v } machine run(x: [u64; 2]) -> [u64; 2] { keep::<u64>(x) }",
+        "machine keep<T>(v: [T; 2]) -> [T; 2] { v } machine run(x: [u64; 2]) -> [u64; 2] { keep::<bool>(x) }",
+        |types|::TY_KIND_ARRAY,
+        @mutable work
+    );
+    exercise(
+        "data Box<T> { item: T; } machine keep<T>(v: Box<T>) -> Box<T> { v } machine run(x: Box<u64>) -> Box<u64> { keep::<u64>(x) }",
+        "data Box<T> { item: T; } machine keep<T>(v: Box<T>) -> Box<T> { v } machine run(x: Box<u64>) -> Box<u64> { keep::<bool>(x) }",
+        |types|::TY_KIND_GENERIC_INSTANCE,
+        @mutable work
+    );
+    exercise(
+        "data Box<T> { item: T; } machine keep<'a, T>(v: @'a Box<T>) -> @'a Box<T> { v } machine run<'a>(x: @'a Box<u64>) -> @'a Box<u64> { keep::<u64>(x) }",
+        "data Box<T> { item: T; } machine keep<'a, T>(v: @'a Box<T>) -> @'a Box<T> { v } machine run<'a>(x: @'a Box<u64>) -> @'a Box<u64> { keep::<bool>(x) }",
+        |types|::TY_KIND_REFERENCE,
+        @mutable work
+    );
+
+    machine exercise(
+        source: @[u8],
+        wrong_argument: @[u8],
+        expected: u8,
+        work: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, work) in |envelope|::ParseThroughCheckResult::Complete);
+        check(work.lowered.machine_count == 2 && work.lowered.local_count == 2 && work.lowered.inst_count == 5);
+        // The nongeneric caller spells the closed result independently.
+        let concrete: u32 = work.lowered.machines[1].return_type;
+        check(|types|::type_kind(@work.typed.pool, concrete) == expected);
+        check(work.lowered.machines[0].return_type == concrete);
+        check(work.lowered.locals[0].type_id == concrete && work.lowered.locals[1].type_id == concrete);
+        check(work.lowered.insts[0].op == |ir|::OP_PARAM && work.lowered.insts[0].type_id == concrete);
+        check(work.lowered.insts[1].op == |ir|::OP_LOAD_LOCAL && work.lowered.insts[1].type_id == concrete);
+        check(work.lowered.insts[4].op == |ir|::OP_CALL && work.lowered.insts[4].type_id == concrete && work.lowered.insts[4].arg_a == work.lowered.machines[0].spec_id);
+
+        // If the closed shape is missing, neither the generic row nor its
+        // inner scalar can stand in for that result.
+        let id: u64 = concrete as u64;
+        check(id > 0 && id <= work.typed.pool.kind.length);
+        work.typed.pool.kind[id - 1] = 0;
+        |lower|::lower_prepared_file(source, @work.parsed, @work.resolved, @work.typed, @work.prepared, @mutable work.lowered);
+        check(work.lowered.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+        check(|envelope|::parse_through_check_text(wrong_argument, work) in |envelope|::ParseThroughCheckResult::TypeRefused);
+    }
+}
+
 public machine test_closed_calls_share_one_body_per_argument_list()
     satisfies LowerSourceBatchTests::run
     crashes? Trap

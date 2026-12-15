@@ -2202,6 +2202,44 @@ public machine test_unsigned_branch_bounds_discharge_exact_arithmetic()
     require_ok(workspace.lowered.insts[7].op == |lpir|::OP_SUB && workspace.verdict.exact_arithmetic_proved[7]);
 }
 
+public machine test_boolean_guards_follow_the_comparison_edge()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    prove("machine down(x: u64, flag: bool) -> u64 { transition !(x == 0u64) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine down(x: u64, flag: bool) -> u64 { transition !(!(x != 0u64)) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine down(x: u64, flag: bool) -> u64 { transition (x != 0u64) == true { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine down(x: u64, flag: bool) -> u64 { transition false == (x == 0u64) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine down(x: u64, flag: bool) -> u64 { transition true != (x == 0u64) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine down(x: u64, flag: bool) -> u64 { transition (x != 0u64) != false { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+    prove("machine down(x: u64, flag: bool) -> u64 { transition !((x == 0u64) == true) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
+
+    machine prove(
+        source: @[u8],
+        ws: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
+        require_ok(ws.verdict.discharged_obligations == 1);
+    }
+}
+
+public machine test_boolean_guards_do_not_invert_unrelated_facts()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let wrong: @[u8] = "machine down(x: u64, flag: bool) -> u64 { transition !(x > 0u64) { true -> x - 1u64, false -> 0u64 } }";
+    let equal: @[u8] = "machine down(x: u64, flag: bool) -> u64 { transition (x == 0u64) == true { true -> x - 1u64, false -> 0u64 } }";
+    let unknown: @[u8] = "machine down(x: u64, flag: bool) -> u64 { transition (x == 0u64) == flag { true -> x - 1u64, false -> 0u64 } }";
+    require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(|envelope|::parse_through_check_text(equal, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(|envelope|::parse_through_check_text(unknown, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.verdict.discharged_obligations == 0);
+}
+
 public machine test_unsigned_branch_bounds_follow_the_chosen_edge()
     satisfies ResolvePipelineTests::run
     crashes? Trap

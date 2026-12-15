@@ -911,6 +911,57 @@ fn exact_rem_is_truncating_and_rejects_undefined_quotients() {
 }
 
 #[test]
+fn wide_arithmetic_policies_respect_carrier_bounds() {
+    use bignum::BigInt;
+
+    type Operation =
+        fn(IntegerType, ScalarTerm, ScalarTerm) -> Result<ScalarTerm, PropositionError>;
+    let signed = IntegerType::new(IntegerSign::Signed, 129).unwrap();
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 128).unwrap();
+    let one = BigInt::from_u64(1);
+    let minus_one = one.negate();
+    let zero = BigInt::from_u64(0);
+    let minimum = one.shl_bits(128).negate();
+    let maximum = BigInt::from_u128(u128::MAX);
+    let successor = maximum.negate();
+    let add: [Operation; 2] = [
+        ScalarTerm::wrapping_integer_add,
+        ScalarTerm::saturating_integer_add,
+    ];
+    let subtract: [Operation; 2] = [
+        ScalarTerm::wrapping_integer_subtract,
+        ScalarTerm::saturating_integer_subtract,
+    ];
+    let multiply: [Operation; 2] = [
+        ScalarTerm::wrapping_integer_multiply,
+        ScalarTerm::saturating_integer_multiply,
+    ];
+    for (carrier, [wrap, saturate], left, right, wrapped, saturated) in [
+        (signed, add, &maximum, &one, &minimum, &maximum),
+        (signed, subtract, &minimum, &one, &maximum, &minimum),
+        (signed, multiply, &minimum, &minus_one, &minimum, &maximum),
+        (signed, multiply, &maximum, &maximum, &one, &maximum),
+        (signed, multiply, &minimum, &maximum, &minimum, &minimum),
+        (signed, add, &minimum, &one, &successor, &successor),
+        (unsigned, add, &maximum, &one, &zero, &maximum),
+        (unsigned, subtract, &zero, &one, &maximum, &zero),
+        (unsigned, multiply, &maximum, &maximum, &one, &maximum),
+    ] {
+        for (operation, expected) in [(wrap, wrapped), (saturate, saturated)] {
+            let left = ScalarTerm::integer_literal(carrier, left.clone()).unwrap();
+            let right = ScalarTerm::integer_literal(carrier, right.clone()).unwrap();
+            let result = operation(carrier, left, right).unwrap();
+            assert_eq!(result.integer_big(), Some((carrier, expected.clone())));
+        }
+    }
+
+    let literal = |value| ScalarTerm::integer_literal(unsigned, value).unwrap();
+    let overflow = ScalarTerm::exact_integer_add(unsigned, literal(maximum), literal(one)).unwrap();
+    let invalid = ScalarTerm::wrapping_integer_multiply(unsigned, overflow, literal(zero)).unwrap();
+    assert_eq!(invalid.integer_big(), None);
+}
+
+#[test]
 fn wide_division_policies_distinguish_the_signed_endpoints() {
     use bignum::BigInt;
 

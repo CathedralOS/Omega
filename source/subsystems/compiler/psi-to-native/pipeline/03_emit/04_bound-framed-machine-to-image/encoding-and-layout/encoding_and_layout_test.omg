@@ -2094,3 +2094,44 @@ public machine test_post_alloc_decode_and_liveness_fail_closed()
     );
     require_true(out2[1u64] == |pdl|::LIVE_ALL_MASK && in2[1u64] == |pdl|::LIVE_ALL_MASK && out2[0u64] == |pdl|::LIVE_ALL_MASK && in2[0u64] == |pdl|::LIVE_ALL_MASK);
 }
+
+public machine test_aarch64_ldpstp_fail_closed_encoders_and_decoder()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. encode_ldp_stp rejects invalid class_kind, OOB registers, and load with rt1 == rt2 (stores may duplicate).
+    require_true(!|ldp|::encode_ldp_stp(true, |ldp|::PREG_NONE, 0u32, 1u32, 31u32, 0i64).some);
+    require_true(!|ldp|::encode_ldp_stp(false, 9u8, 0u32, 1u32, 31u32, 0i64).some);
+    require_true(!|ldp|::encode_ldp_stp(true, |ldp|::PREG_X, 32u32, 1u32, 31u32, 0i64).some);
+    require_true(!|ldp|::encode_ldp_stp(true, |ldp|::PREG_X, 0u32, 32u32, 31u32, 0i64).some);
+    require_true(!|ldp|::encode_ldp_stp(true, |ldp|::PREG_X, 0u32, 1u32, 32u32, 0i64).some);
+    require_true(!|ldp|::encode_ldp_stp(true, |ldp|::PREG_X, 3u32, 3u32, 31u32, 0i64).some);
+    require_true(|ldp|::encode_ldp_stp(false, |ldp|::PREG_X, 3u32, 3u32, 31u32, 0i64).some);
+
+    // 2. encode_post_index_single rejects invalid class_kind, OOB registers, and GPR writeback aliasing (SIMD may share number).
+    require_true(!|ldp|::encode_post_index_single(true, 9u8, 0u32, 1u32, 8i64).some);
+    require_true(!|ldp|::encode_post_index_single(true, |ldp|::SREG_X, 32u32, 1u32, 8i64).some);
+    require_true(!|ldp|::encode_post_index_single(true, |ldp|::SREG_X, 0u32, 32u32, 8i64).some);
+    require_true(!|ldp|::encode_post_index_single(true, |ldp|::SREG_X, 5u32, 5u32, 8i64).some);
+    require_true(!|ldp|::encode_post_index_single(false, |ldp|::SREG_W, 5u32, 5u32, 4i64).some);
+    require_true(|ldp|::encode_post_index_single(true, |ldp|::SREG_Q, 5u32, 5u32, 16i64).some);
+
+    // 3. encode_post_index_pair rejects invalid class_kind, OOB registers, load rt1 == rt2, and GPR writeback aliasing.
+    require_true(!|ldp|::encode_post_index_pair(true, |ldp|::PREG_NONE, 0u32, 1u32, 2u32, 16i64).some);
+    require_true(!|ldp|::encode_post_index_pair(false, 9u8, 0u32, 1u32, 2u32, 16i64).some);
+    require_true(!|ldp|::encode_post_index_pair(true, |ldp|::PREG_X, 32u32, 1u32, 2u32, 16i64).some);
+    require_true(!|ldp|::encode_post_index_pair(true, |ldp|::PREG_X, 0u32, 0u32, 2u32, 16i64).some);
+    require_true(!|ldp|::encode_post_index_pair(true, |ldp|::PREG_X, 2u32, 1u32, 2u32, 16i64).some);
+    require_true(!|ldp|::encode_post_index_pair(false, |ldp|::PREG_X, 0u32, 2u32, 2u32, 16i64).some);
+    require_true(|ldp|::encode_post_index_pair(true, |ldp|::PREG_Q, 2u32, 3u32, 2u32, 32i64).some);
+
+    // 4. decode_aarch64 treats unallocated 32-bit logical immediate (sf=0, N=1) and mov-wide (sf=0, hw>=2) as barriers.
+    let bad_log_imm32: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x1240_0000u32);
+    require_true(bad_log_imm32.is_barrier);
+    let ok_log_imm64: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x9240_0000u32);
+    require_true(!ok_log_imm64.is_barrier);
+    let bad_movz32_hw2: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x52c0_0020u32);
+    require_true(bad_movz32_hw2.is_barrier);
+    let ok_movz64_hw2: |ldp|::A64Decoded = |ldp|::decode_aarch64(0xd2c0_0020u32);
+    require_true(!ok_movz64_hw2.is_barrier);
+}
