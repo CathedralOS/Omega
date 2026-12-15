@@ -3130,3 +3130,84 @@ public machine test_emit_sel_op_csel_x86_64_and_aarch64(
     require_ok(a64_img.admitted && a64_img.text_byte_length == 8u64);
     require_ok(bufs.workspace.text_bytes[0] == 32u8 && bufs.workspace.text_bytes[1] == 176u8 && bufs.workspace.text_bytes[2] == 130u8 && bufs.workspace.text_bytes[3] == 154u8);
 }
+
+public machine test_emit_x86_64_short_backward_jmp_and_jcc_rel8(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 2-block x86-64 loop:
+    //   Block 1 (offset 0): ADD_RI(rax, 1) (3B `INC RAX`: 48 FF C0) + CMP_RI(rax, 10) (4B `CMP RAX, 10`) + FUSED_CMP_BRANCH(ILT=5, taken=1, fallthrough=2)
+    //     -> backward Jcc to Block 1 (offset 0) from offset 7: `JL rel8` = `7C F7` (-9 = 0xF7 = 247, 2 bytes instead of 6! 0 branch patches!)
+    //   Block 2 (offset 9): RET (C3, 1B) => Total = 10 bytes (down from 14 bytes)!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.block_count = 2u64;
+    bufs.bound.functions[0].blocks_len = 2u64;
+    bufs.bound.instruction_count = 2u64;
+    bufs.bound.blocks[0] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 2u64
+    };
+    bufs.bound.blocks[1] = |bound_ir|::BoundBlockEntry {
+        block_id: 2u64,
+        instructions_start: 2u64,
+        instructions_len: 0u64
+    };
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        immediate_value: 1u64,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CMP_RI,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        source_left_preg: 0u8,
+        immediate_value: 10u64,
+        writes_flags: true,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH,
+        branch_condition_kind: 5u64, // I64_LT -> JL (0x7C = 124)
+        taken_target_block: 1u64,
+        fallthrough_target_block: 2u64,
+        ..
+    };
+    bufs.bound.terminators[1] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let loop_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(loop_img.admitted && loop_img.text_byte_length == 10u64 && bufs.workspace.patch_count == 0u64);
+    // Offset 7..8: JL -9 (0x7C 0xF7 = 124, 247); Offset 9: RET (195)
+    require_ok(bufs.workspace.text_bytes[7] == 124u8 && bufs.workspace.text_bytes[8] == 247u8 && bufs.workspace.text_bytes[9] == 195u8);
+
+    // 2. Self-loop unconditional JMP to Block 1 (offset 0) from offset 0: `EB FE` (-2 = 254, 2 bytes instead of 5! 0 patches!)
+    bufs.bound.block_count = 1u64;
+    bufs.bound.functions[0].blocks_len = 1u64;
+    bufs.bound.instruction_count = 0u64;
+    bufs.bound.blocks[0].instructions_len = 0u64;
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 1u64,
+        ..
+    };
+    let jmp_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(jmp_img.admitted && jmp_img.text_byte_length == 2u64 && bufs.workspace.patch_count == 0u64);
+    require_ok(bufs.workspace.text_bytes[0] == 235u8 && bufs.workspace.text_bytes[1] == 254u8);
+}
