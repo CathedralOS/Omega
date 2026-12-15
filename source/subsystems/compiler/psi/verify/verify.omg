@@ -1,0 +1,783 @@
+// Canonical `PSIART` v4 (`PSITERM\0`) Trust-Boundary Verifier.
+//
+// Composes canonical `compiler/psi` codec, wire, identity, control-graph,
+// execution, layout, type, scalar, machine, access, semantics, and proof
+// packages to fail closed on any malformed, tampered, or semantically invalid
+// saved Psi artifact crossing a trust or foreign-package boundary.
+
+use {wire}/digest_encoder.omg;
+use {psi_artifact_codec}/closed_module.omg;
+use {psi_artifact_codec}/envelope.omg as artifact_envelope;
+use {psi_artifact_codec}/inspection_records.omg;
+use {psi_artifact_codec}/module_inspection.omg;
+use {psi_artifact_codec}/scalar_inspection.omg;
+use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
+use {psi_artifact_wire}/module_catalog.omg;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/semantic_prefix.omg;
+use {psi_publication_records}/published_entry.omg;
+use {psi_program_identity}/identity.omg as program_identity;
+use {control_graph}/control_graph.omg;
+use refusals.omg;
+
+public data PsiVerifyWorkspace {
+    digest: |digest_encoder|::DomainDigestEncoder;
+    identity_slots: [|semantic_prefix|::IdentitySlot; 8192];
+    declaration_scratch: [u8; 65536];
+    published_metadata: |published_entry|::PublishedEntryMetadata;
+    catalog_tables: |module_catalog|::ModuleCatalogTables;
+    scalar_parameters: [|scalar_body|::ScalarValue; 1024];
+    scalar_operations: [|scalar_body|::ScalarOperation; 2048];
+    scalar_arguments: [u64; 1024];
+}
+
+public data PsiVerifyPolicy [copy] {
+    limits: |closed_module|::PsiLoadLimits;
+    require_published_v4: bool;
+    require_portable_scope: bool;
+    require_entry_machine: bool;
+    require_scalar_closure: bool;
+    admission_mode: |refusals|::VerifyAdmissionMode;
+    invocation_scope: |closed_module|::InvocationCodeScope;
+    prep_work_units: u64;
+    verify_expected_manifest: bool;
+    expected_manifest: |artifact_envelope|::TerminalArtifactManifest;
+}
+
+public machine default_host_verify_policy(
+) -> PsiVerifyPolicy {
+    PsiVerifyPolicy {
+        limits: |closed_module|::default_load_limits(),
+        require_published_v4: true,
+        require_portable_scope: true,
+        require_entry_machine: true,
+        require_scalar_closure: true,
+        admission_mode: |refusals|::VerifyAdmissionMode::Host,
+        invocation_scope: |closed_module|::InvocationCodeScope { has_scope: false, owner_token: 0u64 },
+        prep_work_units: 64u64,
+        verify_expected_manifest: false,
+        expected_manifest: zero_value::<|artifact_envelope|::TerminalArtifactManifest>()
+    }
+}
+
+public machine default_contained_verify_policy(
+) -> PsiVerifyPolicy {
+    PsiVerifyPolicy {
+        limits: |closed_module|::default_load_limits(),
+        require_published_v4: true,
+        require_portable_scope: true,
+        require_entry_machine: true,
+        require_scalar_closure: true,
+        admission_mode: |refusals|::VerifyAdmissionMode::Contained,
+        invocation_scope: |closed_module|::InvocationCodeScope { has_scope: false, owner_token: 0u64 },
+        prep_work_units: 64u64,
+        verify_expected_manifest: false,
+        expected_manifest: zero_value::<|artifact_envelope|::TerminalArtifactManifest>()
+    }
+}
+
+machine map_record_refusal(
+    reason: |inspection_records|::InspectionRecords
+) -> |refusals|::VerifyRefusal {
+    transition reason {
+        |inspection_records|::InspectionRecords::ResourceLimit -> |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 1u8 },
+        |inspection_records|::InspectionRecords::InvalidEnvelope { .. } -> |refusals|::VerifyRefusal::RecordInspectionFailed { code: 1u8 },
+        |inspection_records|::InspectionRecords::InvalidSemanticHeader { .. } -> |refusals|::VerifyRefusal::RecordInspectionFailed { code: 2u8 },
+        |inspection_records|::InspectionRecords::InvalidSemanticPrefix -> |refusals|::VerifyRefusal::RecordInspectionFailed { code: 3u8 },
+        |inspection_records|::InspectionRecords::InvalidOptimization -> |refusals|::VerifyRefusal::RecordInspectionFailed { code: 4u8 },
+        |inspection_records|::InspectionRecords::InvalidDeclarations -> |refusals|::VerifyRefusal::RecordInspectionFailed { code: 5u8 },
+        |inspection_records|::InspectionRecords::InvalidEvidence -> |refusals|::VerifyRefusal::RecordInspectionFailed { code: 6u8 },
+        _ -> |refusals|::VerifyRefusal::RecordInspectionFailed { code: 7u8 }
+    }
+}
+
+machine to_closed_identity(
+    wire_identity: |wire_loading|::TerminalPsiIdentity
+) -> |closed_module|::TerminalPsiIdentity {
+    |closed_module|::TerminalPsiIdentity {
+        vocabulary_marker: wire_identity.vocabulary_marker,
+        program_fingerprint: wire_identity.program_fingerprint
+    }
+}
+
+machine build_manifest_from_summary(
+    artifact_bytes: @[u8],
+    summary: @|module_inspection|::ModuleSummary,
+    digest: @mutable |digest_encoder|::DomainDigestEncoder
+) -> |artifact_envelope|::TerminalArtifactManifest {
+    let empty_buffer: [u8; 1] = [0u8];
+    let empty_slice: @[u8] = @empty_buffer[0u64..0u64];
+    let semantic_identity: |closed_module|::TerminalPsiIdentity = to_closed_identity(summary.identity);
+    let base_manifest: |artifact_envelope|::TerminalArtifactManifest = |artifact_envelope|::manifest_build(
+        digest,
+        semantic_identity,
+        summary.optimization_identity,
+        false,
+        empty_slice,
+        false,
+        empty_slice
+    );
+    let publication_start: u64 = summary.sections.publication_start;
+    let publication_len: u64 = summary.sections.publication_len;
+    transition summary.sections.has_publication && publication_start <= artifact_bytes.length && publication_len <= artifact_bytes.length - publication_start {
+        true -> |artifact_envelope|::manifest_with_publication(digest, base_manifest, @artifact_bytes[publication_start..publication_start + publication_len]),
+        false -> base_manifest
+    }
+}
+
+machine verify_manifest_matches_expected(
+    artifact_bytes: @[u8],
+    summary: @|module_inspection|::ModuleSummary,
+    expected_manifest: @|artifact_envelope|::TerminalArtifactManifest,
+    digest: @mutable |digest_encoder|::DomainDigestEncoder
+) -> bool {
+    let empty_buffer: [u8; 1] = [0u8];
+    let empty_slice: @[u8] = @empty_buffer[0u64..0u64];
+    let semantic_identity: |closed_module|::TerminalPsiIdentity = to_closed_identity(summary.identity);
+    let publication_start: u64 = summary.sections.publication_start;
+    let publication_len: u64 = summary.sections.publication_len;
+    transition summary.sections.has_publication {
+        true ->
+            match publication_start <= artifact_bytes.length && publication_len <= artifact_bytes.length - publication_start {
+                true ->
+                    |artifact_envelope|::manifest_validate_with_publication(
+                        digest,
+                        semantic_identity,
+                        summary.optimization_identity,
+                        false,
+                        empty_slice,
+                        false,
+                        empty_slice,
+                        true,
+                        @artifact_bytes[publication_start..publication_start + publication_len],
+                        expected_manifest
+                    ),
+                false -> false
+            },
+        false ->
+            |artifact_envelope|::manifest_validate_with_publication(
+                digest,
+                semantic_identity,
+                summary.optimization_identity,
+                false,
+                empty_slice,
+                false,
+                empty_slice,
+                false,
+                empty_slice,
+                expected_manifest
+            )
+    }
+}
+
+// Compute the canonical BLAKE3 artifact manifest for a valid PSIART artifact.
+public machine compute_artifact_manifest(
+    artifact_bytes: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    workspace: @mutable PsiVerifyWorkspace
+) -> |artifact_envelope|::TerminalArtifactManifest {
+    match |module_inspection|::read(
+            artifact_bytes,
+            limits,
+            @mutable workspace.identity_slots[..],
+            @mutable workspace.declaration_scratch[..],
+            @mutable workspace.published_metadata,
+            @mutable workspace.catalog_tables
+        ) {
+        |module_inspection|::ModuleInspection::Module { summary } -> build_manifest_from_summary(artifact_bytes, @summary, @mutable workspace.digest),
+        _ -> zero_value::<|artifact_envelope|::TerminalArtifactManifest>()
+    }
+}
+
+// Verify a `PSIART` v3/v4 (`PSITERM\0`) artifact across all trust-boundary
+// checks: envelope framing, load limits, full catalog/declaration/evidence-seal
+// inspection, vocabulary currency, BLAKE3 manifest custody, portable scope,
+// Host/Contained admission transition, entry root validity, scalar body closure,
+// per-machine control-graph validation, operation legality, and call closure.
+public machine verify_psiart_v4_module(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    workspace: @mutable PsiVerifyWorkspace
+) -> |refusals|::ArtifactVerifyOutcome {
+    let decoded: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(artifact_bytes, policy.limits);
+    transition decoded.status != |artifact_envelope|::ENV_OK {
+        true ->
+            match |artifact_envelope|::envelope_is_resource_refusal(decoded.status) {
+                true -> |refusals|::ArtifactVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: decoded.status }
+                    },
+                false -> |refusals|::ArtifactVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::EnvelopeMalformed { status: decoded.status }
+                    }
+            },
+        false -> {
+            transition policy.require_published_v4 && decoded.slices.marker != |artifact_envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER {
+                true ->
+                    |refusals|::ArtifactVerifyOutcome::Refused {
+                        reason: |refusals|::VerifyRefusal::UnsupportedArtifactFormat { marker: decoded.slices.marker }
+                    },
+                false -> {
+                    transition policy.require_published_v4 && !decoded.slices.has_publication {
+                        true -> |refusals|::ArtifactVerifyOutcome::Refused {
+                                reason: |refusals|::VerifyRefusal::PublicationSectionRequired
+                            },
+                        false -> {
+                            transition decoded.slices.has_debug {
+                                true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::UnsupportedDebugSection },
+                                false -> verify_decoded_module(artifact_bytes, policy, workspace, decoded.slices.marker, decoded.account)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_decoded_module(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    workspace: @mutable PsiVerifyWorkspace,
+    format_marker: u16,
+    envelope_account: |closed_module|::LoadAccount
+) -> |refusals|::ArtifactVerifyOutcome {
+    match |module_inspection|::read(
+            artifact_bytes,
+            policy.limits,
+            @mutable workspace.identity_slots[..],
+            @mutable workspace.declaration_scratch[..],
+            @mutable workspace.published_metadata,
+            @mutable workspace.catalog_tables
+        ) {
+        |module_inspection|::ModuleInspection::Module { summary } ->
+            verify_module_custody_and_admission(artifact_bytes, policy, workspace, format_marker, envelope_account, @summary),
+        |module_inspection|::ModuleInspection::RecordRefusal { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: map_record_refusal(reason) },
+        |module_inspection|::ModuleInspection::InvalidCatalog { status, failed_section, failed_offset } ->
+            |refusals|::ArtifactVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::CatalogDecodeFailed {
+                    status: status,
+                    section: failed_section,
+                    offset: failed_offset
+                }
+            },
+        |module_inspection|::ModuleInspection::UnsupportedDebugSection ->
+            |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::UnsupportedDebugSection }
+    }
+}
+
+machine verify_module_custody_and_admission(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    workspace: @mutable PsiVerifyWorkspace,
+    format_marker: u16,
+    envelope_account: |closed_module|::LoadAccount,
+    summary: @|module_inspection|::ModuleSummary
+) -> |refusals|::ArtifactVerifyOutcome {
+    let vocabulary_marker: u16 = summary.identity.vocabulary_marker;
+    transition !|program_identity|::vocabulary_marker_is_current(vocabulary_marker) {
+        true -> |refusals|::ArtifactVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::VocabularyMarkerUnsupported { marker: vocabulary_marker }
+            },
+        false -> {
+            let manifest: |artifact_envelope|::TerminalArtifactManifest = build_manifest_from_summary(artifact_bytes, summary, @mutable workspace.digest);
+            let custody_ok: bool = match policy.verify_expected_manifest {
+                true -> verify_manifest_matches_expected(artifact_bytes, summary, @policy.expected_manifest, @mutable workspace.digest),
+                false -> true
+            };
+            transition !custody_ok {
+                true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::ManifestCustodyMismatch },
+                false -> {
+                    let closed_meta: |closed_module|::ClosedTerminalModuleMeta = |closed_module|::closed_received(
+                        to_closed_identity(summary.identity),
+                        policy.invocation_scope,
+                        summary.sections.semantic_start,
+                        summary.sections.semantic_len,
+                        envelope_account,
+                        true
+                    );
+                    let portable_status: u8 = match policy.require_portable_scope {
+                        true -> |closed_module|::require_portable_scope(@closed_meta),
+                        false -> |closed_module|::CLOSED_OK
+                    };
+                    transition portable_status != |closed_module|::CLOSED_OK {
+                        true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::PortableScopeRequired },
+                        false -> {
+                            let admission: |closed_module|::ClosedTransitionResult = match policy.admission_mode {
+                                |refusals|::VerifyAdmissionMode::Host -> |closed_module|::closed_host_admit(closed_meta, policy.prep_work_units),
+                                |refusals|::VerifyAdmissionMode::Contained -> |closed_module|::closed_contained_admit(closed_meta, policy.prep_work_units)
+                            };
+                            transition admission.status != |closed_module|::CLOSED_OK {
+                                true ->
+                                    |refusals|::ArtifactVerifyOutcome::Refused {
+                                        reason: |refusals|::VerifyRefusal::AdmissionTransitionFailed { status: admission.status }
+                                    },
+                                false -> verify_entry_and_bodies(artifact_bytes, policy, workspace, format_marker, summary, @manifest, @admission.module)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_entry_and_bodies(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    workspace: @mutable PsiVerifyWorkspace,
+    format_marker: u16,
+    summary: @|module_inspection|::ModuleSummary,
+    manifest: @|artifact_envelope|::TerminalArtifactManifest,
+    admitted: @|closed_module|::ClosedTerminalModuleMeta
+) -> |refusals|::ArtifactVerifyOutcome {
+    let entry_machine_id: u64 = match summary.entry {
+        |semantic_prefix|::CallableEntry::Machine { id } -> id,
+        _ -> 0u64
+    };
+    transition policy.require_entry_machine && entry_machine_id == 0u64 {
+        true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
+        false -> {
+            transition !policy.require_scalar_closure {
+                true ->
+                    |refusals|::ArtifactVerifyOutcome::Verified {
+                        summary: |refusals|::VerifiedArtifactSummary {
+                            format_marker: format_marker,
+                            vocabulary_marker: summary.identity.vocabulary_marker,
+                            program_fingerprint: summary.identity.program_fingerprint,
+                            artifact_identity: manifest.identity,
+                            has_publication: summary.sections.has_publication,
+                            has_evidence: summary.sections.has_pub_evidence,
+                            portable_scope: |closed_module|::closed_is_portable(admitted),
+                            admitted_contained: |closed_module|::closed_admitted_for_contained(admitted),
+                            machine_count: summary.counts.machine_count,
+                            entry_machine_id: entry_machine_id,
+                            verified_block_count: 0u64,
+                            verified_operation_count: 0u64,
+                            identity_count: summary.identity_count,
+                            matched_seal_count: summary.matched_seal_count,
+                            work_used: summary.work.used
+                        }
+                    },
+                false -> verify_scalar_program_bodies(artifact_bytes, policy, workspace, format_marker, summary, manifest, admitted, entry_machine_id)
+            }
+        }
+    }
+}
+
+data BodyAuditTotals [copy] {
+    ok: bool;
+    refusal: |refusals|::VerifyRefusal;
+    block_count: u64;
+    operation_count: u64;
+}
+
+machine verify_scalar_program_bodies(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    workspace: @mutable PsiVerifyWorkspace,
+    format_marker: u16,
+    module_summary: @|module_inspection|::ModuleSummary,
+    manifest: @|artifact_envelope|::TerminalArtifactManifest,
+    admitted: @|closed_module|::ClosedTerminalModuleMeta,
+    entry_machine_id: u64
+) -> |refusals|::ArtifactVerifyOutcome {
+    match |scalar_inspection|::read_with_arguments(
+            artifact_bytes,
+            policy.limits,
+            @mutable workspace.scalar_parameters[..],
+            @mutable workspace.scalar_operations[..],
+            @mutable workspace.scalar_arguments[..]
+        ) {
+        |scalar_inspection|::Inspection::Program { summary } -> {
+            let audit: BodyAuditTotals = audit_all_machines(@summary, @workspace.scalar_operations[..]);
+            transition !audit.ok {
+                true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: audit.refusal },
+                false ->
+                    |refusals|::ArtifactVerifyOutcome::Verified {
+                        summary: |refusals|::VerifiedArtifactSummary {
+                            format_marker: format_marker,
+                            vocabulary_marker: module_summary.identity.vocabulary_marker,
+                            program_fingerprint: module_summary.identity.program_fingerprint,
+                            artifact_identity: manifest.identity,
+                            has_publication: module_summary.sections.has_publication,
+                            has_evidence: module_summary.sections.has_pub_evidence,
+                            portable_scope: |closed_module|::closed_is_portable(admitted),
+                            admitted_contained: |closed_module|::closed_admitted_for_contained(admitted),
+                            machine_count: summary.count,
+                            entry_machine_id: entry_machine_id,
+                            verified_block_count: audit.block_count,
+                            verified_operation_count: audit.operation_count,
+                            identity_count: module_summary.identity_count,
+                            matched_seal_count: module_summary.matched_seal_count,
+                            work_used: module_summary.work.used
+                        }
+                    }
+            }
+        },
+        |scalar_inspection|::Inspection::RecordRefusal { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: map_record_refusal(reason) },
+        |scalar_inspection|::Inspection::UnsupportedShape ->
+            |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::ScalarClosureUnsupported }
+    }
+}
+
+machine operation_kind_is_admitted(
+    operation_kind: u8
+) -> bool {
+    match |scalar_body|::direct_call(operation_kind) {
+        true -> true,
+        false ->
+            match |scalar_body|::leaf_operands(operation_kind) {
+                |scalar_body|::ScalarLeafOperands::Unsupported -> false,
+                _ -> true
+            }
+    }
+}
+
+machine machine_id_exists(
+    program: @|scalar_inspection|::ScalarProgram,
+    machine_count: u64,
+    machine_index: u64,
+    target_machine_id: u64
+) -> bool
+    requires machine_count <= 128u64
+    requires machine_index <= machine_count
+    terminates by machine_count - machine_index
+{
+    transition machine_index == machine_count {
+        true -> false,
+        false -> {
+            transition program.machines[machine_index].id == target_machine_id {
+                true -> true,
+                false -> machine_id_exists(program, machine_count, machine_index + 1u64, target_machine_id)
+            }
+        }
+    }
+}
+
+machine audit_machine_operations(
+    program: @|scalar_inspection|::ScalarProgram,
+    machine_count: u64,
+    machine_id: u64,
+    operations: @[|scalar_body|::ScalarOperation],
+    first_operation: u64,
+    operation_count: u64,
+    operation_offset: u64
+) -> BodyAuditTotals
+    requires machine_count <= 128u64
+    requires operation_offset <= operation_count
+    terminates by operation_count - operation_offset
+{
+    transition operation_offset == operation_count {
+        true -> BodyAuditTotals {
+                ok: true,
+                refusal: |refusals|::VerifyRefusal::ScalarClosureUnsupported,
+                block_count: 0u64,
+                operation_count: operation_count
+            },
+        false -> {
+            transition first_operation > operations.length || operation_offset >= operations.length - first_operation {
+                true ->
+                    BodyAuditTotals {
+                        ok: false,
+                        refusal: |refusals|::VerifyRefusal::MachineOperationIllegal { machine_id: machine_id, operation_kind: 255u8 },
+                        block_count: 0u64,
+                        operation_count: 0u64
+                    },
+                false -> {
+                    let operation: |scalar_body|::ScalarOperation = operations[first_operation + operation_offset];
+                    transition !operation_kind_is_admitted(operation.kind) {
+                        true ->
+                            BodyAuditTotals {
+                                ok: false,
+                                refusal: |refusals|::VerifyRefusal::MachineOperationIllegal { machine_id: machine_id, operation_kind: operation.kind },
+                                block_count: 0u64,
+                                operation_count: 0u64
+                            },
+                        false -> {
+                            transition |scalar_body|::direct_call(operation.kind) && !machine_id_exists(program, machine_count, 0u64, operation.callee) {
+                                true ->
+                                    BodyAuditTotals {
+                                        ok: false,
+                                        refusal: |refusals|::VerifyRefusal::DirectCallTargetMissing { machine_id: machine_id, callee_id: operation.callee },
+                                        block_count: 0u64,
+                                        operation_count: 0u64
+                                    },
+                                false ->
+                                    audit_machine_operations(
+                                        program,
+                                        machine_count,
+                                        machine_id,
+                                        operations,
+                                        first_operation,
+                                        operation_count,
+                                        operation_offset + 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_block_slot(
+    block_ids: @[u64],
+    block_count: u64,
+    slot_index: u64,
+    target_block_id: u64
+) -> u64
+    requires block_count <= block_ids.length
+    requires slot_index <= block_count
+    terminates by block_count - slot_index
+{
+    transition slot_index == block_count {
+        true -> block_count,
+        false -> {
+            transition block_ids[slot_index] == target_block_id {
+                true -> slot_index,
+                false -> find_block_slot(block_ids, block_count, slot_index + 1u64, target_block_id)
+            }
+        }
+    }
+}
+
+machine collect_sorted_block_ids(
+    blocks: @|scalar_body|::ScalarBlocks,
+    first_block: u64,
+    block_count: u64,
+    offset: u64,
+    block_ids: @mutable [u64; 64]
+) -> bool
+    requires block_count <= 64u64
+    requires offset <= block_count
+    terminates by block_count - offset
+{
+    transition offset == block_count {
+        true -> true,
+        false -> {
+            transition first_block >= |scalar_body|::MAX_BLOCKS || offset >= |scalar_body|::MAX_BLOCKS - first_block {
+                true -> false,
+                false -> {
+                    let current_id: u64 = blocks.rows[first_block + offset].id;
+                    let strictly_sorted: bool = match offset == 0u64 {
+                        true -> true,
+                        false -> block_ids[offset - 1u64] < current_id
+                    };
+                    transition !strictly_sorted {
+                        true -> false,
+                        false -> {
+                            block_ids[offset] = current_id;
+                            collect_sorted_block_ids(blocks, first_block, block_count, offset + 1u64, block_ids)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_successor_masks(
+    blocks: @|scalar_body|::ScalarBlocks,
+    first_block: u64,
+    block_count: u64,
+    offset: u64,
+    block_ids: @[u64; 64],
+    successor_masks: @mutable [u64; 64]
+) -> bool
+    requires block_count <= 64u64
+    requires offset <= block_count
+    terminates by block_count - offset
+{
+    transition offset == block_count {
+        true -> true,
+        false -> {
+            transition first_block >= |scalar_body|::MAX_BLOCKS || offset >= |scalar_body|::MAX_BLOCKS - first_block {
+                true -> false,
+                false -> {
+                    let row: |scalar_body|::ScalarBlock = blocks.rows[first_block + offset];
+                    let mask_ok: bool = match row.exit {
+                        |scalar_body|::ScalarExit::Return { .. } -> {
+                            successor_masks[offset] = 0u64;
+                            true
+                        },
+                        |scalar_body|::ScalarExit::ReturnUnit { .. } -> {
+                            successor_masks[offset] = 0u64;
+                            true
+                        },
+                        |scalar_body|::ScalarExit::Crash { .. } -> {
+                            successor_masks[offset] = 0u64;
+                            true
+                        },
+                        |scalar_body|::ScalarExit::Jump { successor } -> {
+                            let target_slot: u64 = find_block_slot(@block_ids[..], block_count, 0u64, successor.target);
+                            match target_slot < block_count && target_slot < 64u64 {
+                                true -> {
+                                    successor_masks[offset] = 1u64 << target_slot;
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        |scalar_body|::ScalarExit::Conditional { when_true, when_false,.. } -> {
+                            let true_slot: u64 = find_block_slot(@block_ids[..], block_count, 0u64, when_true.target);
+                            let false_slot: u64 = find_block_slot(@block_ids[..], block_count, 0u64, when_false.target);
+                            match true_slot < block_count && true_slot < 64u64 && false_slot < block_count && false_slot < 64u64 {
+                                true -> {
+                                    successor_masks[offset] = (1u64 << true_slot) | (1u64 << false_slot);
+                                    true
+                                },
+                                false -> false
+                            }
+                        }
+                    };
+                    transition !mask_ok {
+                        true -> false,
+                        false -> build_successor_masks(blocks, first_block, block_count, offset + 1u64, block_ids, successor_masks)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine audit_machine_cfg(
+    blocks: @|scalar_body|::ScalarBlocks,
+    machine_id: u64,
+    entry_block_id: u64,
+    first_block: u64,
+    block_count: u64
+) -> u32 {
+    transition block_count == 0u64 || block_count > 64u64 {
+        true -> |control_graph|::ERR_MISSING_ENTRY,
+        false -> {
+            mutable block_ids: [u64; 64];
+            mutable successor_masks: [u64; 64];
+            let sorted_ok: bool = collect_sorted_block_ids(blocks, first_block, block_count, 0u64, @mutable block_ids);
+            transition !sorted_ok {
+                true -> |control_graph|::ERR_DUPLICATE_BLOCK,
+                false -> {
+                    let masks_ok: bool = build_successor_masks(blocks, first_block, block_count, 0u64, @block_ids, @mutable successor_masks);
+                    transition !masks_ok {
+                        true -> |control_graph|::ERR_UNKNOWN_TARGET,
+                        false -> |control_graph|::validate_control_graph(@block_ids[..], entry_block_id, @successor_masks[..], block_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine audit_all_machines(
+    program: @|scalar_inspection|::ScalarProgram,
+    operations: @[|scalar_body|::ScalarOperation]
+) -> BodyAuditTotals {
+    transition program.count > 128u64 {
+        true -> BodyAuditTotals {
+                ok: false,
+                refusal: |refusals|::VerifyRefusal::ScalarClosureUnsupported,
+                block_count: 0u64,
+                operation_count: 0u64
+            },
+        false -> audit_machine_step(program, program.count, 0u64, operations, 0u64, 0u64)
+    }
+
+    machine audit_machine_step(
+        program: @|scalar_inspection|::ScalarProgram,
+        machine_count: u64,
+        machine_index: u64,
+        operations: @[|scalar_body|::ScalarOperation],
+        total_blocks: u64,
+        total_operations: u64
+    ) -> BodyAuditTotals
+        requires machine_count <= 128u64
+        requires machine_index <= machine_count
+        terminates by machine_count - machine_index
+    {
+        transition machine_index == machine_count {
+            true ->
+                BodyAuditTotals {
+                    ok: true,
+                    refusal: |refusals|::VerifyRefusal::ScalarClosureUnsupported,
+                    block_count: total_blocks,
+                    operation_count: total_operations
+                },
+            false -> {
+                let machine_row: |scalar_inspection|::MachineSummary = program.machines[machine_index];
+                let cfg_status: u32 = audit_machine_cfg(
+                    @program.blocks,
+                    machine_row.id,
+                    machine_row.body.entry_block,
+                    machine_row.body.first_block,
+                    machine_row.body.block_count
+                );
+                transition cfg_status != |control_graph|::ERR_OK {
+                    true ->
+                        BodyAuditTotals {
+                            ok: false,
+                            refusal: |refusals|::VerifyRefusal::ControlGraphInvalid { code: cfg_status, machine_id: machine_row.id },
+                            block_count: 0u64,
+                            operation_count: 0u64
+                        },
+                    false -> {
+                        let op_audit: BodyAuditTotals = audit_machine_operations(
+                            program,
+                            machine_count,
+                            machine_row.id,
+                            operations,
+                            machine_row.first_operation,
+                            machine_row.body.operation_count,
+                            0u64
+                        );
+                        transition !op_audit.ok {
+                            true -> op_audit,
+                            false -> {
+                                let row_blocks: u64 = machine_row.body.block_count;
+                                let row_ops: u64 = machine_row.body.operation_count;
+                                transition row_blocks > 18446744073709551615u64 - total_blocks || row_ops > 18446744073709551615u64 - total_operations {
+                                    true ->
+                                        BodyAuditTotals {
+                                            ok: false,
+                                            refusal: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 255u8 },
+                                            block_count: 0u64,
+                                            operation_count: 0u64
+                                        },
+                                    false ->
+                                        audit_machine_step(
+                                            program,
+                                            machine_count,
+                                            machine_index + 1u64,
+                                            operations,
+                                            total_blocks + row_blocks,
+                                            total_operations + row_ops
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Public control-graph verifier wrapper for independent CFG unit checks.
+public machine verify_machine_control_graph(
+    sorted_block_ids: @[u64],
+    entry_block_id: u64,
+    successor_masks: @[u64],
+    block_count: u64,
+    machine_id: u64
+) -> |refusals|::AspectVerifyOutcome
+    requires block_count <= 64u64
+    requires block_count <= sorted_block_ids.length
+    requires block_count <= successor_masks.length
+{
+    let status: u32 = |control_graph|::validate_control_graph(sorted_block_ids, entry_block_id, successor_masks, block_count);
+    transition status == |control_graph|::ERR_OK {
+        true -> |refusals|::AspectVerifyOutcome::Admitted,
+        false -> |refusals|::AspectVerifyOutcome::Refused {
+                reason: |refusals|::VerifyRefusal::ControlGraphInvalid { code: status, machine_id: machine_id }
+            }
+    }
+}
