@@ -559,7 +559,7 @@ machine rewrite_block_instructions_loop(
                                                                 selected_variant: form.variant
                                                             };
                                                             apply_declared_form(@mutable function.blocks[block_index].instructions[instruction_index], form);
-                                                            match form.implicit_unit_uses_mask != 0u64 {
+                                                            match form.implicit_unit_uses_mask != 0u64 || may_preserve_clobbers_family(inst_snapshot.alternative_family) != may_preserve_clobbers_family(form.family) {
                                                                 true -> {
                                                                     table.valid = false;
                                                                 },
