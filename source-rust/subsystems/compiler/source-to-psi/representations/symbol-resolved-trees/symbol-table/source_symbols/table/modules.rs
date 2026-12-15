@@ -72,7 +72,11 @@ impl SymbolTable {
     {
         let mut changed = false;
         for (source, members) in modules {
-            self.register_source_module_raw(source, members)?;
+            self.register_source_module_raw(source, members)
+                .inspect_err(|_| {
+                    // An earlier row in this batch may already have installed a module.
+                    self.namespace_indexes_current &= !changed;
+                })?;
             changed = true;
         }
         if changed {
