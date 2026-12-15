@@ -1,0 +1,66 @@
+// Fact: A `PrivateCallbackSlot` rejects binding a machine that matches the requirement signature structurally without declaring `satisfies`.
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+public boundary trait PluginInit {
+    machine init(
+        seed: i32
+    ) -> i32
+        reaches none
+        requires seed >= 0i32 && seed <= 1000i32;
+}
+
+public data PluginEntry [copy] {
+    major: u32;
+    minor: u32;
+}
+
+public InitSlot satisfies |layout|::PrivateCallbackSlot<PluginEntry, PluginEntryLayout, |reflect|::callable(PluginInit::init)> {}
+
+public PluginEntryLayout satisfies |layout|::FixedLayout<PluginEntry> {
+    machine plan(
+        schema: |layout|::Schema,
+        target: |layout|::LayoutTarget
+    ) -> |layout|::LayoutPlan
+        reaches none
+    {
+        mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry {
+            key: schema.fields[0].key,
+            representation: |layout|::FieldPlan::At { offset: 0 }
+        };
+        entries[1] = |layout|::FieldEntry {
+            key: schema.fields[1].key,
+            representation: |layout|::FieldPlan::At { offset: 4 }
+        };
+        let base_plan: |layout|::LayoutPlan = |layout|::LayoutPlan {
+            entries: entries,
+            entry_count: 2,
+            size_fixed: 16,
+            size_is_dynamic: false,
+            align: 8
+        };
+        |layout|::layout_plan_place_private_field::<InitSlot>(base_plan, |layout|::FieldPlan::At { offset: 8 })
+    }
+}
+
+public machine plugin_init(
+    seed: i32
+) -> i32
+    reaches none
+    requires seed >= 0i32 && seed <= 1000i32
+{
+    seed + 100i32
+}
+
+machine make_plugin_entry(
+) -> |layout|::LayoutStorage<PluginEntry, PluginEntryLayout>
+    reaches none
+{
+    mutable entry: |layout|::LayoutStorage<PluginEntry, PluginEntryLayout>;
+    entry.major = 1u32;
+    entry.minor = 2u32;
+    entry
+}
+
+public const PLUGIN_ENTRY: |layout|::LayoutStorage<PluginEntry, PluginEntryLayout> = make_plugin_entry();
