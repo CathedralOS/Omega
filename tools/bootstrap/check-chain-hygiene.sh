@@ -155,8 +155,8 @@ printf '%s\n' "$xtask_usage" | grep -q 'alpha-forge' ||
   fail "Alpha Windows listing forge is absent from xtask"
 [ -x "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/source-closure.sh" ] ||
   fail "source-closure gate is not executable"
-[ -f "$OMEGA_PATH_OMEGA/application/construction/build.omg" ] || fail "Omega compiler construction build root is absent"
-[ -f "$OMEGA_PATH_OMEGA/application/construction/main.omg" ] || fail "Omega compiler construction entry is absent"
+[ -f "$OMEGA_PATH_BOOTSTRAP/omega/construction/build.omg" ] || fail "Omega compiler construction build root is absent"
+[ -f "$OMEGA_PATH_BOOTSTRAP/omega/construction/main.omg" ] || fail "Omega compiler construction entry is absent"
 
 for beta_source in \
   "$OMEGA_PATH_BETA_COMPILER_SOURCE" \

@@ -154,7 +154,7 @@ class ConstructionInputTests(unittest.TestCase):
         self.assertEqual(construct.construction_observation(short, wire, manifest), (b'', {'epsilon_exit': 3}))
 
     def test_each_entry_receives_its_own_sources_and_builds(self):
-        for product_cli, root in ((False, 'source/application/construction'),
+        for product_cli, root in ((False, 'bootstrap/omega/construction'),
                                   (True, 'source/application')):
             with self.subTest(root=root):
                 packet, manifest = construct.compiler_input(True, product_cli=product_cli)
@@ -168,7 +168,7 @@ class ConstructionInputTests(unittest.TestCase):
                 members = {item['path'] for item in manifest['units']}
                 self.assertEqual(len(members), units, 'each Product source must have one package owner')
                 self.assertIn(root + '/main.omg', members)
-                self.assertEqual('source/application/construction/main.omg' in members, not product_cli)
+                self.assertEqual('bootstrap/omega/construction/main.omg' in members, not product_cli)
                 self.assertNotIn('source/application/ocreq/main.omg', members)
                 self.assertEqual('source/foundation/wire/codec.omg' in members, product_cli)
                 if product_cli:
@@ -350,11 +350,22 @@ class ConstructionInputTests(unittest.TestCase):
                 nested.mkdir()
                 (nested / 'main.omg').write_bytes(b'not an input')
             (root / 'independent/build.omg').write_bytes(b'')
+            old = repo / 'source/application/construction'
+            old.parent.mkdir(parents=True)
+            root.rename(old)
             git('add', '.')
+            git('-c', 'user.name=Bootstrap', '-c', 'user.email=bootstrap@example.invalid',
+                'commit', '-qm', 'before constructor move')
+            previous = git('rev-parse', 'HEAD').decode().strip()
+            git('mv', str(old), str(root))
             git('-c', 'user.name=Bootstrap', '-c', 'user.email=bootstrap@example.invalid',
                 'commit', '-qm', 'frozen source')
             revision = git('rev-parse', 'HEAD').decode().strip()
             canonical, manifest = construct.compiler_input(True, snapshot=repo, revision=revision)
+            replay, historical = construct.compiler_input(True, snapshot=repo, revision=previous)
+            self.assertEqual(historical['packages'][0]['root'], 'source/application/construction')
+            self.assertEqual(manifest['packages'][0]['root'], 'bootstrap/omega/construction')
+            self.assertEqual(replay, canonical)
             self.assertEqual(canonical, construct.compiler_input(True, snapshot=repo)[0])
             self.assertEqual(len(manifest['units']), 4)
             self.assertEqual(len(manifest['build_units']), 4)

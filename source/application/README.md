@@ -88,5 +88,5 @@ omega build --target linux_x86_64 --build-dir /tmp/omega-app source/application/
 omega build --compare-tests --target linux_x86_64 source/application/cli_subcommand_arguments/build.omg
 ```
 
-[construction/](construction/README.md) contains the separate Alpha
-bootstrap constructor.
+The [Omega-to-Alpha constructor](../../bootstrap/omega/construction/README.md)
+builds the bootstrap compiler generations separately from this CLI.

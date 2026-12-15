@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 
 
+CONSTRUCTION = Path(__file__).resolve().parents[3] / "bootstrap/omega/construction"
+
 STATUS_OK = 0
 STATUS_CAPACITY = 252
 STATUS_MALFORMED = 253
@@ -101,7 +103,7 @@ def main() -> None:
     parser.add_argument(
         "--project-build",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "build.omg",
+        default=CONSTRUCTION / "build.omg",
         help="path to construction build.omg",
     )
     args = parser.parse_args()

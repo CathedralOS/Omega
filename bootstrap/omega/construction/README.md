@@ -1,6 +1,6 @@
-# Omega compiler construction
+# Omega-to-Alpha compiler construction
 
-The hosted construction application (`source/application/construction/`) reads a
+The hosted construction application (`bootstrap/omega/construction/`) reads a
 closed set of Omega sources from stdin, validates package ownership, dependency
 edges, exact package-relative paths, authored Build source selections, and
 `alpha_bootstrap` Console/ProcessExit provider admission before any effects,
@@ -13,8 +13,11 @@ Alpha bytecode tape written to stdout.
 `StandardInput`, `StandardOutput`, and `ProcessExit` (selecting `AlphaConsole`
 and `NativeProcessExit` on `alpha_bootstrap`).
 
-The [public request application](../ocreq) handles the sealed OCREQ V1 wire
-contract.
+[main.omg](main.omg) feeds the validated input to [alpha_compiler.omg](alpha_compiler.omg).
+[alpha_compiler_core.omg](alpha_compiler_core.omg) holds the compiler state,
+lexer, symbol tables and type helpers. The constructor can compile its own
+sources to Alpha bytecode. The [hosted Omega CLI](../../../source/application/README.md)
+has its own entry point.
 
 ## Closed source-set input
 
@@ -86,20 +89,21 @@ conformance suite and the `alpha_bootstrap` provider + Gen1 → Gen2 → Gen3
 self-rebuild and repeat-output suite:
 
 ```sh
-./target/debug/omega build --build-dir target/construction-bin source/application/construction/build.omg < /dev/null
-python3 source/application/construction/tests/authored_build_sources.py \
+./target/debug/omega build --build-dir target/construction-bin bootstrap/omega/construction/build.omg < /dev/null
+python3 tests/bootstrap/construction/authored_build_sources.py \
   --omega ./target/debug/omega \
   --binary target/construction-bin/omega-program
-python3 source/application/construction/tests/alpha_self_rebuild.py \
+python3 tests/bootstrap/construction/alpha_self_rebuild.py \
   --omega ./target/debug/omega \
   --binary target/construction-bin/omega-program
 ```
 
 The authored Build suite generates its 16 named packets with the independent
-Omega writer in [tests/authored_packets](tests/authored_packets). Send a case name on stdin to save a single packet.
+Omega writer in [authored_packets](../../../tests/bootstrap/construction/authored_packets).
+Send a case name on stdin to save a single packet.
 
 ```sh
-printf '%s\n' valid_authored_build | ./target/debug/omega run source/application/construction/tests/authored_packets/build.omg > valid_authored_build.stdin
+printf '%s\n' valid_authored_build | ./target/debug/omega run tests/bootstrap/construction/authored_packets/build.omg > valid_authored_build.stdin
 ```
 
 The Python driver supplies those bytes to both engines and checks each exit,

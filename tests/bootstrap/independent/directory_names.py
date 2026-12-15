@@ -252,7 +252,7 @@ def quoted_byte_cases(packet, encode):
     yield "quoted-image-required-length", packet([b'machine main()->u8{read("ab",1)}' + index], ["main.omg"])[0], 98
 
     # Both complete product helpers use their original contracts and nested machines.
-    definitions = (ROOT / "source/application/construction/build_sources.omg").read_bytes()
+    definitions = (ROOT / "bootstrap/omega/construction/build_sources.omg").read_bytes()
     helpers = (declaration(definitions, b"machine same_path(") + b"\n\n" +
                declaration(definitions, b"machine relative_path_valid(") + b"\n")
     for name, path, yes in [("valid-path", b"alpha/build.omg", True),
@@ -924,7 +924,7 @@ def nested_state_cases(encode):
 
 def slice_successor_sources():
     # Keep the complete construction helper unchanged; only its caller varies.
-    product = declaration((ROOT / "source/application/construction/build_sources.omg").read_bytes(),
+    product = declaration((ROOT / "bootstrap/omega/construction/build_sources.omg").read_bytes(),
                           b"machine same_path(")
     for name, left_view, right, right_view, expected in [
         ("equal", b"[..]", b"[65,66]", b"[..]", 42),

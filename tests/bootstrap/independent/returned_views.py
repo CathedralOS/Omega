@@ -8,7 +8,7 @@ first = ("machine first(s:@[u8])->u8{transition s.length>0{true->read(s),_->0}"
 
 
 def product_byte_slice():
-    directory = ROOT / "source/application/construction"
+    directory = ROOT / "bootstrap/omega/construction"
     packet_type = declaration((directory / "input.omg").read_bytes(), b"public data ConstructionInput")
     byte_slice = declaration((directory / "build_sources.omg").read_bytes(), b"machine byte_slice(")
     # The driver uses the production declaration in its own file so its private

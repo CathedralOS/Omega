@@ -4,15 +4,17 @@ The construction adapter collects package rows, dependency rows and all source
 units consumed by the Omega construction application. The experiment gives its
 exact bytes to the complete Epsilon bootstrap compiler and construction entry.
 The evaluator receives both the Epsilon source and the guest stdin in one sealed
-EEREQ packet. [Construction input format](../../../source/application/construction/README.md)
+EEREQ packet. [Construction input format](../../../bootstrap/omega/construction/README.md)
 
 ## Hosted CLI input and construction fixed point
 
 The [macOS ARM64 compiled route](../../../wiki/development/bootstrap/macos-arm64.md#368-unit-construction-fixed-point)
 built the 368-unit construction application with the Epsilon bootstrap compiler.
 The two Omega generations each compiled the same 3,945,642-byte deployment
-and produced identical 319,074-byte tapes. The application root was
-`source/application/construction/`. The ordinary hosted CLI starts at
+and produced identical 319,074-byte tapes. The application now lives in
+`bootstrap/omega/construction/`. When replaying a pinned deployment the
+adapter reads the constructor at its location in that revision.
+The ordinary hosted CLI starts at
 `source/application/build.omg`. Its [optimized rebuild](../../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting)
 still needs pinned rule selections, platform providers and behavior checks.
 
@@ -32,7 +34,7 @@ returning exactly the same tape (SHA-256
 The native and second-generation compilers produced programs that exited 42
 and 43 for two fresh inputs. Both refused a boolean return from a `u8` entry
 with exit 249 and empty output. Reproduce this accelerated route with the
-[construction application suites](../../../source/application/construction/README.md#construct-the-actual-compiler).
+[construction application suites](../../../bootstrap/omega/construction/README.md#construct-the-actual-compiler).
 
 The packed seed-origin Linux path then built a 74,527,282-byte Epsilon
 constructor for the same frozen request (SHA-256
@@ -975,7 +977,7 @@ python3 tests/bootstrap/independent/whole_request.py "$work" --entry-control
 tests/bootstrap/linux_x86_64/bootstrap --delta . "$work/compiled" "$work/compiler.dcreq"
 ```
 
-The default packet targets `source/application/construction/main.omg`, whose
+The default packet targets `bootstrap/omega/construction/main.omg`, whose
 entry reads this packet format. To exercise the hosted product compiler itself,
 add `--product-cli` to the preparation command in a separate output directory.
 That packet selects `source/application/main.omg` and the hosted CLI's explicit
@@ -1259,12 +1261,12 @@ Both runs produced a refusal coordinate and zero tape bytes.
 
 ## Verify the Omega self-rebuild
 
-The [construction reader](../../../source/application/construction/input_reader.omg)
+The [construction reader](../../../bootstrap/omega/construction/input_reader.omg)
 streams and compacts the full multi-megabyte version-two construction packet,
 retaining all authored application units and dropping unreferenced library units
 before handing the compacted closure to the Alpha compiler in
-[main.omg](../../../source/application/construction/main.omg). The
-[self-rebuild test](../../../source/application/construction/tests/alpha_self_rebuild.py)
+[main.omg](../../../bootstrap/omega/construction/main.omg). The
+[self-rebuild test](../../../tests/bootstrap/construction/alpha_self_rebuild.py)
 exercises single-file, 6-unit, and full un-stubbed `product.bin` fixed points;
 the gate below runs the complete `D -> omega-1 -> omega-2 == omega-3` chain
 from the frozen repository commit.

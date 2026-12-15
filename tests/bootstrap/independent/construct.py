@@ -694,7 +694,6 @@ CLI_PACKAGES = (
     ('stage04_defaults_interrupts_and_math', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/defaults_interrupts_and_math', 0),
     ('stage04_domain_applications', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/domain_applications', 0),
     ('stage04_finite_families_core', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/finite-families', 0),
-    ('stage04_finite_families', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/finite_families', 0),
     ('stage04_mathematical_definitions', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/mathematical_definitions', 0),
     ('stage04_preparation_passes', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes', 0),
     ('stage04_provider_methods', 'source/subsystems/compiler/source-to-psi/pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/provider_methods', 0),
@@ -2072,7 +2071,7 @@ CLI_DEPENDENCIES = {
     'symbol_resolved_trees_to_typed_trees': ('stage03_access_borrow_factory', 'stage03_applied_callable_signatures', 'stage03_constructor_applications', 'stage03_contracts_and_signatures', 'stage03_declarations_and_progress', 'domain_casts_and_queries', 'domain_constraints_and_aliases', 'exhaustiveness', 'stage03_items_and_atomics', 'stage03_local_types', 'stage03_lowered_expression_index', 'stage03_package_escapes', 'stage03_package_fields', 'stage03_package_openings', 'stage03_patterns', 'stage03_selections', 'stage03_type_reference_lowering', 'stage03_typing_queries', 'stage03_undeclared_type_names',
         'compiler_foundation', 'source_declarations', 'symbol_table', 'syntax_trees_text', 'typed_trees_primitive_operators_and_visibility', 'typed_trees_static_operand_binding', 'typed_trees_type_system_indices',),
     'typed_trees_to_prepared_typed_trees': ('compiler_foundation', 'prepared_source', 'symbol_table', 'syntax_trees_text', 'typed_trees_type_system_indices',
-        'stage04_applied_conformances', 'stage04_applied_implementation_args', 'stage04_call_sites', 'stage04_callable_binder', 'stage04_const_value_substitution', 'stage04_defaults_interrupts_and_math', 'stage04_domain_applications', 'stage04_finite_families_core', 'stage04_finite_families', 'stage04_mathematical_definitions', 'stage04_preparation_passes', 'stage04_provider_methods', 'stage04_quotients_and_integer_families', 'stage04_reflection_targets', 'stage04_requirement_applications', 'stage04_specialization_applications', 'stage04_specialization_index', 'stage04_template_copy_validation', 'stage04_type_expression_sites',),
+        'stage04_applied_conformances', 'stage04_applied_implementation_args', 'stage04_call_sites', 'stage04_callable_binder', 'stage04_const_value_substitution', 'stage04_defaults_interrupts_and_math', 'stage04_domain_applications', 'stage04_finite_families_core', 'stage04_mathematical_definitions', 'stage04_preparation_passes', 'stage04_provider_methods', 'stage04_quotients_and_integer_families', 'stage04_reflection_targets', 'stage04_requirement_applications', 'stage04_specialization_applications', 'stage04_specialization_index', 'stage04_template_copy_validation', 'stage04_type_expression_sites',),
     'stage03_access_borrow_factory': (),
     'stage03_applied_callable_signatures': (),
     'stage03_constructor_applications': (),
@@ -2099,7 +2098,6 @@ CLI_DEPENDENCIES = {
     'stage04_defaults_interrupts_and_math': (),
     'stage04_domain_applications': (),
     'stage04_finite_families_core': (),
-    'stage04_finite_families': (),
     'stage04_mathematical_definitions': (),
     'stage04_preparation_passes': ('typed_trees_native_locators_and_expression_spans',),
     'stage04_provider_methods': (),
@@ -2988,7 +2986,7 @@ CLI_DEPENDENCIES = {
     'typed_trees_const_eval_and_canonical': (),
 }
 CONSTRUCTION_PACKAGES = (
-    ('omega_construction', 'source/application/construction', 0),
+    ('omega_construction', 'bootstrap/omega/construction', 0),
     ('wire', 'source/foundation/wire', 0),
     ('system', 'source/library/system', 2),
     ('omega_language_core', 'source/library/core', 1),
@@ -3040,6 +3038,11 @@ def package_graph(product_cli, *, snapshot=ROOT, revision=None):
         aliases = construction_aliases(snapshot, revision)
         packages = [row for row in CONSTRUCTION_PACKAGES
                     if row[0] in ('omega_construction', 'omega_language_core', *aliases)]
+        # Frozen deployments must use the constructor from their own Git tree.
+        if revision is not None:
+            name, root, role = packages[0]
+            if deployment_origins.snapshot_file(snapshot, revision, root + '/build.omg') is None:
+                packages[0] = (name, 'source/application/construction', role)
         dependencies = {'omega_construction': aliases}
     ordinals = {name: i for i, (name, _, _) in enumerate(packages)}
     edges = [(ordinals[owner], ordinals[alias], alias)
