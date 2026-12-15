@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -64,7 +63,37 @@ public machine test_implementations_and_boundary_reach()
 
     let invocs_opaque_no_b: [|cvt|::ReachedInvocationSpec; 1] = [|cvt|::ReachedInvocationSpec { has_boundary: false, boundary_id: 0u64, boundary_declared: false, target_kind: |cvt|::REACH_OPAQUE, ceiling_contract_present: true, ceiling_has_invocations: false }];
     let r_err: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls(@invocs_opaque_no_b[..], @mutable out_b[..]);
-    assert_true(r_err.status == |cvt|::ERR_OPAQUE_NO_BOUNDARY);
+    assert_true(r_err.status == |cvt|::ERR_OPAQUE_NO_BOUNDARY && r_err.boundary_count == 0u64);
+
+    // Capacity overflow fails closed without mutating caller buffer.
+    mutable small_out: [u64; 1] = [999u64];
+    let r_cap: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls(@invocs_ok[..], @mutable small_out[..]);
+    assert_true(r_cap.status == |cvt|::ERR_CAPACITY && r_cap.boundary_count == 0u64);
+    assert_true(small_out[0u64] == 999u64);
+
+    // Unknown target_kind fails closed without partial mutation from preceding valid invocation.
+    let invocs_bad_kind: [|cvt|::ReachedInvocationSpec; 2] = [
+        |cvt|::ReachedInvocationSpec {
+            has_boundary: true,
+            boundary_id: 77u64,
+            boundary_declared: true,
+            target_kind: |cvt|::REACH_MACHINE,
+            ceiling_contract_present: true,
+            ceiling_has_invocations: false
+        },
+        |cvt|::ReachedInvocationSpec {
+            has_boundary: true,
+            boundary_id: 88u64,
+            boundary_declared: true,
+            target_kind: 3u8,
+            ceiling_contract_present: true,
+            ceiling_has_invocations: false
+        }
+    ];
+    mutable preserved_out: [u64; 2] = [123u64, 456u64];
+    let r_kind: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls(@invocs_bad_kind[..], @mutable preserved_out[..]);
+    assert_true(r_kind.status == |cvt|::ERR_INVALID_TARGET_KIND && r_kind.boundary_count == 0u64);
+    assert_true(preserved_out[0u64] == 123u64 && preserved_out[1u64] == 456u64);
 }
 
 public machine test_definitions_reads_cleanup_and_flow_lookup()
@@ -81,6 +110,7 @@ public machine test_definitions_reads_cleanup_and_flow_lookup()
     assert_true(|cvt|::classify_scalar_definition(|cvt|::OP_ELEMENT_VIEW_READ, false, true, false, false) == |cvt|::DEF_STORED_ELEM_VIEW);
     assert_true(|cvt|::classify_scalar_definition(|cvt|::OP_BOUNDARY_CALL, false, false, false, false) == |cvt|::DEF_OPAQUE);
     assert_true(|cvt|::classify_scalar_definition(|cvt|::OP_OTHER, false, false, false, true) == |cvt|::DEF_STORED);
+    assert_true(|cvt|::classify_scalar_definition(9u8, true, true, true, true) == |cvt|::DEF_UNSUPPORTED);
 
     let reads: [|cvt|::StoredReadRow; 3] = [
         |cvt|::StoredReadRow { value_id: 1u64, location_id: 100u64 },
@@ -120,4 +150,11 @@ public machine test_definitions_reads_cleanup_and_flow_lookup()
     let f_miss: |cvt|::LookupResult = |cvt|::lookup_flow_position(@flows[..], 4u64);
     assert_true(f_hit.found && f_hit.value == 1u64);
     assert_true(!f_miss.found);
+
+    let unsorted_flows: [|cvt|::FlowPositionEntry; 2] = [
+        |cvt|::FlowPositionEntry { machine_id: 5u64, flow_pos: 1u64 },
+        |cvt|::FlowPositionEntry { machine_id: 2u64, flow_pos: 0u64 }
+    ];
+    let f_unsorted: |cvt|::LookupResult = |cvt|::lookup_flow_position(@unsorted_flows[..], 5u64);
+    assert_true(!f_unsorted.found);
 }
