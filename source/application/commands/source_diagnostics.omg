@@ -1,0 +1,100 @@
+// Render each complete diagnostic once so the path and reason share the same
+// literal escaping and byte limit as other project errors.
+use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/stderr.omg as err;
+use commands/staged_entry.omg as staged;
+use {wire}/codec_bytes.omg as wire;
+
+public machine report_error(
+    message: @[u8],
+    verbose: bool
+)
+    reaches |process|::StandardError
+{
+    mutable rendered: [u8; 68608];
+    let size: u64 = |compile|::render_build_error(message, verbose, @mutable rendered[..]);
+    transition size > 0 && size <= rendered.length {
+        true -> |err|::ErrorConsole::write_line(@rendered[..size]),
+        false -> |err|::ErrorConsole::write_line("omega: could not render source diagnostic")
+    }
+}
+
+public machine join_message(
+    output: @mutable [u8],
+    prefix: @[u8],
+    first: @[u8],
+    separator: @[u8],
+    second: @[u8],
+    suffix: @[u8]
+) -> u64 {
+    let a: |wire|::WriteResult = |wire|::write_bytes(output, 0, prefix);
+    let b: |wire|::WriteResult = |wire|::write_bytes(output, a.next_pos, first);
+    let c: |wire|::WriteResult = |wire|::write_bytes(output, b.next_pos, separator);
+    let d: |wire|::WriteResult = |wire|::write_bytes(output, c.next_pos, second);
+    let e: |wire|::WriteResult = |wire|::write_bytes(output, d.next_pos, suffix);
+    match a.ok && b.ok && c.ok && d.ok && e.ok {
+        true -> e.next_pos,
+        false -> 0u64
+    }
+}
+
+public machine report_preparation(
+    failure: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    verbose: bool
+)
+    reaches |process|::StandardError
+{
+    mutable message: [u8; 12288];
+    let length: u64 = preparation_message(failure, entry, path, @mutable message[..]);
+    transition length > 0 && length <= message.length {
+        true -> report_error(@message[..length], verbose),
+        false -> report_error("could not open the project source", verbose)
+    }
+}
+
+machine preparation_message(
+    failure: |staged|::Preparation,
+    entry: @[u8],
+    path: @[u8],
+    output: @mutable [u8]
+) -> u64 {
+    match failure {
+        |staged|::Preparation::Outside { root_end } ->
+            match root_end <= path.length {
+                true -> join_message(output, "entry source ", entry, " is outside its selected project root ", @path[..root_end], ""),
+                false -> 0u64
+            },
+        |staged|::Preparation::MissingParent { parent_end } ->
+            match parent_end <= entry.length {
+                true ->
+                    join_message(
+                        output,
+                        "cannot open private source resolver storage: ",
+                        @entry[..parent_end],
+                        ": No such file or directory (os error 2)",
+                        "",
+                        ""
+                    ),
+                false -> 0u64
+            },
+        |staged|::Preparation::NotDirectory { root_end } ->
+            match root_end <= path.length {
+                true -> join_message(output, "source root `", @path[..root_end], "` is not a directory", "", ""),
+                false -> 0u64
+            },
+        |staged|::Preparation::Absent { root_end, name_start, end } ->
+            match root_end <= name_start && name_start <= end && end <= path.length {
+                true -> join_message(output, "", @path[..root_end], ": required source capture entry `", @path[name_start..end], "` is absent"),
+                false -> 0u64
+            },
+        |staged|::Preparation::NotFile { end } ->
+            match end <= path.length {
+                true -> join_message(output, "", @path[..end], ": required compilation source is absent from the caller-selected inventory", "", ""),
+                false -> 0u64
+            },
+        _ -> 0u64
+    }
+}
