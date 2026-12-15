@@ -1610,6 +1610,56 @@ machine encode_x86_64_instruction(
                 }
             }
         },
+        op == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED -> {
+            transition dst >= 16u8 || lhs >= 16u8 {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    // dst = lhs + (lhs << shift_amount) via scratch r11.
+                    let after_tmp: u64 = append_x86_copy_i64(11u8, lhs, cursor.text_len, workspace);
+                    let after_shl: u64 = match after_tmp > MAX_TEXT_BYTES {
+                        true -> after_tmp,
+                        false -> {
+                            let shl_seq: [u8; 4] = [73u8, 193u8, 227u8, inst.shift_amount & 63u8];
+                            append_text_slice(@shl_seq[..], 4u64, after_tmp, @mutable workspace.text_bytes)
+                        }
+                    };
+                    let after_dst: u64 = append_x86_copy_i64(dst, lhs, after_shl, workspace);
+                    let next_len: u64 = match after_dst > MAX_TEXT_BYTES {
+                        true -> after_dst,
+                        false -> {
+                            let rex: u8 = 76u8 | (
+                                match dst >= 8u8 {
+                                    true -> 1u8,
+                                    false -> 0u8
+                                }
+                            );
+                            let modrm: u8 = 192u8 | (3u8 << 3u8) | (dst & 7u8);
+                            let add_seq: [u8; 3] = [rex, 1u8, modrm];
+                            append_text_slice(@add_seq[..], 3u64, after_dst, @mutable workspace.text_bytes)
+                        }
+                    };
+                    match next_len > MAX_TEXT_BYTES {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        },
         _ -> EncodeCursor {
                 status: EMIT_REFUSAL_UNSUPPORTED_OP,
                 site: site,
@@ -2299,6 +2349,36 @@ machine encode_aarch64_instruction(
                 }
             }
         },
+        op == |selected_ir|::SEL_OP_MUL_ADD_SHIFTED -> {
+            transition dst > 30u8 || lhs > 30u8 {
+                true -> EncodeCursor {
+                        status: EMIT_REFUSAL_INVALID_PREG,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    },
+                false -> {
+                    // Single-instruction AArch64: ADD Xd, Xlhs, Xlhs, LSL #shift_amount
+                    let sh_amt: u32 = (inst.shift_amount & 63u8) as u32;
+                    let word: u32 = ARM64_OPC_ADD_X | ((lhs as u32) << 16u32) | (sh_amt << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                    let next_len: u64 = append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes);
+                    match next_len > MAX_TEXT_BYTES {
+                        true -> EncodeCursor {
+                                status: EMIT_REFUSAL_CODE_ENCODING,
+                                site: site,
+                                text_len: 0u64,
+                                encoded_count: cursor.encoded_count
+                            },
+                        false -> EncodeCursor {
+                                status: EMIT_OK,
+                                site: 0u64,
+                                text_len: next_len,
+                                encoded_count: cursor.encoded_count +% 1u64
+                            }
+                    }
+                }
+            }
+        },
         _ -> EncodeCursor {
                 status: EMIT_REFUSAL_UNSUPPORTED_OP,
                 site: site,
@@ -2729,7 +2809,7 @@ machine emit_container(
                 empty_slice,
                 0u64,
                 16u64,
-                0u64,
+                entry_offset,
                 empty_slice,
                 empty_slice,
                 0u64,
@@ -2754,7 +2834,7 @@ machine emit_container(
                         encoded_instruction_count: encoded_count,
                         text_byte_length: text_length,
                         text_file_offset: emitted.plan.text_offset,
-                        entry_address: emitted.plan.text_offset,
+                        entry_address: emitted.plan.text_offset +% entry_offset,
                         image_byte_length: emitted.bytes_written
                     },
                 |macho_emit|::EMIT_ERR_BUFFER_TOO_SMALL -> failed_emit(EMIT_REFUSAL_BUFFER_TOO_SMALL, 0u64, selected_profile),
@@ -2969,30 +3049,61 @@ public machine emit_bound_program_to_image(
                         transition after_insts.status != EMIT_OK {
                             true -> after_insts,
                             false -> {
-                                let after_term: EncodeCursor = encode_terminator(
-                                    prog.target_arch,
-                                    profile,
-                                    is_entry_fn,
-                                    frame_bytes,
-                                    has_calls,
-                                    prog.terminators[bslot],
-                                    bslot,
-                                    after_insts,
-                                    ws
-                                );
-                                encode_function_blocks(
-                                    prog,
-                                    profile,
-                                    is_entry_fn,
-                                    frame_bytes,
-                                    spill_slot_count,
-                                    has_calls,
-                                    bstart,
-                                    boffset + 1u64,
-                                    blen,
-                                    after_term,
-                                    ws
-                                )
+                                mutable term_entry: |bound_ir|::BoundTerminatorEntry = prog.terminators[bslot];
+                                let term_spilled: bool = term_entry.condition_preg == |bound_ir|::PHYS_REG_NONE && term_entry.condition_spill_slot != |bound_ir|::SPILL_SLOT_NONE
+                                    && (term_entry.condition_spill_slot as u64) <= spill_slot_count;
+                                let term_scratch: u8 = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+                                    true -> 10u8,
+                                    false -> 14u8
+                                };
+                                let after_term_reload: u64 = match term_spilled {
+                                    true -> {
+                                        term_entry.condition_preg = term_scratch;
+                                        emit_spill_load(prog.target_arch, term_scratch, term_entry.condition_spill_slot, after_insts.text_len, ws)
+                                    },
+                                    false -> after_insts.text_len
+                                };
+                                transition after_term_reload > MAX_TEXT_BYTES {
+                                    true ->
+                                        EncodeCursor {
+                                            status: EMIT_REFUSAL_CODE_ENCODING,
+                                            site: bslot,
+                                            text_len: 0u64,
+                                            encoded_count: after_insts.encoded_count
+                                        },
+                                    false -> {
+                                        let term_cursor: EncodeCursor = EncodeCursor {
+                                            status: EMIT_OK,
+                                            site: 0u64,
+                                            text_len: after_term_reload,
+                                            encoded_count: after_insts.encoded_count
+                                        };
+                                        let after_term: EncodeCursor = encode_terminator(
+                                            prog.target_arch,
+                                            profile,
+                                            is_entry_fn,
+                                            frame_bytes,
+                                            has_calls,
+                                            term_entry,
+                                            bslot,
+                                            term_cursor,
+                                            ws
+                                        );
+                                        encode_function_blocks(
+                                            prog,
+                                            profile,
+                                            is_entry_fn,
+                                            frame_bytes,
+                                            spill_slot_count,
+                                            has_calls,
+                                            bstart,
+                                            boffset + 1u64,
+                                            blen,
+                                            after_term,
+                                            ws
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

@@ -736,3 +736,126 @@ public machine test_emit_spill_reloads_and_memory_load_store_x86_64_and_aarch64(
     );
     require_ok(!bad_align.admitted && bad_align.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
 }
+
+machine seed_nonzero_entry_spilled_return_program(
+    arch: u8,
+    out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
+) {
+    out_prog.admitted = true;
+    out_prog.refusal_code = |bound_ir|::ALLOC_OK;
+    out_prog.refusal_site = 0u64;
+    out_prog.target_arch = arch;
+    out_prog.abi = match arch == |bound_ir|::BOUND_ARCH_X86_64 {
+        true -> 1u8,
+        false -> 4u8
+    };
+    // Entry is machine_id = 1, placed SECOND (function index 1) after helper (machine_id = 2).
+    out_prog.entry_machine_id = 1u64;
+    out_prog.function_count = 2u64;
+    out_prog.block_count = 2u64;
+    out_prog.instruction_count = 3u64;
+    out_prog.functions[0] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 2u64,
+        entry_block_id: 1u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 0u64,
+        spill_slot_count: 0u64,
+        has_calls: false,
+        ..
+    };
+    out_prog.functions[1] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        blocks_start: 1u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 32u64,
+        spill_slot_count: 1u64,
+        has_calls: true,
+        ..
+    };
+    out_prog.blocks[0] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 2u64
+    };
+    out_prog.blocks[1] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 2u64,
+        instructions_len: 1u64
+    };
+    // Helper: r0 = 7u64; r0 = r0 + (r0 << 2) (= 35)
+    out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_preg: 0u8,
+        immediate_value: 7u64,
+        ..
+    };
+    out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_ADD_SHIFTED,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        shift_amount: 2u8,
+        ..
+    };
+    // Entry: spill[1] = call machine 2(); return spill[1]
+    out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        destination_preg: |bound_ir|::PHYS_REG_NONE,
+        destination_spill_slot: 1u16,
+        call_target_id: 2u64,
+        ..
+    };
+    out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    out_prog.terminators[1] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: |bound_ir|::PHYS_REG_NONE,
+        condition_spill_slot: 1u16,
+        ..
+    };
+}
+
+public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // 1. Linux x86-64 ELF64: non-zero entry offset, SEL_OP_MUL_ADD_SHIFTED, and spilled return reload.
+    seed_nonzero_entry_spilled_return_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_img.admitted && x64_img.status == |emitter|::EMIT_OK);
+    require_ok(bufs.workspace.function_offsets[1] > 0u64);
+    require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
+
+    // 2. macOS ARM64 signed Mach-O: entry_address advances past helper function offset.
+    seed_nonzero_entry_spilled_return_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+    let arm_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_img.admitted && arm_img.status == |emitter|::EMIT_OK);
+    require_ok(arm_img.entry_address > arm_img.text_file_offset);
+    require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
+
+    // 3. Negative twin: out-of-bounds terminator spill slot fails closed.
+    bufs.bound.terminators[1].condition_spill_slot = 9u16;
+    let bad_spill: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_spill.admitted && bad_spill.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+}
