@@ -2256,10 +2256,11 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
-            match inst.arg_a == 0 && inst.arg_b == 0 && inst.imm_u64 == 0 && |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_DATA
-                    && |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, inst.type_id)) {
-                true -> {},
-                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id)
+            let empty: bool = inst.arg_a == 0 && inst.arg_b == 0 && inst.imm_u64 == 0;
+            match {
+                empty && |tside|::type_kind(@typed.pool, inst.type_id) == |tside|::TY_KIND_DATA && |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, inst.type_id)) -> {},
+                empty && (|tside|::scalar_array_extent(@typed.pool, inst.type_id) in |tside|::FixedArrayLength::Literal) -> {},
+                _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id)
             };
         },
         op == |lpir|::OP_STRUCT_INIT -> {

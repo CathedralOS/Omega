@@ -742,19 +742,25 @@ machine initialize_local(
 ) {
     let index: u64 = local.type_reference.arena_index as u64;
     transition local.role == |semantics|::ROLE_VALUE && local.relevance == |semantics|::RELEVANCE_RELEVANT && local.type_reference.generation == statement.generation
-            && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length && tables.type_references.nodes[index - 1] in |references|::TypeReferenceNode::Named {
+            && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
         false -> {},
         true -> {
-            let zero: u32 = match |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA && index <= resolved.type_syms.length && resolved.type_syms[index - 1] == |tside|::type_data_a(
-                    @typed.pool,
-                    ty
-                ) {
-                true ->
-                    match |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, ty)) {
-                        true -> |lpir|::append_inst(program, block, |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0),
-                        false -> |lpir|::VALUE_NONE
-                    },
-                false -> builtin_zero(resolved, typed, local.type_reference, ty, block, program)
+            let node: |references|::TypeReferenceNode = tables.type_references.nodes[index - 1];
+            let structural: bool = match node {
+                |references|::TypeReferenceNode::Named { .. } -> {
+                    let owner: u32 = |tside|::type_data_a(@typed.pool, ty);
+                    |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA && index <= resolved.type_syms.length && resolved.type_syms[index - 1] == owner
+                        && |lpir|::can_zero_record(program, owner)
+                },
+                |references|::TypeReferenceNode::FixedArray { element_type, length } ->
+                    statement.generation != 0 && element_type.generation == statement.generation && index <= typed.type_ref_types.length && typed.type_ref_types[index - 1] == ty
+                        && plain_array(tables, resolved, typed, element_type, length, ty),
+                _ -> false
+            };
+            let zero: u32 = match {
+                structural -> |lpir|::append_inst(program, block, |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0),
+                node in |references|::TypeReferenceNode::Named -> builtin_zero(resolved, typed, local.type_reference, ty, block, program),
+                _ -> |lpir|::VALUE_NONE
             };
             match zero != |lpir|::VALUE_NONE {
                 true -> {
@@ -762,6 +768,42 @@ machine initialize_local(
                 },
                 false -> {}
             };
+        }
+    }
+}
+
+// A type ID may have lost an element's source constraints. Only a
+// directly named builtin with the same literal extent can use this path.
+machine plain_array(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    element: |rel|::PageHandle,
+    length: |references|::FixedArrayLength,
+    array: u32
+) -> bool {
+    let index: u64 = element.arena_index as u64;
+    transition {
+        index == 0 || index > tables.type_references.count || index > tables.type_references.nodes.length -> false,
+        index > resolved.type_syms.length || index > typed.type_ref_types.length -> false,
+        !(tables.type_references.nodes[index - 1] in |references|::TypeReferenceNode::Named) -> false,
+        _ -> {
+            let symbol: u32 = resolved.type_syms[index - 1];
+            let carrier: u32 = |tside|::type_data_a(@typed.pool, array);
+            transition symbol > 0 && symbol <= resolved.symbol_count && typed.type_ref_types[index - 1] == carrier && get_sym_type(typed, symbol) == carrier {
+                false -> false,
+                true -> {
+                    let slot: u64 = (symbol - 1) as u64;
+                    transition slot < resolved.symbol_kind.length && resolved.symbol_kind[slot] == |rside|::KIND_BUILTIN_TYPE {
+                        false -> false,
+                        true ->
+                            match (length, |tside|::scalar_array_extent(@typed.pool, array)) {
+                                (|references|::FixedArrayLength::Literal { value }, |tside|::FixedArrayLength::Literal { value as extent }) -> value == extent,
+                                _ -> false
+                            }
+                    }
+                }
+            }
         }
     }
 }

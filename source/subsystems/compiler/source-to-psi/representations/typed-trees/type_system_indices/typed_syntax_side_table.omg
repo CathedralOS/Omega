@@ -947,6 +947,19 @@ public machine array_length(
     }
 }
 
+// lower/places/declaration.rs::zero_eligibility admits a fixed array
+// through its element. Source qualifications are checked before lowering.
+public machine scalar_array_extent(
+    pool: @TypePool,
+    array: u32
+) -> FixedArrayLength {
+    let element: u32 = type_data_a(pool, array);
+    transition element == TYPE_BOOL || (type_kind(pool, element) == TY_KIND_INT && type_data_b(pool, element) != 0) {
+        true -> array_length(pool, array),
+        false -> FixedArrayLength::Missing
+    }
+}
+
 public machine intern_array(
     pool: @mutable TypePool,
     element: u32,

@@ -126,6 +126,39 @@ machine lower_pair(
     )
 }
 
+public machine test_fixed_array_defaults_keep_the_declared_extent()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    // This extent exceeds the argument page. A zeroed structural root
+    // needs no element list and retains the full bound on a local read.
+    let source: @[u8] = "machine last() -> u64 { mutable values: [u64; 1025]; values[1024] }";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let zero: |ir|::LoweredInst = work.lowered.insts[0];
+    check(work.lowered.arg_count == 0 && zero.op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+    check(zero.arg_a == 0 && zero.arg_b == 0 && zero.imm_u64 == 0 && zero.type_id == work.lowered.locals[0].type_id);
+    check(work.lowered.insts[1].op == |ir|::OP_STORE_LOCAL && work.lowered.insts[1].arg_b == 1);
+    work.lowered.insts[0].type_id = |types|::TYPE_U64;
+    check(!|envelope|::check_lowered(@work.lowered, @work.typed, @mutable work.verdict));
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    let signed: @[u8] = "machine first() -> i8 { let values: [i8; 2]; values[0] }";
+    check(|envelope|::parse_through_check_text(signed, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let flags: @[u8] = "machine last() -> bool { let values: [bool; 2]; values[1] }";
+    check(|envelope|::parse_through_check_text(flags, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let outside: @[u8] = "machine past() -> u64 { let values: [u64; 2]; values[2] }";
+    check(|envelope|::parse_through_check_text(outside, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    let empty: @[u8] = "machine absent() -> u8 { let values: [u8; 0]; values[0] }";
+    check(|envelope|::parse_through_check_text(empty, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    let borrowed: @[u8] = "machine read() { let values: [@u64; 2]; let value: @u64 = values[0]; }";
+    check(!(|envelope|::parse_through_check_text(borrowed, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let constrained: @[u8] = "domain u64::Positive requires self > 0; machine read() -> u64 { let values: [u64 in Positive; 2]; values[0] }";
+    check(!(|envelope|::parse_through_check_text(constrained, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_record_defaults_follow_the_declaring_page()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
