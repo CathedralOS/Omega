@@ -1612,3 +1612,140 @@ public machine test_macho_export_trie_large_capacity_and_cap_refusal(
         }
     }
 }
+
+public machine test_macho_shared_component_and_loader_mapping_fail_closed(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+{
+    // 1. compute_shared_component_identity returns SC_ERR_INVALID for empty exports and NUL-containing names.
+    let empty_id: |msc|::ComponentIdentityResult = |msc|::compute_shared_component_identity(
+        @mutable bufs.dde_state,
+        @bufs.export_pool[..],
+        @bufs.comp_exports[0..0],
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.order_scratch[..],
+        @mutable bufs.label_buf[..],
+        @mutable bufs.install_buf[..]
+    );
+    assert_true(empty_id.status == |msc|::SC_ERR_INVALID);
+
+    bufs.export_pool[0] = 97u8;
+    bufs.export_pool[1] = 0u8;
+    bufs.export_pool[2] = 98u8;
+    mutable commit1: [u8; 32];
+    commit1[0] = 1u8;
+    bufs.comp_exports[0] = |msc|::MachoComponentExportInput {
+        name: |mimp|::TextSpan { start: 0u64, len: 3u64 },
+        section: |mreb|::SECTION_TEXT,
+        is_function: true,
+        symbol_offset: 0u64,
+        symbol_size: 4u64,
+        slot_commitment: commit1
+    };
+    let nul_id: |msc|::ComponentIdentityResult = |msc|::compute_shared_component_identity(
+        @mutable bufs.dde_state,
+        @bufs.export_pool[..],
+        @bufs.comp_exports[0..1],
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.order_scratch[..],
+        @mutable bufs.label_buf[..],
+        @mutable bufs.install_buf[..]
+    );
+    assert_true(nul_id.status == |msc|::SC_ERR_INVALID);
+
+    // 2. emit_macho_dylib_image rejects embedded NUL in install_name, code_sig_identifier, and empty/NUL dylib spans.
+    let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
+    copy_slice(libsys, @mutable bufs.export_pool[..], 0u64);
+    copy_slice("_fn", @mutable bufs.export_pool[..], 32u64);
+    bufs.dylib_roster[0] = |mimp|::TextSpan { start: 0u64, len: 26u64 };
+    bufs.thunk_text[0] = 0xc0u8;
+    bufs.thunk_text[1] = 0x03u8;
+    bufs.thunk_text[2] = 0x5fu8;
+    bufs.thunk_text[3] = 0xd6u8;
+    bufs.export_entries[0] = |mexp|::ExportEntry { name_start: 32u64, name_len: 3u64, address: 0x300u64 };
+    let enc: |mexp|::ExportEncodeResult = |mexp|::encode_export_trie(
+        @bufs.export_pool[..],
+        @bufs.export_entries[0..1],
+        @mutable bufs.trie_scratch,
+        @mutable bufs.trie_buf[..]
+    );
+    assert_true(enc.status == |mexp|::EXPORT_OK && enc.bytes_written >= 1u64 && enc.bytes_written <= 512u64);
+
+    let nul_install: [u8; 4] = [64u8, 0u8, 97u8, 98u8];
+    let bad_install: |memit|::MachoEmitResult = |msc|::emit_macho_dylib_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.thunk_text[0..4],
+        @bufs.data_bytes[0..0],
+        0u64,
+        4u64,
+        @bufs.rebase_bytes[0..0],
+        @bufs.bind_bytes[0..0],
+        0u64,
+        @bufs.export_pool[..],
+        @bufs.dylib_roster[0..1],
+        @nul_install[..],
+        @bufs.trie_buf[0..enc.bytes_written],
+        "omega-id",
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(bad_install.status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    bufs.dylib_roster[0] = |mimp|::TextSpan { start: 0u64, len: 0u64 };
+    let bad_dylib_span: |memit|::MachoEmitResult = |msc|::emit_macho_dylib_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.thunk_text[0..4],
+        @bufs.data_bytes[0..0],
+        0u64,
+        4u64,
+        @bufs.rebase_bytes[0..0],
+        @bufs.bind_bytes[0..0],
+        0u64,
+        @bufs.export_pool[..],
+        @bufs.dylib_roster[0..1],
+        "@rpath/libok.dylib",
+        @bufs.trie_buf[0..enc.bytes_written],
+        "omega-id",
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(bad_dylib_span.status == |memit|::EMIT_ERR_INVALID_INPUT);
+
+    // 3. Emit valid ARM64 dylib, then corrupt magic byte -> validate_macho_export_trie_interval must reject.
+    bufs.dylib_roster[0] = |mimp|::TextSpan { start: 0u64, len: 26u64 };
+    let ok_dylib: |memit|::MachoEmitResult = |msc|::emit_macho_dylib_image(
+        @mutable bufs.sha_state,
+        @mutable bufs.sig_blob[..],
+        @bufs.thunk_text[0..4],
+        @bufs.data_bytes[0..0],
+        0u64,
+        4u64,
+        @bufs.rebase_bytes[0..0],
+        @bufs.bind_bytes[0..0],
+        0u64,
+        @bufs.export_pool[..],
+        @bufs.dylib_roster[0..1],
+        "@rpath/libok.dylib",
+        @bufs.trie_buf[0..enc.bytes_written],
+        "omega-id",
+        |misa|::MACHO_ISA_AARCH64,
+        @mutable bufs.arm64_out[..]
+    );
+    assert_true(ok_dylib.status == |memit|::EMIT_OK && ok_dylib.bytes_written > 0u64 && ok_dylib.bytes_written <= 65536u64);
+    assert_true(|msc|::validate_macho_export_trie_interval(@bufs.arm64_out[0..ok_dylib.bytes_written], @mutable bufs.val_scratch).status == |msc|::SC_OK);
+    // Corrupt Mach-O magic byte 0 -> must reject!
+    let saved_b0: u8 = bufs.arm64_out[0];
+    bufs.arm64_out[0] = 0u8;
+    assert_true(|msc|::validate_macho_export_trie_interval(@bufs.arm64_out[0..ok_dylib.bytes_written], @mutable bufs.val_scratch).status == |msc|::SC_ERR_INVALID);
+    bufs.arm64_out[0] = saved_b0;
+    // Corrupt filetype from MH_DYLIB to MH_EXECUTE -> must reject!
+    let saved_ft: u8 = bufs.arm64_out[12];
+    bufs.arm64_out[12] = 2u8;
+    assert_true(|msc|::validate_macho_export_trie_interval(@bufs.arm64_out[0..ok_dylib.bytes_written], @mutable bufs.val_scratch).status == |msc|::SC_ERR_INVALID);
+    bufs.arm64_out[12] = saved_ft;
+    assert_true(|msc|::validate_macho_export_trie_interval(@bufs.arm64_out[0..ok_dylib.bytes_written], @mutable bufs.val_scratch).status == |msc|::SC_OK);
+}
