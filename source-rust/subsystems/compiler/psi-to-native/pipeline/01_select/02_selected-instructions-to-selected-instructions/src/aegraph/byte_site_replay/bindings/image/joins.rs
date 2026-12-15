@@ -168,7 +168,7 @@ impl Join {
             )
         };
         assert_eq!(*operand, self.byte);
-        let [width, stride, base] = machine.parameters.as_slice() else {
+        let [width, _, base] = machine.parameters.as_slice() else {
             panic!("expected three scalar inputs")
         };
         for formal in &machine.parameters {
@@ -204,19 +204,7 @@ impl Join {
             *index
         };
         let row = read(*operand);
-        let mut current = row;
-        let mut lane = 0;
-        while current != base.id {
-            let Some(OperationKind::ExactIntegerAdd { left, right, .. }) =
-                definition(machine, current)
-            else {
-                panic!("unexpected row index")
-            };
-            assert_eq!(*right, stride.id);
-            current = *left;
-            lane += 1;
-            assert!(lane <= 2);
-        }
+        let lane = row_lane(machine, row);
         let index = read(self.byte);
         let difference = |value| matches!(definition(machine,value),Some(OperationKind::ExactIntegerSubtract{left,right,..}) if *left==row && *right==width.id);
         if lane == 0 {
@@ -252,4 +240,23 @@ impl Join {
         }
         (self.fallback, lane)
     }
+}
+
+pub(super) fn row_lane(machine: &TerminalMachine, row: ValueId) -> u8 {
+    let [_, stride, base] = machine.parameters.as_slice() else {
+        panic!("expected row inputs")
+    };
+    let mut current = row;
+    let mut lane = 0;
+    while current != base.id {
+        let Some(OperationKind::ExactIntegerAdd { left, right, .. }) = definition(machine, current)
+        else {
+            panic!("unexpected row index")
+        };
+        assert_eq!(*right, stride.id);
+        current = *left;
+        lane += 1;
+        assert!(lane <= 2);
+    }
+    lane
 }

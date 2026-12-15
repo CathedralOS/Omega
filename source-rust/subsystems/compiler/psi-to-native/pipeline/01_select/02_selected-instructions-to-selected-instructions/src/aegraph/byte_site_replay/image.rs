@@ -6,7 +6,7 @@ use iced_x86::{Code, Decoder, DecoderOptions, Instruction, Register};
 mod consumers;
 mod group;
 mod index;
-pub(super) use index::Calculation;
+pub(super) use index::{Calculation, Inputs};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Consumer {
@@ -185,6 +185,9 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
     let mut covered = vec![false; literals.len()];
     let mut cursor = references[0].offset;
     let code = &text[..cursor];
+    let mut joined = 0;
+    let mut direct_rows = 0;
+    let mut loop_entries = 0;
     let mut indexed = 0;
     let mut descriptors = 0;
     let mut overwritten = 0;
@@ -231,6 +234,13 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
                     .inspect(|&(ordinal, end)| {
                         if let Some(calculation) = calculations[ordinal] {
                             flow.check(end, calculation);
+                            if let Calculation::Bias { parameter, .. } = calculation {
+                                match parameter {
+                                    Inputs::Joined { .. } => joined += 1,
+                                    Inputs::Row { .. } => direct_rows += 1,
+                                    Inputs::Loop { .. } => loop_entries += 1,
+                                }
+                            }
                         }
                     })
                     .count();
@@ -259,6 +269,9 @@ pub(super) fn check(image: &[u8], literals: &[Literal]) {
     );
     assert_eq!(cursor.next_multiple_of(16), text.len());
     assert!(text[cursor..].iter().all(|&byte| byte == 0));
+    eprintln!(
+        "DAG image difference_addresses joined={joined} direct_rows={direct_rows} loop_entries={loop_entries} pending_loop_invariants={loop_entries}"
+    );
     eprintln!(
         "DAG image literals selected={} references={total} unique={unique} bytes={bytes} ordered={ordered} indexed={indexed} descriptors={descriptors} overwritten={overwritten} loops={loops} views={views}",
         literals.len()

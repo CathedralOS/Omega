@@ -1,7 +1,7 @@
 //! Recover quoted bytes from the actual typed array elements in Psi.
 //! Accept byte sequences and fixed-width unsigned scalar arrays.
-use super::super::image::{Calculation, Consumer, Literal};
-use super::super::retained::{definition, equivalent};
+use super::super::image::{Calculation, Consumer, Inputs, Literal};
+use super::super::retained::{definition, equivalent, whole_place};
 use super::Input;
 use semantic_vocabulary::{IntegerSign, IntegerValue, MachineId, OperationId, ScalarType, ValueId};
 use terminal_psi::{OperationKind, StructuralTypeShape, TerminalMachine, TerminalModule};
@@ -131,8 +131,127 @@ impl Input {
     }
 }
 
+// Resolve a loop-header argument to its initializer. This establishes
+// the first iteration only. Later iterations need a back-edge invariant.
+fn entry_terms(machine: &TerminalMachine, value: ValueId, depth: u8) -> (u8, u8) {
+    assert!(depth < 16, "cyclic index initializer");
+    if let Some(slot) = machine
+        .parameters
+        .iter()
+        .position(|parameter| parameter.id == value)
+    {
+        assert!(slot < 5);
+        return (1 << slot, 0);
+    }
+    if let Some(OperationKind::ExactIntegerAdd { left, right, .. }) = definition(machine, value) {
+        let (first, offset) = entry_terms(machine, *left, depth + 1);
+        let (second, increment) = entry_terms(machine, *right, depth + 1);
+        assert_eq!(first & second, 0);
+        return (first | second, offset.checked_add(increment).unwrap());
+    }
+    if matches!(
+        definition(machine, value),
+        Some(OperationKind::IntegerConstant {
+            value: IntegerValue::Unsigned(1)
+        })
+    ) {
+        return (0, 1);
+    }
+    let (block, slot) = machine
+        .blocks
+        .iter()
+        .find_map(|block| {
+            Some((
+                block.id,
+                block
+                    .parameters
+                    .iter()
+                    .position(|parameter| parameter.id == value)?,
+            ))
+        })
+        .expect("unsupported direct index");
+    let mut inputs = machine
+        .blocks
+        .iter()
+        .flat_map(|parent| parent.terminator.scalar_arguments_to(block))
+        .map(|edge| edge[slot]);
+    let initial = inputs.next().unwrap();
+    if inputs.next().is_some() {
+        let mut seeds = machine
+            .block(&machine.entry)
+            .unwrap()
+            .terminator
+            .scalar_arguments_to(block);
+        let seed = seeds.next().expect("missing loop initializer")[slot];
+        assert!(seeds.next().is_none());
+        return entry_terms(machine, seed, depth + 1);
+    }
+    entry_terms(machine, initial, depth + 1)
+}
+
+fn direct_inputs(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    left: ValueId,
+    right: ValueId,
+) -> Inputs {
+    let read = |value| {
+        let Some(OperationKind::IntegerWiden { operand }) = definition(machine, value) else {
+            panic!("expected widened input")
+        };
+        let Some(OperationKind::ByteSequenceRead {
+            source,
+            index,
+            length,
+            ..
+        }) = definition(machine, *operand)
+        else {
+            panic!("expected byte input")
+        };
+        assert!(source.path.is_empty());
+        assert_eq!(
+            whole_place(module, machine, source.place),
+            machine.structural_parameters[0].place
+        );
+        assert!(
+            matches!(definition(machine, *length), Some(OperationKind::ByteSequenceLength { source: descriptor }) if descriptor == source)
+        );
+        *index
+    };
+    let first = read(left);
+    let second = read(right);
+    let scalars = machine.parameters.len();
+    assert!(matches!(scalars, 3 | 5 | 8));
+    for parameter in machine.parameters.iter().take(5) {
+        let ScalarType::Integer(kind) = parameter.scalar_type else {
+            panic!("expected scalar index")
+        };
+        assert_eq!(kind.sign(), IntegerSign::Unsigned);
+        assert_eq!(kind.bits(), Some(64));
+    }
+    if scalars == 3 {
+        let Some(OperationKind::ExactIntegerAdd { left, right, .. }) = definition(machine, first)
+        else {
+            panic!("expected adjacent row")
+        };
+        assert_eq!((*left, *right), (second, machine.parameters[0].id));
+        Inputs::Row {
+            lane: joins::row_lane(machine, second),
+        }
+    } else {
+        let (terms, offset) = entry_terms(machine, second, 0);
+        assert_eq!(offset, 0);
+        assert_eq!(terms & (1 << 4), 1 << 4, "missing loop cursor");
+        assert_eq!(entry_terms(machine, first, 0), (terms, 1));
+        Inputs::Loop {
+            scalars: scalars as u8,
+            terms,
+        }
+    }
+}
+
 impl Index {
-    fn calculation(&self, machine: &TerminalMachine) -> Calculation {
+    fn calculation(&self, module: &TerminalModule, machine: &TerminalMachine) -> Calculation {
         let [source, constant, result] = self.values;
         let operation = definition(machine, result).unwrap();
         let (left, right) = if self.mask.is_some() {
@@ -185,9 +304,12 @@ impl Index {
                     .any(|block| block.parameters.iter().any(|value| value.id == *right)),
                 parameter.is_some()
             );
-            let parameter = parameter
-                .as_ref()
-                .map(|join| join.check(machine, *right, *left));
+            let parameter = if let Some(join) = parameter {
+                let (fallback, lane) = join.check(machine, *right, *left);
+                Inputs::Joined { fallback, lane }
+            } else {
+                direct_inputs(module, machine, *left, *right)
+            };
             Calculation::Bias {
                 immediate,
                 parameter,
@@ -488,7 +610,10 @@ impl Quote {
             assert_eq!(self.consumer, Consumer::Indexed(width));
         }
         Literal {
-            calculation: self.index.as_ref().map(|index| index.calculation(machine)),
+            calculation: self
+                .index
+                .as_ref()
+                .map(|index| index.calculation(module, machine)),
             consumer: self.consumer,
             follows: self.follows,
             bytes,

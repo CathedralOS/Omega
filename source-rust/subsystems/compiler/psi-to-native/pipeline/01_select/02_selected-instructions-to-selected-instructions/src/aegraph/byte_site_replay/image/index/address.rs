@@ -1,4 +1,4 @@
-//! Check each direct path from a System V entry to a joined byte difference.
+//! Check byte addresses from a System V entry through a direct prefix.
 //! Only acyclic prefixes with a fixed spill frame are admitted here.
 use super::{Flow, stack_slot};
 use iced_x86::{Code, FlowControl, Instruction, Mnemonic, OpKind, Register};
@@ -8,6 +8,8 @@ enum Value {
     #[default]
     Unknown,
     Width,
+    Adjacent(u8),
+    Sum(u8, u8),
     Stride,
     Row(u8),
     Descriptor,
@@ -21,6 +23,8 @@ use Value::*;
 struct State {
     registers: [Value; 16],
     slots: Vec<Value>,
+    loop_entry: bool,
+    stack_descriptor: Option<usize>,
 }
 
 impl State {
@@ -28,6 +32,8 @@ impl State {
         assert!((8..=4096).contains(&size) && size.is_multiple_of(8));
         let mut state = Self {
             registers: [Unknown; 16],
+            stack_descriptor: None,
+            loop_entry: false,
             slots: vec![Unknown; size as usize / 8],
         };
         for (register, value) in [
@@ -50,10 +56,25 @@ impl State {
         }
         assert_eq!(row.op1_kind(), OpKind::Memory);
         if row.memory_base() == Register::RSP {
-            return self.slots[stack_slot(row, row.code()) as usize / 8];
+            let slot = stack_slot(row, row.code()) as usize / 8;
+            if Some(slot) == self.stack_descriptor {
+                return Descriptor;
+            }
+            if self.loop_entry && (self.slots.len() + 7..=self.slots.len() + 11).contains(&slot) {
+                return Unknown;
+            }
+            return self.slots[slot];
         }
         assert_eq!(row.memory_index(), Register::None);
-        assert_eq!(self.read(row.memory_base()), Descriptor);
+        if self.read(row.memory_base()) != Descriptor {
+            assert!(
+                self.loop_entry
+                    && self.read(row.memory_base()) == Unknown
+                    && row.memory_displacement64() == 8,
+                "unexpected descriptor base"
+            );
+            return Unknown;
+        }
         match row.memory_displacement64() {
             0 => Data,
             8 => Length,
@@ -79,8 +100,22 @@ impl State {
             self.operand(row)
         } else if code == Code::Lea_r64_m {
             assert_eq!(row.memory_index_scale(), 1);
+            if row.memory_index() == Register::None {
+                assert!(self.loop_entry);
+                let result = match (self.read(row.memory_base()), row.memory_displacement64()) {
+                    (Sum(terms, 0), 1) => Sum(terms, 1),
+                    _ => Unknown,
+                };
+                assert_ne!(destination, Register::RSP);
+                self.registers[destination.number()] = result;
+                return;
+            }
             assert_eq!(row.memory_displacement64(), 0);
             match (self.read(row.memory_base()), self.read(row.memory_index())) {
+                (Sum(first, offset), Sum(second, increment)) if first & second == 0 => {
+                    Sum(first | second, offset.checked_add(increment).unwrap())
+                }
+                (Row(lane), Width) | (Width, Row(lane)) => Adjacent(lane),
                 (Row(lane), Stride) | (Stride, Row(lane)) => Row(lane.checked_add(1).unwrap()),
                 _ => Unknown,
             }
@@ -94,7 +129,11 @@ impl State {
         } else if matches!(code, Code::Mov_r32_imm32 | Code::Movzx_r32_rm8) {
             Unknown
         } else {
-            panic!("unsupported address instruction {code:?}")
+            assert!(
+                self.loop_entry && code == Code::Mov_r32_rm32,
+                "unsupported address instruction {code:?}"
+            );
+            Unknown
         };
         assert_eq!(row.op0_kind(), OpKind::Register);
         assert_ne!(destination.full_register(), Register::RSP);
@@ -108,18 +147,8 @@ impl State {
 }
 
 impl Flow<'_> {
-    // Walk backwards so unrelated error exits need no instruction model.
-    // Bound both the path length and the number of forks. Refuse cycles.
-    pub(super) fn addresses(
-        &self,
-        first: usize,
-        byte: usize,
-        guard: usize,
-        alternate: Option<usize>,
-        lane: u8,
-    ) {
-        assert_eq!(alternate.is_some(), lane != 0);
-        let frame = (0..guard)
+    fn frame(&self, first: usize) -> usize {
+        let frame = (0..first)
             .rev()
             .find(|&position| {
                 let row = self.rows[position];
@@ -143,9 +172,11 @@ impl Flow<'_> {
             assert_eq!(push.op0_register(), register);
         }
         assert!(self.rows[frame - 6].ip().is_multiple_of(16));
+        frame
+    }
+    fn prefixes(&self, first: usize, mut visit: impl FnMut(State, &[usize])) {
+        let frame = self.frame(first);
         let mut pending = vec![vec![first]];
-        // Per index, record primary fallback, bounds fallback and byte load.
-        let mut outcomes = 0;
         let mut paths = 0;
         while let Some(mut path) = pending.pop() {
             loop {
@@ -182,7 +213,137 @@ impl Flow<'_> {
             }
             paths += 1;
             assert!(paths <= 128, "too many index paths");
-            let mut state = State::entry(self.rows[frame].immediate(1));
+            visit(State::entry(self.rows[frame].immediate(1)), &path);
+        }
+    }
+    pub(super) fn direct(&self, first: usize, second: usize, inputs: super::Inputs) {
+        match inputs {
+            super::Inputs::Row { lane } => {
+                self.prefixes(first.max(second), |mut state, path| {
+                    assert!(path.contains(&first) && path.contains(&second));
+                    for &position in path.iter().rev() {
+                        let row = self.rows[position];
+                        if position == first {
+                            state.address(row, Adjacent(lane))
+                        }
+                        if position == second {
+                            state.address(row, Row(lane))
+                        }
+                        if row.flow_control() == FlowControl::Next {
+                            state.apply(row)
+                        }
+                    }
+                });
+            }
+            super::Inputs::Loop { scalars, terms } => {
+                self.loop_addresses(first, second, scalars, terms)
+            }
+            super::Inputs::Joined { .. } => panic!("expected direct inputs"),
+        }
+    }
+    fn loop_addresses(&self, first: usize, second: usize, scalars: u8, terms: u8) {
+        let frame = self.frame(first.min(second));
+        let mut state = State::entry(self.rows[frame].immediate(1));
+        state.loop_entry = true;
+        state.registers.fill(Unknown);
+        for (slot, register) in [
+            Register::RDI,
+            Register::RSI,
+            Register::RDX,
+            Register::RCX,
+            Register::R8,
+            Register::R9,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            state.registers[register.number()] = if slot == usize::from(scalars) {
+                Descriptor
+            } else {
+                Sum(1 << slot, 0)
+            };
+        }
+        // The descriptor follows the scalar arguments. Stack arguments start
+        // above six saved registers and the return address.
+        state.stack_descriptor = scalars
+            .checked_sub(6)
+            .map(|extra| state.slots.len() + 7 + usize::from(extra));
+        assert!(first.max(second) - frame <= 256);
+        let mut position = frame + 1;
+        let mut header = None;
+        let mut guarded = false;
+        let end = first.max(second);
+        while position <= end {
+            let row = self.rows[position];
+            let start = self.branches.partition_point(|edge| edge.0 < row.ip());
+            let stop = self.branches.partition_point(|edge| edge.0 <= row.ip());
+            let mut incoming = self.branches[start..stop].iter().map(|edge| edge.1);
+            // Only the forward jump initializes the loop. Back edges are reported separately.
+            if header == Some(position) {
+                assert!(incoming.next().unwrap() < position);
+                assert!(
+                    incoming.all(|source| source > end),
+                    "unexpected forward entry at loop header"
+                );
+            } else {
+                assert_eq!(start, stop, "unexpected entry into loop prefix");
+            }
+            if position == first || position == second {
+                assert!(guarded);
+                state.address(row, Sum(terms, u8::from(position == first)));
+            }
+            match row.flow_control() {
+                FlowControl::UnconditionalBranch => {
+                    let target = self
+                        .rows
+                        .binary_search_by_key(&row.near_branch_target(), Instruction::ip)
+                        .unwrap();
+                    assert!(target > position && target < first.min(second));
+                    assert!(header.replace(target).is_none());
+                    position = target;
+                    continue;
+                }
+                FlowControl::ConditionalBranch => {
+                    assert!(row.near_branch_target() > self.rows[end].ip());
+                    if !guarded {
+                        assert!(header.is_some());
+                        assert!(matches!(row.code(), Code::Jae_rel32_64 | Code::Jae_rel8_64));
+                        let compare = self.prior(position);
+                        assert!(matches!(
+                            compare.code(),
+                            Code::Cmp_rm64_r64 | Code::Cmp_r64_rm64
+                        ));
+                        assert_eq!(state.read(compare.op0_register()), Sum(1 << 4, 1));
+                        assert_eq!(state.operand(compare), Sum(1 << 3, 0));
+                        guarded = true;
+                    }
+                }
+                FlowControl::Next => state.apply(row),
+                FlowControl::IndirectBranch
+                | FlowControl::Return
+                | FlowControl::Call
+                | FlowControl::IndirectCall
+                | FlowControl::Interrupt
+                | FlowControl::XbeginXabortXend
+                | FlowControl::Exception => panic!("unsupported loop prefix"),
+            }
+            position += 1;
+        }
+    }
+
+    // Walk backwards so unrelated error exits need no instruction model.
+    // Bound both the path length and the number of forks. Refuse cycles.
+    pub(super) fn addresses(
+        &self,
+        first: usize,
+        byte: usize,
+        guard: usize,
+        alternate: Option<usize>,
+        lane: u8,
+    ) {
+        assert_eq!(alternate.is_some(), lane != 0);
+        let mut outcomes = 0;
+        self.prefixes(first, |mut state, path| {
             let mut index = None;
             let mut taken = None;
             let mut loaded = false;
@@ -244,11 +405,51 @@ impl Flow<'_> {
             assert_eq!(loaded, entered && !bounds_fallback.unwrap_or(false));
             let outcome = if loaded { 2 } else { u8::from(entered) };
             outcomes |= 1 << (outcome + if index.unwrap() == Zero { 3 } else { 0 });
-        }
+        });
         assert_eq!(
             outcomes,
             if lane == 0 { 0b101 } else { 0b111111 },
             "missing index path"
+        );
+    }
+}
+
+#[test]
+fn byte_loop_addresses_require_guard_and_exact_arguments() {
+    let code = [
+        0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x55, 0x53, 0x48, 0x83, 0xec, 24, 0x4d,
+        0x8b, 0x09, // data from descriptor in r9
+        0xeb, 1, 0x90, // jump to loop header
+        0x4d, 0x8d, 0x50, 1, // r10 = cursor + 1
+        0x49, 0x39, 0xca, 0x73, 19, // unsigned limit
+        0x4a, 0x8d, 0x04, 0x17, // rax = first row + r10
+        0x41, 0x0f, 0xb6, 0x04, 0x01, // first byte
+        0x4a, 0x8d, 0x14, 0x07, // rdx = first row + cursor
+        0x41, 0x0f, 0xb6, 0x14, 0x11, // second byte
+        0x90, 0xc3,
+    ];
+    let check = |bytes: &[u8]| {
+        let rows: Vec<_> = iced_x86::Decoder::new(64, bytes, iced_x86::DecoderOptions::NONE)
+            .into_iter()
+            .collect();
+        Flow::new(&rows).loop_addresses(14, 16, 5, 17);
+    };
+    check(&code);
+    for (position, change) in [
+        (16, 8),
+        (23, 2),
+        (26, 0xc2),
+        (27, 0x72),
+        (32, 0x16),
+        (37, 0x02),
+        (41, 0x06),
+        (46, 0x01),
+    ] {
+        let mut changed = code;
+        changed[position] = change;
+        assert!(
+            std::panic::catch_unwind(|| check(&changed)).is_err(),
+            "accepted mutation at {position}"
         );
     }
 }
