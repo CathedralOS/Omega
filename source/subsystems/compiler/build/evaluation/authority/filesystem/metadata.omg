@@ -157,12 +157,49 @@ machine rfind_slash(
     }
 }
 
+machine metadata_rows_strictly_sorted(
+    rows: @[MetadataRowRef],
+    paths: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> true,
+        _ -> {
+            let cur: MetadataRowRef = rows[idx];
+            match cur.path_start <= paths.length && cur.path_len <= paths.length - cur.path_start && cur.path_start <= U64_MAX - cur.path_len {
+                false -> false,
+                _ ->
+                    match idx == 0 {
+                        true -> metadata_rows_strictly_sorted(rows, paths, idx + 1),
+                        _ -> {
+                            let prev: MetadataRowRef = rows[idx - 1];
+                            match prev.path_start <= paths.length && prev.path_len <= paths.length - prev.path_start && prev.path_start <= U64_MAX - prev.path_len {
+                                false -> false,
+                                _ ->
+                                    match cmp_bytes(
+                                            @paths[prev.path_start..prev.path_start + prev.path_len],
+                                            @paths[cur.path_start..cur.path_start + cur.path_len]
+                                        ) < 0i8 {
+                                        true -> metadata_rows_strictly_sorted(rows, paths, idx + 1),
+                                        _ -> false
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine lookup_metadata_row(
     rows: @[MetadataRowRef],
     paths: @[u8],
     relative_path: @[u8]
 ) -> RowLookupResult {
-    match rows.length == 0 {
+    match rows.length == 0 || !metadata_rows_strictly_sorted(rows, paths, 0) {
         true -> RowLookupResult { found: false, index: 0 },
         _ -> {
             let first: MetadataRowRef = rows[0];

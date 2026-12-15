@@ -410,8 +410,11 @@ public machine host_layout_record_size(
     host: u8
 ) -> u64 {
     match host {
+        0u8 -> 144,
         1u8 -> 128,
-        _ -> 144
+        2u8 -> 144,
+        3u8 -> 144,
+        _ -> 0
     }
 }
 

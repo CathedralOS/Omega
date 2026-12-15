@@ -152,8 +152,7 @@ public machine account_init(
                 slots[slot_index] = StagingWriterSlot { active: false, extent: 0 };
                 clear_writers(slots, slot_index + 1)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -200,6 +199,72 @@ public machine admit_growth(
     }
 }
 
+machine check_no_root_escape(
+    path: @[u8]
+) -> bool
+    requires path.length >= 1 && path[0] == 47u8
+{
+    walk_depth(path, 1, 1, 0)
+
+    machine step_seg(
+        src: @[u8],
+        seg_start: u64,
+        seg_end: u64,
+        depth: u64
+    ) -> u64
+        requires seg_start <= seg_end && seg_end <= src.length && depth <= 1000000000u64
+        ensures result <= 1000000001u64
+    {
+        match seg_start >= seg_end {
+            true -> depth,
+            _ -> {
+                let seg_len: u64 = seg_end - seg_start;
+                match seg_len == 1 && src[seg_start] == 46u8 {
+                    true -> depth,
+                    _ ->
+                        match seg_len == 2 && src[seg_start] == 46u8 && src[seg_start + 1] == 46u8 {
+                            true ->
+                                match depth == 0 {
+                                    true -> 1000000001u64,
+                                    _ -> depth - 1
+                                },
+                            _ ->
+                                match depth < 1000000000u64 {
+                                    true -> depth + 1,
+                                    _ -> 1000000001u64
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine walk_depth(
+        src: @[u8],
+        pos: u64,
+        seg_start: u64,
+        depth: u64
+    ) -> bool
+        requires seg_start <= pos && pos <= src.length && depth <= 1000000000u64
+        terminates by src.length - pos
+    {
+        match pos >= src.length {
+            true -> step_seg(src, seg_start, pos, depth) <= 1000000000u64,
+            _ ->
+                match src[pos] == 47u8 {
+                    true -> {
+                        let next_d: u64 = step_seg(src, seg_start, pos, depth);
+                        match next_d <= 1000000000u64 {
+                            true -> walk_depth(src, pos + 1, pos + 1, next_d),
+                            _ -> false
+                        }
+                    },
+                    _ -> walk_depth(src, pos + 1, seg_start, depth)
+                }
+        }
+    }
+}
+
 // Normalizes an absolute POSIX path lexically (collapsing `/` and `.`, popping segments on `..`,
 // failing closed if `..` attempts to escape `/`), mirroring `normalize_absolute` in `staging.rs`.
 public machine normalize_absolute_posix(
@@ -214,12 +279,16 @@ public machine normalize_absolute_posix(
             match path[0] != 47u8 {
                 true -> PathNormalizeResult { status: STAGING_PATH_MUST_BE_ABSOLUTE, len: 0 },
                 _ ->
-                    match out.length == 0 {
-                        true -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 },
-                        _ -> {
-                            out[0] = 47u8;
-                            walk(path, 1, 1, out, 1)
-                        }
+                    match check_no_root_escape(path) {
+                        false -> PathNormalizeResult { status: STAGING_PATH_ESCAPES_ROOT, len: 0 },
+                        _ ->
+                            match out.length == 0 {
+                                true -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 },
+                                _ -> {
+                                    out[0] = 47u8;
+                                    walk(path, 1, 1, out, 1)
+                                }
+                            }
                     }
             }
     }
@@ -341,6 +410,68 @@ public machine normalize_absolute_posix(
     }
 }
 
+machine is_canonical_normalized_posix(
+    path: @[u8]
+) -> bool {
+    match path.length == 0 || path[0] != 47u8 {
+        true -> false,
+        _ ->
+            match path.length == 1 {
+                true -> true,
+                _ ->
+                    match path[path.length - 1] == 47u8 {
+                        true -> false,
+                        _ -> scan(path, 1, 1)
+                    }
+            }
+    }
+
+    machine seg_valid(
+        src: @[u8],
+        seg_start: u64,
+        seg_end: u64
+    ) -> bool
+        requires seg_start <= seg_end && seg_end <= src.length
+    {
+        match seg_start >= seg_end {
+            true -> false,
+            _ -> {
+                let seg_len: u64 = seg_end - seg_start;
+                match seg_len == 1 && src[seg_start] == 46u8 {
+                    true -> false,
+                    _ -> !(seg_len == 2 && src[seg_start] == 46u8 && src[seg_start + 1] == 46u8)
+                }
+            }
+        }
+    }
+
+    machine scan(
+        src: @[u8],
+        pos: u64,
+        seg_start: u64
+    ) -> bool
+        requires seg_start <= pos && pos <= src.length
+        terminates by src.length - pos
+    {
+        match pos >= src.length {
+            true -> seg_valid(src, seg_start, pos),
+            _ ->
+                match src[pos] == 0u8 {
+                    true -> false,
+                    _ ->
+                        match src[pos] == 47u8 {
+                            true ->
+                                match seg_valid(src, seg_start, pos) {
+                                    true -> scan(src, pos + 1, pos + 1),
+                                    _ -> false
+                                },
+                            _ -> scan(src, pos + 1, seg_start)
+                        }
+                }
+        }
+    }
+}
+
 machine bytes_equal_prefix(
     prefix: @[u8],
     candidate: @[u8],
@@ -361,6 +492,7 @@ machine bytes_equal_prefix(
 
 // Strips `session_root` from an already-normalized absolute POSIX path, returning the
 // relative slice range inside `normalized_path` (`staging.rs:bind_path`).
+// Fails closed if either path is not canonically normalized (trailing `/`, `//`, `.`, `..`, NUL).
 public machine bind_normalized_path(
     session_root: @[u8],
     normalized_path: @[u8]
@@ -372,47 +504,43 @@ public machine bind_normalized_path(
                 rel_len: 0
             },
         _ ->
-            match session_root.length < normalized_path.length {
-                true ->
-                    match bytes_equal_prefix(session_root, normalized_path, 0) {
-                        true ->
-                            match session_root.length == 1 {
-                                true -> BindPathResult {
-                                        status: STAGING_OK,
-                                        rel_start: 1,
-                                        rel_len: normalized_path.length - 1
-                                    },
-                                _ ->
-                                    match normalized_path[session_root.length] == 47u8 {
-                                        true -> {
-                                            let rel_start: u64 = session_root.length + 1;
-                                            BindPathResult {
-                                                status: STAGING_OK,
-                                                rel_start: rel_start,
-                                                rel_len: normalized_path.length - rel_start
-                                            }
-                                        },
-                                        _ -> BindPathResult {
-                                                status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
-                                                rel_start: 0,
-                                                rel_len: 0
-                                            }
-                                    }
-                            },
-                        _ -> BindPathResult {
-                                status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
-                                rel_start: 0,
-                                rel_len: 0
-                            }
+            match is_canonical_normalized_posix(session_root) && is_canonical_normalized_posix(normalized_path) {
+                false -> BindPathResult {
+                        status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
+                        rel_start: 0,
+                        rel_len: 0
                     },
                 _ ->
-                    match session_root.length == normalized_path.length {
+                    match session_root.length < normalized_path.length {
                         true ->
                             match bytes_equal_prefix(session_root, normalized_path, 0) {
-                                true -> BindPathResult {
-                                        status: STAGING_SESSION_ROOT_IS_NOT_AN_ENTRY,
-                                        rel_start: 0,
-                                        rel_len: 0
+                                true ->
+                                    match session_root.length == 1 {
+                                        true -> BindPathResult {
+                                                status: STAGING_OK,
+                                                rel_start: 1,
+                                                rel_len: normalized_path.length - 1
+                                            },
+                                        _ ->
+                                            match normalized_path[session_root.length] == 47u8 {
+                                                true -> {
+                                                    let rel_start: u64 = session_root.length + 1;
+                                                    let rel_len: u64 = normalized_path.length - rel_start;
+                                                    match rel_len == 0 {
+                                                        true -> BindPathResult {
+                                                                status: STAGING_SESSION_ROOT_IS_NOT_AN_ENTRY,
+                                                                rel_start: 0,
+                                                                rel_len: 0
+                                                            },
+                                                        _ -> BindPathResult { status: STAGING_OK, rel_start: rel_start, rel_len: rel_len }
+                                                    }
+                                                },
+                                                _ -> BindPathResult {
+                                                        status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
+                                                        rel_start: 0,
+                                                        rel_len: 0
+                                                    }
+                                            }
                                     },
                                 _ -> BindPathResult {
                                         status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
@@ -420,10 +548,26 @@ public machine bind_normalized_path(
                                         rel_len: 0
                                     }
                             },
-                        _ -> BindPathResult {
-                                status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
-                                rel_start: 0,
-                                rel_len: 0
+                        _ ->
+                            match session_root.length == normalized_path.length {
+                                true ->
+                                    match bytes_equal_prefix(session_root, normalized_path, 0) {
+                                        true -> BindPathResult {
+                                                status: STAGING_SESSION_ROOT_IS_NOT_AN_ENTRY,
+                                                rel_start: 0,
+                                                rel_len: 0
+                                            },
+                                        _ -> BindPathResult {
+                                                status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
+                                                rel_start: 0,
+                                                rel_len: 0
+                                            }
+                                    },
+                                _ -> BindPathResult {
+                                        status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
+                                        rel_start: 0,
+                                        rel_len: 0
+                                    }
                             }
                     }
             }
