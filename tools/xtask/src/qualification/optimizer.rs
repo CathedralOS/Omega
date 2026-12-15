@@ -8,6 +8,45 @@ use std::{
     process::{Command, Stdio},
 };
 
+// Require each existing regression by name. Run the full library so added
+// tests are included before they are added to this minimum roster.
+const PUBLISHED_OBJECTS: &[&str] = &[
+    "backing_geometry::incoming_calls::invocation_index_tests::caller_invocation_index_matches_linear_lookup",
+    "backing_geometry::incoming_calls::source_sites::tests::cleanup_sites_keep_action_subjects_and_requirements",
+    "backing_geometry::incoming_calls::source_sites::tests::source_operation_index_matches_linear_lookup",
+    "backing_geometry::incoming_calls::source_sites::tests::source_operation_positions_reject_missing_and_duplicate_identities",
+    "backing_geometry::incoming_calls::source_sites::tests::source_sites_keep_block_local_positions_and_unique_invocations",
+    "fact_transport::lengths::eliminated_slice_parameter_requires_matching_original_and_lowered_edges",
+    "fact_transport::tests::a_forwarded_cursor_must_use_the_same_argument_and_increment",
+    "fact_transport::tests::byte_length_reuse_requires_the_whole_descriptor_and_exact_width",
+    "fact_transport::tests::exact_provenance_never_justifies_a_wrong_consumer_or_two_occurrences",
+    "fact_transport::tests::fact_transport_checks_the_accounting_even_without_a_violation_record",
+    "fact_transport::tests::fact_transport_denominators_conserved_across_all_violation_modes",
+    "fact_transport::tests::fact_transport_exact_tokens_detect_substitution_commutation_and_strict_loss",
+    "fact_transport::tests::fact_transport_mut1_dropped_ranges_and_seals_are_rejected",
+    "fact_transport::tests::fact_transport_mut2_backed_non_exact_facts_enforce_operator_and_operands",
+    "fact_transport::tests::fact_transport_mut2_coexisting_forged_and_duplicate_sealed_index_orders_rejected",
+    "fact_transport::tests::fact_transport_mut2_exact_token_operand_substitutions_and_upstream_zero_rejected",
+    "fact_transport::tests::fact_transport_mut2_negative_constant_immediate_flip_verifies_immediate_and_negation",
+    "fact_transport::tests::fact_transport_mut2_tampered_seal_digest_or_operands_are_rejected",
+    "fact_transport::tests::fact_transport_mut4_order_strengthening_empty_and_fabricated_orders_are_rejected",
+    "fact_transport::tests::fact_transport_mut4_over_narrowed_entry_and_return_ranges_are_rejected",
+    "fact_transport::tests::fact_transport_mut4_widened_entry_range_is_rejected",
+    "fact_transport::tests::fact_transport_positive_ranges_orders_and_seals_pass",
+    "fact_transport::tests::fact_transport_provenance_default_mode_preserves_absent_in_unresolved_denominator",
+    "fact_transport::tests::fact_transport_provenance_obligations_reject_forged_and_report_all_denominators",
+    "fact_transport::tests::fact_transport_stage00_to_stage02_dropped_psioevd_seal_is_rejected",
+    "fact_transport::tests::initial_field_snapshot_cannot_justify_a_later_load_or_a_different_field",
+    "fact_transport::tests::repeated_field_reads_stop_at_writes_and_do_not_cross_fields",
+    "fact_transport::tests::sharing_a_result_requires_the_same_typed_expression_and_two_proof_identities",
+    "fact_transport_accounting_tests::cross_stage_accounting_passes_when_ranges_are_preserved_across_all_boundaries",
+    "fact_transport_accounting_tests::cross_stage_accounting_rejects_drop_between_native_02_04_and_native_05_07",
+    "fact_transport_accounting_tests::cross_stage_accounting_rejects_range_mutation_across_boundaries",
+    "fact_transport_accounting_tests::cross_stage_accounting_rejects_transient_losses_even_when_allocation_restores_the_fact",
+    "fact_transport_accounting_tests::missing_originals_helper_reports_replay_unavailable",
+    "fact_transport_accounting_tests::obligations_cannot_move_between_contract_clauses",
+    "fact_transport_accounting_tests::sealed_obligations_keep_distinct_owners_and_reject_injected_copies",
+];
 const POSITIVE: &[&str] = &[
     "aegraph::byte_replay::compare_production_traces",
     "aegraph::byte_replay::generated_scalar_matrix",
@@ -26,11 +65,15 @@ const REQUIRED: &[&str] = &[
     "aegraph::byte_site_replay::image::index::tests::byte_masked_update_requires_a_fresh_read_after_store",
 ];
 
-fn passing<'a>(output: &'a str, required: &[&str]) -> Result<BTreeSet<&'a str>, String> {
+fn passing<'a>(
+    output: &'a str,
+    required: &[&str],
+    filtered: bool,
+) -> Result<BTreeSet<&'a str>, String> {
     let mut names = BTreeSet::new();
     for line in output
         .lines()
-        .filter(|line| line.starts_with("test aegraph::"))
+        .filter(|line| line.starts_with("test ") && !line.starts_with("test result:"))
     {
         let name = line
             .strip_prefix("test ")
@@ -47,10 +90,14 @@ fn passing<'a>(output: &'a str, required: &[&str]) -> Result<BTreeSet<&'a str>, 
         }
     }
     let summary = format!(
-        "test result: ok. {} passed; 0 failed; 0 ignored; 0 measured; ",
+        "ok. {} passed; 0 failed; 0 ignored; 0 measured; ",
         names.len()
     );
-    if names.is_empty() || !output.lines().any(|line| line.starts_with(&summary)) {
+    let result = single_report(output, "test result: ")?;
+    let remainder = result
+        .strip_prefix(&summary)
+        .ok_or("incomplete optimizer test results")?;
+    if names.is_empty() || (!filtered && !remainder.starts_with("0 filtered out")) {
         return Err("incomplete optimizer test results".into());
     }
     Ok(names)
@@ -157,48 +204,59 @@ fn check_reports(log: &str) -> Result<(), String> {
 }
 
 pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
-    for strict in [false, true] {
-        let label = if strict {
-            "optimizer-minima"
-        } else {
-            "optimizer-tests"
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Suite {
+        Published,
+        Optimizer,
+        Minima,
+    }
+    for suite in [Suite::Published, Suite::Optimizer, Suite::Minima] {
+        let (label, required) = match suite {
+            Suite::Published => ("optimizer-published-objects", PUBLISHED_OBJECTS),
+            Suite::Optimizer => ("optimizer-tests", REQUIRED),
+            Suite::Minima => ("optimizer-minima", POSITIVE),
         };
+        let strict = suite == Suite::Minima;
+        let published = suite == Suite::Published;
         let mut command = Command::new("mbx");
-        command.current_dir(root).stdin(Stdio::null()).args([
-            "test",
-            "--locked",
-            "-p",
-            "selected-instructions-to-selected-instructions",
-            "--lib",
-            "--features",
-            "dag-bytes",
-            "--",
-        ]);
-        // Always use the repository fixture and a fixed generated population.
-        for (key, _) in std::env::vars_os() {
-            if key
-                .to_string_lossy()
-                .to_ascii_uppercase()
-                .starts_with("OMEGA_DAG_")
-            {
-                command.env_remove(key);
+        command
+            .current_dir(root)
+            .stdin(Stdio::null())
+            .args(["test", "--locked", "-p"]);
+        if published {
+            command.args(["published-object-verification", "--lib", "--"]);
+        } else {
+            command.args([
+                "selected-instructions-to-selected-instructions",
+                "--lib",
+                "--features",
+                "dag-bytes",
+                "--",
+            ]);
+            // Always use the repository fixture and a fixed generated population.
+            for (key, _) in std::env::vars_os() {
+                if key
+                    .to_string_lossy()
+                    .to_ascii_uppercase()
+                    .starts_with("OMEGA_DAG_")
+                {
+                    command.env_remove(key);
+                }
+            }
+            command.env("OMEGA_DAG_CASES", "64");
+            if strict {
+                command
+                    .env("OMEGA_DAG_REQUIRE_LINEAGE", "1")
+                    .env("OMEGA_DAG_REQUIRE_CALLS", "1")
+                    .env("OMEGA_DAG_REQUIRE_EXACT", "1")
+                    .env("OMEGA_DAG_REQUIRE_MINIMA", "1")
+                    .arg("--exact")
+                    .args(POSITIVE)
+                    .arg("--nocapture");
+            } else {
+                command.arg("aegraph::byte_");
             }
         }
-        command.env("OMEGA_DAG_CASES", "64");
-        let required = if strict {
-            command
-                .env("OMEGA_DAG_REQUIRE_LINEAGE", "1")
-                .env("OMEGA_DAG_REQUIRE_CALLS", "1")
-                .env("OMEGA_DAG_REQUIRE_EXACT", "1")
-                .env("OMEGA_DAG_REQUIRE_MINIMA", "1")
-                .arg("--exact")
-                .args(POSITIVE)
-                .arg("--nocapture");
-            POSITIVE
-        } else {
-            command.arg("aegraph::byte_");
-            REQUIRED
-        };
         command.args([
             "--format",
             "pretty",
@@ -216,7 +274,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
             String::from_utf8(bytes).map_err(|error| error.to_string())
         };
         let output = read("stdout")?;
-        let tests = passing(&output, required)?;
+        let tests = passing(&output, required, !published)?;
         if strict {
             check_reports(&read("stderr")?)?;
         }
@@ -232,11 +290,35 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    fn qualification_requires_the_published_object_regressions_by_name() {
+        let mut log = String::new();
+        for name in PUBLISHED_OBJECTS {
+            log.push_str(&format!("test {name} ... ok\n"));
+        }
+        log.push_str(&format!(
+            "test result: ok. {} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+            PUBLISHED_OBJECTS.len()
+        ));
+        assert!(passing(&log, PUBLISHED_OBJECTS, false).is_ok());
+        assert!(
+            passing(
+                &log.replace("0 filtered", "1 filtered"),
+                PUBLISHED_OBJECTS,
+                false
+            )
+            .is_err()
+        );
+        for name in PUBLISHED_OBJECTS {
+            let replaced = log.replace(name, "unrelated::replacement");
+            assert!(passing(&replaced, PUBLISHED_OBJECTS, false).is_err());
+        }
+    }
+    #[test]
     fn qualification_requires_named_unique_passing_tests() {
         let log = "test aegraph::byte_example - should panic ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out";
         let required = &["aegraph::byte_example"];
-        assert!(passing(log, required).is_ok());
-        assert!(passing(log, &["aegraph::byte_other"]).is_err());
+        assert!(passing(log, required, true).is_ok());
+        assert!(passing(log, &["aegraph::byte_other"], true).is_err());
         for change in [
             String::new(),
             log.replace("... ok", "... ignored"),
@@ -244,7 +326,7 @@ mod tests {
             log.replace("1 passed", "2 passed"),
             format!("{log}\n{log}"),
         ] {
-            assert!(passing(&change, required).is_err());
+            assert!(passing(&change, required, true).is_err());
         }
     }
     #[test]
