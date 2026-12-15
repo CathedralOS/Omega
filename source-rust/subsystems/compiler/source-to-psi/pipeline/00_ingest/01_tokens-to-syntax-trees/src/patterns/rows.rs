@@ -513,9 +513,7 @@ fn parse_decomposition<'tokens, 'source>(
     let pattern = TableDestructurePattern {
         application_type,
         head,
-        fields: syntax_trees
-            .expressions
-            .insert_match_fields(parsed_fields.fields),
+        fields: parsed_fields.fields,
         has_rest: parsed_fields.has_rest,
         proof_selectors: parsed_fields.proof_selectors,
         ..Default::default()

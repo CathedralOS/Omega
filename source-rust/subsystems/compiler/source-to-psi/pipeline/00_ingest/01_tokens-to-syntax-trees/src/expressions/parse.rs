@@ -153,6 +153,7 @@ pub(crate) fn run<'tokens, 'source>(
         debug_assert!(machine.operators.is_empty() && machine.prefixes.is_empty());
         debug_assert!(machine.pending_subjects.is_empty() && machine.pending_arms.is_empty());
         debug_assert!(machine.pending_patterns.is_empty() && machine.pending_fields.is_empty());
+        debug_assert!(machine.pending_match_fields.is_empty());
         debug_assert!(machine.pending_values.is_empty() && machine.pending_calls.is_empty());
         file.expression.set(machine);
     }
@@ -271,7 +272,7 @@ enum Frame<'tokens, 'source> {
     },
     StructLiteral(StructLiteralFrame),
     Match(Box<MatchFrame<'tokens, 'source>>),
-    DestructureField(Box<DestructureFieldFrame<'tokens, 'source>>),
+    DestructureField(Identifier),
 }
 
 /// The collection an index applies to, its `[` and the suffix context.
@@ -328,18 +329,6 @@ enum MatchPhase {
 }
 
 #[derive(Default)]
-struct DestructureFieldsState {
-    fields: Vec<TableMatchField>,
-    has_rest: bool,
-}
-
-struct DestructureFieldFrame<'tokens, 'source> {
-    state: DestructureFieldsState,
-    member: Identifier,
-    field_start: Input<'tokens, 'source>,
-}
-
-#[derive(Default)]
 pub(crate) struct Machine<'tokens, 'source> {
     frames: Vec<Frame<'tokens, 'source>>,
     operators: Vec<PendingOperator>,
@@ -350,6 +339,10 @@ pub(crate) struct Machine<'tokens, 'source> {
     pending_calls: Vec<ArgumentsFrame>,
     // An unfinished field stays below any fields of its nested initializer.
     pending_fields: Vec<TableStructLiteralField>,
+    // DestructureFields is a root goal. Nested dispatches enter their own
+    // machine, so this list stays private until the last equality completes.
+    pending_match_fields: Vec<TableMatchField>,
+    match_has_rest: bool,
     // A nested match drains only its own suffix into the syntax arenas.
     // The enclosing match keeps its partial rows and subjects in place.
     pending_subjects: Vec<Handle<MatchSubjectCapture>>,
@@ -402,12 +395,8 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             Descent::Unary(context) => self.descend_unary(syntax_trees, context, input),
             Descent::DestructureFields => {
                 let input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
-                self.destructure_fields(
-                    syntax_trees,
-                    DestructureFieldsState::default(),
-                    input,
-                    false,
-                )
+                self.match_has_rest = false;
+                self.destructure_fields(syntax_trees, input, false)
             }
         }
     }
@@ -620,21 +609,9 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 self.struct_literal_fields(syntax_trees, frame, input)
             }
             Frame::Match(state) => self.match_value(syntax_trees, state, value, input),
-            Frame::DestructureField(frame) => {
-                let DestructureFieldFrame {
-                    state,
-                    member,
-                    field_start,
-                } = *frame;
-                let mut state = state;
-                push_destructure_field(
-                    syntax_trees,
-                    &mut state,
-                    field_start,
-                    member,
-                    MatchFieldAction::Equal(value),
-                )?;
-                self.destructure_fields(syntax_trees, state, input, true)
+            Frame::DestructureField(member) => {
+                self.push_destructure_field(syntax_trees, member, MatchFieldAction::Equal(value))?;
+                self.destructure_fields(syntax_trees, input, true)
             }
         }
     }
@@ -1692,7 +1669,6 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
     fn destructure_fields(
         &mut self,
         syntax_trees: &mut SyntaxTrees,
-        mut state: DestructureFieldsState,
         mut input: Input<'tokens, 'source>,
         mut after_field: bool,
     ) -> StepResult<'tokens, 'source> {
@@ -1711,20 +1687,14 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 break;
             }
             if input.at_punctuation(PunctuationKind::DotDot) {
-                state.has_rest = true;
+                self.match_has_rest = true;
                 input = input.take_punctuation(PunctuationKind::DotDot, "..")?;
                 continue;
             }
-            let field_start = input;
             let (member, rest) = input.take_identifier()?;
             let (action, rest) = if rest.at_punctuation(PunctuationKind::Colon) {
                 let rest = rest.take_punctuation(PunctuationKind::Colon, ":")?;
-                self.frames
-                    .push(Frame::DestructureField(Box::new(DestructureFieldFrame {
-                        state,
-                        member,
-                        field_start,
-                    })));
+                self.frames.push(Frame::DestructureField(member));
                 return Ok(Step::Descend(
                     Descent::Expression(ExpressionContext::NoStructLiteral),
                     rest,
@@ -1740,7 +1710,7 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             } else {
                 (MatchFieldAction::Bind(member.clone()), rest)
             };
-            push_destructure_field(syntax_trees, &mut state, field_start, member, action)?;
+            self.push_destructure_field(syntax_trees, member, action)?;
             input = rest;
         }
 
@@ -1768,14 +1738,42 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
             input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
             HandleSpan::empty()
         };
+        let fields = if self.pending_match_fields.is_empty() {
+            HandleSpan::empty()
+        } else {
+            syntax_trees
+                .expressions
+                .insert_match_fields(self.pending_match_fields.drain(..))
+        };
         Ok(Step::Fields(
             DestructureFields {
-                fields: state.fields,
-                has_rest: state.has_rest,
+                fields,
+                has_rest: self.match_has_rest,
                 proof_selectors,
             },
             input,
         ))
+    }
+
+    fn push_destructure_field(
+        &mut self,
+        syntax_trees: &SyntaxTrees,
+        member: Identifier,
+        action: MatchFieldAction,
+    ) -> Result<(), ParseError> {
+        if member.as_str(syntax_trees) == "case" {
+            return Err(ParseError::at_source_span(
+                "the `case` pattern selector is retired; hold the sum in a record field and match that field instead",
+                member.source_span(),
+            ));
+        }
+        self.pending_match_fields.push(TableMatchField {
+            member,
+            component: language_core::PatternComponent::Fields,
+            selector: language_core::PatternSelector::Name,
+            action,
+        });
+        Ok(())
     }
 }
 
@@ -1817,25 +1815,4 @@ fn take_outcome_proof_selector<'tokens, 'source>(
         },
         rest,
     ))
-}
-
-fn push_destructure_field(
-    syntax_trees: &SyntaxTrees,
-    state: &mut DestructureFieldsState,
-    field_start: Input<'_, '_>,
-    member: Identifier,
-    action: MatchFieldAction,
-) -> Result<(), ParseError> {
-    if member.as_str(syntax_trees) == "case" {
-        return Err(field_start.error_here(
-            "the `case` pattern selector is retired; hold the sum in a record field and match that field instead",
-        ));
-    }
-    state.fields.push(TableMatchField {
-        member,
-        component: language_core::PatternComponent::Fields,
-        selector: language_core::PatternSelector::Name,
-        action,
-    });
-    Ok(())
 }
