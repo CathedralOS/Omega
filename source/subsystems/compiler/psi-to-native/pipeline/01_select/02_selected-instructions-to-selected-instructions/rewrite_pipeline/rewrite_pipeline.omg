@@ -719,6 +719,80 @@ machine arithmetic_shr_u64(
     }
 }
 
+machine signed_div_u64(
+    lhs: u64,
+    rhs: u64
+) -> u64 {
+    let lhs_neg: bool = (lhs & SIGN_BIT_U64) != 0u64;
+    let rhs_neg: bool = (rhs & SIGN_BIT_U64) != 0u64;
+    let lhs_mag: u64 = match lhs_neg {
+        true -> 0u64 -% lhs,
+        false -> lhs
+    };
+    let rhs_mag: u64 = match rhs_neg {
+        true -> 0u64 -% rhs,
+        false -> rhs
+    };
+    match rhs_mag == 0u64 {
+        true -> 0u64,
+        false -> {
+            let quotient_mag: u64 = lhs_mag / rhs_mag;
+            match lhs_neg != rhs_neg {
+                true -> 0u64 -% quotient_mag,
+                false -> quotient_mag
+            }
+        }
+    }
+}
+
+machine signed_rem_u64(
+    lhs: u64,
+    rhs: u64
+) -> u64 {
+    let lhs_neg: bool = (lhs & SIGN_BIT_U64) != 0u64;
+    let rhs_neg: bool = (rhs & SIGN_BIT_U64) != 0u64;
+    let lhs_mag: u64 = match lhs_neg {
+        true -> 0u64 -% lhs,
+        false -> lhs
+    };
+    let rhs_mag: u64 = match rhs_neg {
+        true -> 0u64 -% rhs,
+        false -> rhs
+    };
+    match rhs_mag == 0u64 {
+        true -> 0u64,
+        false -> {
+            let rem_mag: u64 = lhs_mag % rhs_mag;
+            match lhs_neg {
+                true -> 0u64 -% rem_mag,
+                false -> rem_mag
+            }
+        }
+    }
+}
+
+machine eval_shifted_alu_u64(
+    alu_aux: u8,
+    lhs: u64,
+    rhs: u64,
+    encoded_shift: u8
+) -> u64 {
+    let shift_kind: u8 = (encoded_shift >> 6u8) & 3u8;
+    let shift_amt: u64 = (encoded_shift & 63u8) as u64;
+    let shifted_rhs: u64 = match shift_kind {
+        0u8 -> rhs <<% shift_amt,
+        1u8 -> rhs >>% shift_amt,
+        _ -> arithmetic_shr_u64(rhs, shift_amt)
+    };
+    match alu_aux {
+        1u8 -> lhs +% shifted_rhs,
+        2u8 -> lhs -% shifted_rhs,
+        3u8 -> lhs & shifted_rhs,
+        4u8 -> lhs | shifted_rhs,
+        _ -> lhs ^ shifted_rhs
+    }
+}
+
 machine eval_branch_condition(
     branch_cond: u64,
     lhs: u64,
@@ -806,6 +880,28 @@ machine try_fold_constant_or_self_cancel(
             ConstantFoldOutcome { kind: 1u8, value: lhs_val / rhs_val, copy_src: 0u64 },
         lhs_known && rhs_known && op == |selected_ir|::SEL_OP_REM_RR && inst.auxiliary_kind == 0u8 && rhs_val != 0u64 ->
             ConstantFoldOutcome { kind: 1u8, value: lhs_val % rhs_val, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_DIV_RR && inst.auxiliary_kind == 1u8 && rhs_val != 0u64 && !(lhs_val == SIGN_BIT_U64 && rhs_val == ALL_ONES_U64) ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: signed_div_u64(lhs_val, rhs_val),
+                copy_src: 0u64
+            },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_REM_RR && inst.auxiliary_kind == 1u8 && rhs_val != 0u64 && !(lhs_val == SIGN_BIT_U64 && rhs_val == ALL_ONES_U64) ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: signed_rem_u64(lhs_val, rhs_val),
+                copy_src: 0u64
+            },
+        rhs_known && rhs_val == 1u64 && op == |selected_ir|::SEL_OP_DIV_RR && inst.auxiliary_kind == 1u8 ->
+            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
+        rhs_known && rhs_val == 1u64 && op == |selected_ir|::SEL_OP_REM_RR && inst.auxiliary_kind == 1u8 ->
+            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
+        lhs_known && rhs_known && op == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && inst.auxiliary_kind >= 1u8 && inst.auxiliary_kind <= 5u8 && ((inst.shift_amount >> 6u8) & 3u8) <= 2u8 ->
+            ConstantFoldOutcome {
+                kind: 1u8,
+                value: eval_shifted_alu_u64(inst.auxiliary_kind, lhs_val, rhs_val, inst.shift_amount),
+                copy_src: 0u64
+            },
         // 2. Unary / RI constant folding when LHS is a known constant.
         lhs_known && op == |selected_ir|::SEL_OP_COPY_I64 -> ConstantFoldOutcome { kind: 1u8, value: lhs_val, copy_src: 0u64 },
         lhs_known && op == |selected_ir|::SEL_OP_ADD_RI && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING ->
