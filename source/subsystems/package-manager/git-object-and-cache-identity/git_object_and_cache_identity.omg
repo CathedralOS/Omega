@@ -276,9 +276,7 @@ public machine decode_git_object_id(
     oid_len: u64,
     algorithm: u64
 ) -> DecodeOidResult {
-    let want_hex: u64 = expected_hex_len(algorithm);
-    let want_bytes: u64 = expected_byte_len(algorithm);
-    transition (oid_len != want_hex) {
+    transition (algorithm != ALG_SHA1 && algorithm != ALG_SHA256) {
         true -> {
             let alg_check: AlgResult = git_object_algorithm(oid, oid_len);
             transition (alg_check.err != OID_OK) {
@@ -297,15 +295,38 @@ public machine decode_git_object_id(
             }
         },
         false -> {
-            mutable out: [u8; 32] = zero32();
-            transition (decode_pairs_loop(oid, @mutable out, 0u64, want_bytes)) {
-                true -> DecodeOidResult { err: OID_OK, bytes: out, byte_len: want_bytes, passes: 1u64 },
-                false -> DecodeOidResult {
-                        err: ERR_INVALID_SPELLING,
-                        bytes: zero32(),
-                        byte_len: 0u64,
-                        passes: 1u64
+            let want_hex: u64 = expected_hex_len(algorithm);
+            let want_bytes: u64 = expected_byte_len(algorithm);
+            transition (oid_len != want_hex) {
+                true -> {
+                    let alg_check: AlgResult = git_object_algorithm(oid, oid_len);
+                    transition (alg_check.err != OID_OK) {
+                        true -> DecodeOidResult {
+                                err: ERR_INVALID_SPELLING,
+                                bytes: zero32(),
+                                byte_len: 0u64,
+                                passes: 1u64
+                            },
+                        false -> DecodeOidResult {
+                                err: ERR_ALGORITHM_MISMATCH,
+                                bytes: zero32(),
+                                byte_len: 0u64,
+                                passes: 1u64
+                            }
                     }
+                },
+                false -> {
+                    mutable out: [u8; 32] = zero32();
+                    transition (decode_pairs_loop(oid, @mutable out, 0u64, want_bytes)) {
+                        true -> DecodeOidResult { err: OID_OK, bytes: out, byte_len: want_bytes, passes: 1u64 },
+                        false -> DecodeOidResult {
+                                err: ERR_INVALID_SPELLING,
+                                bytes: zero32(),
+                                byte_len: 0u64,
+                                passes: 1u64
+                            }
+                    }
+                }
             }
         }
     }
