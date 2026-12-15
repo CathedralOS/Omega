@@ -39,6 +39,7 @@ public const PRODUCTION_ERR_SERVICES_NOT_DENSE: u32 = 28u32;
 public const PRODUCTION_ERR_BACKING_ABSENT: u32 = 29u32;
 public const PRODUCTION_ERR_BACKING_AMBIGUOUS: u32 = 30u32;
 public const PRODUCTION_ERR_BACKING_NOT_CLOSED_BOUNDARY: u32 = 31u32;
+public const PRODUCTION_ERR_OUTPUT_CAPACITY: u32 = 32u32;
 
 public const CALLABLE_KIND_MACHINE: u32 = 0u32;
 public const CALLABLE_KIND_SIGNATURE: u32 = 1u32;
@@ -509,20 +510,24 @@ machine verify_callable_contract(
                         emitted_site_id: emitted_site_id
                     }
             },
-        false -> {
-            let selected_contract_ok: bool = found_row.has_required_contract && found_row.contract_has_selected_application && request.expected_requirement_callable_identity != 0u64
-                && found_row.contract_callable_identity == request.expected_requirement_callable_identity;
-            match selected_contract_ok {
+        false ->
+            match request.callable_declaration_kind == CALLABLE_KIND_SIGNATURE {
                 false -> invocation_error(PRODUCTION_ERR_SELECTED_CONTRACT_MISMATCH, context.caller_symbol),
-                true ->
-                    InvocationAuthenticationResult {
-                        status: PRODUCTION_OK,
-                        authenticated_caller_symbol: context.caller_symbol,
-                        has_emitted_call_site: true,
-                        emitted_site_id: emitted_site_id
+                true -> {
+                    let selected_contract_ok: bool = found_row.has_required_contract && found_row.contract_has_selected_application && request.expected_requirement_callable_identity != 0u64
+                        && found_row.contract_callable_identity == request.expected_requirement_callable_identity;
+                    match selected_contract_ok {
+                        false -> invocation_error(PRODUCTION_ERR_SELECTED_CONTRACT_MISMATCH, context.caller_symbol),
+                        true ->
+                            InvocationAuthenticationResult {
+                                status: PRODUCTION_OK,
+                                authenticated_caller_symbol: context.caller_symbol,
+                                has_emitted_call_site: true,
+                                emitted_site_id: emitted_site_id
+                            }
                     }
+                }
             }
-        }
     }
 }
 
@@ -708,7 +713,7 @@ machine sort_and_dedup_u32_slice(
                         transition unique_count < slots.length {
                             true -> {
                                 slots[unique_count] = current_value;
-                                dedup_loop(slots, limit, scan_index + 1u64, unique_count +% 1u64)
+                                dedup_loop(slots, limit, scan_index + 1u64, unique_count + 1u64)
                             },
                             false -> unique_count
                         }
@@ -793,24 +798,28 @@ public machine resolve_generic_service_reach(
                                             member_count: member_count
                                         },
                                     false -> {
-                                        let next_direct: u64 = match direct_count < direct_out.length {
+                                        transition direct_count < direct_out.length {
+                                            false ->
+                                                GenericReachResolutionResult {
+                                                    status: PRODUCTION_ERR_OUTPUT_CAPACITY,
+                                                    direct_parameter_count: direct_count,
+                                                    member_count: member_count
+                                                },
                                             true -> {
                                                 direct_out[direct_count] = origin.parameter_position;
-                                                direct_count +% 1u64
-                                            },
-                                            false -> direct_count
-                                        };
-                                        resolve_step(
-                                            owner_id,
-                                            requirements,
-                                            parameters,
-                                            instances,
-                                            direct_out,
-                                            member_out,
-                                            requirement_index + 1u64,
-                                            next_direct,
-                                            member_count
-                                        )
+                                                resolve_step(
+                                                    owner_id,
+                                                    requirements,
+                                                    parameters,
+                                                    instances,
+                                                    direct_out,
+                                                    member_out,
+                                                    requirement_index + 1u64,
+                                                    direct_count + 1u64,
+                                                    member_count
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             },
@@ -851,7 +860,13 @@ public machine resolve_generic_service_reach(
                                                             true -> instance.applied_argument_count,
                                                             false -> 0u32
                                                         };
-                                                        let next_members: u64 = match member_count < member_out.length {
+                                                        transition member_count < member_out.length {
+                                                            false ->
+                                                                GenericReachResolutionResult {
+                                                                    status: PRODUCTION_ERR_OUTPUT_CAPACITY,
+                                                                    direct_parameter_count: direct_count,
+                                                                    member_count: member_count
+                                                                },
                                                             true -> {
                                                                 member_out[member_count] = GenericReachMemberResult {
                                                                     parameter_position: origin.parameter_position,
@@ -860,21 +875,19 @@ public machine resolve_generic_service_reach(
                                                                     trait_application_identity: instance.member_application_identity,
                                                                     applied_argument_count: applied_args
                                                                 };
-                                                                member_count +% 1u64
-                                                            },
-                                                            false -> member_count
-                                                        };
-                                                        resolve_step(
-                                                            owner_id,
-                                                            requirements,
-                                                            parameters,
-                                                            instances,
-                                                            direct_out,
-                                                            member_out,
-                                                            requirement_index + 1u64,
-                                                            direct_count,
-                                                            next_members
-                                                        )
+                                                                resolve_step(
+                                                                    owner_id,
+                                                                    requirements,
+                                                                    parameters,
+                                                                    instances,
+                                                                    direct_out,
+                                                                    member_out,
+                                                                    requirement_index + 1u64,
+                                                                    direct_count,
+                                                                    member_count + 1u64
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -952,7 +965,12 @@ public machine collect_declared_boundary_requirements(
                                 let is_standalone: bool = row.source_kind == BOUNDARY_SOURCE_OPERATOR || row.source_kind == BOUNDARY_SOURCE_TOP_LEVEL_MACHINE;
                                 transition is_standalone {
                                     true -> {
-                                        let next_count: u64 = match declared_count < output_rows.length {
+                                        transition declared_count < output_rows.length {
+                                            false ->
+                                                BoundaryRequirementCollectionResult {
+                                                    status: PRODUCTION_ERR_OUTPUT_CAPACITY,
+                                                    declared_count: declared_count
+                                                },
                                             true -> {
                                                 output_rows[declared_count] = DeclaredBoundaryRequirementRow {
                                                     boundary_id: row.boundary_id,
@@ -963,11 +981,9 @@ public machine collect_declared_boundary_requirements(
                                                     receiving_trait_identity: 0u64,
                                                     callable_identity: 0u64
                                                 };
-                                                declared_count +% 1u64
-                                            },
-                                            false -> declared_count
-                                        };
-                                        collect_step(rows, accessor_bitmap, output_rows, row_index + 1u64, next_count)
+                                                collect_step(rows, accessor_bitmap, output_rows, row_index + 1u64, declared_count + 1u64)
+                                            }
+                                        }
                                     },
                                     false -> {
                                         transition row.source_kind != BOUNDARY_SOURCE_TRAIT_REQUIREMENT || row.slot_owner_is_boundary == false {
@@ -986,7 +1002,12 @@ public machine collect_declared_boundary_requirements(
                                                             declared_count: declared_count
                                                         },
                                                     false -> {
-                                                        let next_count: u64 = match declared_count < output_rows.length {
+                                                        transition declared_count < output_rows.length {
+                                                            false ->
+                                                                BoundaryRequirementCollectionResult {
+                                                                    status: PRODUCTION_ERR_OUTPUT_CAPACITY,
+                                                                    declared_count: declared_count
+                                                                },
                                                             true -> {
                                                                 output_rows[declared_count] = DeclaredBoundaryRequirementRow {
                                                                     boundary_id: row.boundary_id,
@@ -997,11 +1018,9 @@ public machine collect_declared_boundary_requirements(
                                                                     receiving_trait_identity: row.receiving_trait_identity,
                                                                     callable_identity: row.callable_identity
                                                                 };
-                                                                declared_count +% 1u64
-                                                            },
-                                                            false -> declared_count
-                                                        };
-                                                        collect_step(rows, accessor_bitmap, output_rows, row_index + 1u64, next_count)
+                                                                collect_step(rows, accessor_bitmap, output_rows, row_index + 1u64, declared_count + 1u64)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1087,7 +1106,7 @@ public machine verify_requirement_review(
                     false -> {
                         let row: RequirementReviewRow = reviews[midpoint];
                         transition review_key_is_less(row.declaration_arena_index, row.declaration_generation, target_arena_index, target_generation) {
-                            true -> lower_bound_review(reviews, target_arena_index, target_generation, midpoint +% 1u64, high, remaining_steps - 1u64),
+                            true -> lower_bound_review(reviews, target_arena_index, target_generation, midpoint + 1u64, high, remaining_steps - 1u64),
                             false -> lower_bound_review(reviews, target_arena_index, target_generation, low, midpoint, remaining_steps - 1u64)
                         }
                     }
@@ -1155,7 +1174,7 @@ machine find_unsafe_atom(
                             true -> entry.unsafe_atom_code,
                             false -> {
                                 transition entry.service_identity < identity {
-                                    true -> search_loop(identities, identity, midpoint +% 1u64, high, remaining_steps - 1u64),
+                                    true -> search_loop(identities, identity, midpoint + 1u64, high, remaining_steps - 1u64),
                                     false -> search_loop(identities, identity, low, midpoint, remaining_steps - 1u64)
                                 }
                             }
@@ -1179,7 +1198,16 @@ public machine classify_unsafe_services(
                 classified_count: 0u64,
                 matched_unsafe_count: 0u64
             },
-        false -> classify_step(sorted_unsafe_identities, published_services, service_unsafe_atoms_out, 0u64, 0u64)
+        false -> {
+            transition published_services.length > service_unsafe_atoms_out.length {
+                true -> UnsafeServicesResult {
+                        status: PRODUCTION_ERR_OUTPUT_CAPACITY,
+                        classified_count: 0u64,
+                        matched_unsafe_count: 0u64
+                    },
+                false -> classify_step(sorted_unsafe_identities, published_services, service_unsafe_atoms_out, 0u64, 0u64)
+            }
+        }
     }
 
     machine classify_step(
@@ -1189,7 +1217,7 @@ public machine classify_unsafe_services(
         service_index: u64,
         matched_unsafe_count: u64
     ) -> UnsafeServicesResult
-        requires service_index <= services.length
+        requires service_index <= services.length && services.length <= atoms_out.length && matched_unsafe_count <= service_index
         terminates by services.length - service_index
     {
         transition service_index >= services.length {
@@ -1209,14 +1237,9 @@ public machine classify_unsafe_services(
                         },
                     false -> {
                         let matched_atom: u32 = find_unsafe_atom(identities, service.service_identity);
-                        match service_index < atoms_out.length {
-                            true -> {
-                                atoms_out[service_index] = matched_atom;
-                            },
-                            false -> {}
-                        };
+                        atoms_out[service_index] = matched_atom;
                         let next_matched: u64 = match matched_atom != ABSENT_INDEX {
-                            true -> matched_unsafe_count +% 1u64,
+                            true -> matched_unsafe_count + 1u64,
                             false -> matched_unsafe_count
                         };
                         classify_step(identities, services, atoms_out, service_index + 1u64, next_matched)

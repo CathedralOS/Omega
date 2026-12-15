@@ -21,6 +21,7 @@ public const BUILD_ERR_UNDECLARED_BOUNDARY_CALL: u32 = 12u32;
 public const BUILD_ERR_DUPLICATE_COMPANION_SITE: u32 = 13u32;
 public const BUILD_ERR_COMPANION_MISSING_EMITTED_CALL: u32 = 14u32;
 public const BUILD_ERR_DISTRIBUTION_MISSING_PROVIDER: u32 = 15u32;
+public const BUILD_ERR_SCRATCH_CAPACITY: u32 = 16u32;
 
 public const SYMBOL_PARENT_OTHER: u32 = 0u32;
 public const SYMBOL_PARENT_ROOT: u32 = 1u32;
@@ -443,7 +444,7 @@ machine collect_emitted_boundary_calls(
                                     operation_id: call.operation_id,
                                     boundary_id: call.boundary_id
                                 };
-                                collected_count +% 1u64
+                                collected_count + 1u64
                             },
                             false -> collected_count
                         };
@@ -543,7 +544,7 @@ machine binary_search_companion_site(
                             true -> true,
                             false -> {
                                 transition companion_site_is_less(entry, target_site) {
-                                    true -> search_loop(sites, target_site, midpoint +% 1u64, high, remaining_steps - 1u64),
+                                    true -> search_loop(sites, target_site, midpoint + 1u64, high, remaining_steps - 1u64),
                                     false -> search_loop(sites, target_site, low, midpoint, remaining_steps - 1u64)
                                 }
                             }
@@ -594,22 +595,27 @@ public machine validate_build_companions(
     companion_scratch: @mutable [BuildCompanionSite]
 ) -> u32 {
     let has_companions: bool = companion_sites.length > 0u64;
-    let emitted_outcome: EmittedCollectOutcome = collect_emitted_boundary_calls(emitted_calls, has_companions, emitted_scratch);
-    transition emitted_outcome.status != BUILD_CUSTODY_OK {
-        true -> emitted_outcome.status,
+    transition has_companions && (emitted_calls.length > emitted_scratch.length || companion_sites.length > companion_scratch.length) {
+        true -> BUILD_ERR_SCRATCH_CAPACITY,
         false -> {
-            transition has_companions == false {
-                true -> BUILD_CUSTODY_OK,
+            let emitted_outcome: EmittedCollectOutcome = collect_emitted_boundary_calls(emitted_calls, has_companions, emitted_scratch);
+            transition emitted_outcome.status != BUILD_CUSTODY_OK {
+                true -> emitted_outcome.status,
                 false -> {
-                    let copied_companions: u64 = copy_companion_sites(companion_sites, companion_scratch);
-                    sort_companion_sites(emitted_scratch, emitted_outcome.emitted_count);
-                    sort_companion_sites(companion_scratch, copied_companions);
-                    transition has_duplicate_companion_site(companion_scratch, copied_companions) {
-                        true -> BUILD_ERR_DUPLICATE_COMPANION_SITE,
+                    transition has_companions == false {
+                        true -> BUILD_CUSTODY_OK,
                         false -> {
-                            transition all_companions_emitted(companion_scratch, copied_companions, emitted_scratch, emitted_outcome.emitted_count) {
-                                true -> BUILD_CUSTODY_OK,
-                                false -> BUILD_ERR_COMPANION_MISSING_EMITTED_CALL
+                            let copied_companions: u64 = copy_companion_sites(companion_sites, companion_scratch);
+                            sort_companion_sites(emitted_scratch, emitted_outcome.emitted_count);
+                            sort_companion_sites(companion_scratch, copied_companions);
+                            transition has_duplicate_companion_site(companion_scratch, copied_companions) {
+                                true -> BUILD_ERR_DUPLICATE_COMPANION_SITE,
+                                false -> {
+                                    transition all_companions_emitted(companion_scratch, copied_companions, emitted_scratch, emitted_outcome.emitted_count) {
+                                        true -> BUILD_CUSTODY_OK,
+                                        false -> BUILD_ERR_COMPANION_MISSING_EMITTED_CALL
+                                    }
+                                }
                             }
                         }
                     }

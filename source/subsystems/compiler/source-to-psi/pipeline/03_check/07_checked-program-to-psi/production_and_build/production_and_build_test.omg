@@ -154,6 +154,17 @@ public machine test_invocation_site_and_portable_custody()
     );
     assert_equal_u32(direct_refused.status, |production_verification|::PRODUCTION_ERR_DIRECT_REPLACED_BY_SELECTED);
 
+    // Negative twin: unknown callable_declaration_kind (99) must be refused instead of accepted as CALLABLE_KIND_SIGNATURE.
+    mutable unknown_kind_request: |production_verification|::SourceInvocationRequest = request;
+    unknown_kind_request.callable_declaration_kind = 99u32;
+    let unknown_kind_refused: |production_verification|::InvocationAuthenticationResult = |production_verification|::authenticate_source_invocation(
+        unknown_kind_request,
+        context,
+        @call_sites[..],
+        @emitted_rows[..]
+    );
+    assert_equal_u32(unknown_kind_refused.status, |production_verification|::PRODUCTION_ERR_SELECTED_CONTRACT_MISMATCH);
+
     // Duplicate emitted sites for the same caller/call must be refused.
     call_sites[1u64] = call_sites[0u64];
     let duplicate_refused: |production_verification|::InvocationAuthenticationResult = |production_verification|::authenticate_source_invocation(
@@ -255,6 +266,26 @@ public machine test_generic_service_reach_and_boundary_requirements()
     assert_equal_u32(members_out[0u64].requirement_symbol, 301u32);
     assert_equal_u32(members_out[0u64].applied_argument_count, 2u32);
 
+    // Negative twins: undersized direct_out or members_out fails closed with PRODUCTION_ERR_OUTPUT_CAPACITY.
+    let reach_direct_overflow: |production_verification|::GenericReachResolutionResult = |production_verification|::resolve_generic_service_reach(
+        5u32,
+        @required_machines[..],
+        @reach_params[..],
+        @member_instances[..],
+        @mutable direct_out[0u64..1u64],
+        @mutable members_out[..]
+    );
+    assert_equal_u32(reach_direct_overflow.status, |production_verification|::PRODUCTION_ERR_OUTPUT_CAPACITY);
+    let reach_member_overflow: |production_verification|::GenericReachResolutionResult = |production_verification|::resolve_generic_service_reach(
+        5u32,
+        @required_machines[..],
+        @reach_params[..],
+        @member_instances[..],
+        @mutable direct_out[..],
+        @mutable members_out[0u64..0u64]
+    );
+    assert_equal_u32(reach_member_overflow.status, |production_verification|::PRODUCTION_ERR_OUTPUT_CAPACITY);
+
     // Boundary requirements: skip compiler primitive & generated accessor (via bitmap), collect operator + trait.
     mutable boundary_rows: [|production_verification|::BoundaryDeclarationRow; 4];
     boundary_rows[0u64] = |production_verification|::BoundaryDeclarationRow {
@@ -329,6 +360,15 @@ public machine test_generic_service_reach_and_boundary_requirements()
     assert_true(declared_out[1u64].has_application);
     assert_equal_u64(declared_out[1u64].callable_identity, 8002u64);
 
+    // Negative twin: undersized declared_out fails closed instead of silently dropping boundary requirements.
+    let overflow_collection: |production_verification|::BoundaryRequirementCollectionResult = |production_verification|::collect_declared_boundary_requirements(
+        4u64,
+        @boundary_rows[..],
+        @accessor_bitmap[..],
+        @mutable declared_out[0u64..1u64]
+    );
+    assert_equal_u32(overflow_collection.status, |production_verification|::PRODUCTION_ERR_OUTPUT_CAPACITY);
+
     // Count mismatch must refuse.
     let mismatch_result: |production_verification|::BoundaryRequirementCollectionResult = |production_verification|::collect_declared_boundary_requirements(
         3u64,
@@ -389,6 +429,14 @@ public machine test_requirement_review_unsafe_services_and_build_backing()
     assert_equal_u32(service_atoms_out[0u64], |production_verification|::ABSENT_INDEX);
     assert_equal_u32(service_atoms_out[1u64], 4u32);
     assert_equal_u32(service_atoms_out[2u64], 1u32);
+
+    // Negative twin: undersized service_atoms_out fails closed instead of silently dropping unsafe service classifications.
+    let unsafe_overflow: |production_verification|::UnsafeServicesResult = |production_verification|::classify_unsafe_services(
+        @unsafe_identities[..],
+        @published_services[..],
+        @mutable service_atoms_out[0u64..2u64]
+    );
+    assert_equal_u32(unsafe_overflow.status, |production_verification|::PRODUCTION_ERR_OUTPUT_CAPACITY);
 
     // Build backing: unique closed boundary conformance succeeds; ambiguous refuses.
     mutable conformances: [|production_verification|::ConformanceBackingRow; 2];
@@ -529,6 +577,17 @@ public machine test_build_receiver_and_companion_validation()
     assert_equal_u32(
         |build_custody|::validate_build_companions(@emitted_calls[..], @companion_sites[..], @mutable emitted_scratch[..], @mutable companion_scratch[..]),
         |build_custody|::BUILD_CUSTODY_OK
+    );
+
+    // Negative twin: undersized companion_scratch fails closed instead of truncating companion verification.
+    assert_equal_u32(
+        |build_custody|::validate_build_companions(
+            @emitted_calls[..],
+            @companion_sites[..],
+            @mutable emitted_scratch[..],
+            @mutable companion_scratch[0u64..1u64]
+        ),
+        |build_custody|::BUILD_ERR_SCRATCH_CAPACITY
     );
 
     // Duplicate (machine, operation) even with different boundary_id must refuse.

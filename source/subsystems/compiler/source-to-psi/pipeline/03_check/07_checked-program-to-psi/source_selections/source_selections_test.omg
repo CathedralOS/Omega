@@ -161,6 +161,17 @@ public machine test_package_callable_bindings_and_literal_fast_skip()
     require_true(result.skipped_non_callable_literals == 1u32);
     require_true(out_bindings[0].callable_symbol.arena_index == 12u32);
     require_true(out_bindings[1].callable_symbol.arena_index == 13u32);
+
+    // Negative twin: undersized out_bindings fails closed with SYMBOL_ROW_ERR_CAPACITY_EXCEEDED.
+    let overflow_result: |symbol_rows|::RetainPackageBindingsResult = |symbol_rows|::retain_package_callable_bindings(
+        @openings[..],
+        @projections[..],
+        @literals[..],
+        @literal_witness_inputs[..],
+        @literal_fields[..],
+        @mutable out_bindings[0u64..1u64]
+    );
+    require_true(overflow_result.status == |symbol_rows|::SYMBOL_ROW_ERR_CAPACITY_EXCEEDED);
 }
 
 public machine test_entry_custody_and_numeric_review_inventory()
@@ -274,6 +285,24 @@ public machine test_publication_retention_and_captured_execution_admission()
     require_true(mismatch_attempt.status == |source_publication|::PUB_RESULT_OPTIMIZATION_MISMATCH);
     require_true(mismatch_attempt.updated_state.produce_attempt_count == 1u32);
 
+    // Negative twin: unknown lifecycle_state (99) fails closed without re-running producer.
+    let unknown_lifecycle: |source_publication|::PublicationRetainState = |source_publication|::PublicationRetainState {
+        fixed_optimization_mask: 0u64,
+        lifecycle_state: 99u8,
+        artifact_id: 0u32,
+        refusal_code: 55u32,
+        produce_attempt_count: 1u32
+    };
+    let unknown_attempt: |source_publication|::PublicationRetainOutcome = |source_publication|::retain_publication_once(
+        unknown_lifecycle,
+        0u64,
+        true,
+        99u32,
+        0u32
+    );
+    require_true(unknown_attempt.status == |source_publication|::PUB_RESULT_REFUSED);
+    require_true(unknown_attempt.updated_state.produce_attempt_count == 1u32);
+
     // Mirrors Rust test `equal_code_in_another_invocation_cannot_reuse_source_selections`.
     let consent_questions: [u32; 2] = [10u32, 20u32];
     let joins: [|source_publication|::SelectionJoinRow; 2] = [
@@ -352,6 +381,23 @@ public machine test_publication_retention_and_captured_execution_admission()
         @required_calls[..],
         @mutable scratch_admitted[..]
     ) == |source_publication|::ADMIT_OK);
+
+    // Negative twin: unknown join_kind (99) fails closed instead of being admitted as JOIN_KIND_INVOCATION.
+    let bad_joins: [|source_publication|::SelectionJoinRow; 1] = [|source_publication|::SelectionJoinRow { join_kind: 99u8, question_id: 10u32, machine_id: 1u32, site_id: 5u32, descriptor_id: 0u32, target_kind: |source_publication|::CALLABLE_KIND_MACHINE, target_id: 2u32 }];
+    require_true(|source_publication|::admit_captured_execution(
+        42u64,
+        42u64,
+        true,
+        1u32,
+        1u32,
+        1u32,
+        @consent_questions[..],
+        @bad_joins[..],
+        @questions[..],
+        @descriptors[..],
+        @required_calls[0u64..1u64],
+        @mutable scratch_admitted[..]
+    ) == |source_publication|::ADMIT_ERR_CALL_NO_CONSENT);
 
     // Foreign invocation custody is rejected even with identical code.
     require_true(|source_publication|::admit_captured_execution(
