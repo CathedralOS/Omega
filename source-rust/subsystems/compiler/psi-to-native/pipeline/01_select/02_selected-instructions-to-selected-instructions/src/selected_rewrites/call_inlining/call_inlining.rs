@@ -444,8 +444,18 @@ pub(crate) fn inline_and_simplify(
     environment: &ValidatedTargetRegisterEnvironment,
     has_assembly_return: impl Fn(MachineId) -> bool,
 ) -> Result<(), StructuralRewriteError> {
-    baseline_simd::inline_with_policy(functions, environment, has_assembly_return, true, |_, _| {
-        true
+    let policy = std::env::var("OMEGA_TRIAL_LEAF").unwrap_or_default();
+    baseline_simd::inline_with_policy(functions, environment, has_assembly_return, true, |caller, callee| {
+        let tiny = callee.blocks.len() == 1 && callee.calls.is_empty() && callee.local_storage_slots.is_empty()
+            && callee.memory_accesses.is_empty() && total_instructions(callee) <= 8;
+        match policy.as_str() {
+            "tiny" => tiny,
+            "large" => tiny && caller.virtual_registers.len() >= 128,
+            "compact" => total_instructions(callee) <= 64 && callee.blocks.len() <= 8,
+            "leaf" => callee.calls.is_empty() && total_instructions(callee) <= 64,
+            "shared" => total_instructions(callee) <= 64 || callee.calls.len() > 0,
+            _ => true,
+        }
     })
 }
 
