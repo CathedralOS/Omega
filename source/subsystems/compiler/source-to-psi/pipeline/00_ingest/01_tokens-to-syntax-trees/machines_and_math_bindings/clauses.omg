@@ -135,18 +135,16 @@ public machine parse_machine_clauses(
         (owner in Owner::Signature) -> invalid(stream, cursor, Issue::LateRequirement { method: true }),
         _ -> {
             let generation: u32 = item.path.start.generation;
-            transition |conformance|::parse(source, stream, |input|::cursor_advance(stream, cursor), generation, table) {
+            transition |conformance|::parse_satisfies_traits(source, stream, cursor, generation, table) {
                 |conformance|::Result::Incomplete -> Result::Incomplete,
                 |conformance|::Result::Identifier { refusal } -> Result::Identifier { refusal: refusal },
                 |conformance|::Result::Type { error, site } -> Result::Type { error: error, site: site },
                 |conformance|::Result::Bare { head, site } -> invalid(stream, site, Issue::BareTrait { head: head }),
+                |conformance|::Result::RetiredVia { site } -> invalid(stream, site, Issue::RetiredVia),
+                |conformance|::Result::MultipleRequirements { site } -> invalid(stream, site, Issue::MultipleRequirements),
                 |conformance|::Result::Parsed { binding, rest } -> {
                     let slot: u32 = page.realization_count;
-                    let next: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
                     transition {
-                        |keywords|::lexeme_equals(next, "via") -> invalid(stream, rest, Issue::RetiredVia),
-                        |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA || |keywords|::lexeme_equals(next, "satisfies") ->
-                            invalid(stream, rest, Issue::MultipleRequirements),
                         item.spelling.found -> invalid(stream, rest, Issue::OperatorRealization),
                         (slot as u64) >= page.realizations.length || slot == 4294967295u32 -> Result::Incomplete,
                         _ -> {

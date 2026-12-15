@@ -31,14 +31,10 @@ fn exact_requirement_application_parses_lifetimes_before_type_arguments() {
     let [clause] = parsed.items.satisfies_clauses(machine.satisfies) else {
         panic!("one exact requirement application")
     };
-    assert_eq!(
-        clause
-            .lifetime_arguments
-            .iter()
-            .map(|argument| argument.as_str(&parsed))
-            .collect::<Vec<_>>(),
-        ["view"],
-    );
+    let [lifetime] = clause.lifetime_arguments.as_slice() else {
+        panic!("expected one lifetime");
+    };
+    assert_eq!(lifetime.as_str(&parsed), "view");
     assert_eq!(
         parsed
             .type_references
@@ -59,6 +55,118 @@ fn exact_requirement_application_parses_lifetimes_before_type_arguments() {
             .message
             .contains("lifetime arguments precede type, const, and machine arguments")
     );
+}
+
+#[test]
+fn exact_requirement_application_preserves_nested_arguments_and_alias() {
+    let parsed = crate::tests::parse_source(
+        "machine decode() satisfies Codec<'input, 'output, Header, Pair<Key, Value>, Footer>::decode as decode_packet reaches Log {}",
+    );
+    let machine = crate::tests::root_machine(&parsed, "decode");
+    let [binding] = parsed.items.satisfies_clauses(machine.satisfies) else {
+        panic!("expected one Codec binding");
+    };
+    let [input, output] = binding.lifetime_arguments.as_slice() else {
+        panic!("expected two lifetimes");
+    };
+    assert_eq!(input.as_str(&parsed), "input");
+    assert_eq!(output.as_str(&parsed), "output");
+    assert_eq!(
+        binding.requirement.as_ref().unwrap().as_str(&parsed),
+        "decode"
+    );
+    assert_eq!(
+        binding.alias.as_ref().unwrap().as_str(&parsed),
+        "decode_packet"
+    );
+    assert_eq!(machine.service_reaches.count(), 1);
+    let references = &parsed.type_references;
+    let [header, pair, footer] = references.type_reference_handles(binding.arguments) else {
+        panic!("expected three trait arguments");
+    };
+    let TypeReferenceNode::Generic {
+        base_name,
+        arguments,
+        ..
+    } = references.type_reference(*pair)
+    else {
+        panic!("expected nested Pair");
+    };
+    assert_eq!(base_name.as_str(&parsed), "Pair");
+    let [key, value] = references.type_reference_handles(*arguments) else {
+        panic!("expected two Pair arguments");
+    };
+    for (handle, expected) in [
+        (header, "Header"),
+        (key, "Key"),
+        (value, "Value"),
+        (footer, "Footer"),
+    ] {
+        let TypeReferenceNode::Named(name) = references.type_reference(*handle) else {
+            panic!("expected {expected}");
+        };
+        assert_eq!(name.as_str(&parsed), expected);
+    }
+
+    let parsed =
+        crate::tests::parse_source("machine borrow() satisfies Reader<'source, 'view>::read {}");
+    let machine = crate::tests::root_machine(&parsed, "borrow");
+    let [binding] = parsed.items.satisfies_clauses(machine.satisfies) else {
+        panic!("expected one Reader binding");
+    };
+    assert_eq!(binding.lifetime_arguments.len(), 2);
+    assert!(!binding.arguments.start().is_valid());
+}
+
+#[test]
+fn exact_requirement_application_reserves_no_binding_on_duplicate() {
+    use crate::contracts::conformance::parse_satisfies_traits;
+    use crate::token_input::cursor::Input;
+
+    let tokens = Lexer::new("satisfies Codec::decode, Reader::read")
+        .tokenize()
+        .unwrap();
+    let source_id = source_text::SourceId::default();
+    let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut trees);
+    assert!(parse_satisfies_traits(&mut trees, input).is_err());
+    let (single, _) = input
+        .split_at_top_level_punctuation(
+            tokens::PunctuationKind::Comma,
+            "expected another requirement",
+        )
+        .unwrap();
+    let (binding, rest) = parse_satisfies_traits(&mut trees, single).unwrap();
+    assert!(rest.is_empty());
+    assert_eq!(binding.count(), 1);
+    assert_eq!(binding.start().arena_index(), 1);
+}
+
+#[test]
+fn exact_requirement_application_rejects_invalid_suffixes_at_their_tokens() {
+    for (source, token, message) in [
+        (
+            "machine decode() satisfies Codec<Packet, 'source>::decode {}",
+            "'",
+            "lifetime arguments precede type, const, and machine arguments",
+        ),
+        (
+            "machine decode() satisfies Codec::decode as decode_packet satisfies Reader::read {}",
+            "satisfies",
+            "at most one requirement",
+        ),
+        (
+            "machine decode() satisfies Codec::decode as decode_packet via Native {}",
+            "via",
+            "native bindings are retired",
+        ),
+    ] {
+        let error = crate::tests::parse_error(source);
+        let start = source.rfind(token).unwrap();
+        assert_eq!(error.source_span.span.start, start);
+        assert_eq!(error.source_span.span.end, start + token.len());
+        assert!(error.message.contains(message), "{}", error.message);
+    }
 }
 
 #[test]
