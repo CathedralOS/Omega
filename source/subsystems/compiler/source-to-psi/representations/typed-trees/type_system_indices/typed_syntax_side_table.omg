@@ -141,6 +141,7 @@ public data TypedSyntaxSideTable {
     membership_domains: [u32; MAX_EXPR_TYPES];
     // A single subject expression can serve several membership facts.
     fact_targets: [u32; |machines|::CONTRACT_ROW_CAPACITY];
+    static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
     type_ref_types: [u32; MAX_TYPE_REF_TYPES];
     expr_types: [u32; MAX_EXPR_TYPES];
     refusal: TypeRefusal;
@@ -598,6 +599,7 @@ public machine init_typed_side_table(
     clear_predicates(typed, MAX_TYPED_SYMBOLS);
     clear_types(@mutable typed.membership_domains[..], 0u64);
     clear_types(@mutable typed.fact_targets[..], 0u64);
+    clear_types(@mutable typed.static_types[..], 0u64);
     clear_types(@mutable typed.type_ref_types[..], 0u64);
     clear_types(@mutable typed.expr_types[..], 0u64);
     clear_bytes(@mutable typed.sym_storage_usage[..], 0u64);

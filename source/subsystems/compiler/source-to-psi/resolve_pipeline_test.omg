@@ -1044,6 +1044,75 @@ public machine test_variant_constructors_use_the_selected_case_payload()
     require_ok(|envelope|::parse_resolve_and_type_text(duplicate, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
 }
 
+public machine test_applied_constructor_resolves_owner_and_case()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let missing: @[u8] = "data Item<T> { case Flag(n: bool); } machine f() -> Item<u32> { Item::<u32>::Missing { n: true } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(missing, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
+    let unknown: @[u8] = "data Item<T> { case Flag(n: bool); } machine f() -> Item<u32> { Item::<Missing>::Flag { n: true } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(unknown, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
+    let arity: @[u8] = "data Item<T> { case Flag(n: bool); } machine f() -> Item<u32> { Item::<u32, bool>::Flag { n: true } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(arity, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
+    let valid: @[u8] = "data Item<T> { case Flag(n: bool); } machine f() -> Item<u32> { Item::<u32>::Flag { n: true } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(valid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+}
+
+public machine test_applied_case_payload_uses_the_owner_arguments()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let generic: @[u8] = "data Item<T> { case Flag(n: T); } machine f() -> Item<u32> { Item::<u32>::Flag { n: 3u32 } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(generic, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let wrong_param: @[u8] = "data Item<T> { case Flag(n: T); } machine f() -> Item<u32> { Item::<u32>::Flag { n: true } }";
+    match |envelope|::parse_resolve_and_type_text(wrong_param, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> require_ok(false)
+    };
+    let wrong_type: @[u8] = "data Item<T> { case Flag(n: bool); } machine f() -> Item<u32> { Item::<u64>::Flag { n: true } }";
+    match |envelope|::parse_resolve_and_type_text(wrong_type, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> require_ok(false)
+    };
+    let nested: @[u8] = "data Item<T> { case Flag(n: bool); } machine f() -> Item<Item<u32>> { Item::<Item<u32>>::Flag { n: true } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(nested, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+}
+
+public machine test_applied_record_arguments_reach_fields_and_members()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let record: @[u8] = "data Pair<A, B> { first: A; second: B; } machine f() -> Pair<bool, u32> { Pair::<bool, u32> { first: true, second: 3u32 } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(record, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let member: @[u8] = "data Box<T> { value: T; } machine f() -> u32 { let b: Box<u32> = Box::<u32> { value: 3u32 }; b.value }";
+    require_ok(|envelope|::parse_resolve_and_type_text(member, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let mismatch: @[u8] = "data Box<T> { value: T; } machine f() -> u32 { let b: Box<bool> = Box::<bool> { value: true }; b.value }";
+    match |envelope|::parse_resolve_and_type_text(mismatch, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
+        _ -> require_ok(false)
+    };
+}
+
+public machine test_applied_fields_substitute_inside_type_arguments_and_arrays()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let nested_field: @[u8] = "data Box<T> { value: T; } data Wrap<X> { inner: Box<X>; } machine f() -> Wrap<bool> { Wrap::<bool> { inner: Box::<bool> { value: true } } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(nested_field, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let bad_nested_field: @[u8] = "data Box<T> { value: T; } data Wrap<X> { inner: Box<X>; } machine f() -> Wrap<bool> { Wrap::<bool> { inner: Box::<u32> { value: 1u32 } } }";
+    require_ok(|envelope|::parse_resolve_and_type_text(bad_nested_field, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    let nested_member: @[u8] = "data Box<T> { value: T; } data Wrap<X> { inner: Box<X>; } machine f(x: Wrap<u32>) -> u32 { x.inner.value }";
+    require_ok(|envelope|::parse_resolve_and_type_text(nested_member, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let array_member: @[u8] = "data Wrap<X> { inner: [X; 2]; } machine f(x: Wrap<u32>) -> [u32; 2] { x.inner }";
+    require_ok(|envelope|::parse_resolve_and_type_text(array_member, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let bad_array_member: @[u8] = "data Wrap<X> { inner: [X; 2]; } machine f(x: Wrap<bool>) -> [u32; 2] { x.inner }";
+    require_ok(|envelope|::parse_resolve_and_type_text(bad_array_member, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
+
 public machine test_check_case_tag_and_payload_order()
     satisfies ResolvePipelineTests::run
     crashes? Trap

@@ -143,7 +143,7 @@ public const EXPRESSION_CAPACITY: u64 = 8192u64;
 // A qualified call can use several path members per expression.
 // The system provider manifest has over 500 static applications in one file.
 const PATH_MEMBER_CAPACITY: u64 = 6144u64;
-const STATIC_ARGUMENT_CAPACITY: u64 = 1024u64;
+public const STATIC_ARGUMENT_CAPACITY: u64 = 1024u64;
 // Matches and transition dispatches share the file's subject captures.
 public const SUBJECT_CAPTURE_CAPACITY: u64 = 256u64;
 public const STRUCT_FIELD_CAPACITY: u64 = 1024u64;
