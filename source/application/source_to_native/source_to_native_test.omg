@@ -198,10 +198,9 @@ public machine test_refuses_unsupported_target_after_psi_publish(
 
 // Each target supplies its own installed declaration, application, service
 // surface and physical digest. Calling requests are still test fixtures.
-public machine test_checked_saved_application_targets(
+machine prepare_saved_targets(
     buffers: @mutable SourceToNativeTestBuffers
-)
-    satisfies SourceToNativeTests::run
+) -> u64
     crashes? Trap
 {
     let source: @[u8] = "machine main() {}";
@@ -256,45 +255,65 @@ public machine test_checked_saved_application_targets(
     ));
     require_ok(buffers.application_workspace.publication.publication.input.name_len == name_length && buffers.application_workspace.publication.publication.input.interfaces.entry_count == 2);
     require_ok(buffers.application_workspace.publication.publication.input.interfaces.schema_count == 2);
-    let unbound: |publisher|::CanonicalPublishResult = |publisher|::publish_canonical_psiart_v4(
-        @buffers.application_workspace.publication.publication.input,
-        @mutable buffers.application_workspace.publication.publication.scratch,
-        @mutable buffers.application_workspace.artifact[..]
-    );
-    require_ok(unbound.ok);
-    let missing: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication {
-        ok: unbound.ok,
-        written: unbound.written,
-        entry_machine_id: checked.entry_machine_id,
-        fingerprint: unbound.fingerprint
-    };
-    require_ok(|application|::verify_portable_application(missing, |target_profile_mod|::PROFILE_LINUX_X64, @mutable buffers.application_workspace) in |application|::Outcome::MissingEntryContract);
-    |entry_fixture|::add_calling(@mutable buffers.application_workspace.publication.publication.input);
+    checked.entry_machine_id
+}
+
+machine publish_saved_targets(
+    buffers: @mutable SourceToNativeTestBuffers,
+    entry_machine_id: u64
+) -> |frontend|::ApplicationPublication
+    crashes? Trap
+{
     let published: |publisher|::CanonicalPublishResult = |publisher|::publish_canonical_psiart_v4(
         @buffers.application_workspace.publication.publication.input,
         @mutable buffers.application_workspace.publication.publication.scratch,
         @mutable buffers.application_workspace.artifact[..]
     );
     require_ok(published.ok && published.written > 0 && published.written <= buffers.application_workspace.artifact.length);
-    mutable publication: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication {
+    |frontend|::ApplicationPublication {
         ok: published.ok,
         written: published.written,
-        entry_machine_id: checked.entry_machine_id,
+        entry_machine_id: entry_machine_id,
         fingerprint: published.fingerprint
-    };
+    }
+}
+
+public machine test_checked_saved_application_refusals(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let entry_machine_id: u64 = prepare_saved_targets(buffers);
+    let missing: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
+    require_ok(|application|::verify_portable_application(missing, |target_profile_mod|::PROFILE_LINUX_X64, @mutable buffers.application_workspace) in |application|::Outcome::MissingEntryContract);
+    |entry_fixture|::add_calling(@mutable buffers.application_workspace.publication.publication.input);
     let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    let published: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
+    mutable publication: |frontend|::ApplicationPublication = published;
     publication.fingerprint[0] = published.fingerprint[0] ^ 1u8;
     require_ok(|application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace) in |application|::Outcome::IdentityMismatch);
     publication.fingerprint = published.fingerprint;
     publication.written = published.written - 1;
     require_ok(|application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace) in |application|::Outcome::PublicationFailed);
-    publication.written = published.written;
+}
+
+public machine test_checked_saved_application_targets(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let entry_machine_id: u64 = prepare_saved_targets(buffers);
+    |entry_fixture|::add_calling(@mutable buffers.application_workspace.publication.publication.input);
+    let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    let publication: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
     match |application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace) {
         |application|::Outcome::Portable { length, manifest } ->
             require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest)),
         _ -> require_ok(false)
     };
-    require_ok(buffers.retained.length == published.written && buffers.retained.length <= buffers.retained.bytes.length);
+    require_ok(buffers.retained.length == publication.written && buffers.retained.length <= buffers.retained.bytes.length);
     let bytes: @[u8] = @buffers.retained.bytes[..buffers.retained.length];
     require_ok(|application|::inspect_saved_application(bytes, buffers.retained.manifest, @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
     require_ok(|application|::emit_saved_application(
