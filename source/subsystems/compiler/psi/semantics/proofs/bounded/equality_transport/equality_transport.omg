@@ -609,10 +609,10 @@ machine replacement_context_stack(
                                     let b2: u64 = b0 + 2u64;
                                     match ar == 3u32 {
                                         true ->
-                                            match b0 >= done_rw.length || b1 >= done_rw.length || b2 >= done_rw.length || b0 >= done_ctx.length
-                                                    || b1 >= done_ctx.length || b2 >= done_ctx.length || base > 65536u32 {
-                                                true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
-                                                _ -> {
+                                            match base <= 65536u32 && b0 < done_rw.length && b1 < done_rw.length && b2 < done_rw.length && b0 < done_ctx.length
+                                                    && b1 < done_ctx.length && b2 < done_ctx.length {
+                                                false -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
+                                                true -> {
                                                     let rw: u32 = arena_intern(
                                                         a,
                                                         TermRow {
@@ -651,7 +651,7 @@ machine replacement_context_stack(
                                                                 done_rw,
                                                                 done_ctx,
                                                                 top_w,
-                                                                base +% 1u32,
+                                                                base + 1u32,
                                                                 rem_expands
                                                             )
                                                         }
@@ -659,10 +659,9 @@ machine replacement_context_stack(
                                                 }
                                             },
                                         _ ->
-                                            match b0 >= done_rw.length || b1 >= done_rw.length || b0 >= done_ctx.length || b1 >= done_ctx.length
-                                                    || base > 65536u32 {
-                                                true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
-                                                _ -> {
+                                            match base <= 65536u32 && b0 < done_rw.length && b1 < done_rw.length && b0 < done_ctx.length && b1 < done_ctx.length {
+                                                false -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
+                                                true -> {
                                                     let rw: u32 = arena_intern(
                                                         a,
                                                         TermRow {
@@ -701,7 +700,7 @@ machine replacement_context_stack(
                                                                 done_rw,
                                                                 done_ctx,
                                                                 top_w,
-                                                                base +% 1u32,
+                                                                base + 1u32,
                                                                 rem_expands
                                                             )
                                                         }
@@ -846,22 +845,23 @@ machine replacement_context_stack(
                                                         15u8 -> {
                                                             let w0: u64 = top_w as u64;
                                                             let w2: u64 = w0 + 2u64;
-                                                            match w2 >= work.length || top_w > 61u32 || rem_expands == 0u32 {
+                                                            let cur_depth: u32 = item.depth;
+                                                            match w2 >= work.length || top_w > 61u32 || rem_expands == 0u32 || cur_depth >= INVALID_U32 {
                                                                 true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
                                                                 _ -> {
                                                                     work[w0] = RwWorkItem {
                                                                         is_close: true,
                                                                         orig: item.orig,
-                                                                        depth: item.depth,
+                                                                        depth: cur_depth,
                                                                         arity: 2u8
                                                                     };
                                                                     work[w0 + 1u64] = RwWorkItem {
                                                                         is_close: false,
                                                                         orig: row.b,
-                                                                        depth: item.depth +% 1u32,
+                                                                        depth: cur_depth + 1u32,
                                                                         arity: 0u8
                                                                     };
-                                                                    work[w2] = RwWorkItem { is_close: false, orig: row.a, depth: item.depth, arity: 0u8 };
+                                                                    work[w2] = RwWorkItem { is_close: false, orig: row.a, depth: cur_depth, arity: 0u8 };
                                                                     replacement_context_stack(
                                                                         a,
                                                                         from,
@@ -1004,6 +1004,18 @@ public machine replacement_context(
     )
 }
 
+machine saturating_add_u32(
+    value: u32,
+    delta: u32
+) -> u32
+    reaches none
+{
+    match value <= INVALID_U32 - delta {
+        true -> value + delta,
+        _ -> INVALID_U32
+    }
+}
+
 machine push_ctx_if_new(
     ctx: @mutable [CtxEntry],
     ctx_len: @mutable [u32],
@@ -1020,7 +1032,7 @@ machine push_ctx_if_new(
         _ -> {
             ctx[n as u64] = CtxEntry { ty: ty, ev: ev };
             ctx_len[0u64] = n + 1u32;
-            derived[0u64] = derived[0u64] +% 1u32;
+            derived[0u64] = saturating_add_u32(derived[0u64], 1u32);
             true
         }
     }
@@ -1061,8 +1073,8 @@ machine unpack_hyps_loop(
                                         true -> unpack_hyps_loop(a, queue, top, ctx, ctx_len, derived, unpacked, rem_unpacked),
                                         _ -> {
                                             unpacked[entry.ty as u64] = true;
-                                            queue[q1] = CtxEntry { ty: row.b, ev: entry.ev +% 2u32 };
-                                            queue[q2] = CtxEntry { ty: row.a, ev: entry.ev +% 1u32 };
+                                            queue[q1] = CtxEntry { ty: row.b, ev: saturating_add_u32(entry.ev, 2u32) };
+                                            queue[q2] = CtxEntry { ty: row.a, ev: saturating_add_u32(entry.ev, 1u32) };
                                             unpack_hyps_loop(a, queue, top + 2u32, ctx, ctx_len, derived, unpacked, rem_unpacked - 1u32)
                                         }
                                     }
@@ -1135,7 +1147,7 @@ machine unwrap_not_pass(
                                                 _ -> a.two_zero
                                             };
                                             let target: u32 = mk_id_two(a, inner, flipped);
-                                            _ = push_ctx_if_new(ctx, ctx_len, derived, target, entry.ev +% 100u32);
+                                            _ = push_ctx_if_new(ctx, ctx_len, derived, target, saturating_add_u32(entry.ev, 100u32));
                                         },
                                         _ -> {}
                                     };
@@ -1210,7 +1222,7 @@ machine promote_cmp_pass(
                                             },
                                         _ -> INVALID_U32
                                     };
-                                    _ = push_ctx_if_new(ctx, ctx_len, derived, promoted, entry.ev +% 200u32);
+                                    _ = push_ctx_if_new(ctx, ctx_len, derived, promoted, saturating_add_u32(entry.ev, 200u32));
                                 },
                                 _ -> {}
                             };

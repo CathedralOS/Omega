@@ -119,6 +119,10 @@ public machine test_replacement_context_binder_depth_shift()
     );
     require_true(res.rewritten == exp_rw);
     require_true(res.context == exp_ctx);
+
+    // Negative twin: binder depth at INVALID_U32 fails closed instead of wrapping to 0.
+    let overflow_res: |et|::RewritePair = |et|::replacement_context(@mutable a, lam, from, to, |et|::INVALID_U32);
+    require_true(!overflow_res.ok);
 }
 
 public machine test_saturate_ctx_sigma_not_cmp_and_order_refutations()

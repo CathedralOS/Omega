@@ -173,12 +173,17 @@ machine bit_length_u64_loop(
     v: u64,
     bits: u32
 ) -> u32
+    requires bits <= 64u32
     reaches none
     terminates by v
 {
     match v == 0u64 {
         true -> bits,
-        _ -> bit_length_u64_loop(v / 2u64, bits +% 1u32)
+        _ ->
+            match bits < 64u32 {
+                true -> bit_length_u64_loop(v / 2u64, bits + 1u32),
+                _ -> bits
+            }
     }
 }
 
@@ -211,7 +216,11 @@ machine bitwise_step_replay(
                         _ -> 0u64
                     }
             };
-            bitwise_step_replay(is_and, left_v, right_v, rem - 1u32, (cur_res *% 2u64) | r_odd)
+            let shifted: u64 = match cur_res <= 9223372036854775807u64 {
+                true -> cur_res * 2u64,
+                _ -> 0u64
+            };
+            bitwise_step_replay(is_and, left_v, right_v, rem - 1u32, shifted | r_odd)
         }
     }
 }
@@ -310,21 +319,131 @@ machine lit_val(
     }
 }
 
+data OptI64 [copy] {
+    ok: bool;
+    value: i64;
+}
+
+machine checked_add_i64(
+    a: i64,
+    b: i64
+) -> OptI64
+    reaches none
+{
+    match b >= 0i64 {
+        true ->
+            match a <= 9223372036854775807i64 - b {
+                true -> OptI64 { ok: true, value: a + b },
+                _ -> OptI64 { ok: false, value: 0i64 }
+            },
+        _ ->
+            match a >= -9223372036854775808i64 - b {
+                true -> OptI64 { ok: true, value: a + b },
+                _ -> OptI64 { ok: false, value: 0i64 }
+            }
+    }
+}
+
+machine checked_sub_i64(
+    a: i64,
+    b: i64
+) -> OptI64
+    reaches none
+{
+    match b >= 0i64 {
+        true ->
+            match a >= -9223372036854775808i64 + b {
+                true -> OptI64 { ok: true, value: a - b },
+                _ -> OptI64 { ok: false, value: 0i64 }
+            },
+        _ ->
+            match a <= 9223372036854775807i64 + b {
+                true -> OptI64 { ok: true, value: a - b },
+                _ -> OptI64 { ok: false, value: 0i64 }
+            }
+    }
+}
+
+machine checked_mul_i64(
+    a: i64,
+    b: i64
+) -> OptI64
+    reaches none
+{
+    match a == 0i64 || b == 0i64 {
+        true -> OptI64 { ok: true, value: 0i64 },
+        _ ->
+            match a == 1i64 {
+                true -> OptI64 { ok: true, value: b },
+                _ ->
+                    match b == 1i64 {
+                        true -> OptI64 { ok: true, value: a },
+                        _ ->
+                            match a == -1i64 {
+                                true ->
+                                    match b == -9223372036854775808i64 {
+                                        true -> OptI64 { ok: false, value: 0i64 },
+                                        _ -> OptI64 { ok: true, value: -b }
+                                    },
+                                _ ->
+                                    match b == -1i64 {
+                                        true ->
+                                            match a == -9223372036854775808i64 {
+                                                true -> OptI64 { ok: false, value: 0i64 },
+                                                _ -> OptI64 { ok: true, value: -a }
+                                            },
+                                        _ ->
+                                            // Both |a| >= 2 and |b| >= 2; check quotient bound before multiplying.
+                                            match a > 0i64 {
+                                                true ->
+                                                    match b > 0i64 {
+                                                        true ->
+                                                            match a <= 9223372036854775807i64 / b {
+                                                                true -> OptI64 { ok: true, value: a *% b },
+                                                                _ -> OptI64 { ok: false, value: 0i64 }
+                                                            },
+                                                        _ ->
+                                                            match a <= -9223372036854775808i64 / b {
+                                                                true -> OptI64 { ok: true, value: a *% b },
+                                                                _ -> OptI64 { ok: false, value: 0i64 }
+                                                            }
+                                                    },
+                                                _ ->
+                                                    match b > 0i64 {
+                                                        true ->
+                                                            match a >= -9223372036854775808i64 / b {
+                                                                true -> OptI64 { ok: true, value: a *% b },
+                                                                _ -> OptI64 { ok: false, value: 0i64 }
+                                                            },
+                                                        _ ->
+                                                            match a >= 9223372036854775807i64 / b {
+                                                                true -> OptI64 { ok: true, value: a *% b },
+                                                                _ -> OptI64 { ok: false, value: 0i64 }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 machine eval_floor_div_i64(
     dividend: i64,
     divisor: i64
-) -> i64
+) -> OptI64
     requires divisor > 0i64
     reaches none
 {
-    match dividend == -9223372036854775808i64 && divisor == 1i64 {
-        true -> dividend,
+    match divisor == 1i64 {
+        true -> OptI64 { ok: true, value: dividend },
         _ -> {
             let q: i64 = dividend / divisor;
             let r: i64 = dividend % divisor;
             match r < 0i64 {
-                true -> q -% 1i64,
-                _ -> q
+                true -> OptI64 { ok: true, value: q - 1i64 },
+                _ -> OptI64 { ok: true, value: q }
             }
         }
     }
@@ -334,17 +453,25 @@ machine eval_wrap_range_i64(
     lo: i64,
     modulus: i64,
     x: i64
-) -> i64
+) -> OptI64
     requires modulus > 0i64
     reaches none
 {
-    let diff: i64 = x -% lo;
-    let rem: i64 = diff % modulus;
-    let pos_rem: i64 = match rem < 0i64 {
-        true -> rem +% modulus,
-        _ -> rem
-    };
-    lo +% pos_rem
+    let diff: OptI64 = checked_sub_i64(x, lo);
+    match diff.ok {
+        false -> OptI64 { ok: false, value: 0i64 },
+        true -> {
+            let rem: i64 = diff.value % modulus;
+            let pos_rem: OptI64 = match rem < 0i64 {
+                true -> checked_add_i64(rem, modulus),
+                _ -> OptI64 { ok: true, value: rem }
+            };
+            match pos_rem.ok {
+                false -> OptI64 { ok: false, value: 0i64 },
+                true -> checked_add_i64(lo, pos_rem.value)
+            }
+        }
+    }
 }
 
 machine try_rewrite_node(
@@ -422,8 +549,15 @@ machine try_rewrite_node(
                             let x: i64 = lit_val(a, t.c);
                             match mv > 0i64 {
                                 true -> {
-                                    let res: i64 = eval_wrap_range_i64(lo, mv, x);
-                                    RewriteHit { rule: RW_WRAP_RANGE, from_id: term, to_id: eval_lit(a, res) }
+                                    let res: OptI64 = eval_wrap_range_i64(lo, mv, x);
+                                    match res.ok {
+                                        true -> RewriteHit {
+                                                rule: RW_WRAP_RANGE,
+                                                from_id: term,
+                                                to_id: eval_lit(a, res.value)
+                                            },
+                                        _ -> none
+                                    }
                                 },
                                 _ -> none
                             }
@@ -444,11 +578,17 @@ machine try_rewrite_node(
                     let lv: i64 = lit_val(a, t.a);
                     let rv: i64 = lit_val(a, t.b);
                     match l_lit && r_lit {
-                        true -> RewriteHit {
-                                rule: RW_CLOSED_ARITH,
-                                from_id: term,
-                                to_id: eval_lit(a, lv +% rv)
-                            },
+                        true -> {
+                            let sum: OptI64 = checked_add_i64(lv, rv);
+                            match sum.ok {
+                                true -> RewriteHit {
+                                        rule: RW_CLOSED_ARITH,
+                                        from_id: term,
+                                        to_id: eval_lit(a, sum.value)
+                                    },
+                                _ -> none
+                            }
+                        },
                         _ ->
                             match r_lit && rv == 0i64 {
                                 true -> RewriteHit { rule: RW_ADD_ZERO, from_id: term, to_id: t.a },
@@ -462,11 +602,16 @@ machine try_rewrite_node(
                                                     match inner.kind == TK_ADD && is_lit(a, inner.b) {
                                                         true -> {
                                                             let rhs_sum: u32 = eval_intern(a, EvalTerm { kind: TK_ADD, a: inner.b, b: t.b, c: 0u32, val: 0i64 });
-                                                            let assoc: u32 = eval_intern(
-                                                                a,
-                                                                EvalTerm { kind: TK_ADD, a: inner.a, b: rhs_sum, c: 0u32, val: 0i64 }
-                                                            );
-                                                            RewriteHit { rule: RW_ADD_ASSOC, from_id: term, to_id: assoc }
+                                                            match rhs_sum == INVALID_U32 {
+                                                                true -> none,
+                                                                _ -> {
+                                                                    let assoc: u32 = eval_intern(
+                                                                        a,
+                                                                        EvalTerm { kind: TK_ADD, a: inner.a, b: rhs_sum, c: 0u32, val: 0i64 }
+                                                                    );
+                                                                    RewriteHit { rule: RW_ADD_ASSOC, from_id: term, to_id: assoc }
+                                                                }
+                                                            }
                                                         },
                                                         _ -> none
                                                     }
@@ -483,11 +628,17 @@ machine try_rewrite_node(
                     let lv: i64 = lit_val(a, t.a);
                     let rv: i64 = lit_val(a, t.b);
                     match l_lit && r_lit {
-                        true -> RewriteHit {
-                                rule: RW_CLOSED_ARITH,
-                                from_id: term,
-                                to_id: eval_lit(a, lv -% rv)
-                            },
+                        true -> {
+                            let diff: OptI64 = checked_sub_i64(lv, rv);
+                            match diff.ok {
+                                true -> RewriteHit {
+                                        rule: RW_CLOSED_ARITH,
+                                        from_id: term,
+                                        to_id: eval_lit(a, diff.value)
+                                    },
+                                _ -> none
+                            }
+                        },
                         _ ->
                             match r_lit && rv == 0i64 {
                                 true -> RewriteHit { rule: RW_SUB_ZERO, from_id: term, to_id: t.a },
@@ -501,11 +652,17 @@ machine try_rewrite_node(
                     let lv: i64 = lit_val(a, t.a);
                     let rv: i64 = lit_val(a, t.b);
                     match l_lit && r_lit {
-                        true -> RewriteHit {
-                                rule: RW_CLOSED_ARITH,
-                                from_id: term,
-                                to_id: eval_lit(a, lv *% rv)
-                            },
+                        true -> {
+                            let prod: OptI64 = checked_mul_i64(lv, rv);
+                            match prod.ok {
+                                true -> RewriteHit {
+                                        rule: RW_CLOSED_ARITH,
+                                        from_id: term,
+                                        to_id: eval_lit(a, prod.value)
+                                    },
+                                _ -> none
+                            }
+                        },
                         _ ->
                             match l_lit && lv == 1i64 && t.b < a.count && t.b < 128u32 && a.terms[t.b as u64].kind == TK_POW2 {
                                 true -> RewriteHit { rule: RW_MUL_ONE_POW2, from_id: term, to_id: t.b },
@@ -551,11 +708,17 @@ machine try_rewrite_node(
                             let lv: i64 = lit_val(a, t.a);
                             let rv: i64 = lit_val(a, t.b);
                             match rv > 0i64 {
-                                true -> RewriteHit {
-                                        rule: RW_CLOSED_DIV_REM,
-                                        from_id: term,
-                                        to_id: eval_lit(a, eval_floor_div_i64(lv, rv))
-                                    },
+                                true -> {
+                                    let q: OptI64 = eval_floor_div_i64(lv, rv);
+                                    match q.ok {
+                                        true -> RewriteHit {
+                                                rule: RW_CLOSED_DIV_REM,
+                                                from_id: term,
+                                                to_id: eval_lit(a, q.value)
+                                            },
+                                        _ -> none
+                                    }
+                                },
                                 _ -> none
                             }
                         },
@@ -607,8 +770,13 @@ machine try_rewrite_node(
                     },
                 18u8 -> {
                     let pow: u32 = eval_intern(a, EvalTerm { kind: TK_POW2, a: t.b, b: 0u32, c: 0u32, val: 0i64 });
-                    let mul: u32 = eval_intern(a, EvalTerm { kind: TK_MUL, a: t.a, b: pow, c: 0u32, val: 0i64 });
-                    RewriteHit { rule: RW_EXACT_SHL_MUL, from_id: term, to_id: mul }
+                    match pow == INVALID_U32 {
+                        true -> none,
+                        _ -> {
+                            let mul: u32 = eval_intern(a, EvalTerm { kind: TK_MUL, a: t.a, b: pow, c: 0u32, val: 0i64 });
+                            RewriteHit { rule: RW_EXACT_SHL_MUL, from_id: term, to_id: mul }
+                        }
+                    }
                 },
                 19u8 ->
                     match t.a == t.b {
@@ -676,7 +844,11 @@ machine term_arity(
         6u8 -> 1u8,
         7u8 -> 3u8,
         8u8 -> 3u8,
-        _ -> 2u8
+        _ ->
+            match kind <= TK_CMP_LE {
+                true -> 2u8,
+                _ -> 0u8
+            }
     }
 }
 
@@ -785,23 +957,21 @@ machine mark_reachable_stack(
     stack: @mutable [u32],
     sp: u32,
     rem_unvisited: u32
-)
+) -> bool
     requires reach.length >= 2u64 && stack.length <= 64u64 && (sp as u64) <= stack.length && rem_unvisited <= 128u32
     reaches none
     terminates by 65u64 * (rem_unvisited as u64) + (sp as u64)
 {
     match sp == 0u32 {
-        true -> {
-        },
+        true -> true,
         _ -> {
             let top: u32 = sp - 1u32;
             let id: u32 = stack[top as u64];
-            match !mark_visited(reach, id) || id == from_id || id >= a.count || id >= 128u32 {
+            match !mark_visited(reach, id) || id == from_id {
                 true -> mark_reachable_stack(a, from_id, reach, stack, top, rem_unvisited),
                 _ ->
-                    match rem_unvisited == 0u32 {
-                        true -> {
-                        },
+                    match id >= a.count || id >= 128u32 || rem_unvisited == 0u32 {
+                        true -> false,
                         _ -> {
                             let next_rem: u32 = rem_unvisited - 1u32;
                             let t: EvalTerm = a.terms[id as u64];
@@ -815,7 +985,7 @@ machine mark_reachable_stack(
                                 },
                                 2u8 ->
                                     match w0 + 1u64 >= stack.length {
-                                        true -> mark_reachable_stack(a, from_id, reach, stack, top, next_rem),
+                                        true -> false,
                                         _ -> {
                                             stack[w0] = t.b;
                                             stack[w0 + 1u64] = t.a;
@@ -824,7 +994,7 @@ machine mark_reachable_stack(
                                     },
                                 _ ->
                                     match w0 + 2u64 >= stack.length {
-                                        true -> mark_reachable_stack(a, from_id, reach, stack, top, next_rem),
+                                        true -> false,
                                         _ -> {
                                             stack[w0] = t.c;
                                             stack[w0 + 1u64] = t.b;
@@ -952,11 +1122,15 @@ machine replace_subterm_dag(
             mutable reach: [u64; 2];
             mutable stack: [u32; 64];
             stack[0u64] = root;
-            mark_reachable_stack(a, from_id, @mutable reach[..], @mutable stack[..], 1u32, 128u32);
-            mutable mapped: [u32; 128];
-            match rebuild_bottom_up(a, from_id, to_id, @reach[..], @mutable mapped[..], 0u32, orig_count) {
-                true -> mapped[root as u64],
-                _ -> INVALID_U32
+            match mark_reachable_stack(a, from_id, @mutable reach[..], @mutable stack[..], 1u32, 128u32) {
+                false -> INVALID_U32,
+                true -> {
+                    mutable mapped: [u32; 128];
+                    match rebuild_bottom_up(a, from_id, to_id, @reach[..], @mutable mapped[..], 0u32, orig_count) {
+                        true -> mapped[root as u64],
+                        _ -> INVALID_U32
+                    }
+                }
             }
         }
     }
