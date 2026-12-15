@@ -16,12 +16,12 @@ machine OmegaScalarCompiler::imported_file(@mutable self, source: @[u8], row: Om
         let start: i32 = row.file_path.start;
         transition (row.file_path.end - start > 14) &&
             (self.span_equals(source, start, start + 14, "language/core/") == 1) {
-            true -> core(0)
+            true -> core(self.parser.sources.trusted_package[1])
             _ -> return -1
         }
     }
     machine core(index: i32) {
-        transition index < self.parser.sources.package_count {
+        transition (index >= 0) && (index < self.parser.sources.package_count) {
             true -> role(index)
             _ -> return -1
         }
@@ -29,7 +29,7 @@ machine OmegaScalarCompiler::imported_file(@mutable self, source: @[u8], row: Om
     machine role(index: i32) {
         transition self.parser.sources.packages[index].role == 1 {
             true -> core_file(index)
-            _ -> core(index + 1)
+            _ -> return -1
         }
     }
     machine core_file(package: i32) {

@@ -16,8 +16,36 @@ machine Main::unit(@mutable self, index: i32, package: i32, start: i32) {
     self.compiler.parser.sources.units[index].path.end = start + 5;
 }
 
+// Resolve the same physical path after changing which package is trusted.
+machine Main::check_core(@mutable self, source: @[u8]) {
+    let item: OmegaUseSyntax = self.compiler.parser.uses[0];
+    item.package_root.start = 26;
+    item.package_root.end = 31;
+    item.file_path.start = 31;
+    item.file_path.end = source.len;
+    assert self.compiler.imported_file(source, item, 0) == -1;
+    self.compiler.parser.sources.packages[1].role = 3;
+    assert self.compiler.parser.sources.valid(source) == 0;
+    self.compiler.parser.sources.packages[1].role = 1;
+    assert self.compiler.parser.sources.valid(source) == 1;
+    assert self.compiler.imported_file(source, item, 0) == 2;
+    item.file_path.start = 32;
+    assert self.compiler.imported_file(source, item, 0) == -1;
+    item.file_path.start = 31;
+    self.compiler.parser.sources.packages[0].role = 1;
+    assert self.compiler.parser.sources.valid(source) == 0;
+    self.compiler.parser.sources.packages[1].role = 2;
+    assert self.compiler.parser.sources.valid(source) == 1;
+    assert self.compiler.imported_file(source, item, 0) == 0;
+    self.compiler.parser.sources.packages[0].role = 2;
+    assert self.compiler.parser.sources.valid(source) == 0;
+    self.compiler.parser.sources.packages[0].role = 0;
+    assert self.compiler.parser.sources.valid(source) == 1;
+    assert self.compiler.imported_file(source, item, 0) == -1;
+}
+
 machine Main::main(@mutable self) {
-    let source: @[u8] = "appdepa.omgd.omga.omgc.omg";
+    let source: @[u8] = "appdepa.omgd.omga.omgc.omgomegalanguage/core/a.omg";
     self.compiler.parser.sources.package_count = 2;
     self.compiler.parser.sources.packages[0].name.end = 3;
     self.compiler.parser.sources.packages[1].name.start = 3;
@@ -41,6 +69,8 @@ machine Main::main(@mutable self) {
     assert self.compiler.package_file(source, 1, a) == 2;
     assert self.compiler.package_file(source, 0, c) == -1;
     assert self.compiler.parser.sources.unit_included(1) == 0;
+
+    self.check_core(source);
 
     // Temporarily hiding the final row must also hide its binding.
     self.compiler.parser.sources.unit_count = 2;
