@@ -1031,7 +1031,7 @@ machine finish_lower_expr(
                                     let id: u32 = match target {
                                         |pside|::CallTarget::Machine { spec } -> spec,
                                         |pside|::CallTarget::Boundary { symbol } -> symbol,
-                                        |pside|::CallTarget::Missing -> 0
+                                        |pside|::CallTarget::Missing -> |pside|::closed_call_spec(prepared, val_map.owner_spec, slot)
                                     };
                                     match id == 0 {
                                         true -> {
