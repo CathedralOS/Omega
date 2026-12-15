@@ -80,6 +80,62 @@ public machine test_build_subject_files_provider_conformances_and_frontier()
     require_true(frontier_sources.ids[0u64] == 1u64 && frontier_sources.ids[1u64] == 3u64 && frontier_sources.ids[2u64] == 9u64);
 }
 
+public machine test_subjects_follow_explicit_selection_and_virtual_paths()
+    satisfies CompilerDriverCompileBuildTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "build.omg<build-prelude><build-prelude>/Build/mod.omg<build-prelude>/RequiredOutput/mod.omg<build-prelude>/ProductTypeSchema/mod.omg<build-prelude>/ProductProviderRef/mod.omg<build-prelude>/TestGroup/mod.omg<build-prelude>/BuildLog/mod.omg<build-prelude>/BuildDeclarations/mod.omg<build-prelude>/Optimizations/mod.omg";
+    mutable files: [|custody|::SourceFile; 10] = [
+        source_file(0, |custody|::SOURCE_ORIGIN_USER, 0, 9),
+        source_file(1, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 9, 15),
+        source_file(2, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 24, 29),
+        source_file(3, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 53, 38),
+        source_file(4, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 91, 41),
+        source_file(5, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 132, 42),
+        source_file(6, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 174, 33),
+        source_file(7, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 207, 32),
+        source_file(8, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 239, 41),
+        source_file(9, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 280, 37)
+    ];
+    mutable selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 10, .. };
+    selection.flags[0] = true;
+    selection.flags[1] = true;
+    selection.flags[2] = true;
+    selection.flags[3] = true;
+    selection.flags[4] = true;
+    selection.flags[5] = true;
+    selection.flags[6] = true;
+    selection.flags[7] = true;
+    selection.flags[8] = true;
+    selection.flags[9] = true;
+    mutable output: |build_mod|::BuildIdList;
+    require_true(|build_mod|::collect_build_subject_files(@files[..], bytes, @selection, 0, true, @mutable output) == |build_mod|::BUILD_INVOCATION_OK);
+    require_true(output.count == 10 && output.ids[0] == 0 && output.ids[9] == 9);
+    require_true(|build_mod|::collect_build_subject_files(@files[..], bytes, @selection, 0, false, @mutable output) == |build_mod|::BUILD_INVOCATION_OK);
+    require_true(output.count == 9 && output.ids[0] == 1 && output.ids[8] == 9);
+
+    // Missing members, unrelated toolchain paths and other toolchain origins
+    // are excluded without changing the order of the remaining subjects.
+    selection.flags[0] = false;
+    selection.flags[2] = false;
+    files[3].path = files[0].path;
+    files[4].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY;
+    files[5].source_id.index = 4294967301u64;
+    require_true(|build_mod|::collect_build_subject_files(@files[..], bytes, @selection, 0, true, @mutable output) == |build_mod|::BUILD_INVOCATION_OK);
+    require_true(output.count == 5 && output.ids[0] == 1 && output.ids[1] == 6 && output.ids[4] == 9);
+
+    // A bad selected path invalidates the entire result, even after valid rows.
+    files[9].path.len = 18446744073709551615u64;
+    require_true(|build_mod|::collect_build_subject_files(@files[..], bytes, @selection, 0, true, @mutable output) == |build_mod|::BUILD_INVOCATION_INVALID_SOURCE);
+    require_true(output.count == 0);
+    selection.flags[9] = false;
+    require_true(|build_mod|::collect_build_subject_files(@files[..], bytes, @selection, 0, true, @mutable output) == |build_mod|::BUILD_INVOCATION_OK);
+    require_true(output.count == 4);
+    selection.flag_len = |sources|::SRC_MAX_FILES + 1;
+    require_true(|build_mod|::collect_build_subject_files(@files[..], bytes, @selection, 0, true, @mutable output) == |build_mod|::BUILD_INVOCATION_INVALID_SOURCE);
+    require_true(output.count == 0);
+}
+
 public machine test_build_invocation_roots_and_provider_production_guards()
     satisfies CompilerDriverCompileBuildTests::run
     crashes? Trap

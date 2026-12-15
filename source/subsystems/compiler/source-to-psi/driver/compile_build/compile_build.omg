@@ -92,10 +92,10 @@ public machine collect_build_subject_files(
             true -> {
                 let file: |custody|::SourceFile = files[index];
                 let id: u64 = file.source_id.index;
-                let selected: bool = selection.kind == |sources|::SEL_ALL || (id < |sources|::SRC_MAX_FILES && |sources|::source_selection_includes(
-                    selection,
-                    id as u32
-                ));
+                let selected: bool = match selection.kind == |sources|::SEL_ALL {
+                    true -> true,
+                    false -> id < |sources|::SRC_MAX_FILES && |sources|::source_selection_includes(selection, id as u32)
+                };
                 let in_scope: bool = selected && file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
                 let toolchain: bool = in_scope && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN;
                 let start: u64 = file.path.start;

@@ -719,6 +719,28 @@ machine run_policy_phase_fixture(
     )
 }
 
+machine build_subject_files(
+) -> [|custody|::SourceFile; 2]
+    reaches none
+{
+    [
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(0),
+            dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            path: |custody|::TextSpan { start: 9, len: 15 },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(1),
+            dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+            origin: |custody|::SOURCE_ORIGIN_USER,
+            path: |custody|::TextSpan { start: 0, len: 9 },
+            ..
+        }
+    ]
+}
+
 machine run_compile_phase_fixture(
     has_build_subject_package: bool,
     confirm_work_kind: u64,
@@ -805,7 +827,7 @@ machine run_compile_phase_fixture(
 
     let calling_targets: [u64; 1] = [1u64];
     let build_selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    let build_files: [|custody|::SourceFile; 1] = [|custody|::SourceFile { source_id: |source_text|::source_id_new(1), dependency_scope: |provenance|::DEP_SCOPE_BUILD, origin: |custody|::SOURCE_ORIGIN_USER, path: |custody|::TextSpan { start: 0, len: 9 },.. }];
+    let build_files: [|custody|::SourceFile; 2] = build_subject_files();
     let build_overrides: [|compile_build|::BuildProviderChoice; 1] = [|compile_build|::BuildProviderChoice { subject_id: 20u64, provider_symbol_id: 30u64 }];
     let empty_build_choices: [|compile_build|::BuildProviderChoice; 0] = [];
     let override_ids: [u64; 1] = [30u64];
@@ -869,7 +891,7 @@ machine run_compile_phase_fixture(
         summary,
         @calling_targets[..],
         @build_files[..],
-        "build.omg",
+        "build.omg<build-prelude>",
         @build_selection,
         @build_overrides[..],
         @empty_build_choices[..],
@@ -1187,7 +1209,7 @@ public machine test_phase3_compile_build_product_judgment_rewrite_and_handoff()
         true
     );
     require_ok(ok_outcome.status == |compile_phase|::COMPILE_HANDOFF_OK);
-    require_ok(ok_outcome.build_subject_file_count == 1u64);
+    require_ok(ok_outcome.build_subject_file_count == 2u64);
     require_ok(ok_outcome.build_conformance_count == 1u64);
     require_ok(ok_outcome.frontier_source_count == 2u64);
     require_ok(ok_outcome.retained_review_supply_count == 1u64);
@@ -1294,12 +1316,30 @@ public machine test_phase3_compile_build_product_judgment_rewrite_and_handoff()
     };
     let calling_targets: [u64; 1] = [1u64];
     let build_selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
-    let build_files: [|custody|::SourceFile; 1] = [|custody|::SourceFile { source_id: |source_text|::source_id_new(1), dependency_scope: |provenance|::DEP_SCOPE_BUILD, origin: |custody|::SOURCE_ORIGIN_USER, path: |custody|::TextSpan { start: 0, len: 9 },.. }];
+    let build_files: [|custody|::SourceFile; 2] = build_subject_files();
     let empty_choices: [|compile_build|::BuildProviderChoice; 0] = [];
     let empty_u64: [u64; 0] = [];
     let frontier_sources: [u64; 1] = [1u64];
     let empty_handoff: [|package_handoff|::RetainedProviderEntry; 0] = [];
     let build_ok: |compile_phase|::BuildOrchestrationOutcome = |compile_phase|::orchestrate_build_compilation(
+        build_input_ok,
+        @calling_targets[..],
+        @build_files[..],
+        "build.omg<build-prelude>",
+        @build_selection,
+        @empty_choices[..],
+        @empty_choices[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @frontier_sources[..],
+        @empty_handoff[..],
+        @empty_handoff[..],
+        @empty_u64[..]
+    );
+    require_ok(build_ok.status == |compile_phase|::COMPILE_HANDOFF_OK);
+    require_ok(build_ok.build_invocation_root_count == 1u64);
+    require_ok(build_ok.build_subject_file_count == 2);
+    let bad_catalog: |compile_phase|::BuildOrchestrationOutcome = |compile_phase|::orchestrate_build_compilation(
         build_input_ok,
         @calling_targets[..],
         @build_files[..],
@@ -1314,8 +1354,9 @@ public machine test_phase3_compile_build_product_judgment_rewrite_and_handoff()
         @empty_handoff[..],
         @empty_u64[..]
     );
-    require_ok(build_ok.status == |compile_phase|::COMPILE_HANDOFF_OK);
-    require_ok(build_ok.build_invocation_root_count == 1u64);
+    require_ok(bad_catalog.status == |compile_phase|::COMPILE_HANDOFF_ERR_BUILD_INPUTS);
+    require_ok(bad_catalog.detail_code == 100u64 + (|compile_build|::BUILD_INVOCATION_INVALID_SOURCE as u64));
+    require_ok(bad_catalog.build_subject_file_count == 0 && bad_catalog.build_invocation_root_count == 0);
     let provider_ids: [u64; 16] = [
         1u64,
         2u64,
@@ -1338,7 +1379,7 @@ public machine test_phase3_compile_build_product_judgment_rewrite_and_handoff()
         build_input_ok,
         @calling_targets[..],
         @build_files[..],
-        "build.omg",
+        "build.omg<build-prelude>",
         @build_selection,
         @empty_choices[..],
         @empty_choices[..],
@@ -1357,7 +1398,7 @@ public machine test_phase3_compile_build_product_judgment_rewrite_and_handoff()
         build_input_missing_span,
         @calling_targets[..],
         @build_files[..],
-        "build.omg",
+        "build.omg<build-prelude>",
         @build_selection,
         @empty_choices[..],
         @empty_choices[..],
