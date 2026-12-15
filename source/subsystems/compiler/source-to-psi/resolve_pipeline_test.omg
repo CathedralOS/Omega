@@ -752,3 +752,28 @@ public machine test_prepare_respects_typed_limits_and_preserves_suffixes()
     require_ok(|envelope|::parse_through_check_text(sat, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(workspace.lowered.insts[2].op == |lpir|::OP_MUL && workspace.lowered.insts[2].imm_u64 == 2);
 }
+
+public machine test_checks_explicit_crashes_and_callers_by_cause()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let missing: @[u8] = "machine f() { crash Trap; }";
+    require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let wrong: @[u8] = "machine f() crashes? Trap { crash Abort; }";
+    require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let correct: @[u8] = "machine f() crashes? Trap crashes? Abort { crash Abort; }";
+    require_ok(|envelope|::parse_through_check_text(correct, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let caller: @[u8] = "machine g() crashes? Trap { crash Trap; } machine f() { g(); }";
+    require_ok(|envelope|::parse_through_check_text(caller, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let covered: @[u8] = "machine f() crashes? Trap { g(); } machine g() crashes? Trap { crash Trap; }";
+    require_ok(|envelope|::parse_through_check_text(covered, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let forwarded: @[u8] = "machine g() crashes Trap { crash Trap; } machine f() crashes Trap { g(); }";
+    require_ok(|envelope|::parse_through_check_text(forwarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let unreachable: @[u8] = "machine f() { transition true { true -> {}, false -> { crash Abort; } } }";
+    require_ok(|envelope|::parse_through_check_text(unreachable, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let possible: @[u8] = "machine f(x: bool) { transition x { true -> {}, false -> { crash Abort; } } }";
+    require_ok(|envelope|::parse_through_check_text(possible, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let guaranteed: @[u8] = "machine f() crashes Trap {}";
+    require_ok(|envelope|::parse_through_check_text(guaranteed, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+}

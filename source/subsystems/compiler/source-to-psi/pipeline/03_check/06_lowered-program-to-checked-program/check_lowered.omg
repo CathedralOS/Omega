@@ -20,6 +20,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_control_flow_check}/graph.omg as s6_cf;
+use {stage06_effects}/crashes.omg as s6_crash;
 use {stage06_storage_reaching}/lattice_and_solver.omg as s6_reach;
 use {stage06_proof_counterexample}/known_bits.omg as s6_kb;
 use {stage06_storage_loans}/conflicts.omg as s6_loans;
@@ -42,7 +43,14 @@ data LocalStateTable {
     kb_width: [u32; |lpir|::MAX_LOWERED_LOCALS];
 }
 
+data CrashContract [copy] {
+    trap: |s6_crash|::RouteLookupOut;
+    abort: |s6_crash|::RouteLookupOut;
+    guaranteed: bool;
+}
+
 data MachineCheckWorkspace {
+    contracts: [CrashContract; |lpir|::MAX_LOWERED_MACHINES];
     cfg_edges: [|s6_cf|::EdgeRow; MAX_MACHINE_EDGES];
     succ_offsets: [u64; 33];
     succ_targets: [u64; MAX_MACHINE_EDGES];
@@ -60,6 +68,8 @@ data MachineCheckWorkspace {
     out_cyclic: [u8; MAX_MACHINE_BLOCKS];
     dom_mask: [u64; MAX_MACHINE_BLOCKS];
     block_checked: [bool; MAX_MACHINE_BLOCKS];
+    normal_entry: [bool; MAX_MACHINE_BLOCKS];
+    normal_path: bool;
     exit_init: [bool; MAX_BLOCK_LOCAL_SLOTS];
     exit_has_bounds: [bool; MAX_BLOCK_LOCAL_SLOTS];
     exit_min: [u64; MAX_BLOCK_LOCAL_SLOTS];
@@ -163,6 +173,7 @@ machine reset_machine_workspace(
             true -> {
                 workspace.dom_mask[block_index] = 0u64;
                 workspace.block_checked[block_index] = false;
+                workspace.normal_entry[block_index] = false;
                 workspace.out_cyclic[block_index] = 0u8;
                 clear_blocks(workspace, block_index + 1u64, limit)
             },
@@ -1536,7 +1547,36 @@ machine check_instruction(
                     };
                     match arg_count != callee.param_count {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, arg_count),
-                        false -> check_arg_list(program, inst.arg_b, arg_count, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict)
+                        false -> {
+                            check_arg_list(program, inst.arg_b, arg_count, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
+                            let caller: CrashContract = contract_for(workspace, machine_idx);
+                            let called: CrashContract = contract_for(workspace, callee_id);
+                            match {
+                                !workspace.normal_path -> {},
+                                called.trap.may_crash && !caller.trap.unconditional ->
+                                    |cverdict|::record_refusal(
+                                        verdict,
+                                        |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                        machine_idx,
+                                        block_idx,
+                                        inst_id,
+                                        |lpir|::CRASH_TRAP
+                                    ),
+                                called.abort.may_crash && !caller.abort.unconditional ->
+                                    |cverdict|::record_refusal(
+                                        verdict,
+                                        |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                        machine_idx,
+                                        block_idx,
+                                        inst_id,
+                                        |lpir|::CRASH_ABORT
+                                    ),
+                                called.guaranteed -> {
+                                    workspace.normal_path = false;
+                                },
+                                _ -> {}
+                            };
+                        }
                     };
                 }
             };
@@ -1732,7 +1772,22 @@ machine check_block(
             match {
                 blk.terminator_kind == |lpir|::TERM_NONE ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR, machine_idx, block_id, 0u32, 0u32),
+                blk.terminator_kind == |lpir|::TERM_CRASH -> {
+                    let routes: CrashContract = contract_for(workspace, machine_idx);
+                    let covered: bool = (blk.term_val_a == |lpir|::CRASH_TRAP && routes.trap.unconditional) || (blk.term_val_a == |lpir|::CRASH_ABORT
+                        && routes.abort.unconditional);
+                    match {
+                        !workspace.normal_path -> {},
+                        covered -> record_discharged_obligation(verdict),
+                        _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, machine_idx, block_id, 0, blk.term_val_a)
+                    };
+                },
                 blk.terminator_kind == |lpir|::TERM_RETURN -> {
+                    let routes: CrashContract = contract_for(workspace, machine_idx);
+                    match workspace.normal_path && routes.guaranteed {
+                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_NORMAL_RETURN, machine_idx, block_id, 0, 0),
+                        false -> {}
+                    };
                     match return_type != |tside|::TYPE_NONE && return_type != |tside|::TYPE_UNIT {
                         true -> {
                             check_ssa_use_at_terminator(blk.term_val_a, block_local_slot, machine_idx, block_id, workspace, verdict);
@@ -1782,6 +1837,57 @@ machine check_block(
         },
         false -> {}
     };
+
+    // Keep structural, SSA and storage checks on both arms. Only propagate
+    // crash and normal-return obligations along feasible control-flow edges.
+    match |cverdict|::is_ok(verdict) && workspace.normal_path && block_slot >= block_local_slot {
+        false -> {},
+        true -> {
+            let first: u64 = block_slot - block_local_slot;
+            match {
+                blk.terminator_kind == |lpir|::TERM_JUMP -> mark_successor(workspace, first, blk.term_target_true),
+                blk.terminator_kind == |lpir|::TERM_BRANCH -> {
+                    let condition: u64 = blk.term_val_a as u64;
+                    let known: bool = condition > 0 && condition <= program.inst_count as u64 && condition <= program.insts.length && program.insts[condition - 1].op == |lpir|::OP_CONST_BOOL
+                        && program.insts[condition - 1].imm_u64 <= 1;
+                    match known && condition > 0 && condition <= program.insts.length {
+                        true -> {
+                            let taken: u32 = match program.insts[condition - 1].imm_u64 == 1 {
+                                true -> blk.term_target_true,
+                                false -> blk.term_target_false
+                            };
+                            mark_successor(workspace, first, taken);
+                        },
+                        false -> {
+                            mark_successor(workspace, first, blk.term_target_true);
+                            mark_successor(workspace, first, blk.term_target_false);
+                        }
+                    };
+                },
+                _ -> {}
+            };
+        }
+    };
+
+    machine mark_successor(
+        workspace: @mutable MachineCheckWorkspace,
+        first: u64,
+        target: u32
+    ) {
+        let id: u64 = target as u64;
+        match id > first {
+            true -> {
+                let local_id: u64 = id - first;
+                match local_id > 0 && local_id <= MAX_MACHINE_BLOCKS {
+                    true -> {
+                        workspace.normal_entry[local_id - 1] = true;
+                    },
+                    false -> {}
+                };
+            },
+            false -> {}
+        };
+    }
 
     machine loop_insts(
         program: @|lpir|::LoweredProgram,
@@ -1867,6 +1973,89 @@ machine finalize_canonical_verdict(
 
 // Checks every lowered machine, CFG topology, block, instruction, local, loan,
 // and proof obligation in `program`.
+// Build the same-cause summaries once before checking calls, including
+// forward calls. Guarded coverage needs a proof of the site implication.
+machine collect_contracts(
+    program: @|lpir|::LoweredProgram,
+    workspace: @mutable MachineCheckWorkspace,
+    slot: u64,
+    limit: u64,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires slot <= limit && limit <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
+    terminates by limit - slot
+{
+    transition slot < limit && |cverdict|::is_ok(verdict) {
+        false -> {},
+        true -> {
+            workspace.contracts[slot] = summarize(program, (slot + 1) as u32, verdict);
+            collect_contracts(program, workspace, slot + 1, limit, verdict)
+        }
+    }
+
+    machine summarize(
+        program: @|lpir|::LoweredProgram,
+        machine_id: u32,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) -> CrashContract
+        requires program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
+    {
+        mutable rows: [|s6_crash|::CrashRouteRow; |lpir|::MAX_CRASH_ROUTES];
+        gather(program, machine_id, @mutable rows, 0, 0, false, verdict)
+    }
+
+    machine gather(
+        program: @|lpir|::LoweredProgram,
+        machine_id: u32,
+        rows: @mutable [|s6_crash|::CrashRouteRow; |lpir|::MAX_CRASH_ROUTES],
+        index: u64,
+        count: u64,
+        guaranteed: bool,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    ) -> CrashContract
+        requires count <= index && index <= program.crash_route_count && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
+        terminates by program.crash_route_count - index
+    {
+        transition index < program.crash_route_count {
+            false ->
+                CrashContract {
+                    trap: |s6_crash|::find_cause_route_summary(@rows[..], count, |lpir|::CRASH_TRAP as u64),
+                    abort: |s6_crash|::find_cause_route_summary(@rows[..], count, |lpir|::CRASH_ABORT as u64),
+                    guaranteed: guaranteed
+                },
+            true -> {
+                let row: |lpir|::LoweredCrashRoute = program.crash_routes[index];
+                transition {
+                    row.machine_id == 0 || row.machine_id > program.machine_count || (row.cause != |lpir|::CRASH_TRAP && row.cause != |lpir|::CRASH_ABORT) -> {
+                        |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, row.machine_id, 0, 0, row.cause);
+                        CrashContract { .. }
+                    },
+                    row.machine_id != machine_id -> gather(program, machine_id, rows, index + 1, count, guaranteed, verdict),
+                    _ -> {
+                        rows[count] = |s6_crash|::CrashRouteRow {
+                            cause: row.cause as u64,
+                            is_unconditional: row.unconditional,
+                            clause_id: index + 1
+                        };
+                        gather(program, machine_id, rows, index + 1, count + 1, guaranteed || row.guaranteed, verdict)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contract_for(
+    workspace: @MachineCheckWorkspace,
+    machine_id: u32
+) -> CrashContract {
+    let index: u64 = machine_id as u64;
+    match index > 0 && index <= |lpir|::MAX_LOWERED_MACHINES {
+        true -> workspace.contracts[index - 1],
+        false -> CrashContract { .. }
+    }
+}
+
 public machine check_lowered_program(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1874,11 +2063,12 @@ public machine check_lowered_program(
 ) {
     |cverdict|::init_checked_verdict(verdict);
     let machine_count: u64 = program.machine_count as u64;
-    transition machine_count <= |lpir|::MAX_LOWERED_MACHINES {
+    transition machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         true -> {
             mutable states: LocalStateTable;
             mutable workspace: MachineCheckWorkspace;
+            collect_contracts(program, @mutable workspace, 0, machine_count, verdict);
             loop_machines(program, typed, 0u64, machine_count, @mutable states, @mutable workspace, verdict);
             finalize_canonical_verdict(verdict);
         }
@@ -2052,6 +2242,7 @@ public machine check_lowered_program(
                         };
                         match reachable_block {
                             true -> {
+                                workspace.normal_path = block_local_slot == entry_local_slot || workspace.normal_entry[block_local_slot];
                                 workspace.dom_mask[block_local_slot] = compute_block_dominator_mask(block_local_slot, entry_local_slot, workspace);
                                 check_block(
                                     program,
