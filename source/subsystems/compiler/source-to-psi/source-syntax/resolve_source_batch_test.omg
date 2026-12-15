@@ -345,3 +345,27 @@ public machine test_field_names_belong_to_their_record_or_case_payload()
         check(workspace.resolved.symbol_kind[(prior - 1) as u64] == |side|::KIND_FIELD);
     }
 }
+
+public machine test_measure_is_not_silently_dropped_during_resolution()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "measure Counter::Rank lexicographic { value }";
+    mutable pages: [|batch|::ParsedSource; 1];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    pages[0].file = file(7, 0, bytes.length);
+    check(|syntax|::parse_page(bytes, 7u32, 1u32, false, @mutable pages[0].parsed) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(bytes, @pages[0].parsed.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_UNSUPPORTED_MATHEMATICS);
+    check(symbols.refusal.span_start == 17 && symbols.refusal.span_end == 21);
+    match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
+            check(source_id == 7 && refusal.kind == |side|::REFUSAL_UNSUPPORTED_MATHEMATICS);
+            check(refusal.span_start == 17 && refusal.span_end == 21);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
