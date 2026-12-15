@@ -295,11 +295,11 @@ public machine contains_accessor_leaf(
         terminates by unseen
     {
         match cur >= 1u64 {
-            false -> cur == leaf,
+            false -> false,
             _ -> {
                 let idx: u64 = cur - 1u64;
                 match idx < num_types && idx < types.length {
-                    false -> cur == leaf,
+                    false -> false,
                     _ ->
                         match (visited & bit_u64(idx)) != 0u64 {
                             true -> false,
@@ -385,7 +385,7 @@ public machine accessor_signature_matches(
 ) -> bool
     requires num_types <= MAX_TYPES && num_types <= types.length
 {
-    match !boundary.is_callable_role || !boundary.is_normal_return {
+    match kind > ACCESSOR_SWAP || !boundary.is_callable_role || !boundary.is_normal_return {
         true -> false,
         _ -> {
             let consumes: bool = kind == ACCESSOR_WRITE || kind == ACCESSOR_SWAP;
@@ -472,6 +472,11 @@ public machine validate_input_order(
             _ -> true
         }
     }
+}
+
+data PushChildrenResult [copy] {
+    sp: u64;
+    failed: bool;
 }
 
 /// 1:1 port of `contains_access_carrier_in_catalog` using an explicit stack
@@ -565,31 +570,36 @@ public machine contains_access_carrier(
         sp: u64,
         visited: u64,
         num_types: u64
-    ) -> u64
-        requires children.length <= 256u64 && stack.length == MAX_TYPES && sp <= MAX_TYPES && i <= len
-        ensures result <= MAX_TYPES
+    ) -> PushChildrenResult
+        requires children.length <= 256u64
+            && stack.length == MAX_TYPES
+            && sp <= MAX_TYPES
+            && start <= children.length
+            && len <= children.length - start
+            && i <= len
+        ensures result.sp <= MAX_TYPES
         terminates by len - i
     {
         transition i < len {
-            true ->
-                match start <= 256u64 && i <= 256u64 && start + i < children.length {
-                    false -> sp,
-                    _ -> {
-                        let cid: u64 = children[start + i];
-                        let already: bool = match cid >= 1u64 && cid - 1u64 < num_types {
-                            true -> (visited & bit_u64(cid - 1u64)) != 0u64,
-                            _ -> false
-                        };
-                        match !already && sp < MAX_TYPES {
+            true -> {
+                let cid: u64 = children[start + i];
+                let already: bool = match cid >= 1u64 && cid - 1u64 < num_types {
+                    true -> (visited & bit_u64(cid - 1u64)) != 0u64,
+                    _ -> false
+                };
+                match already {
+                    true -> push_children(children, start, len, i + 1u64, stack, sp, visited, num_types),
+                    false ->
+                        match sp < MAX_TYPES {
                             true -> {
                                 stack[sp] = cid;
                                 push_children(children, start, len, i + 1u64, stack, sp + 1u64, visited, num_types)
                             },
-                            _ -> push_children(children, start, len, i + 1u64, stack, sp, visited, num_types)
+                            false -> PushChildrenResult { sp: sp, failed: true }
                         }
-                    }
-                },
-            _ -> sp
+                }
+            },
+            _ -> PushChildrenResult { sp: sp, failed: false }
         }
     }
 
@@ -631,39 +641,42 @@ public machine contains_access_carrier(
                                             true -> true,
                                             _ -> {
                                                 let d: TypeDecl = types[idx];
-                                                match d.shape == SHAPE_RECORD && (d.storage == STORAGE_ACCESS_VIEW || d.storage == STORAGE_ACCESSOR) {
+                                                match d.shape > SHAPE_MIXED || (d.shape == SHAPE_RECORD && d.storage != STORAGE_PLAIN) {
                                                     true -> true,
                                                     _ ->
                                                         match d.shape == SHAPE_RECORD || d.shape == SHAPE_SUM || d.shape == SHAPE_MIXED {
-                                                            true -> {
-                                                                let next_sp: u64 = push_children(
-                                                                    children,
-                                                                    d.child_start,
-                                                                    d.child_len,
-                                                                    0u64,
-                                                                    stack,
-                                                                    top,
-                                                                    next_vis,
-                                                                    num_types
-                                                                );
-                                                                match 65u64 * next_unseen + next_sp < 65u64 * unseen + sp {
-                                                                    true ->
-                                                                        dfs(
-                                                                            types,
-                                                                            num_types,
+                                                            true ->
+                                                                match d.child_start <= children.length && d.child_len <= children.length - d.child_start {
+                                                                    false -> true,
+                                                                    true -> {
+                                                                        let pushed: PushChildrenResult = push_children(
                                                                             children,
-                                                                            plan_carrier_mask,
+                                                                            d.child_start,
+                                                                            d.child_len,
+                                                                            0u64,
                                                                             stack,
-                                                                            next_sp,
+                                                                            top,
                                                                             next_vis,
-                                                                            next_unseen
-                                                                        ),
-                                                                    _ -> true
-                                                                }
-                                                            },
+                                                                            num_types
+                                                                        );
+                                                                        match !pushed.failed && 65u64 * next_unseen + pushed.sp < 65u64 * unseen + sp {
+                                                                            true ->
+                                                                                dfs(
+                                                                                    types,
+                                                                                    num_types,
+                                                                                    children,
+                                                                                    plan_carrier_mask,
+                                                                                    stack,
+                                                                                    pushed.sp,
+                                                                                    next_vis,
+                                                                                    next_unseen
+                                                                                ),
+                                                                            _ -> true
+                                                                        }
+                                                                    }
+                                                                },
                                                             _ ->
-                                                                match d.shape == SHAPE_FIXED_ARRAY && (!d.has_literal_len || d.array_len != 0u64)
-                                                                        && top < MAX_TYPES {
+                                                                match d.shape == SHAPE_FIXED_ARRAY && (!d.has_literal_len || d.array_len != 0u64) {
                                                                     true -> {
                                                                         stack[top] = d.array_element;
                                                                         match 65u64 * next_unseen + (top + 1u64) < 65u64 * unseen + sp {
