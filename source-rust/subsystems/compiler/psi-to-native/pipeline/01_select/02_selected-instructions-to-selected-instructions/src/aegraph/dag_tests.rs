@@ -894,27 +894,40 @@ fn selected_input_range(input: u32, upper: i128) -> selected_instructions::Selec
     }
 }
 
+fn byte_extension_program(
+    target: NativeTarget,
+    copy_input: bool,
+    ranges: selected_instructions::SelectedValueRanges,
+) -> (
+    selected_instructions::SelectedProgram,
+    ValidatedTargetRegisterEnvironment,
+) {
+    use std::sync::Arc;
+
+    let (function, environment, _, _) = extend_byte_then_invert(target, copy_input);
+    let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+    plan.target = target;
+    plan.entry = function.machine;
+    plan.contracts = Arc::new(
+        selected_instructions::SelectedProgramContracts::default()
+            .with_selected_value_ranges(vec![(function.machine, Arc::new(ranges))]),
+    );
+    plan.functions = vec![function].into();
+    let program = selected_instructions::SelectedProgram {
+        work_schedule: plan.work_schedule,
+        plan: Arc::new(plan),
+        optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
+    };
+    (program, environment)
+}
+
 #[test]
 fn baseline_graph_uses_selected_ranges_only_when_the_word_fits() {
     use selected_instructions::SelectedInstructionKind as Kind;
-    use std::sync::Arc;
 
     let target = NativeTarget::linux_x64();
     let normalize = |copy_input, ranges| {
-        let (function, environment, _, _) = extend_byte_then_invert(target, copy_input);
-        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
-        plan.target = target;
-        plan.entry = function.machine;
-        plan.contracts = Arc::new(
-            selected_instructions::SelectedProgramContracts::default()
-                .with_selected_value_ranges(vec![(function.machine, Arc::new(ranges))]),
-        );
-        plan.functions = vec![function].into();
-        let mut program = selected_instructions::SelectedProgram {
-            work_schedule: plan.work_schedule,
-            plan: Arc::new(plan),
-            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([2; 32]),
-        };
+        let (mut program, environment) = byte_extension_program(target, copy_input, ranges);
         crate::selected_rewrites::vector_promotion::normalize_baseline_addressing(
             &mut program,
             &environment,
@@ -975,4 +988,54 @@ fn selected_value_ranges_seed_aegraph_and_without_selected_drops_them() {
         "redundant ZeroExtendU8 must be elided using SelectedValueRanges: {:?}",
         function.blocks[0].instructions
     );
+}
+
+#[test]
+fn bounded_search_consumes_current_ranges_and_invalidates_rewritten_registers() {
+    use crate::selected_rewrites::structural_rewrites::checks;
+    use optimization_core::{Optimization, OptimizationSelections};
+    use selected_instructions::{SelectedInstructionKind as Kind, StagedOptimizedCustodyCore};
+
+    let selections =
+        OptimizationSelections::new([Optimization::SelectedBoundedExactExtraction]).unwrap();
+    for target in [NativeTarget::linux_x64(), NativeTarget::linux_arm64()] {
+        for (input, upper, redundant) in [(0, 255, true), (0, 256, false), (1, 255, false)] {
+            let (program, environment) =
+                byte_extension_program(target, false, selected_input_range(input, upper));
+            let custody = StagedOptimizedCustodyCore {
+                psi: program.plan.psi,
+                target,
+                entry: program.plan.entry,
+                selection: optimization_core::OptimizationSelectionIdentity::from_bytes([3; 32]),
+                budget_per_pass: optimization_core::OptimizationWorkBudget::new(1, 1, 1, 1, 1)
+                    .unwrap(),
+                optimization_unit: program.optimization_unit,
+                work_schedule: program.work_schedule,
+                register_environment: environment.identity(),
+            };
+            let run = checks::run_structural_rewrites(&program, custody, &environment, &selections)
+                .unwrap()
+                .unwrap();
+            checks::validate_structural_rewrites(&run).unwrap();
+            let output = run.output();
+            let rewritten = output.function(output.entry).unwrap();
+            selected_instructions::verify_selected_function_invariants(rewritten).unwrap();
+            let kinds = rewritten.blocks[0]
+                .instructions
+                .iter()
+                .map(|row| row.kind)
+                .collect::<Vec<_>>();
+            if redundant {
+                assert_eq!(kinds, [Kind::BitwiseNotI64]);
+                assert!(
+                    output
+                        .contracts
+                        .selected_value_ranges(output.entry)
+                        .is_none()
+                );
+            } else {
+                assert_eq!(kinds, [Kind::ZeroExtendU8, Kind::BitwiseNotI64]);
+            }
+        }
+    }
 }

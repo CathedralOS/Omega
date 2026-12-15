@@ -102,9 +102,10 @@ impl StructuralRewrite {
                 );
                 model.search = policy.resolved();
                 for function in functions {
+                    // Each preceding stage invalidates register ranges for changed bodies.
+                    // The surviving intervals name this exact input until we rewrite it.
                     let ranges =
-                        crate::aegraph::EntryRanges::for_machine(contracts, function.machine)
-                            .and_then(crate::aegraph::EntryRanges::without_selected);
+                        crate::aegraph::EntryRanges::for_machine(contracts, function.machine);
                     if crate::aegraph::optimize_function_aegraph_with_model(
                         function,
                         environment,
