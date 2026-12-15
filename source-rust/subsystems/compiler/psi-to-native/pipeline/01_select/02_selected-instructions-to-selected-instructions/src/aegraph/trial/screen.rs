@@ -1,0 +1,169 @@
+//! Rank complete ordinary outcomes before allocation. Only the bounded
+//! frontier may decide whether to keep any of these inputs.
+use super::{Arc, Architecture, Mutex, SelectedInstruction, Trial, byte_cost};
+use crate::aegraph::SelectedInstructionKind;
+use std::cmp::Reverse;
+
+#[derive(Debug, Clone)]
+struct Candidate {
+    key: String,
+    width: usize,
+    saving: u64,
+    copies: usize,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Screen {
+    eligible: usize,
+    widest: Option<Candidate>,
+    copies: Vec<Candidate>,
+}
+
+impl Screen {
+    fn consider(&mut self, candidate: Candidate, original_copies: usize) {
+        self.eligible += 1;
+        let width_order = |row: &Candidate| (Reverse(row.width), row.saving);
+        if self.widest.as_ref().is_none_or(|current| {
+            (width_order(&candidate), &candidate.key) < (width_order(current), &current.key)
+        }) {
+            self.widest = Some(candidate.clone());
+        }
+        if candidate.copies > 0 && candidate.copies < original_copies {
+            self.copies.push(candidate);
+            self.copies.sort_unstable_by(|left, right| {
+                (Reverse(left.copies), left.saving, &left.key).cmp(&(
+                    Reverse(right.copies),
+                    right.saving,
+                    &right.key,
+                ))
+            });
+            // The widest may take a copy slot. Keep one spare.
+            self.copies.truncate(3);
+        }
+    }
+
+    fn keys(&self) -> Vec<String> {
+        let mut keys = Vec::new();
+        for candidate in self.widest.iter().chain(&self.copies) {
+            if !keys.contains(&candidate.key) {
+                keys.push(candidate.key.clone());
+                if keys.len() == 3 {
+                    break;
+                }
+            }
+        }
+        keys
+    }
+}
+
+fn copies(rows: &[SelectedInstruction]) -> usize {
+    rows.iter()
+        .filter(|row| matches!(row.kind, SelectedInstructionKind::CopyI64))
+        .count()
+}
+
+pub(super) fn observe(
+    key: &str,
+    arch: Architecture,
+    input: &[SelectedInstruction],
+    output: &[SelectedInstruction],
+) {
+    let Some(before) = byte_cost::sequence_bytes(arch, input) else {
+        return;
+    };
+    let Some(after) = byte_cost::sequence_bytes(arch, output) else {
+        return;
+    };
+    if before > after
+        && let Some(trial) = worker_budget::experiment::<Trial>()
+        && let Some(screen) = &trial.screen
+        && let Ok(mut screen) = screen.lock()
+    {
+        screen.consider(
+            Candidate {
+                key: key.to_owned(),
+                width: input.len(),
+                saving: before - after,
+                copies: copies(output),
+            },
+            copies(input),
+        );
+    }
+}
+
+/// Collect one shortlist in the current worker pool, independent of visit order.
+pub struct GraphScreen {
+    screen: Arc<Mutex<Screen>>,
+    _scope: worker_budget::Experiment,
+}
+
+impl GraphScreen {
+    pub fn begin() -> Option<Self> {
+        let screen = Arc::new(Mutex::new(Screen::default()));
+        let mut trial = Trial::parse("observe")?;
+        trial.mode = "screen".to_owned();
+        trial.screen = Some(screen.clone());
+        let scope = worker_budget::begin_experiment(Arc::new(trial))?;
+        Some(Self {
+            screen,
+            _scope: scope,
+        })
+    }
+
+    pub fn finish(self) -> Option<Vec<String>> {
+        let screen = self.screen.lock().ok()?;
+        let keys = screen.keys();
+        eprintln!("frontier screen eligible={} keys={keys:?}", screen.eligible);
+        Some(keys)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortlist_is_bounded_distinct_and_independent_of_order() {
+        let rows = [
+            ("wide", 12, 6, 1),
+            ("tie", 12, 7, 1),
+            ("other", 7, 2, 5),
+            ("best", 8, 1, 5),
+            ("also", 6, 2, 5),
+            ("unchanged", 10, 2, 8),
+        ];
+        for offset in 0..rows.len() {
+            let mut screen = Screen::default();
+            assert!(screen.keys().is_empty());
+            for &(key, width, saving, copies) in rows.iter().cycle().skip(offset).take(rows.len()) {
+                screen.consider(
+                    Candidate {
+                        key: key.into(),
+                        width,
+                        saving,
+                        copies,
+                    },
+                    8,
+                );
+            }
+            assert_eq!(screen.keys(), ["wide", "best", "also"]);
+        }
+    }
+
+    #[test]
+    fn overlapping_winner_leaves_two_copy_slots() {
+        let mut screen = Screen::default();
+        for copies in 0..=4 {
+            screen.consider(
+                Candidate {
+                    key: copies.to_string(),
+                    width: copies + 2,
+                    saving: 4,
+                    copies,
+                },
+                5,
+            );
+        }
+        assert_eq!(screen.keys(), ["4", "3", "2"]);
+    }
+}

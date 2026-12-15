@@ -3,6 +3,8 @@
 use super::{Architecture, SelectedInstruction, TargetCostModel, byte_cost};
 
 use std::sync::{Arc, Mutex, OnceLock};
+mod screen;
+pub use screen::GraphScreen;
 
 #[derive(Debug, Default)]
 struct Observation {
@@ -69,6 +71,7 @@ struct Trial {
     mode: String,
     sites: Vec<String>,
     keep_mask: usize,
+    screen: Option<Arc<Mutex<screen::Screen>>>,
     comparison: Option<Mutex<Vec<Observation>>>,
 }
 
@@ -103,6 +106,7 @@ impl Trial {
             mode: mode.to_owned(),
             sites,
             keep_mask: 0,
+            screen: None,
             comparison: None,
         })
     }
@@ -179,6 +183,19 @@ impl Decision {
             _ => {}
         }
         model
+    }
+
+    pub(super) fn screen(
+        &self,
+        arch: Architecture,
+        input: &[SelectedInstruction],
+        selected: Option<&[SelectedInstruction]>,
+    ) {
+        if self.mode == "screen"
+            && let Some(output) = selected
+        {
+            screen::observe(&self.key, arch, input, output);
+        }
     }
 
     pub(super) fn outcome(&self, selected: Option<&[SelectedInstruction]>) {
