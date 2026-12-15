@@ -1,0 +1,231 @@
+// End-to-end positive and negative twin tests for the complete 5-stage
+// canonical Omega-written `psi-to-native` pipeline (Stages 00 -> 01 -> 02 -> 03 -> 04)
+// across Linux ELF64 (x86-64 + ARM64), Windows PE64 (x86-64), and signed macOS Mach-O (ARM64).
+
+use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use canonical_native_pipeline.omg as driver;
+
+public data CanonicalNativeTestBufs {
+    input_program: |abstract_ir|::AdmittedNativeInputProgram;
+    workspace: |driver|::CanonicalNativeWorkspace;
+    image_output: [u8; 65536];
+}
+
+public data CanonicalNativeTestFn = machine(bufs: @mutable CanonicalNativeTestBufs) crashes? Trap;
+
+public machine with_canonical_native_bufs<const Test: CanonicalNativeTestFn>()
+    crashes? Trap
+{
+    mutable bufs: CanonicalNativeTestBufs;
+    Test(@mutable bufs);
+}
+
+public trait CanonicalNativePipelineTests {
+    machine run(
+        bufs: @mutable CanonicalNativeTestBufs
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine seed_constant_add_input(
+    input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    target_arch: u8
+) {
+    input.target_arch = target_arch;
+    input.entry_machine_id = 1u64;
+    input.entry_custody = |abstract_ir|::AdmittedEntryCustodyInput {
+        custody_kind: 1u32,
+        custody_package_id: 0u32,
+        trait_has_package: false,
+        trait_package_id: 0u32,
+        slot_has_boundary_schema: true,
+        slot_boundary_schema_id: 10u32,
+        trait_name_id: 10u32,
+        boundary_kind: 2u64,
+        execution_kind: 1u64,
+        semantic_declaration_hash: 1001u64,
+        machine_identity_hash: 2002u64,
+        callable_identity_hash: 3003u64
+    };
+    input.calling_policy = |abstract_ir|::AdmittedCallingPolicyInput {
+        has_declaration: true,
+        declaration_identifier: 42u64,
+        instance_count: 1u64,
+        declared_default_eligible: true,
+        abi_identifier: 7u64,
+        declaring_application_identifier: 100u64,
+        owner_application_identifier: 100u64,
+        has_owner_filter: false,
+        binding_kind: 0u8,
+        entry_control: 0u8,
+        syscall_immediate: 0u32,
+        settled_count: 1u64,
+        settled_abi_0: 7u64,
+        settled_target_0: (target_arch as u64) + 1u64,
+        settled_owner_0: 100u64,
+        settled_app_0: 700u64,
+        settled_abi_1: 0u64,
+        settled_target_1: 0u64,
+        settled_owner_1: 0u64,
+        settled_app_1: 0u64,
+        policy_instance_count: 0u64,
+        policy_declaring_app_0: 0u64
+    };
+    input.function_count = 1u64;
+    input.block_count = 1u64;
+    input.operation_count = 3u64;
+    input.functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
+        parameter_count: 0u64,
+        result_kind: 1u8,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        blocks_start: 0u64,
+        blocks_len: 1u64
+    };
+    input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
+        block_id: 1u64,
+        scalar_param_count: 0u64,
+        structural_param_count: 0u64,
+        operations_start: 0u64,
+        operations_len: 3u64,
+        terminator_kind: |abstract_ir|::ADMIT_TERM_RETURN_VALUE,
+        terminator_value_id: 3u64,
+        terminator_return_kind: 1u8,
+        true_target_block: 0u64,
+        false_target_block: 0u64,
+        edge_scalar_arg_count: 0u64,
+        edge_structural_arg_count: 0u64
+    };
+    // v1 = 19; v2 = 23; v3 = v1 + v2; return v3
+    input.operations[0u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 19u64,
+        scalar_application_kind: 1u8,
+        carrier_matches_result: true,
+        ..
+    };
+    input.operations[1u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 23u64,
+        scalar_application_kind: 1u8,
+        carrier_matches_result: true,
+        ..
+    };
+    input.operations[2u64] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        result_value_id: 3u64,
+        left_value_id: 1u64,
+        right_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        overflow_policy: 0u8,
+        scalar_application_kind: 1u8,
+        carrier_matches_result: true,
+        ..
+    };
+}
+
+public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    seed_constant_add_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+
+    // 1. Linux x86-64 ELF64 through all 5 stages.
+    let linux_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(linux_res.admitted && linux_res.failed_stage == |driver|::STAGE_NONE);
+    require_ok(linux_res.abstract_operation_count == 3u64);
+    require_ok(linux_res.selected_instruction_count == 3u64);
+    require_ok(linux_res.allocated_vreg_count == 3u64);
+    require_ok(linux_res.encoded_instruction_count == 4u64);
+    require_ok(linux_res.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
+
+    // 2. Windows x86-64 PE64 through all 5 stages.
+    let win_res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(win_res.admitted && win_res.object_format == |target_profile_mod|::FMT_COFF);
+    require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
+}
+
+public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    seed_constant_add_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+
+    // 1. Linux ARM64 ELF64 through all 5 stages.
+    let linux_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(linux_arm.admitted && linux_arm.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
+
+    // 2. macOS ARM64 ad-hoc signed Mach-O through all 5 stages.
+    let macos_arm: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(macos_arm.admitted && macos_arm.object_format == |target_profile_mod|::FMT_MACHO);
+    require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
+}
+
+public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    seed_constant_add_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    let bad_profile: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_profile.admitted && bad_profile.failed_stage == |driver|::STAGE_ALLOCATE);
+    require_ok(bad_profile.image_byte_length == 0u64);
+}

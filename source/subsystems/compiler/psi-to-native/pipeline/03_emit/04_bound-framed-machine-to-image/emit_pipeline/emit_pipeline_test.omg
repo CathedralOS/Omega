@@ -1,0 +1,203 @@
+// Positive and negative twin tests for Stage 04 `emit_native_pipeline`
+// (`BoundFramedMachineProgram` -> ELF64, PE64, and ad-hoc signed Mach-O images).
+
+use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
+use {backend_target}/target_profile.omg as target_profile_mod;
+use emit_pipeline.omg as emitter;
+
+public data EmitTestBuffers {
+    bound: |bound_ir|::BoundFramedMachineProgram;
+    workspace: |emitter|::EmitPipelineWorkspace;
+    image_output: [u8; 65536];
+}
+
+public data EmitTestFn = machine(bufs: @mutable EmitTestBuffers) crashes? Trap;
+
+public machine with_emit_bufs<const Test: EmitTestFn>()
+    crashes? Trap
+{
+    mutable bufs: EmitTestBuffers;
+    Test(@mutable bufs);
+}
+
+public trait EmitPipelineTests {
+    machine run(
+        bufs: @mutable EmitTestBuffers
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine seed_bound_add_constants(
+    arch: u8,
+    bound: @mutable |bound_ir|::BoundFramedMachineProgram
+) {
+    bound.admitted = true;
+    bound.refusal_code = |bound_ir|::ALLOC_OK;
+    bound.target_arch = arch;
+    bound.entry_machine_id = 1u64;
+    bound.function_count = 1u64;
+    bound.block_count = 1u64;
+    bound.instruction_count = 3u64;
+    bound.functions[0] = |bound_ir|::BoundFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 0u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        frame_size_bytes: 0u64,
+        ..
+    };
+    bound.blocks[0] = |bound_ir|::BoundBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 3u64
+    };
+    bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_preg: 0u8,
+        source_left_preg: |bound_ir|::PHYS_REG_NONE,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        immediate_value: 19u64,
+        ..
+    };
+    bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_preg: 1u8,
+        source_left_preg: |bound_ir|::PHYS_REG_NONE,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        immediate_value: 23u64,
+        ..
+    };
+    bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        destination_preg: 2u8,
+        source_left_preg: 0u8,
+        source_right_preg: 1u8,
+        ..
+    };
+    bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 2u8,
+        ..
+    };
+}
+
+public machine test_emit_x86_64_elf_and_pe_images(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+
+    // 1. Linux x86-64 ELF64 static executable.
+    let elf_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(elf_img.admitted && elf_img.status == |emitter|::EMIT_OK);
+    require_ok(elf_img.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(elf_img.encoded_instruction_count == 4u64);
+    require_ok(elf_img.text_byte_length > 0u64 && elf_img.image_byte_length > 4096u64);
+    require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
+
+    // 2. Windows x86-64 PE64 executable.
+    let pe_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(pe_img.admitted && pe_img.status == |emitter|::EMIT_OK);
+    require_ok(pe_img.object_format == |target_profile_mod|::FMT_COFF);
+    require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
+    require_ok(bufs.image_output[128] == 80u8 && bufs.image_output[129] == 69u8 && bufs.image_output[130] == 0u8 && bufs.image_output[131] == 0u8);
+}
+
+public machine test_emit_aarch64_elf_and_signed_macho_images(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
+
+    // 1. Linux ARM64 ELF64 executable.
+    let elf_arm: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(elf_arm.admitted && elf_arm.status == |emitter|::EMIT_OK);
+    require_ok(elf_arm.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
+
+    // 2. macOS ARM64 ad-hoc signed Mach-O executable.
+    let macho_arm: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(macho_arm.admitted && macho_arm.status == |emitter|::EMIT_OK);
+    require_ok(macho_arm.object_format == |target_profile_mod|::FMT_MACHO);
+    require_ok(macho_arm.image_byte_length > 16384u64);
+    require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
+}
+
+public machine test_emit_refuses_unadmitted_arch_mismatch_and_bad_preg(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+
+    // 1. Unadmitted bound program fails closed.
+    bufs.bound.admitted = false;
+    let r1: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!r1.admitted && r1.status == |emitter|::EMIT_REFUSAL_NOT_ADMITTED);
+
+    // 2. Arch mismatch (x86-64 bound program with macOS ARM64 profile) fails closed.
+    bufs.bound.admitted = true;
+    let r2: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!r2.admitted && r2.status == |emitter|::EMIT_REFUSAL_ARCH_MISMATCH);
+
+    // 3. Invalid physical register fails closed.
+    bufs.bound.instructions[0].destination_preg = |bound_ir|::PHYS_REG_NONE;
+    let r3: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!r3.admitted && r3.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+}
