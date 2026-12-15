@@ -612,10 +612,10 @@ fn parse_static_argument_list<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> Result<Option<(StaticCallArguments, Input<'tokens, 'source>)>, ParseError> {
     let mut cursor = input.take_punctuation(PunctuationKind::Less, "<")?;
-    let mut lifetime_arguments = Vec::new();
+    let mut lifetimes = Vec::new();
     let mut arguments = Vec::new();
     loop {
-        if cursor.at_punctuation(PunctuationKind::Apostrophe) {
+        let (argument, rest) = if cursor.at_punctuation(PunctuationKind::Apostrophe) {
             if !arguments.is_empty() {
                 return Err(cursor.error_here(
                     "lifetime arguments precede type, const, and static-machine arguments",
@@ -623,33 +623,40 @@ fn parse_static_argument_list<'tokens, 'source>(
             }
             cursor = cursor.take_punctuation(PunctuationKind::Apostrophe, "'")?;
             let (lifetime, rest) = cursor.take_identifier()?;
-            lifetime_arguments.push(lifetime);
-            cursor = rest;
+            lifetimes.push(lifetime);
+            (None, rest)
         } else {
             let Some((argument, rest)) = try_parse_static_argument(syntax_trees, cursor)? else {
                 return Ok(None);
             };
-            arguments.push(argument);
-            cursor = rest;
-        }
+            (Some(argument), rest)
+        };
 
-        if cursor.at_punctuation(PunctuationKind::Comma) {
-            cursor = cursor.take_punctuation(PunctuationKind::Comma, ",")?;
-            if !cursor.at_punctuation(PunctuationKind::Greater) {
-                continue;
-            }
+        let after_comma = rest.take_comma()?;
+        cursor = after_comma.unwrap_or(rest);
+        if cursor.at_punctuation(PunctuationKind::Greater) {
+            let rest = cursor.take_punctuation(PunctuationKind::Greater, ">")?;
+            // A trailing comma still leaves a single operand. Build its final
+            // slice directly, including when lifetimes precede it.
+            let arguments: Box<[StaticMachineArgument]> = match argument {
+                Some(only) if arguments.is_empty() => Box::new([only]),
+                last => {
+                    arguments.extend(last);
+                    arguments.into_boxed_slice()
+                }
+            };
+            return Ok(Some((
+                StaticCallArguments {
+                    lifetimes: lifetimes.into_boxed_slice(),
+                    arguments,
+                },
+                rest,
+            )));
         }
-        if !cursor.at_punctuation(PunctuationKind::Greater) {
+        if after_comma.is_none() {
             return Ok(None);
         }
-        cursor = cursor.take_punctuation(PunctuationKind::Greater, ">")?;
-        return Ok(Some((
-            StaticCallArguments {
-                lifetimes: lifetime_arguments.into_boxed_slice(),
-                arguments: arguments.into_boxed_slice(),
-            },
-            cursor,
-        )));
+        arguments.extend(argument);
     }
 }
 

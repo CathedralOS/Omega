@@ -240,6 +240,9 @@ machine test_evidence_projection_fits_a_full_path_page()
     mutable table: |values|::ExpressionTable;
     mutable static_lists: |static_calls|::Pending;
     table.path_count = table.path_members.length as u32;
+    // The projection is complete at the closing angle. No scratch slot
+    // should be needed even when the enclosing list owns the whole stack.
+    static_lists.count = static_lists.items.length;
     let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
     let result: |static_calls|::Result = |static_calls|::try_parse_static_machine_arguments(
         source,
@@ -252,6 +255,7 @@ machine test_evidence_projection_fits_a_full_path_page()
     );
     check(result in |static_calls|::Result::Call);
     check((table.path_count as u64) == table.path_members.length && table.static_count == 1);
+    check(static_lists.count == static_lists.items.length);
     check(table.static_arguments[0] in |values|::StaticMachineArgument::EvidenceProjection);
 }
 
@@ -345,6 +349,51 @@ machine test_refused_proof_selector_suffix_preserves_the_next_slot()
             crash Trap;
         }
     }
+}
+
+machine test_single_static_argument_finishes_inside_the_last_pending_owner()
+    satisfies ExpressionListTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "::<'scope,Buffer<Entry,>>()";
+    mutable stream: |tokens|::CompactTokenStream;
+    |tokens|::stream_init(@mutable stream, source.length as u32);
+    let less: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS;
+    let greater: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_GREATER;
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COLON_COLON, 0u32));
+    check(|tokens|::stream_push_raw(@mutable stream, less, 2u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::PUNCT_BASE + |punctuation|::PUNCT_APOSTROPHE, 3u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 4u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COMMA, 9u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 10u32));
+    check(|tokens|::stream_push_raw(@mutable stream, less, 16u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |tokens|::KIND_IDENTIFIER, 17u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_COMMA, 22u32));
+    check(|tokens|::stream_push_raw(@mutable stream, greater, 23u32));
+    check(|tokens|::stream_push_raw(@mutable stream, greater, 24u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_LEFT_PAREN, 25u32));
+    check(|tokens|::stream_push_raw(@mutable stream, |input|::PUNCT_RIGHT_PAREN, 26u32));
+    |tokens|::stream_finish(@mutable stream);
+    let start: |input|::ParserCursor = |input|::cursor_new(@stream, 1u32);
+    mutable table: |values|::ExpressionTable;
+    mutable pending: |static_calls|::Pending;
+    let first: u64 = pending.items.length - 1;
+    pending.count = first;
+    let callee: |rel|::PageHandle = |rel|::PageHandle { .. };
+    match |static_calls|::try_parse_static_machine_arguments(source, @stream, start, 7u32, @mutable pending, @mutable table, callee) {
+        |static_calls|::Result::Call { items, opening } -> {
+            check(items.lifetimes.count == 1 && items.arguments.start.arena_index == 2 && items.arguments.count == 1 && opening.pos == 11);
+        },
+        _ -> check(false)
+    };
+    check(pending.count == first && pending.depth == 0 && table.static_count == 2 && table.lifetime_count == 1);
+    match table.static_arguments[1] {
+        |values|::StaticMachineArgument::Name { application,.. } -> {
+            check(application.arguments.start.arena_index == 1 && application.arguments.start.generation == 7 && application.arguments.count == 1);
+            check(application.lifetime_arguments.count == 0);
+        },
+        _ -> check(false)
+    };
 }
 
 machine test_nested_static_arguments_respect_the_available_page_tail()
