@@ -1,0 +1,71 @@
+// LocalProjectPreparation::for_staged_entry splits the invocation before
+// canonicalization. Only the parent can be resolved through filesystem links.
+// A zero parent length means ".". A missing name is reported after the
+// parent has been resolved, as in prepare_project.rs.
+public data StagedEntry [copy] {
+    parent_end: u64;
+    name_start: u64;
+    name_end: u64;
+}
+
+machine separator(
+    byte: u8,
+    windows: bool
+) -> bool {
+    byte == 47u8 || (windows && byte == 92u8)
+}
+
+// Equivalent to Path::parent and Path::file_name on ordinary host paths.
+// Ignore trailing separators and ./ components, but never collapse "..".
+public machine staged_entry(
+    path: @[u8],
+    windows: bool
+) -> StagedEntry {
+    let prefix: u64 = match windows && path.length >= 2 && path[1] == 58u8 {
+        true -> 2u64,
+        false -> 0u64
+    };
+    let end: u64 = trim(path, path.length, prefix, windows);
+    transition end <= prefix || end > path.length {
+        true -> StagedEntry { parent_end: prefix, name_start: 0, name_end: 0 },
+        false -> {
+            let start: u64 = component(path, end, prefix, windows);
+            let parent: u64 = trim(path, start, prefix, windows);
+            transition {
+                start >= end || (end - start == 2 && path[start] == 46u8 && path[start + 1] == 46u8) ->
+                    StagedEntry { parent_end: parent, name_start: 0, name_end: 0 },
+                _ -> StagedEntry { parent_end: parent, name_start: start, name_end: end }
+            }
+        }
+    }
+}
+
+machine trim(
+    path: @[u8],
+    end: u64,
+    prefix: u64,
+    windows: bool
+) -> u64
+    terminates by end
+{
+    transition {
+        end <= prefix || end > path.length -> end,
+        separator(path[end - 1], windows) && end - 1 > prefix -> trim(path, end - 1, prefix, windows),
+        path[end - 1] == 46u8 && (end - 1 == prefix || (end >= 2 && separator(path[end - 2], windows))) -> trim(path, end - 1, prefix, windows),
+        _ -> end
+    }
+}
+
+machine component(
+    path: @[u8],
+    end: u64,
+    prefix: u64,
+    windows: bool
+) -> u64
+    terminates by end
+{
+    transition {
+        end <= prefix || end > path.length || separator(path[end - 1], windows) -> end,
+        _ -> component(path, end - 1, prefix, windows)
+    }
+}
