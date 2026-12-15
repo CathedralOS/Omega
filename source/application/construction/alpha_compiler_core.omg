@@ -1457,6 +1457,200 @@ public machine check_byte_return(
     };
 }
 
+// A single-operation return uses the parameter values at entry. Compare
+// the extreme operands without evaluating an overflowing intermediate.
+// Keep wrapping conversions and expressions under local guards separate.
+public machine check_word_return(
+    st: @mutable CompilerState,
+    clauses: u64
+) {
+    let kind: u64 = st.cur_result_slot;
+    match st.err == 0 && st.tok_kind == TK_LBRACE && st.v_count > 0 && (kind == SCALAR_U32 || kind == SCALAR_U64) {
+        true -> {
+            let saved: u64 = st.tok_start;
+            let limit: u64 = match kind == SCALAR_U32 {
+                true -> 4294967295,
+                _ -> 18446744073709551615
+            };
+            rank_token(st, PKT_CAP, MAX_OPS);
+            let left: u64 = word_operand(st, kind);
+            let x: u64 = st.tok_val;
+            rank_token(st, PKT_CAP, MAX_OPS);
+            let op: u64 = st.tok_kind;
+            match left <= MAX_VARS && (op == TK_PLUS || op == TK_MINUS || op == TK_STAR) {
+                true -> {
+                    rank_token(st, PKT_CAP, MAX_OPS);
+                    let right: u64 = word_operand(st, kind);
+                    let y: u64 = st.tok_val;
+                    rank_token(st, PKT_CAP, MAX_OPS);
+                    match st.tok_kind == TK_RBRACE && right <= MAX_VARS && (left < MAX_VARS || right < MAX_VARS) && (op != TK_MINUS || left != right) {
+                        true -> {
+                            let lo: u64 = word_extreme(st, clauses, left, x, op == TK_MINUS, limit);
+                            let hi: u64 = word_extreme(st, clauses, right, y, false, limit);
+                            match !word_fits(op, lo, hi, limit) {
+                                true -> set_err(st, ERR_CHECKING),
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            };
+            st.pos = saved;
+            next_tok(st);
+        },
+        _ -> {}
+    };
+}
+
+// MAX_VARS denotes a literal. A larger value leaves the expression to
+// ordinary checking, including casts and arithmetic with mixed carriers.
+machine word_operand(
+    st: @CompilerState,
+    kind: u64
+) -> u64 {
+    transition {
+        st.tok_kind == TK_INT -> MAX_VARS,
+        st.tok_kind == TK_IDENT -> {
+            let slot: u64 = find_var(st, st.tok_start, st.tok_len);
+            transition slot < MAX_VARS && st.v_kind[slot] == kind {
+                true -> slot,
+                _ -> MAX_VARS + 1
+            }
+        },
+        _ -> MAX_VARS + 1
+    }
+}
+
+machine word_fits(
+    op: u64,
+    x: u64,
+    y: u64,
+    limit: u64
+) -> bool {
+    transition {
+        x > limit || y > limit -> false,
+        op == TK_MINUS -> x >= y,
+        op == TK_PLUS && y <= limit -> x <= limit - y,
+        _ -> product_fits(x, y, limit, 64)
+    }
+}
+
+// Compare x * y to limit with at most one step per bit. Decrement
+// the available room for a set low bit, then halve both sides. This
+// never multiplies the operands and uses only a literal divisor.
+machine product_fits(
+    x: u64,
+    y: u64,
+    limit: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition {
+        y == 0 -> true,
+        x <= limit && fuel > 0 -> {
+            let room: u64 = match y % 2 == 1 {
+                true -> limit - x,
+                _ -> limit
+            };
+            product_fits(x, y / 2, room / 2, fuel - 1)
+        },
+        _ -> false
+    }
+}
+
+machine word_extreme(
+    st: @mutable CompilerState,
+    clauses: u64,
+    slot: u64,
+    value: u64,
+    lower: bool,
+    limit: u64
+) -> u64 {
+    transition slot < MAX_VARS {
+        true -> {
+            st.pos = clauses;
+            next_tok(st);
+            let initial: u64 = match lower {
+                true -> 0,
+                _ -> limit
+            };
+            word_bounds(st, slot, lower, initial, limit, MAX_OPS)
+        },
+        _ -> value
+    }
+}
+
+// Intersect simple entry bounds. A different contract may prove the
+// operation in another way. Give this check a neutral endpoint then.
+machine word_bounds(
+    st: @mutable CompilerState,
+    slot: u64,
+    lower: bool,
+    prior: u64,
+    limit: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    let neutral: u64 = match lower {
+        true -> limit,
+        _ -> 0
+    };
+    transition {
+        st.tok_kind == TK_LBRACE -> prior,
+        fuel == 0 -> neutral,
+        tok_is10(st, 116, 101, 114, 109, 105, 110, 97, 116, 101, 115) -> {
+            next_tok(st);
+            transition st.tok_kind == TK_QUEST {
+                true -> {
+                    next_tok(st);
+                    word_bounds(st, slot, lower, prior, limit, fuel - 1)
+                },
+                _ -> neutral
+            }
+        },
+        span_is(st, st.tok_start, st.tok_len, "requires") || st.tok_kind == TK_COMMA || st.tok_kind == TK_ANDAND -> {
+            next_tok(st);
+            let name: u64 = find_var(st, st.tok_start, st.tok_len);
+            next_tok(st);
+            let op: u64 = st.tok_kind;
+            next_tok(st);
+            let bound: u64 = st.tok_val;
+            transition name < MAX_VARS && st.tok_kind == TK_INT && bound <= limit && (op == TK_EQEQ || op == TK_LT || op == TK_LE || op == TK_GT || op == TK_GE) {
+                true -> {
+                    let next: u64 = match name == slot {
+                        true -> tighten_word_bound(lower, prior, op, bound, limit),
+                        _ -> prior
+                    };
+                    next_tok(st);
+                    word_bounds(st, slot, lower, next, limit, fuel - 1)
+                },
+                _ -> neutral
+            }
+        },
+        _ -> neutral
+    }
+}
+
+machine tighten_word_bound(
+    lower: bool,
+    prior: u64,
+    op: u64,
+    bound: u64,
+    limit: u64
+) -> u64 {
+    transition {
+        lower && op == TK_GT && bound < limit && prior <= bound -> bound + 1,
+        lower && (op == TK_GE || op == TK_EQEQ) && prior < bound -> bound,
+        !lower && op == TK_LT && bound > 0 && prior >= bound -> bound - 1,
+        !lower && (op == TK_LE || op == TK_EQEQ) && prior > bound -> bound,
+        _ -> prior
+    }
+}
+
 // Compare a whole chain of literal bounds. A suffix belongs to the
 // magnitude only when adjacent. A following operator can change the
 // expression, so never accept a literal prefix as a complete bound.

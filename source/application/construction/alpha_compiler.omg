@@ -3175,7 +3175,9 @@ machine parse_machine_decl(
     st.cur_fn = fn_idx;
     st.cur_scope = fn_idx;
     let nparams: u64 = parse_signature(st, fn_idx);
+    let clauses: u64 = st.tok_start;
     skip_machine_clauses(st, true, EXPR_FUEL);
+    |acor|::check_word_return(st, clauses);
     |acor|::expect(st, |acor|::TK_LBRACE);
     let saved_pos: u64 = st.pos;
     let saved_kind: u64 = st.tok_kind;
@@ -3322,7 +3324,9 @@ machine parse_nested_machine_decl(
     st.cur_fn = fn_idx;
     st.cur_scope = parent_fn;
     let nparams: u64 = parse_signature(st, fn_idx);
+    let clauses: u64 = st.tok_start;
     skip_machine_clauses(st, true, EXPR_FUEL);
+    |acor|::check_word_return(st, clauses);
     let maddr: u64 = st.out_len;
     set_machine_defined(st, fn_idx, maddr, nparams);
     st.cur_body_addr = maddr;
