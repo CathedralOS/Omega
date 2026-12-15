@@ -138,6 +138,63 @@ public machine test_separation_and_abstract_calls()
         @governed[..],
         @segs[..]
     ));
+
+    // Wrapping or out-of-bounds path spans fail closed even for unrelated places.
+    require_true(!|ir|::is_separate_from_governed(@governed[..], @segs[..], 20u64, 18446744073709551615u64, 2u64));
+    require_true(|ir|::storage_paths_may_overlap(@segs[..], 18446744073709551615u64, 2u64, 0u64, 1u64));
+    let bad_governed: [|ir|::GovernedPath; 1] = [|ir|::GovernedPath {
+        place: 10u64,
+        seg_start: 18446744073709551615u64,
+        seg_len: 2u64
+    }];
+    require_true(!|ir|::is_separate_from_governed(@bad_governed[..], @segs[..], 10u64, 1u64, 2u64));
+
+    // Unknown segment kinds fail closed in separation and overlap checks.
+    let bad_segs: [|ir|::PathSeg; 2] = [
+        |ir|::PathSeg { kind: |ir|::SEG_FIELD, id: 1u64 },
+        |ir|::PathSeg { kind: 99u8, id: 2u64 }
+    ];
+    require_true(!|ir|::is_separate_from_governed(@governed[..], @bad_segs[..], 10u64, 1u64, 1u64));
+    require_true(|ir|::storage_paths_may_overlap(@bad_segs[..], 0u64, 1u64, 1u64, 1u64));
+
+    // Wrapping argument slice and unknown access tags fail closed in check_abstract_call_candidate.
+    require_true(!|ir|::check_abstract_call_candidate(
+        5u64,
+        1u64,
+        @bindings[..],
+        closed_req,
+        false,
+        false,
+        false,
+        @formals[..],
+        @args[..],
+        18446744073709551615u64,
+        1u64,
+        @governed[..],
+        @segs[..]
+    ));
+    let bad_formals: [|ir|::FormalParamInfo; 1] = [|ir|::FormalParamInfo { access: 99u8, is_governed: false }];
+    let bad_args: [|ir|::CallArgInfo; 1] = [|ir|::CallArgInfo {
+        place: 10u64,
+        access: 99u8,
+        seg_start: 1u64,
+        seg_len: 2u64
+    }];
+    require_true(!|ir|::check_abstract_call_candidate(
+        5u64,
+        1u64,
+        @bindings[..],
+        closed_req,
+        false,
+        false,
+        false,
+        @bad_formals[..],
+        @bad_args[..],
+        0u64,
+        1u64,
+        @governed[..],
+        @segs[..]
+    ));
 }
 
 public machine test_repeated_inline_fields_share_a_sparse_type_but_keep_their_storage()
