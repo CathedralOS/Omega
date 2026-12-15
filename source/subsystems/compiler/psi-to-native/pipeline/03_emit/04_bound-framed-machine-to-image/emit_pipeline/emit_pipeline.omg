@@ -53,6 +53,9 @@ const ARM64_OPC_CMP_X_IMM: u32 = 4043309087u32; // 0xF100_001F (SUBS XZR, Xn, #0
 const ARM64_OPC_B: u32 = 335544320u32; // 0x1400_0000
 const ARM64_OPC_BL: u32 = 2483027968u32; // 0x9400_0000
 const ARM64_OPC_BCOND: u32 = 1409286144u32; // 0x5400_0000
+const ARM64_OPC_CBZ_X: u32 = 3019898880u32; // 0xB400_0000
+const ARM64_OPC_CBNZ_X: u32 = 3036676096u32; // 0xB500_0000
+const ARM64_IMM12_SHIFT_12: u32 = 4194304u32; // 1 << 22 (sh=1, lsl #12)
 const ARM64_OPC_LDR_X_OFF: u32 = 4181721088u32; // 0xF940_0000 (LDR Xd, [Xn, #uimm*8])
 const ARM64_OPC_STR_X_OFF: u32 = 4177526784u32; // 0xF900_0000 (STR Xt, [Xn, #uimm*8])
 const ARM64_OPC_LDR_W_OFF: u32 = 3107979264u32; // 0xB940_0000 (LDR Wd, [Xn, #uimm*4])
@@ -79,6 +82,8 @@ const PATCH_ARM64_B26: u8 = 2u8;
 const PATCH_ARM64_BCOND19: u8 = 3u8;
 const PATCH_X86_CALL_REL32: u8 = 4u8;
 const PATCH_ARM64_BL26: u8 = 5u8;
+const PATCH_ARM64_CBZ19: u8 = 6u8;
+const PATCH_ARM64_CBNZ19: u8 = 7u8;
 
 public data EmitPipelineWorkspace {
     text_bytes: [u8; 4096];
@@ -287,6 +292,17 @@ machine apply_branch_patches(
                                     false -> (0u32 -% ((((patch_off - target_off) >> 2u64) & 67108863u64) as u32)) & 67108863u32
                                 };
                                 ARM64_OPC_B | delta_words
+                            },
+                            kind == PATCH_ARM64_CBZ19 || kind == PATCH_ARM64_CBNZ19 -> {
+                                let delta_words: u32 = match target_off >= patch_off {
+                                    true -> (((target_off - patch_off) >> 2u64) & 524287u64) as u32,
+                                    false -> (0u32 -% ((((patch_off - target_off) >> 2u64) & 524287u64) as u32)) & 524287u32
+                                };
+                                let cb_base: u32 = match kind == PATCH_ARM64_CBZ19 {
+                                    true -> ARM64_OPC_CBZ_X,
+                                    false -> ARM64_OPC_CBNZ_X
+                                };
+                                cb_base | (delta_words <<% 5u32) | ((cond_code & 31u8) as u32)
                             },
                             _ -> {
                                 let delta_words: u32 = match target_off >= patch_off {
@@ -2891,12 +2907,17 @@ machine encode_aarch64_instruction(
                     },
                 false -> {
                     let imm_val: u64 = inst.immediate_value;
-                    let next_len: u64 = match imm_val <= 4095u64 {
-                        true -> {
-                            let word: u32 = ARM64_OPC_CMP_X_IMM | ((imm_val as u32) << 10u32) | ((lhs as u32) << 5u32);
+                    let can_imm12_sh: bool = (imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64;
+                    let next_len: u64 = match {
+                        imm_val <= 4095u64 -> {
+                            let word: u32 = ARM64_OPC_CMP_X_IMM | ((imm_val as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
                             append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
                         },
-                        false -> {
+                        can_imm12_sh -> {
+                            let word: u32 = ARM64_OPC_CMP_X_IMM | ARM64_IMM12_SHIFT_12 | (((imm_val >> 12u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
+                            append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
+                        },
+                        _ -> {
                             let after_mov: u64 = encode_aarch64_mov_imm64(16u8, imm_val, cursor.text_len, @mutable workspace.text_bytes);
                             match after_mov > MAX_TEXT_BYTES {
                                 true -> after_mov,
@@ -2934,17 +2955,27 @@ machine encode_aarch64_instruction(
                     },
                 false -> {
                     let imm_val: u64 = inst.immediate_value;
-                    let can_imm12: bool = (op == |selected_ir|::SEL_OP_ADD_RI || op == |selected_ir|::SEL_OP_SUB_RI) && imm_val <= 4095u64;
-                    let next_len: u64 = match can_imm12 {
-                        true -> {
+                    let is_add_sub: bool = op == |selected_ir|::SEL_OP_ADD_RI || op == |selected_ir|::SEL_OP_SUB_RI;
+                    let can_imm12: bool = is_add_sub && imm_val <= 4095u64;
+                    let can_imm12_sh: bool = is_add_sub && (imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64;
+                    let next_len: u64 = match {
+                        can_imm12 -> {
                             let base_opc: u32 = match op == |selected_ir|::SEL_OP_ADD_RI {
                                 true -> ARM64_OPC_ADD_X_IMM,
                                 false -> ARM64_OPC_SUB_X_IMM
                             };
-                            let word: u32 = base_opc | ((imm_val as u32) << 10u32) | ((lhs as u32) << 5u32) | (dst as u32);
+                            let word: u32 = base_opc | ((imm_val as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (dst as u32);
                             append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
                         },
-                        false -> {
+                        can_imm12_sh -> {
+                            let base_opc: u32 = match op == |selected_ir|::SEL_OP_ADD_RI {
+                                true -> ARM64_OPC_ADD_X_IMM,
+                                false -> ARM64_OPC_SUB_X_IMM
+                            };
+                            let word: u32 = base_opc | ARM64_IMM12_SHIFT_12 | (((imm_val >> 12u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (dst as u32);
+                            append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
+                        },
+                        _ -> {
                             let after_mov: u64 = encode_aarch64_mov_imm64(16u8, imm_val, cursor.text_len, @mutable workspace.text_bytes);
                             match after_mov > MAX_TEXT_BYTES {
                                 true -> after_mov,
@@ -3649,28 +3680,29 @@ machine encode_terminator(
                                                 }
                                             },
                                         false -> {
-                                            let after_cmp: u64 = match !is_fused {
-                                                true ->
-                                                    append_u32_le_text(
-                                                        ARM64_OPC_CMP_X_IMM | ((term.condition_preg as u32) << 5u32),
-                                                        cursor.text_len,
-                                                        @mutable workspace.text_bytes
-                                                    ),
-                                                false -> cursor.text_len
+                                            let use_cbz_cbnz: bool = !is_fused && (emit_cond == 2u64 || emit_cond == 3u64);
+                                            let bcond_patch: u64 = cursor.text_len;
+                                            let patch_kind: u8 = match {
+                                                use_cbz_cbnz && emit_cond == 3u64 -> PATCH_ARM64_CBZ19,
+                                                use_cbz_cbnz -> PATCH_ARM64_CBNZ19,
+                                                _ -> PATCH_ARM64_BCOND19
                                             };
-                                            let cond_code: u8 = arm64_bcond_code(emit_cond);
-                                            let bcond_patch: u64 = after_cmp;
-                                            let after_bcond: u64 = append_u32_le_text(
-                                                ARM64_OPC_BCOND | (cond_code as u32),
-                                                after_cmp,
-                                                @mutable workspace.text_bytes
-                                            );
+                                            let patch_aux: u8 = match use_cbz_cbnz {
+                                                true -> term.condition_preg,
+                                                false -> arm64_bcond_code(emit_cond)
+                                            };
+                                            let placeholder_word: u32 = match {
+                                                use_cbz_cbnz && emit_cond == 3u64 -> ARM64_OPC_CBZ_X | (term.condition_preg as u32),
+                                                use_cbz_cbnz -> ARM64_OPC_CBNZ_X | (term.condition_preg as u32),
+                                                _ -> ARM64_OPC_BCOND | (patch_aux as u32)
+                                            };
+                                            let after_bcond: u64 = append_u32_le_text(placeholder_word, cursor.text_len, @mutable workspace.text_bytes);
                                             let ok_bcond: bool = after_bcond <= MAX_TEXT_BYTES && record_branch_patch(
                                                 workspace,
                                                 bcond_patch,
                                                 branch_target,
-                                                PATCH_ARM64_BCOND19,
-                                                cond_code
+                                                patch_kind,
+                                                patch_aux
                                             );
                                             match needs_fallthrough_jmp {
                                                 false ->
