@@ -345,63 +345,68 @@ public machine fold_zero_extend_width(
     source_clean_known: bool,
     source_clean_bits: u8
 ) -> RewriteDecision {
-    let width_mask: u64 = match extend_width_bits == 8u8 {
-        true -> 255u64,
+    match extend_width_bits != 8u8 && extend_width_bits != 16u8 && extend_width_bits != 32u8 {
+        true -> no_rewrite_decision(),
         false -> {
-            match extend_width_bits == 16u8 {
-                true -> 65535u64,
-                false -> 4294967295u64
-            }
-        }
-    };
-    match has_source_const {
-        true -> {
-            let folded: u64 = source_const & width_mask;
-            RewriteDecision {
-                rewritten: true,
-                target_op: BIT_OP_MAT_I64,
-                source_register: source_register,
-                immediate_u64: folded,
-                shift_or_width: extend_width_bits,
-                has_constant_result: true,
-                constant_result: folded,
-                has_clean_bits: true,
-                result_clean_bits: |base|::bit_width_u64(folded),
-                records_mod64_mask: false
-            }
-        },
-        false -> {
-            let narrowed_bits: u8 = match source_clean_known && source_clean_bits < extend_width_bits {
-                true -> source_clean_bits,
-                false -> extend_width_bits
+            let width_mask: u64 = match extend_width_bits == 8u8 {
+                true -> 255u64,
+                false -> {
+                    match extend_width_bits == 16u8 {
+                        true -> 65535u64,
+                        false -> 4294967295u64
+                    }
+                }
             };
-            match source_clean_known && source_clean_bits <= extend_width_bits {
-                true ->
+            match has_source_const {
+                true -> {
+                    let folded: u64 = source_const & width_mask;
                     RewriteDecision {
                         rewritten: true,
-                        target_op: BIT_OP_COPY_I64,
+                        target_op: BIT_OP_MAT_I64,
                         source_register: source_register,
-                        immediate_u64: 0u64,
+                        immediate_u64: folded,
                         shift_or_width: extend_width_bits,
-                        has_constant_result: false,
-                        constant_result: 0u64,
+                        has_constant_result: true,
+                        constant_result: folded,
                         has_clean_bits: true,
-                        result_clean_bits: narrowed_bits,
-                        records_mod64_mask: false
-                    },
-                false ->
-                    RewriteDecision {
-                        rewritten: false,
-                        target_op: BIT_OP_NONE,
-                        source_register: source_register,
-                        immediate_u64: 0u64,
-                        shift_or_width: extend_width_bits,
-                        has_constant_result: false,
-                        constant_result: 0u64,
-                        has_clean_bits: true,
-                        result_clean_bits: narrowed_bits,
+                        result_clean_bits: |base|::bit_width_u64(folded),
                         records_mod64_mask: false
                     }
+                },
+                false -> {
+                    let narrowed_bits: u8 = match source_clean_known && source_clean_bits < extend_width_bits {
+                        true -> source_clean_bits,
+                        false -> extend_width_bits
+                    };
+                    match source_clean_known && source_clean_bits <= extend_width_bits {
+                        true ->
+                            RewriteDecision {
+                                rewritten: true,
+                                target_op: BIT_OP_COPY_I64,
+                                source_register: source_register,
+                                immediate_u64: 0u64,
+                                shift_or_width: extend_width_bits,
+                                has_constant_result: false,
+                                constant_result: 0u64,
+                                has_clean_bits: true,
+                                result_clean_bits: narrowed_bits,
+                                records_mod64_mask: false
+                            },
+                        false ->
+                            RewriteDecision {
+                                rewritten: false,
+                                target_op: BIT_OP_NONE,
+                                source_register: source_register,
+                                immediate_u64: 0u64,
+                                shift_or_width: extend_width_bits,
+                                has_constant_result: false,
+                                constant_result: 0u64,
+                                has_clean_bits: true,
+                                result_clean_bits: narrowed_bits,
+                                records_mod64_mask: false
+                            }
+                    }
+                }
             }
         }
     }
@@ -451,53 +456,58 @@ public machine fold_shift_with_constant(
     base_register: u32,
     shift_amount: u64
 ) -> RewriteDecision {
-    match shift_amount == 0u64 {
-        true ->
-            RewriteDecision {
-                rewritten: true,
-                target_op: BIT_OP_COPY_I64,
-                source_register: base_register,
-                immediate_u64: 0u64,
-                shift_or_width: 0u8,
-                has_constant_result: false,
-                constant_result: 0u64,
-                has_clean_bits: false,
-                result_clean_bits: 64u8,
-                records_mod64_mask: false
-            },
-        false -> {
-            match shift_amount >= 1u64 && shift_amount <= 63u64 {
-                true -> {
-                    let shift_u8: u8 = shift_amount as u8;
-                    let target_op: u8 = match shift_kind == SHIFT_KIND_LEFT {
-                        true -> BIT_OP_SHL_IMM,
-                        false -> {
-                            match shift_kind == SHIFT_KIND_RIGHT_UNSIGNED {
-                                true -> BIT_OP_SHR_U64_IMM,
-                                false -> BIT_OP_SHR_I64_IMM
-                            }
-                        }
-                    };
-                    let out_clean: u8 = 64u8 - shift_u8;
+    let valid_kind: bool = shift_kind == SHIFT_KIND_LEFT || shift_kind == SHIFT_KIND_RIGHT_UNSIGNED || shift_kind == SHIFT_KIND_RIGHT_SIGNED;
+    match !valid_kind {
+        true -> no_rewrite_decision(),
+        false ->
+            match shift_amount == 0u64 {
+                true ->
                     RewriteDecision {
                         rewritten: true,
-                        target_op: target_op,
+                        target_op: BIT_OP_COPY_I64,
                         source_register: base_register,
                         immediate_u64: 0u64,
-                        shift_or_width: shift_u8,
+                        shift_or_width: 0u8,
                         has_constant_result: false,
                         constant_result: 0u64,
-                        has_clean_bits: shift_kind == SHIFT_KIND_RIGHT_UNSIGNED,
-                        result_clean_bits: match shift_kind == SHIFT_KIND_RIGHT_UNSIGNED {
-                            true -> out_clean,
-                            false -> 64u8
-                        },
+                        has_clean_bits: false,
+                        result_clean_bits: 64u8,
                         records_mod64_mask: false
+                    },
+                false -> {
+                    match shift_amount >= 1u64 && shift_amount <= 63u64 {
+                        true -> {
+                            let shift_u8: u8 = shift_amount as u8;
+                            let target_op: u8 = match shift_kind == SHIFT_KIND_LEFT {
+                                true -> BIT_OP_SHL_IMM,
+                                false -> {
+                                    match shift_kind == SHIFT_KIND_RIGHT_UNSIGNED {
+                                        true -> BIT_OP_SHR_U64_IMM,
+                                        false -> BIT_OP_SHR_I64_IMM
+                                    }
+                                }
+                            };
+                            let out_clean: u8 = 64u8 - shift_u8;
+                            RewriteDecision {
+                                rewritten: true,
+                                target_op: target_op,
+                                source_register: base_register,
+                                immediate_u64: 0u64,
+                                shift_or_width: shift_u8,
+                                has_constant_result: false,
+                                constant_result: 0u64,
+                                has_clean_bits: shift_kind == SHIFT_KIND_RIGHT_UNSIGNED,
+                                result_clean_bits: match shift_kind == SHIFT_KIND_RIGHT_UNSIGNED {
+                                    true -> out_clean,
+                                    false -> 64u8
+                                },
+                                records_mod64_mask: false
+                            }
+                        },
+                        false -> no_rewrite_decision()
                     }
-                },
-                false -> no_rewrite_decision()
+                }
             }
-        }
     }
 }
 
