@@ -357,6 +357,23 @@ machine cone_bfs_loop(
     }
 }
 
+machine clear_cone_loop(
+    cone: @mutable [bool],
+    count: u64,
+    idx: u64
+)
+    requires count <= cone.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> {},
+        _ -> {
+            cone[idx] = false;
+            clear_cone_loop(cone, count, idx + 1u64)
+        }
+    }
+}
+
 public machine compute_backward_cone(
     pred_starts: @[u32],
     pred_lens: @[u32],
@@ -370,6 +387,7 @@ public machine compute_backward_cone(
     transition t >= cone_len || frontier.length == 0u64 || cone_len > 1048576u64 || frontier.length > 1048576u64 {
         true -> CS_ERR_USE,
         _ -> {
+            clear_cone_loop(cone, cone_len, 0u64);
             cone[t] = true;
             frontier[0u64] = target_block;
             cone_bfs_loop(pred_starts, pred_lens, preds, cone, frontier, 1u64, cone_len - 1u64)
@@ -397,22 +415,26 @@ public machine join_lattice_event(
     current: LatticeEvent,
     incoming: LatticeEvent
 ) -> LatticeEvent {
-    match current.tag == LATTICE_MULTIPLE || incoming.tag == LATTICE_UNSET {
-        true -> current,
+    match current.tag > LATTICE_MULTIPLE || incoming.tag > LATTICE_MULTIPLE {
+        true -> LatticeEvent { tag: LATTICE_MULTIPLE, block_index: 0u32, position: 0u32 },
         false ->
-            match current.tag == LATTICE_UNSET {
-                true -> incoming,
+            match current.tag == LATTICE_MULTIPLE || incoming.tag == LATTICE_UNSET {
+                true -> current,
                 false ->
-                    match incoming.tag == LATTICE_MULTIPLE {
-                        true -> LatticeEvent { tag: LATTICE_MULTIPLE, block_index: 0u32, position: 0u32 },
-                        false -> {
-                            let same_value: bool = current.tag == incoming.tag && (current.tag == LATTICE_UNKNOWN || (current.block_index == incoming.block_index
-                                && current.position == incoming.position));
-                            match same_value {
-                                true -> current,
-                                false -> LatticeEvent { tag: LATTICE_MULTIPLE, block_index: 0u32, position: 0u32 }
+                    match current.tag == LATTICE_UNSET {
+                        true -> incoming,
+                        false ->
+                            match incoming.tag == LATTICE_MULTIPLE {
+                                true -> LatticeEvent { tag: LATTICE_MULTIPLE, block_index: 0u32, position: 0u32 },
+                                false -> {
+                                    let same_value: bool = current.tag == incoming.tag && (current.tag == LATTICE_UNKNOWN || (current.block_index == incoming.block_index
+                                        && current.position == incoming.position));
+                                    match same_value {
+                                        true -> current,
+                                        false -> LatticeEvent { tag: LATTICE_MULTIPLE, block_index: 0u32, position: 0u32 }
+                                    }
+                                }
                             }
-                        }
                     }
             }
     }
