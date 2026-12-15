@@ -92,10 +92,9 @@ machine type_signatures(
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_PROPOSITION, typed);
                     |stage03_type|::type_proposition(@roots.tables, resolved, @roots.parameters, declaration, owner, typed);
                 },
-                // A resolved name does not establish the mathematical typing judgment.
                 |parser|::Root::Mathematical { declaration } -> {
-                    let span: |rel|::SyntaxSpan = declaration.name.source_span.span;
-                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, span.start, span.end, 0, 0);
+                    let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MATHEMATICAL_DEFINITION, typed);
+                    |stage03_type|::type_mathematical_definition(@roots.tables, resolved, declaration, owner, typed);
                 },
                 |parser|::Root::Constant { declaration } -> {
                     let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);

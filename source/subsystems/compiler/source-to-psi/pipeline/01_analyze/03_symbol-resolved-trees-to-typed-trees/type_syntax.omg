@@ -1556,6 +1556,200 @@ public machine type_proposition(
     }
 }
 
+// The ordinary fragment of lower_mathematical_definition has no runtime
+// signature. Keep binder and result identities on their source symbols and
+// the term type on its expression. Other named terms need kernel formation.
+public machine type_mathematical_definition(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    definition: |math|::Definition,
+    owner: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let span: |rel|::SyntaxSpan = definition.name.source_span.span;
+    transition {
+        !|tside|::is_ok(typed) -> {},
+        owner > resolved.symbol_count || lookup_symbol_kind(resolved, owner) != |rside|::KIND_MATHEMATICAL_DEFINITION ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span.start, span.end, 0, 0),
+        !plain_binders(tables, definition.type_parameters, 0) -> unsupported(typed, span),
+        _ -> {
+            parameters(tables, resolved, definition.parameters, owner, 0, span, typed);
+            match |tside|::is_ok(typed) {
+                true -> {
+                    let result: u32 = annotation(tables, resolved, definition.result, span, typed);
+                    match definition.body {
+                        |math|::Body::Definition { term } -> check_term(tables, resolved, term, owner, result, span, typed),
+                        _ -> unsupported(typed, span)
+                    };
+                },
+                false -> {}
+            };
+        }
+    }
+
+    machine unsupported(
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        span: |rel|::SyntaxSpan
+    ) {
+        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, span.start, span.end, 0, 0)
+    }
+
+    machine plain_binders(
+        tables: @|trees|::SyntaxTreeTables,
+        binders: |rel|::PageHandleSpan,
+        offset: u32
+    ) -> bool
+        requires offset <= binders.count
+        terminates by binders.count - offset
+    {
+        let index: u64 = (binders.start.arena_index as u64) + (offset as u64);
+        let slot: u64 = match index == 0 {
+            true -> tables.generics.types.length,
+            false -> index - 1
+        };
+        transition {
+            offset == binders.count -> true,
+            binders.start.arena_index == 0 || slot >= tables.generics.types.length || slot >= (tables.generics.type_count as u64) -> false,
+            _ -> {
+                let binder: |decl|::TypeParameter = tables.generics.types[slot];
+                // As in named_binders, ownership bounds constrain applications,
+                // while the type variable itself stays rigid in a definition.
+                transition binder.kind in |decl|::TypeParameterKind::Type {
+                    true -> plain_binders(tables, binders, offset + 1),
+                    false -> false
+                }
+            }
+        }
+    }
+
+    machine annotation(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        handle: |rel|::PageHandle,
+        span: |rel|::SyntaxSpan,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32 {
+        let row: u64 = handle.arena_index as u64;
+        transition {
+            row == 0 || row > tables.mathematics.types.length || handle.arena_index > tables.mathematics.used.types -> {
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+                |tside|::TYPE_NONE
+            },
+            _ -> {
+                let ty: u32 = match tables.mathematics.types[row - 1] {
+                    |math|::TypeNode::Ordinary { reference } -> {
+                        let slot: u64 = match reference.arena_index == 0 {
+                            true -> tables.type_references.nodes.length,
+                            false -> (reference.arena_index - 1) as u64
+                        };
+                        match {
+                            slot >= tables.type_references.count || slot >= tables.type_references.nodes.length || slot >= resolved.type_syms.length -> {
+                                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+                                |tside|::TYPE_NONE
+                            },
+                            tables.type_references.nodes[slot] in |types|::TypeReferenceNode::Named -> {
+                                let kind: u8 = lookup_symbol_kind(resolved, resolved.type_syms[slot]);
+                                match kind == |rside|::KIND_BUILTIN_TYPE || kind == |rside|::KIND_GENERIC_PARAM {
+                                    true -> lower_type_reference(tables, resolved, reference, typed),
+                                    false -> |tside|::TYPE_NONE
+                                }
+                            },
+                            _ -> |tside|::TYPE_NONE
+                        }
+                    },
+                    _ -> |tside|::TYPE_NONE
+                };
+                let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+                transition ty == |tside|::TYPE_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_GENERIC_PARAM {
+                    true -> ty,
+                    false -> {
+                        unsupported(typed, span);
+                        |tside|::TYPE_NONE
+                    }
+                }
+            }
+        }
+    }
+
+    machine parameters(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        inputs: |rel|::PageHandleSpan,
+        owner: u32,
+        offset: u32,
+        span: |rel|::SyntaxSpan,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= inputs.count
+        terminates by inputs.count - offset
+    {
+        let index: u64 = (inputs.start.arena_index as u64) + (offset as u64);
+        let slot: u64 = match index == 0 {
+            true -> tables.mathematics.parameters.length,
+            false -> index - 1
+        };
+        transition {
+            offset == inputs.count || !|tside|::is_ok(typed) -> {},
+            inputs.start.arena_index == 0 || slot >= tables.mathematics.parameters.length || slot >= (tables.mathematics.used.parameters as u64) ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+            _ -> {
+                let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, offset, |rside|::KIND_PARAMETER);
+                let ty: u32 = annotation(tables, resolved, tables.mathematics.parameters[slot].annotation, span, typed);
+                match symbol == 0 {
+                    true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span.start, span.end, 0, 0),
+                    false -> set_sym_type(typed, symbol, ty)
+                };
+                parameters(tables, resolved, inputs, owner, offset + 1, span, typed)
+            }
+        }
+    }
+
+    machine check_term(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        term: |rel|::PageHandle,
+        owner: u32,
+        result: u32,
+        span: |rel|::SyntaxSpan,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        let index: u64 = term.arena_index as u64;
+        transition {
+            !|tside|::is_ok(typed) -> {},
+            index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > resolved.expr_syms.length || index > typed.expr_types.length ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+            _ -> {
+                let actual: u32 = match tables.expressions.nodes[index - 1] {
+                    |exprs|::ExpressionNode::Boolean { .. } -> |tside|::TYPE_BOOL,
+                    |exprs|::ExpressionNode::Name { members, application,.. } -> {
+                        let symbol: u32 = resolved.expr_syms[index - 1];
+                        let slot: u64 = match symbol == 0 {
+                            true -> resolved.symbol_parent.length,
+                            false -> (symbol - 1) as u64
+                        };
+                        match members.count <= 1 && !|exprs|::has_application(application) && application.member.arena_index == 0 && symbol <= resolved.symbol_count
+                                && slot < resolved.symbol_parent.length && resolved.symbol_parent[slot] == owner && lookup_symbol_kind(resolved, symbol) == |rside|::KIND_PARAMETER {
+                            true -> get_sym_type(typed, symbol),
+                            false -> |tside|::TYPE_NONE
+                        }
+                    },
+                    _ -> |tside|::TYPE_NONE
+                };
+                // Rigid type parameters must be identical, even when both
+                // would be eligible for inference in a runtime application.
+                transition {
+                    actual == |tside|::TYPE_NONE -> unsupported(typed, span),
+                    actual != result -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start, span.end, result, actual),
+                    _ -> {
+                        typed.expr_types[index - 1] = actual;
+                        set_sym_type(typed, owner, result)
+                    }
+                }
+            }
+        }
+    }
+}
+
 data ParameterDestination [copy] {
     case Symbols;
     case MachineArguments(first: u64);
