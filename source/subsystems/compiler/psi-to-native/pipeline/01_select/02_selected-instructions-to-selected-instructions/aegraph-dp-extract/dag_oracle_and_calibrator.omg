@@ -557,3 +557,406 @@ public machine validate_calibrated_report(
         && measurement_is_valid(report.select) && measurement_is_valid(report.simd_int_alu) && measurement_is_valid(report.simd_int_mul) && measurement_is_valid(report.simd_int_mla)
         && measurement_is_valid(report.simd_fp_alu) && measurement_is_valid(report.simd_fp_fma)
 }
+
+// =========================================================================
+// Copy-chain proposal matching and bounded 8-site chain-pair selection
+// (`#18085`: `aegraph/trial/chain.rs`).
+// =========================================================================
+
+public const TRIAL_CHAIN_LIMIT: u64 = 8u64;
+public const TRIAL_CHAIN_MAX_ENTRIES: u64 = 16u64;
+
+public data TrialCopyEdge [copy] {
+    is_copy_i64: bool;
+    operand_count: u8;
+    source_vreg: u32;
+    destination_vreg: u32;
+}
+
+public data TrialChainRegion [copy] {
+    machine_id: u64;
+    block_id: u64;
+    start: u64;
+    key_digest: u64;
+}
+
+public data TrialChainSet [copy] {
+    entries: [TrialChainRegion; 16];
+    len: u64;
+}
+
+machine edge_is_copy(
+    row: TrialCopyEdge
+) -> bool {
+    row.is_copy_i64 && row.operand_count == 2u8
+}
+
+machine slice_has_copy_edge_loop(
+    rows: @[TrialCopyEdge],
+    source_vreg: u32,
+    destination_vreg: u32,
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition idx < rows.length {
+        false -> false,
+        true -> {
+            let row: TrialCopyEdge = rows[idx];
+            match edge_is_copy(row) && row.source_vreg == source_vreg && row.destination_vreg == destination_vreg {
+                true -> true,
+                false -> slice_has_copy_edge_loop(rows, source_vreg, destination_vreg, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_chained_second_copy_loop(
+    input: @[TrialCopyEdge],
+    output: @[TrialCopyEdge],
+    source_vreg: u32,
+    first_vreg: u32,
+    idx: u64
+) -> bool
+    requires idx <= input.length
+    terminates by input.length - idx
+{
+    transition idx < input.length {
+        false -> false,
+        true -> {
+            let row: TrialCopyEdge = input[idx];
+            let chained: bool = edge_is_copy(row) && row.source_vreg == source_vreg && row.destination_vreg != first_vreg && slice_has_copy_edge_loop(
+                output,
+                first_vreg,
+                row.destination_vreg,
+                0u64
+            );
+            match chained {
+                true -> true,
+                false -> find_chained_second_copy_loop(input, output, source_vreg, first_vreg, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine match_chain_outer_loop(
+    input: @[TrialCopyEdge],
+    output: @[TrialCopyEdge],
+    idx: u64
+) -> bool
+    requires idx <= input.length
+    terminates by input.length - idx
+{
+    transition idx < input.length {
+        false -> false,
+        true -> {
+            let row: TrialCopyEdge = input[idx];
+            let hit: bool = edge_is_copy(row) && slice_has_copy_edge_loop(output, row.source_vreg, row.destination_vreg, 0u64) && find_chained_second_copy_loop(
+                input,
+                output,
+                row.source_vreg,
+                row.destination_vreg,
+                0u64
+            );
+            match hit {
+                true -> true,
+                false -> match_chain_outer_loop(input, output, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `aegraph/trial/chain.rs::matches` (`#18085`).
+public machine trial_chain_matches(
+    input: @[TrialCopyEdge],
+    output: @[TrialCopyEdge]
+) -> bool {
+    match input.length >= 2u64 && input.length <= 4u64 && input.length == output.length {
+        false -> false,
+        true -> match_chain_outer_loop(input, output, 0u64)
+    }
+}
+
+machine chain_region_eq(
+    a: TrialChainRegion,
+    b: TrialChainRegion
+) -> bool {
+    a.machine_id == b.machine_id && a.block_id == b.block_id && a.start == b.start && a.key_digest == b.key_digest
+}
+
+machine chain_region_less(
+    a: TrialChainRegion,
+    b: TrialChainRegion
+) -> bool {
+    match a.machine_id != b.machine_id {
+        true -> a.machine_id < b.machine_id,
+        false ->
+            match a.block_id != b.block_id {
+                true -> a.block_id < b.block_id,
+                false ->
+                    match a.start != b.start {
+                        true -> a.start < b.start,
+                        false -> a.key_digest < b.key_digest
+                    }
+            }
+    }
+}
+
+public machine trial_chains_empty(
+) -> TrialChainSet {
+    mutable entries: [TrialChainRegion; 16];
+    TrialChainSet { entries: entries, len: 0u64 }
+}
+
+machine merge_sorted_unique_loop(
+    src: @[TrialChainRegion; 16],
+    src_len: u64,
+    src_idx: u64,
+    cand: TrialChainRegion,
+    inserted: bool,
+    dst: @mutable [TrialChainRegion; 17],
+    dst_len: u64
+) -> u64
+    requires src_len <= 16u64
+    requires src_idx <= src_len
+    requires dst_len <= 17u64
+    ensures result <= 17u64
+    terminates by src_len - src_idx
+{
+    transition src_idx < src_len {
+        false ->
+            match inserted {
+                true -> dst_len,
+                false -> {
+                    transition dst_len < 17u64 {
+                        true -> {
+                            dst[dst_len] = cand;
+                            dst_len + 1u64
+                        },
+                        false -> dst_len
+                    }
+                }
+            },
+        true -> {
+            let cur: TrialChainRegion = src[src_idx];
+            match !inserted && chain_region_eq(cand, cur) {
+                true -> {
+                    transition dst_len < 17u64 {
+                        true -> {
+                            dst[dst_len] = cur;
+                            merge_sorted_unique_loop(src, src_len, src_idx + 1u64, cand, true, dst, dst_len + 1u64)
+                        },
+                        false -> dst_len
+                    }
+                },
+                false ->
+                    match !inserted && chain_region_less(cand, cur) {
+                        true -> {
+                            transition dst_len + 1u64 < 17u64 {
+                                true -> {
+                                    dst[dst_len] = cand;
+                                    dst[dst_len + 1u64] = cur;
+                                    merge_sorted_unique_loop(src, src_len, src_idx + 1u64, cand, true, dst, dst_len + 2u64)
+                                },
+                                false -> dst_len
+                            }
+                        },
+                        false -> {
+                            transition dst_len < 17u64 {
+                                true -> {
+                                    dst[dst_len] = cur;
+                                    merge_sorted_unique_loop(src, src_len, src_idx + 1u64, cand, inserted, dst, dst_len + 1u64)
+                                },
+                                false -> dst_len
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine prune_chains_loop(
+    merged: @[TrialChainRegion; 17],
+    merged_len: u64,
+    idx: u64,
+    has_prev: bool,
+    prev_machine: u64,
+    machines: u64,
+    regions: u64,
+    out: @mutable [TrialChainRegion; 16],
+    written: u64
+) -> u64
+    requires merged_len <= 17u64
+    requires idx <= merged_len
+    requires written <= 16u64
+    ensures result <= 16u64
+    terminates by merged_len - idx
+{
+    transition idx < merged_len {
+        false -> written,
+        true -> {
+            let row: TrialChainRegion = merged[idx];
+            let new_machine: bool = !has_prev || prev_machine != row.machine_id;
+            let next_machines: u64 = match new_machine {
+                true ->
+                    match machines < 17u64 {
+                        true -> machines + 1u64,
+                        false -> machines
+                    },
+                false -> machines
+            };
+            let next_regions: u64 = match new_machine {
+                true -> 1u64,
+                false ->
+                    match regions < 17u64 {
+                        true -> regions + 1u64,
+                        false -> regions
+                    }
+            };
+            let keep: bool = next_machines <= TRIAL_CHAIN_LIMIT && next_regions <= 2u64;
+            match keep {
+                false -> prune_chains_loop(merged, merged_len, idx + 1u64, true, row.machine_id, next_machines, next_regions, out, written),
+                true -> {
+                    transition written < 16u64 {
+                        false -> written,
+                        true -> {
+                            out[written] = row;
+                            prune_chains_loop(merged, merged_len, idx + 1u64, true, row.machine_id, next_machines, next_regions, out, written + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Chains::consider` (`#18085`): ignores block 0 and retains the first
+// two distinct regions for each of the first `TRIAL_CHAIN_LIMIT` (8) machines.
+public machine trial_chains_consider(
+    chains: @mutable TrialChainSet,
+    region: TrialChainRegion
+) {
+    transition region.block_id == 0u64 || chains.len > TRIAL_CHAIN_MAX_ENTRIES {
+        true -> {},
+        false -> {
+            mutable merged: [TrialChainRegion; 17];
+            let merged_len: u64 = merge_sorted_unique_loop(@chains.entries, chains.len, 0u64, region, false, @mutable merged, 0u64);
+            let kept: u64 = prune_chains_loop(@merged, merged_len, 0u64, false, 0u64, 0u64, 0u64, @mutable chains.entries, 0u64);
+            chains.len = kept;
+        }
+    }
+}
+
+machine collect_primary_keys_loop(
+    entries: @[TrialChainRegion; 16],
+    len: u64,
+    idx: u64,
+    has_prev: bool,
+    prev_machine: u64,
+    out: @mutable [TrialChainRegion; 8],
+    written: u64
+) -> u64
+    requires len <= 16u64 && idx <= len && written <= 8u64
+    ensures result <= 8u64
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> written,
+        true -> {
+            let row: TrialChainRegion = entries[idx];
+            match !has_prev || prev_machine != row.machine_id {
+                false -> collect_primary_keys_loop(entries, len, idx + 1u64, true, row.machine_id, out, written),
+                true -> {
+                    transition written < 8u64 {
+                        false -> written,
+                        true -> {
+                            out[written] = row;
+                            collect_primary_keys_loop(entries, len, idx + 1u64, true, row.machine_id, out, written + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Chains::keys` (`#18085`): first nonzero-block region per machine.
+public machine trial_chains_primary_keys(
+    chains: @TrialChainSet,
+    out: @mutable [TrialChainRegion; 8]
+) -> u64
+    ensures result <= 8u64
+{
+    transition chains.len <= 16u64 {
+        false -> 0u64,
+        true -> collect_primary_keys_loop(@chains.entries, chains.len, 0u64, false, 0u64, out, 0u64)
+    }
+}
+
+machine append_second_choices_loop(
+    entries: @[TrialChainRegion; 16],
+    len: u64,
+    idx: u64,
+    has_prev: bool,
+    prev_machine: u64,
+    seen_for_machine: u64,
+    out: @mutable [TrialChainRegion; 8],
+    written: u64,
+    spare_left: u64
+) -> u64
+    requires len <= 16u64 && idx <= len && written <= 8u64
+    ensures result <= 8u64
+    terminates by len - idx
+{
+    transition idx < len && spare_left > 0u64 {
+        false -> written,
+        true -> {
+            let row: TrialChainRegion = entries[idx];
+            let same_machine: bool = has_prev && prev_machine == row.machine_id;
+            let next_seen: u64 = match same_machine {
+                true ->
+                    match seen_for_machine < 16u64 {
+                        true -> seen_for_machine + 1u64,
+                        false -> seen_for_machine
+                    },
+                false -> 1u64
+            };
+            match next_seen == 2u64 {
+                false -> append_second_choices_loop(entries, len, idx + 1u64, true, row.machine_id, next_seen, out, written, spare_left),
+                true -> {
+                    transition written < 8u64 {
+                        false -> written,
+                        true -> {
+                            out[written] = row;
+                            append_second_choices_loop(entries, len, idx + 1u64, true, row.machine_id, next_seen, out, written + 1u64, spare_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Chains::extended` (`#18085`): fills spare slots within the 8-site
+// limit using second regions per machine in numeric order; returns 0 if there
+// are no spare slots or no second choices.
+public machine trial_chains_extended_keys(
+    chains: @TrialChainSet,
+    out: @mutable [TrialChainRegion; 8]
+) -> u64
+    ensures result <= 8u64
+{
+    transition chains.len <= 16u64 {
+        false -> 0u64,
+        true -> {
+            let primary_len: u64 = collect_primary_keys_loop(@chains.entries, chains.len, 0u64, false, 0u64, out, 0u64);
+            let spare: u64 = TRIAL_CHAIN_LIMIT - primary_len;
+            transition spare == 0u64 || chains.len == primary_len {
+                true -> 0u64,
+                false -> append_second_choices_loop(@chains.entries, chains.len, 0u64, false, 0u64, 0u64, out, primary_len, spare)
+            }
+        }
+    }
+}
