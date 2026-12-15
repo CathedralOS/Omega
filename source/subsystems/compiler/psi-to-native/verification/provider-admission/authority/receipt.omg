@@ -271,7 +271,8 @@ public machine leaf_has_native_binding_receipt(
 public machine validate_leaf(
     leaf: TerminalAuthorityClosureLeaf
 ) -> LeafValidationResult {
-    let invalid_tags: bool = leaf.custody.kind > CUSTODY_PROGRAM_ROOT || leaf.origin.kind > ORIGIN_CHECKED_TERMINATOR || !|mech|::encode_terminal_mechanism_identity(leaf.mechanism).ok;
+    let invalid_tags: bool = leaf.custody.kind > CUSTODY_PROGRAM_ROOT || leaf.origin.kind > ORIGIN_CHECKED_TERMINATOR || (leaf.origin.kind == ORIGIN_CHECKED_BOUNDARY
+        && leaf.origin.site.kind > |id|::INVOC_SITE_CLEANUP) || !|mech|::encode_terminal_mechanism_identity(leaf.mechanism).ok;
     transition invalid_tags {
         true -> LeafValidationResult {
                 error: REVIEW_ERR_MALFORMED_LEAF,
@@ -585,7 +586,7 @@ machine cmp_identity_text(
                         _ -> {
                             transition rsp.start <= rsp.end && rsp.end <= id_text_pool.length {
                                 true -> -1i8,
-                                _ -> 0i8
+                                _ -> cmp_u32(left_idx, right_idx)
                             }
                         }
                     }
@@ -812,7 +813,7 @@ machine dde_identity_text_checked(
 machine encode_authority_classes(
     enc: @mutable |dde|::DomainDigestEncoder,
     disp: |auth|::TerminalAuthorityDisposition
-) {
+) -> bool {
     mutable tags: [u8; 16] = [
         0u8,
         0u8,
@@ -836,8 +837,9 @@ machine encode_authority_classes(
         true -> {
             |mech|::dde_be_u64(enc, n);
             |dde|::dde_raw(enc, @tags[0u64..n]);
+            true
         },
-        _ -> |mech|::dde_be_u64(enc, 0u64)
+        _ -> false
     }
 }
 
@@ -985,13 +987,18 @@ public machine compute_closure_review_identity_checked(
                 true
             },
             1u8 -> {
-                |dde|::dde_byte(enc, 3u8);
-                |mech|::dde_be_u64(enc, origin.machine_id);
-                |dde|::dde_byte(enc, origin.site.kind);
-                |mech|::dde_be_u64(enc, origin.site.id);
-                encode_cleanup_ordinal(enc, origin.site);
-                |dde|::dde_raw(enc, @origin.context[..]);
-                true
+                transition origin.site.kind > |id|::INVOC_SITE_CLEANUP {
+                    true -> false,
+                    _ -> {
+                        |dde|::dde_byte(enc, 3u8);
+                        |mech|::dde_be_u64(enc, origin.machine_id);
+                        |dde|::dde_byte(enc, origin.site.kind);
+                        |mech|::dde_be_u64(enc, origin.site.id);
+                        encode_cleanup_ordinal(enc, origin.site);
+                        |dde|::dde_raw(enc, @origin.context[..]);
+                        true
+                    }
+                }
             },
             4u8 -> {
                 |dde|::dde_byte(enc, 4u8);
@@ -1006,13 +1013,16 @@ public machine compute_closure_review_identity_checked(
     machine encode_opt_disp(
         enc: @mutable |dde|::DomainDigestEncoder,
         opt: |auth|::OptDisposition
-    ) {
+    ) -> bool {
         transition opt.some {
             true -> {
                 |dde|::dde_byte(enc, 1u8);
-                encode_authority_classes(enc, opt.disposition);
+                encode_authority_classes(enc, opt.disposition)
             },
-            _ -> |dde|::dde_byte(enc, 0u8)
+            _ -> {
+                |dde|::dde_byte(enc, 0u8);
+                true
+            }
         }
     }
 
@@ -1035,9 +1045,10 @@ public machine compute_closure_review_identity_checked(
                                 transition |mech|::encode_mechanism_to_digest_checked(enc, leaf.mechanism) {
                                     false -> false,
                                     _ -> {
-                                        encode_opt_disp(enc, leaf.exercised);
-                                        encode_opt_disp(enc, leaf.permitted);
-                                        true
+                                        transition encode_opt_disp(enc, leaf.exercised) {
+                                            false -> false,
+                                            _ -> encode_opt_disp(enc, leaf.permitted)
+                                        }
                                     }
                                 }
                             }

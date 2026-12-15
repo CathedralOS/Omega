@@ -81,14 +81,14 @@ machine last_def_scan_loop(
     found: bool,
     best_pos: u64
 ) -> LastDefResult
-    requires idx <= operands.length
-    terminates by operands.length - idx
+    requires op_len <= operands.length && idx <= op_len
+    terminates by op_len - idx
 {
-    transition (idx >= op_len || idx >= operands.length) {
+    transition (idx >= op_len) {
         true -> LastDefResult { found: found, position: best_pos },
         false -> {
             let op: OperandEntry = operands[idx];
-            let is_def_before: bool = op.instruction_index < position && op.access != ACCESS_USE && op.virtual_register == register;
+            let is_def_before: bool = op.instruction_index < position && (op.access == ACCESS_DEF || op.access == ACCESS_USE_DEF) && op.virtual_register == register;
             transition (is_def_before && (!found || op.instruction_index >= best_pos)) {
                 true -> last_def_scan_loop(operands, op_len, idx + 1u64, position, register, true, op.instruction_index),
                 false -> last_def_scan_loop(operands, op_len, idx + 1u64, position, register, found, best_pos)
@@ -103,7 +103,10 @@ public machine last_definition_before(
     position: u64,
     register: u32
 ) -> LastDefResult {
-    last_def_scan_loop(operands, op_len, 0u64, position, register, false, 0u64)
+    transition (op_len > operands.length) {
+        true -> LastDefResult { found: false, position: 0u64 },
+        false -> last_def_scan_loop(operands, op_len, 0u64, position, register, false, 0u64)
+    }
 }
 
 machine count_register_occurrences_capped(
@@ -113,10 +116,10 @@ machine count_register_occurrences_capped(
     register: u32,
     count: u64
 ) -> u64
-    requires idx <= operands.length && count <= 2u64
-    terminates by operands.length - idx
+    requires op_len <= operands.length && idx <= op_len && count <= 2u64
+    terminates by op_len - idx
 {
-    transition (count > 1u64 || idx >= op_len || idx >= operands.length) {
+    transition (count > 1u64 || idx >= op_len) {
         true -> count,
         false -> {
             transition (operands[idx].virtual_register == register) {
@@ -132,43 +135,57 @@ public machine register_occurs_once(
     op_len: u64,
     register: u32
 ) -> bool {
-    count_register_occurrences_capped(operands, op_len, 0u64, register, 0u64) == 1u64
+    transition (op_len > operands.length) {
+        true -> false,
+        false -> count_register_occurrences_capped(operands, op_len, 0u64, register, 0u64) == 1u64
+    }
 }
 
-machine shift_settlements_loop(
+machine validate_settlements_loop(
+    rows: @[BoundarySettlementRow],
+    len: u64,
+    idx: u64,
+    block: u32,
+    body_len: u32
+) -> bool
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> true,
+        false -> {
+            let s: BoundarySettlementRow = rows[idx];
+            transition (s.block == block && s.instruction_index > body_len) {
+                true -> false,
+                false -> validate_settlements_loop(rows, len, idx + 1u64, block, body_len)
+            }
+        }
+    }
+}
+
+machine apply_shift_settlements_loop(
     rows: @mutable [BoundarySettlementRow],
     len: u64,
     idx: u64,
     block: u32,
-    body_len: u32,
     removed: u32
-) -> u8
-    requires idx <= rows.length
-    terminates by rows.length - idx
+)
+    requires len <= rows.length && idx <= len
+    terminates by len - idx
 {
-    transition (idx >= len || idx >= rows.length) {
-        true -> SHIFT_OK,
+    transition (idx >= len) {
+        true -> {},
         false -> {
             let s: BoundarySettlementRow = rows[idx];
-            transition (s.block != block) {
-                true -> shift_settlements_loop(rows, len, idx + 1u64, block, body_len, removed),
-                false -> {
-                    transition (s.instruction_index > body_len) {
-                        true -> SHIFT_ERR_SOURCE_MISMATCH,
-                        false -> {
-                            transition (s.instruction_index > removed) {
-                                true -> {
-                                    rows[idx] = BoundarySettlementRow {
-                                        block: s.block,
-                                        instruction_index: s.instruction_index - 1u32
-                                    };
-                                    shift_settlements_loop(rows, len, idx + 1u64, block, body_len, removed)
-                                },
-                                false -> shift_settlements_loop(rows, len, idx + 1u64, block, body_len, removed)
-                            }
-                        }
-                    }
-                }
+            transition (s.block == block && s.instruction_index > removed) {
+                true -> {
+                    rows[idx] = BoundarySettlementRow {
+                        block: s.block,
+                        instruction_index: s.instruction_index - 1u32
+                    };
+                    apply_shift_settlements_loop(rows, len, idx + 1u64, block, removed)
+                },
+                false -> apply_shift_settlements_loop(rows, len, idx + 1u64, block, removed)
             }
         }
     }
@@ -181,5 +198,16 @@ public machine shift_boundary_settlements(
     body_len: u32,
     removed: u32
 ) -> u8 {
-    shift_settlements_loop(rows, len, 0u64, block, body_len, removed)
+    transition (len > rows.length) {
+        true -> SHIFT_ERR_SOURCE_MISMATCH,
+        false -> {
+            transition (!validate_settlements_loop(rows, len, 0u64, block, body_len)) {
+                true -> SHIFT_ERR_SOURCE_MISMATCH,
+                false -> {
+                    apply_shift_settlements_loop(rows, len, 0u64, block, removed);
+                    SHIFT_OK
+                }
+            }
+        }
+    }
 }

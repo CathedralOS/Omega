@@ -37,8 +37,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -154,6 +153,73 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
         @mutable bufs.contenders[..]
     );
     require_true(ok.status == |sc|::SPILL_OK_NO_PRESSURE);
+
+    // Negative: contender buffer capacity overflow fails closed with SPILL_ERR_CAPACITY instead of dropping contenders.
+    bufs.intervals[2u64] = |sc|::VregInterval {
+        virtual_register: 3u32,
+        class_id: 0u16,
+        block: 0u32,
+        start: 2u32,
+        end: 10u32,
+        cands_start: 0u64,
+        cands_len: 2u64
+    };
+    mutable tiny_contenders: [|sc|::ContenderRow; 2];
+    let cap_ovf: |sc|::SpillChoiceResult = |sc|::compute_function_spill_choice(
+        false,
+        @bufs.intervals[..],
+        3u64,
+        @bufs.cand_pool[..],
+        @bufs.pairs[..],
+        3u64,
+        @bufs.view_masks[..],
+        @mutable bufs.active[..],
+        @mutable tiny_contenders[..]
+    );
+    require_true(cap_ovf.status == |sc|::SPILL_ERR_CAPACITY);
+
+    // Negative: OOB int_len, unsorted pairs, and OOB candidate view index fail closed.
+    require_true(|sc|::compute_function_spill_choice(
+        false,
+        @bufs.intervals[..],
+        99u64,
+        @bufs.cand_pool[..],
+        @bufs.pairs[..],
+        3u64,
+        @bufs.view_masks[..],
+        @mutable bufs.active[..],
+        @mutable bufs.contenders[..]
+    ).status == |sc|::SPILL_ERR_CAPACITY);
+
+    bufs.pairs[0u64] = |sc|::InterferencePair { lower: 2u32, higher: 3u32 };
+    bufs.pairs[1u64] = |sc|::InterferencePair { lower: 1u32, higher: 2u32 };
+    require_true(|sc|::registers_interfere(1u32, 3u32, @bufs.pairs[..], 2u64));
+    require_true(|sc|::compute_function_spill_choice(
+        false,
+        @bufs.intervals[..],
+        3u64,
+        @bufs.cand_pool[..],
+        @bufs.pairs[..],
+        2u64,
+        @bufs.view_masks[..],
+        @mutable bufs.active[..],
+        @mutable bufs.contenders[..]
+    ).status == |sc|::SPILL_ERR_CAPACITY);
+
+    bufs.pairs[0u64] = |sc|::InterferencePair { lower: 1u32, higher: 2u32 };
+    bufs.pairs[1u64] = |sc|::InterferencePair { lower: 1u32, higher: 3u32 };
+    bufs.cand_pool[1u64] = 99u16;
+    require_true(|sc|::compute_function_spill_choice(
+        false,
+        @bufs.intervals[..],
+        3u64,
+        @bufs.cand_pool[..],
+        @bufs.pairs[..],
+        3u64,
+        @bufs.view_masks[..],
+        @mutable bufs.active[..],
+        @mutable bufs.contenders[..]
+    ).status == |sc|::SPILL_ERR_CAPACITY);
 }
 
 public machine test_recovery_classification_and_rewriting_primitives(
@@ -192,6 +258,21 @@ public machine test_recovery_classification_and_rewriting_primitives(
         future_use_count: 2u64
     });
     require_true(good == |rc|::CLASS_ADMITTED_IMMEDIATE_U64_REMAT);
+
+    // Negative: unknown origin fails closed as CLASS_NO_UNSUPPORTED_RANGE_SHAPE.
+    let bad_origin: u8 = |rc|::classify_immediate_u64_eligibility(|rc|::VictimEligibilityInput {
+        scalar: u64_ty,
+        origin: 99u8,
+        has_edge_use: false,
+        fragment_count: 1u64,
+        fragment_block: 0u32,
+        choice_block: 0u32,
+        edge_connector_count: 0u64,
+        has_future_fixed_use: false,
+        def_kind: |rc|::DEF_KIND_MATERIALIZE_I64,
+        future_use_count: 2u64
+    });
+    require_true(bad_origin == |rc|::CLASS_NO_UNSUPPORTED_RANGE_SHAPE);
 
     let proof_def: u8 = |rc|::classify_immediate_u64_eligibility(|rc|::VictimEligibilityInput {
         scalar: u64_ty,
@@ -235,11 +316,20 @@ public machine test_recovery_classification_and_rewriting_primitives(
         virtual_register: 7u32,
         access: |rw|::ACCESS_USE
     };
+    bufs.operands[3u64] = |rw|::OperandEntry {
+        instruction_index: 2u64,
+        virtual_register: 9u32,
+        access: 99u8
+    };
     let ld: |rw|::LastDefResult = |rw|::last_definition_before(@bufs.operands[..], 3u64, 5u64, 5u32);
     require_true(ld.found);
     require_true(ld.position == 3u64);
+    // Negative: unknown access tag is not treated as a def, and OOB op_len fails closed.
+    require_true(!|rw|::last_definition_before(@bufs.operands[..], 4u64, 5u64, 9u32).found);
+    require_true(!|rw|::last_definition_before(@bufs.operands[..], 99u64, 5u64, 5u32).found);
     require_true(!|rw|::register_occurs_once(@bufs.operands[..], 3u64, 5u32));
     require_true(|rw|::register_occurs_once(@bufs.operands[..], 3u64, 7u32));
+    require_true(!|rw|::register_occurs_once(@bufs.operands[..], 99u64, 7u32));
 
     // Boundary settlement shifting
     bufs.settlements[0u64] = |rw|::BoundarySettlementRow { block: 0u32, instruction_index: 1u32 };
@@ -250,4 +340,11 @@ public machine test_recovery_classification_and_rewriting_primitives(
     require_true(bufs.settlements[0u64].instruction_index == 1u32);
     require_true(bufs.settlements[1u64].instruction_index == 3u32);
     require_true(bufs.settlements[2u64].instruction_index == 4u32);
+
+    // Negative: later out-of-range settlement rejects without mutating earlier rows; OOB len fails closed.
+    bufs.settlements[0u64] = |rw|::BoundarySettlementRow { block: 0u32, instruction_index: 4u32 };
+    bufs.settlements[1u64] = |rw|::BoundarySettlementRow { block: 0u32, instruction_index: 9u32 };
+    require_true(|rw|::shift_boundary_settlements(@mutable bufs.settlements[..], 2u64, 0u32, 5u32, 2u32) == |rw|::SHIFT_ERR_SOURCE_MISMATCH);
+    require_true(bufs.settlements[0u64].instruction_index == 4u32);
+    require_true(|rw|::shift_boundary_settlements(@mutable bufs.settlements[..], 99u64, 0u32, 5u32, 2u32) == |rw|::SHIFT_ERR_SOURCE_MISMATCH);
 }
