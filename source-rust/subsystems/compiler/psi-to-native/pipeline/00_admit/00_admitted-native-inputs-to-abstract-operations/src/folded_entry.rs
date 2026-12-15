@@ -145,7 +145,9 @@ impl FoldedEntryReach {
                 .map(|binding| (binding.boundary, binding.machine))
                 .collect();
             if selected.len() > 1 {
-                selected.sort_unstable();
+                if !selected.is_sorted() {
+                    selected.sort_unstable();
+                }
                 selected.dedup();
             }
             reached = scalar_boundaries(
@@ -256,7 +258,9 @@ fn selected_bodies(
         })
         .collect();
     if selected.len() > 1 {
-        selected.sort_unstable();
+        if !selected.is_sorted() {
+            selected.sort_unstable();
+        }
         selected.dedup();
     }
     selected
@@ -299,7 +303,9 @@ fn folded_dependencies_for_rows(
         }
     }
     if dependencies.len() > 1 {
-        dependencies.sort_unstable();
+        if !dependencies.is_sorted() {
+            dependencies.sort_unstable();
+        }
         dependencies.dedup();
     }
     let target = (!dependencies.is_empty()).then(|| target.to_owned());
