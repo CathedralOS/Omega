@@ -708,6 +708,24 @@ public machine test_guarded_crash_requires_visible_boolean_values()
     require_true(!read(@encoded[0..757], @mutable table, true).ok);
     require_true(read(@encoded[..], @mutable table, true).ok);
 
+    // Reuse the Rust wire rows to branch on (v1 == v2) == false.
+    // The second guard then tests that branch result against false again.
+    mutable nested: [u8; 916];
+    require_true(|bytes|::write_bytes(@mutable nested[..], 0, @encoded[..234]).ok);
+    require_true(|bytes|::write_bytes(@mutable nested[..], 234, @encoded[334..380]).ok);
+    nested[234] = 3;
+    nested[245] = 3;
+    nested[263] = 1;
+    nested[271] = 2;
+    require_true(|bytes|::write_bytes(@mutable nested[..], 280, @encoded[532..563]).ok);
+    nested[280] = 4;
+    nested[291] = 4;
+    require_true(|bytes|::write_bytes(@mutable nested[..], 311, @encoded[334..]).ok);
+    nested[339] = |body|::BOOLEAN_EQUAL;
+    require_true(read(@nested[..], @mutable table, true).ok);
+    nested[740] = 0; // Invert only the second guard.
+    require_true(!read(@nested[..], @mutable table, true).ok);
+
     machine read(
         raw: @[u8],
         table: @mutable |body|::ScalarBlocks,
