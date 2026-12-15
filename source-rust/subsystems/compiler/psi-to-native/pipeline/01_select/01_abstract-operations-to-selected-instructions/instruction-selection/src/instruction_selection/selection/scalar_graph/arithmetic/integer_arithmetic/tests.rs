@@ -1808,6 +1808,48 @@ fn function_with_blocks(
 }
 
 #[test]
+fn mask_identity_requires_every_cleared_bit_to_be_zero() {
+    use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
+
+    let input = ValueId::new(1).unwrap();
+    let mask = ValueId::new(2).unwrap();
+    let result = ValueId::new(3).unwrap();
+    for (left, right) in [(input, mask), (mask, input)] {
+        let operations = vec![
+            inst(
+                2,
+                Some(def(2, u64_type())),
+                LegalizedScalarInstructionKind::Constant(
+                    semantic_vocabulary::IntegerValue::Unsigned(767),
+                ),
+            ),
+            inst(
+                3,
+                Some(def(3, u64_type())),
+                LegalizedScalarInstructionKind::BitwiseAnd { left, right },
+            ),
+        ];
+        let blocks = function_with_instructions(operations, result).blocks;
+        let function = function_with_blocks(vec![(input, u64_type())], blocks);
+        for (min, max, expected) in [(512, 767, Some(input)), (512, 768, None), (0, 512, None)] {
+            let ranges = MachineValueRanges {
+                parameters: vec![(input, ValueRange { min, max })],
+                return_range: None,
+            };
+            let scoped = super::super::scoped_ranges::ScopedValueRanges::analyze(
+                &function,
+                Some(&ranges),
+                None,
+            );
+            assert_eq!(
+                scoped.unchanged_bitwise_operand(&function.blocks[0].instructions[1]),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
 fn scoped_ranges_fold_saturating_comparisons_only_inside_the_proved_bound() {
     use legalized_operations::{LegalizedSaturatingOperator, LegalizedScalarComparison};
     use operation_evidence::value_ranges::{MachineValueRanges, ValueRange};
@@ -2332,6 +2374,63 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
         weaker.decided_comparison(&with_literal.blocks[0].instructions[6]),
         None
     );
+
+    // Lowering a second bytes.length produces a fresh ID for the same
+    // descriptor. The exact shared read is the only intervening operation.
+    let length_at = |number, place, input| {
+        let mut row = inst(
+            number,
+            Some(def(number, u64_type())),
+            LegalizedScalarInstructionKind::ByteSequenceLength {
+                source: StructuralArgument::whole(
+                    PlaceId::new(place).unwrap(),
+                    StructuralAccess::SharedBorrow,
+                ),
+                indices: Vec::new(),
+                length_byte_offset: 8,
+            },
+        );
+        row.effect = EffectLink {
+            input,
+            output: input + 1,
+        };
+        row
+    };
+    let mut reread = function.clone();
+    let mut read = function.blocks[0].instructions[1].clone();
+    let LegalizedScalarInstructionKind::ByteSequenceRead {
+        length: read_length,
+        ..
+    } = &mut read.kind
+    else {
+        unreachable!()
+    };
+    *read_length = value(12);
+    let sealed = SealedIndexOrder {
+        length: value(12),
+        ..order
+    };
+    let proof = |program: &LegalizedScalarFunction| {
+        analyze(program, vec![sealed]).sealed_index_decision(value(7))
+    };
+    reread.blocks[0].instructions = vec![
+        length_at(12, 1, 1),
+        read,
+        length_at(6, 1, 3),
+        compare(7, LessThan, index, value(6)),
+    ];
+    assert_eq!(proof(&reread), Some((true, accepted_fact)));
+    assert_eq!(
+        analyze(&reread, vec![order]).sealed_index_decision(value(7)),
+        None
+    );
+    reread.blocks[0].instructions[2] = length_at(6, 2, 3);
+    assert_eq!(proof(&reread), None);
+    reread.blocks[0].instructions[0] = length_at(12, 2, 1);
+    assert_eq!(proof(&reread), None);
+    reread.blocks[0].instructions[0] = length_at(12, 1, 1);
+    reread.blocks[0].instructions[2] = length_at(6, 1, 4);
+    assert_eq!(proof(&reread), None);
 
     let mut interrupted = function;
     interrupted.blocks[0]

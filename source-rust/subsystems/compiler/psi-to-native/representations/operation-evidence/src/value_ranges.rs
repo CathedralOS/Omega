@@ -748,6 +748,26 @@ impl ValueOrder {
         }
     }
 
+    /// Possible order of the endpoints when both relations use the same
+    /// middle value. Opposite strict directions impose no restriction.
+    const fn followed_by(self, next: Self) -> Self {
+        if self.0 == 0 || next.0 == 0 {
+            return Self(0);
+        }
+        if self.0 == Self::EQUAL.0 {
+            return next;
+        }
+        if next.0 == Self::EQUAL.0 {
+            return self;
+        }
+        let directions = self.union(next).0 & !Self::EQUAL.0;
+        if directions == Self::LESS.0 || directions == Self::LESS.reversed().0 {
+            Self(directions | (self.0 & next.0 & Self::EQUAL.0))
+        } else {
+            Self::ANY
+        }
+    }
+
     fn ordered(self, left: ValueId, right: ValueId) -> ((ValueId, ValueId), Self) {
         if left <= right {
             ((left, right), self)
@@ -767,6 +787,20 @@ struct MachineFacts {
 }
 
 impl MachineFacts {
+    fn direct_order(&self, left: ValueId, right: ValueId) -> Option<ValueOrder> {
+        let (pair, _) = ValueOrder::ANY.ordered(left, right);
+        let index = self
+            .orders
+            .binary_search_by_key(&pair, |(key, _)| *key)
+            .ok()?;
+        let order = self.orders[index].1;
+        Some(if left <= right {
+            order
+        } else {
+            order.reversed()
+        })
+    }
+
     fn new(id: MachineId, ranges: MachineValueRanges, mut orders: Vec<ParameterOrder>) -> Self {
         orders.sort_unstable_by_key(|(pair, _)| *pair);
         orders.dedup_by(|later, earlier| {
@@ -860,15 +894,43 @@ impl ProvedValueRanges {
         left: ValueId,
         right: ValueId,
     ) -> Option<ValueOrder> {
-        let orders = &self.facts(id)?.orders;
-        let (pair, _) = ValueOrder::ANY.ordered(left, right);
-        let index = orders.binary_search_by_key(&pair, |(key, _)| *key).ok()?;
-        let order = orders[index].1;
-        Some(if left <= right {
-            order
-        } else {
-            order.reversed()
-        })
+        self.facts(id)?.direct_order(left, right)
+    }
+
+    /// Infer a comparison through one shared immutable parameter. Keep
+    /// parameter_order exact so transport audits can detect a missing row.
+    pub fn comparison_order(
+        &self,
+        id: MachineId,
+        left: ValueId,
+        right: ValueId,
+    ) -> Option<ValueOrder> {
+        let facts = self.facts(id)?;
+        if let Some(order) = facts.direct_order(left, right) {
+            return Some(order);
+        }
+        // Bound work per query without building a transitive closure.
+        if !(2..=16).contains(&facts.orders.len()) {
+            return None;
+        }
+        facts.ranges.parameter(left)?;
+        facts.ranges.parameter(right)?;
+        let mut possible = ValueOrder::ANY;
+        for &((first, second), order) in &facts.orders {
+            let (middle, before) = if first == left {
+                (second, order)
+            } else if second == left {
+                (first, order.reversed())
+            } else {
+                continue;
+            };
+            let Some(after) = facts.direct_order(middle, right) else {
+                continue;
+            };
+            facts.ranges.parameter(middle)?;
+            possible = possible.intersect(before.followed_by(after));
+        }
+        (possible != ValueOrder::ANY).then_some(possible)
     }
 
     /// Replace any prior site facts with this admitted product's evidence.
@@ -1361,6 +1423,10 @@ mod tests {
                     };
                     let zero = seen & mask == 0;
                     assert_eq!(input.masked_bits_are_zero(mask), zero);
+                    assert_eq!(
+                        input.masked_bits_are_zero(i128::from(!(mask as u64))),
+                        seen & mask == seen
+                    );
                     assert_eq!(input.bitwise_and(constant, byte).max == 0, zero);
                     assert_eq!(constant.bitwise_and(input, byte).max == 0, zero);
                 }
@@ -1582,6 +1648,86 @@ mod tests {
         assert_eq!(
             facts.parameter_order(MachineId::new(2).unwrap(), index, length),
             None
+        );
+    }
+
+    #[test]
+    fn composed_orders_cover_every_three_value_ordering() {
+        let order = |left: i32, right: i32| match left.cmp(&right) {
+            std::cmp::Ordering::Less => ValueOrder::LESS,
+            std::cmp::Ordering::Equal => ValueOrder::EQUAL,
+            std::cmp::Ordering::Greater => ValueOrder::LESS.reversed(),
+        };
+        for first in (0..=7).map(ValueOrder) {
+            for second in (0..=7).map(ValueOrder) {
+                let mut expected = ValueOrder(0);
+                for low in 0..3 {
+                    for middle in 0..3 {
+                        for high in 0..3 {
+                            if first.intersect(order(low, middle)).0 != 0
+                                && second.intersect(order(middle, high)).0 != 0
+                            {
+                                expected = expected.union(order(low, high));
+                            }
+                        }
+                    }
+                }
+                assert_eq!(first.followed_by(second), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn comparisons_use_one_checked_middle_parameter_only() {
+        let machine = MachineId::new(1).unwrap();
+        let id = |number| ValueId::new(number).unwrap();
+        let (low, middle, high) = (id(2), id(1), id(3));
+        let carrier = ValueRange::from_scalar_type(ScalarType::Integer(u64_ty())).unwrap();
+        let facts = |second: ValueOrder, count| {
+            let mut orders = vec![
+                ValueOrder::LESS_OR_EQUAL.ordered(low, middle),
+                second.ordered(middle, high),
+            ];
+            orders.extend((4..=count).map(|number| ValueOrder::LESS.ordered(middle, id(number))));
+            let ranges = MachineValueRanges {
+                parameters: (1..=count).map(|number| (id(number), carrier)).collect(),
+                return_range: None,
+            };
+            ProvedValueRanges::collect(std::iter::once(MachineFacts::new(machine, ranges, orders)))
+        };
+        let strict = facts(ValueOrder::LESS, 3);
+        assert_eq!(strict.parameter_order(machine, low, high), None);
+        assert_eq!(
+            strict.comparison_order(machine, low, high),
+            Some(ValueOrder::LESS)
+        );
+        assert_eq!(
+            strict.comparison_order(machine, high, low),
+            Some(ValueOrder::LESS.reversed())
+        );
+        assert_eq!(strict.comparison_order(machine, low, id(4)), None);
+        assert_eq!(
+            strict.comparison_order(MachineId::new(2).unwrap(), low, high),
+            None
+        );
+        assert_eq!(
+            facts(ValueOrder::LESS.reversed(), 3).comparison_order(machine, low, high),
+            None
+        );
+        for order in [ValueOrder::LESS_OR_EQUAL, ValueOrder(0)] {
+            assert_eq!(
+                facts(order, 3)
+                    .comparison_order(machine, low, high)
+                    .unwrap()
+                    .decides(ValueOrder::LESS),
+                None
+            );
+        }
+        let large = facts(ValueOrder::LESS, 18);
+        assert_eq!(large.comparison_order(machine, low, high), None);
+        assert_eq!(
+            large.comparison_order(machine, middle, high),
+            Some(ValueOrder::LESS)
         );
     }
 

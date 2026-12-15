@@ -1614,6 +1614,17 @@ pub(crate) fn collect_protected_foreign_return_transport_inst_ids(
     ids
 }
 
+/// Offsets prove non-overlap only relative to the very same address.
+/// A different pointer can alias any byte of the stored interval.
+fn disjoint_pointer_access(
+    (load_base, load_offset, load_width): (VirtualRegisterId, u32, u8),
+    (store_base, store_offset, store_width): (VirtualRegisterId, u32, u8),
+) -> bool {
+    load_base == store_base
+        && (u64::from(load_offset) + u64::from(load_width) <= u64::from(store_offset)
+            || u64::from(store_offset) + u64::from(store_width) <= u64::from(load_offset))
+}
+
 pub(super) fn dce_and_copy_prop(
     function: &mut SelectedFunction,
     slot_sizes: &SlotMap<usize>,
@@ -1702,6 +1713,14 @@ pub(super) fn dce_and_copy_prop_with_policy(
     };
 
     let view_places = licm::collect_borrowed_view_places(function);
+    // Ordinary place reads can carry work. The dead-load path below transfers
+    // that work to a surviving instruction or the block terminator. Exclude
+    // any load with an additional kind of memory access (such as a seal).
+    let mut plain_reads = StampMap::new();
+    for access in &function.memory_accesses {
+        *plain_reads.get_or_insert_with(access.instruction.0, || true) &=
+            matches!(access.role, SelectedMemoryAccessRole::ReadPlace);
+    }
     let mut obligation_read_insts = StampSet::new();
     let mut write_place_pairs: Vec<(SelectedInstructionId, semantic_vocabulary::PlaceId)> =
         Vec::new();
@@ -2364,7 +2383,18 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         && inst.operands[0].fixed_view.is_none()
                         && inst.operands[1].fixed_view.is_none()
                         && inst.operands[1].tied_to.is_none()
-                        && is_pure_provenance(&inst.provenance)
+                        && (is_pure_provenance(&inst.provenance)
+                            || (plain_reads.get(inst.id.0) == Some(&true)
+                                && inst.provenance.obligations.is_empty()
+                                && inst.provenance.edges.is_empty()
+                                && inst.operands[0].access == RegisterOperandAccess::Use
+                                && inst.operands[1].access == RegisterOperandAccess::Def
+                                && inst.implicit_uses.is_empty()
+                                && inst.implicit_defs.is_empty()
+                                && inst.clobbers.is_empty()
+                                && !frame_slot_ptr
+                                    .contains_key(inst.operands[0].virtual_register.0)
+                                && view_desc_load_key(inst).is_none()))
                         && !has_protected_foreign_op(inst, &protected_foreign_ops)
                     {
                         let dst = inst.operands[1].virtual_register;
@@ -2464,7 +2494,18 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         }
                     } else {
                         known_frame_loads.retain(|&(s, _, _), _| !escaped_slots.contains(&s));
-                        known_ptr_loads.clear();
+                        if let Some(address) = inst.operands.first()
+                            && address.access == RegisterOperandAccess::Use
+                        {
+                            let raw = address.virtual_register;
+                            let base = copy_map.get(raw.0).copied().unwrap_or(raw);
+                            known_ptr_loads.retain(|&load, _| {
+                                !is_multi_def(base)
+                                    && disjoint_pointer_access(load, (base, byte_offset, width))
+                            });
+                        } else {
+                            known_ptr_loads.clear();
+                        }
                     }
                     if let Some(info) = ptr_info.as_ref()
                         && let Some(&(licm::LicmPtrRoot::StructuralParam { place, .. }, _)) = inst
@@ -3310,6 +3351,29 @@ fn solve_protected_liveness_worklist(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod pointer_load_tests {
+    use super::*;
+
+    #[test]
+    fn only_disjoint_windows_on_the_same_pointer_survive_a_store() {
+        let base = VirtualRegisterId(1);
+        let other = VirtualRegisterId(2);
+        let load = (base, 8, 8);
+        assert!(disjoint_pointer_access(load, (base, 0, 8)));
+        assert!(disjoint_pointer_access(load, (base, 16, 32)));
+        assert!(!disjoint_pointer_access(load, (other, 0, 8)));
+        assert!(!disjoint_pointer_access(load, (base, 8, 8)));
+        assert!(!disjoint_pointer_access(load, (base, 1, 8)));
+        assert!(!disjoint_pointer_access(load, (base, 15, 16)));
+        assert!(!disjoint_pointer_access(load, (base, 0, 64)));
+        assert!(!disjoint_pointer_access(
+            (base, u32::MAX - 1, 8),
+            (base, u32::MAX, 8),
+        ));
     }
 }
 

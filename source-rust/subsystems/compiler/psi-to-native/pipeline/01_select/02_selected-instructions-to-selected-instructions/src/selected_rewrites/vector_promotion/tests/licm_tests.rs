@@ -2802,6 +2802,40 @@ fn licm_hoists_pure_integer_alu_on_arm64_and_x64() {
             },
         ]);
 
+        if target == NativeTarget::linux_x64() {
+            // Model the real flag clobber of a shift, followed by a compare
+            // which either replaces those flags or needs their prior value.
+            let mut header_shift = func.clone();
+            let mut shift = header_shift.blocks[2].instructions.remove(0);
+            assert!(!cmp_row.implicit_defs.is_empty());
+            shift.clobbers.clone_from(&cmp_row.implicit_defs);
+            let header = &mut header_shift.blocks[1].instructions;
+            header[0].implicit_defs.clone_from(&cmp_row.implicit_defs);
+            header.insert(0, shift);
+            let mut live = header_shift.clone();
+            live.blocks[1].instructions[1]
+                .implicit_uses
+                .clone_from(&cmp_row.implicit_defs);
+            assert!(!super::licm::hoist_scalar_bits(&mut live, &env, |_| false));
+            let mut no_compare = header_shift.clone();
+            no_compare.blocks[1].instructions[1].implicit_defs.clear();
+            assert!(!super::licm::hoist_scalar_bits(
+                &mut no_compare,
+                &env,
+                |_| false
+            ));
+            assert!(super::licm::hoist_scalar_bits(
+                &mut header_shift,
+                &env,
+                |_| false
+            ));
+            assert_eq!(header_shift.blocks[0].instructions.len(), 1);
+            assert_eq!(
+                header_shift.blocks[0].instructions[0].id,
+                SelectedInstructionId(10)
+            );
+        }
+
         let hoisted =
             super::licm::hoist_loop_invariants(&mut func, &env, vec_class, |_| 0, |_| false);
         assert!(

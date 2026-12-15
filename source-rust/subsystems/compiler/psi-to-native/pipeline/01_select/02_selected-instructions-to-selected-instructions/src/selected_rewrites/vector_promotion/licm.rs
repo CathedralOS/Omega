@@ -1258,6 +1258,49 @@ fn dominates(doms: &Dominators, a: usize, b: usize) -> bool {
     doms.dominates(a, b)
 }
 
+/// A shift at the start of a header can move across its unconditional
+/// incoming jump when the jump ignores the clobbered flags and a compare
+/// replaces all of them before the first use. Never move an implicit def.
+fn movable_header_shift(
+    instructions: &[SelectedInstruction],
+    jump: &SelectedInstruction,
+) -> Option<SelectedInstructionId> {
+    let (shift, following) = instructions.split_first()?;
+    if !if_convert::is_unconditionally_total_imm_shift(&shift.kind)
+        || shift.clobbers.is_empty()
+        || !matches!(jump.kind, SelectedInstructionKind::Jump)
+    {
+        return None;
+    }
+    let reads_flags = |instruction: &SelectedInstruction| {
+        instruction
+            .implicit_uses
+            .iter()
+            .any(|unit| shift.clobbers.contains(unit))
+    };
+    if reads_flags(jump) {
+        return None;
+    }
+    for instruction in following {
+        if reads_flags(instruction) {
+            return None;
+        }
+        if matches!(
+            instruction.kind,
+            SelectedInstructionKind::CompareI64
+                | SelectedInstructionKind::CompareI64Zero
+                | SelectedInstructionKind::CompareI64Immediate { .. }
+        ) && shift
+            .clobbers
+            .iter()
+            .all(|unit| instruction.implicit_defs.contains(unit))
+        {
+            return Some(shift.id);
+        }
+    }
+    None
+}
+
 /// Stage 06 Loop-Invariant Code Motion (LICM):
 /// Hoists pure, non-trapping constant materializations, bit-transfers
 /// (`MaterializeI64`, `BitsToFloat32/64`, `PackedMaterializeZero`, `FrameAddress`,
@@ -1272,6 +1315,65 @@ pub(super) fn hoist_loop_invariants(
     vec128_class: RegisterClassId,
     slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+) -> bool {
+    hoist_invariants(
+        function,
+        environment,
+        vec128_class,
+        slot_size_of,
+        is_multi_def,
+        Motion::Full,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Motion {
+    Full,
+    ScalarBits,
+}
+
+/// Baseline scalar normalization may move total shifts and extensions.
+/// Keep load motion and packed transformations in the opt-in pass.
+pub(super) fn hoist_scalar_bits(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+) -> bool {
+    if function.blocks.len() < 2
+        || !function.blocks.iter().any(|block| {
+            block.instructions.first().is_some_and(|instruction| {
+                if_convert::is_unconditionally_total_imm_shift(&instruction.kind)
+            })
+        })
+    {
+        return false;
+    }
+    let Some(vector_class) = environment
+        .selected_keys()
+        .packed_add_i16x8_reg
+        .and_then(|key| environment.constraint(key))
+        .and_then(|row| row.operands.get(2))
+        .map(|operand| operand.class)
+    else {
+        return false;
+    };
+    hoist_invariants(
+        function,
+        environment,
+        vector_class,
+        |_| 0,
+        is_multi_def,
+        Motion::ScalarBits,
+    )
+}
+
+fn hoist_invariants(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    vec128_class: RegisterClassId,
+    slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
+    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
+    motion: Motion,
 ) -> bool {
     let num_blocks = function.blocks.len();
     if num_blocks < 2 {
@@ -1921,8 +2023,32 @@ pub(super) fn hoist_loop_invariants(
                 let mut to_hoist = Vec::new();
                 let mut left_provs = Vec::new();
                 let mut header_prefix_non_trapping = b == header;
+                let movable_shift = if b == header {
+                    movable_header_shift(
+                        &function.blocks[b].instructions,
+                        terminator_instruction(&function.blocks[preheader].terminator),
+                    )
+                } else {
+                    None
+                };
 
                 for mut inst in std::mem::take(&mut function.blocks[b].instructions) {
+                    if motion == Motion::ScalarBits
+                        && (b != header
+                            || !(if_convert::is_unconditionally_total_imm_shift(&inst.kind)
+                                || matches!(
+                                    inst.kind,
+                                    SelectedInstructionKind::ZeroExtendU8
+                                        | SelectedInstructionKind::ZeroExtendU16
+                                        | SelectedInstructionKind::ZeroExtendU32
+                                        | SelectedInstructionKind::SignExtendI8
+                                        | SelectedInstructionKind::SignExtendI16
+                                        | SelectedInstructionKind::SignExtendI32
+                                )))
+                    {
+                        keep.push(inst);
+                        continue;
+                    }
                     let pure_alu_hoistable = is_licm_hoistable_kind(&inst.kind);
                     // Non-trapping pure register-only ops (including Exact* ALU ops whose
                     // discharged obligations remain accounted for on the source block's
@@ -1935,7 +2061,7 @@ pub(super) fn hoist_loop_invariants(
                         || matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. });
                     let meta_without_prov_ok = implicit_uses_ok
                         && inst.implicit_defs.is_empty()
-                        && inst.clobbers.is_empty()
+                        && (inst.clobbers.is_empty() || movable_shift == Some(inst.id))
                         && inst
                             .operands
                             .iter()

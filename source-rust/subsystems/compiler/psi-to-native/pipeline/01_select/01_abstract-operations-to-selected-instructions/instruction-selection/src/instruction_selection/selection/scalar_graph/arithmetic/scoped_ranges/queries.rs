@@ -63,7 +63,7 @@ impl ScopedValueRanges {
                 continue;
             };
             // OR and XOR preserve every bit with a zero operand. For AND,
-            // all possible set bits must lie below the mask's first zero.
+            // every bit excluded by the mask must already be zero.
             if !intersection {
                 if bits == 0 {
                     return Some(source);
@@ -72,7 +72,7 @@ impl ScopedValueRanges {
             }
             if self
                 .range_at_operation(instruction.operation, source)
-                .is_some_and(|range| range.min >= 0 && range.max < (1i128 << bits.trailing_ones()))
+                .is_some_and(|range| range.masked_bits_are_zero(i128::from(!bits)))
             {
                 return Some(source);
             }

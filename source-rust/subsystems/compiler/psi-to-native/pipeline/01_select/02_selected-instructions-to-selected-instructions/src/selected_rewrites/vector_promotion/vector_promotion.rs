@@ -3203,6 +3203,12 @@ pub(crate) fn normalize_baseline_addressing(
                 any_changed = true;
             }
             let ext_multi_def = collect_multi_def_vregs(function);
+            if licm::hoist_scalar_bits(function, environment, |register| {
+                ext_multi_def.contains(&register)
+            }) {
+                renumber_function(function);
+                any_changed = true;
+            }
             if cleanup::eliminate_redundant_extensions(
                 function,
                 environment,
