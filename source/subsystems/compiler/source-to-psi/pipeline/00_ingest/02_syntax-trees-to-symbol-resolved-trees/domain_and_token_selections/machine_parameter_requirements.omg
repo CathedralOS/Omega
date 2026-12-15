@@ -30,6 +30,7 @@ public const REQUIREMENT_NORMALIZE_TRAIT_NOT_UNIQUE: u32 = 2u32;
 public const REQUIREMENT_NORMALIZE_NOT_UNIQUE: u32 = 3u32;
 public const REQUIREMENT_NORMALIZE_NON_CALLABLE_INFO_ARGUMENT: u32 = 4u32;
 public const REQUIREMENT_NORMALIZE_NON_CALLABLE_ARGUMENT: u32 = 5u32;
+public const REQUIREMENT_NORMALIZE_CAPACITY_EXCEEDED: u32 = 6u32;
 
 public data TraitGraphNode [copy] {
     trait_symbol: u32;
@@ -254,7 +255,7 @@ machine resolve_trait_requirement_unique(
                         }
                     }
                 };
-                scan_requirements(requirement_table, target_hash, requirement_index +% 1u64, requirement_remaining - 1u64, updated)
+                scan_requirements(requirement_table, target_hash, requirement_index + 1u64, requirement_remaining - 1u64, updated)
             }
         }
     }
@@ -274,11 +275,11 @@ machine resolve_trait_requirement_unique(
                 let next_depth: u64 = match stack_depth < stack.length {
                     true -> {
                         stack[stack_depth] = parent_edges[edge_index];
-                        stack_depth +% 1u64
+                        stack_depth + 1u64
                     },
                     false -> stack_depth
                 };
-                push_parents(parent_edges, stack, edge_index +% 1u64, edge_remaining - 1u64, next_depth)
+                push_parents(parent_edges, stack, edge_index + 1u64, edge_remaining - 1u64, next_depth)
             }
         }
     }
@@ -484,29 +485,33 @@ public machine normalize_nominal_machine_parameter_requirements(
                                     updated_count: 0u32
                                 },
                             false -> {
-                                let next_staged: u64 = match staged_count < replacements.length {
-                                    true -> {
+                                transition staged_count >= replacements.length {
+                                    true ->
+                                        RequirementNormalizationResult {
+                                            outcome_kind: REQUIREMENT_NORMALIZE_CAPACITY_EXCEEDED,
+                                            failing_symbol: parameter.parameter_symbol,
+                                            updated_count: 0u32
+                                        },
+                                    false -> {
                                         replacements[staged_count] = StagedNominalReplacement {
                                             parameter_index: clamp_u64_to_u32(parameter_index),
                                             trait_symbol: resolved.failing_symbol,
                                             requirement_symbol: resolved.updated_count
                                         };
-                                        staged_count + 1u64
-                                    },
-                                    false -> staged_count
-                                };
-                                stage_parameters(
-                                    target_parameters,
-                                    parameter_index + 1u64,
-                                    parameter_total,
-                                    trait_table,
-                                    requirement_table,
-                                    parent_edges,
-                                    visited,
-                                    stack,
-                                    replacements,
-                                    next_staged
-                                )
+                                        stage_parameters(
+                                            target_parameters,
+                                            parameter_index + 1u64,
+                                            parameter_total,
+                                            trait_table,
+                                            requirement_table,
+                                            parent_edges,
+                                            visited,
+                                            stack,
+                                            replacements,
+                                            staged_count + 1u64
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -530,7 +535,7 @@ machine is_forwarded_callable_info_binder(
             let parameter: TypeParameterRequirementRow = type_parameters[enclosing_start];
             transition parameter.parameter_symbol == target_symbol && parameter.parameter_kind == TYPE_PARAM_KIND_CONST_CALLABLE_INFO {
                 true -> true,
-                false -> is_forwarded_callable_info_binder(type_parameters, enclosing_start +% 1u64, enclosing_remaining - 1u64, target_symbol)
+                false -> is_forwarded_callable_info_binder(type_parameters, enclosing_start + 1u64, enclosing_remaining - 1u64, target_symbol)
             }
         }
     }
@@ -625,7 +630,7 @@ public machine normalize_trait_machine_requirement_arguments(
         replacements: @mutable [StagedArgumentReplacement],
         staged_count: u64
     ) -> RequirementNormalizationResult
-        requires pair_offset <= pair_count
+        requires pair_offset <= pair_count && pair_count <= 4294967295u64
         terminates by pair_count - pair_offset
     {
         transition pair_offset >= pair_count {
@@ -636,8 +641,8 @@ public machine normalize_trait_machine_requirement_arguments(
                     updated_count: clamp_u64_to_u32(staged_count)
                 },
             false -> {
-                let parameter_slot: u64 = (conformance_row.trait_parameter_start as u64) +% pair_offset;
-                let argument_slot: u64 = (conformance_row.argument_start as u64) +% pair_offset;
+                let parameter_slot: u64 = (conformance_row.trait_parameter_start as u64) + pair_offset;
+                let argument_slot: u64 = (conformance_row.argument_start as u64) + pair_offset;
                 transition parameter_slot >= parameter_table.length || argument_slot >= argument_table.length {
                     true ->
                         RequirementNormalizationResult {
@@ -761,30 +766,34 @@ public machine normalize_trait_machine_requirement_arguments(
                                                             updated_count: 0u32
                                                         },
                                                     false -> {
-                                                        let next_staged: u64 = match staged_count < replacements.length {
-                                                            true -> {
+                                                        transition staged_count >= replacements.length {
+                                                            true ->
+                                                                RequirementNormalizationResult {
+                                                                    outcome_kind: REQUIREMENT_NORMALIZE_CAPACITY_EXCEEDED,
+                                                                    failing_symbol: parameter.parameter_symbol,
+                                                                    updated_count: 0u32
+                                                                },
+                                                            false -> {
                                                                 replacements[staged_count] = StagedArgumentReplacement {
                                                                     argument_index: clamp_u64_to_u32(argument_slot),
                                                                     requirement_symbol: exact_result.updated_count
                                                                 };
-                                                                staged_count + 1u64
-                                                            },
-                                                            false -> staged_count
-                                                        };
-                                                        argument_pair_loop(
-                                                            conformance_row,
-                                                            pair_offset + 1u64,
-                                                            pair_count,
-                                                            parameter_table,
-                                                            argument_table,
-                                                            trait_table,
-                                                            requirement_table,
-                                                            parent_edges,
-                                                            visited,
-                                                            stack,
-                                                            replacements,
-                                                            next_staged
-                                                        )
+                                                                argument_pair_loop(
+                                                                    conformance_row,
+                                                                    pair_offset + 1u64,
+                                                                    pair_count,
+                                                                    parameter_table,
+                                                                    argument_table,
+                                                                    trait_table,
+                                                                    requirement_table,
+                                                                    parent_edges,
+                                                                    visited,
+                                                                    stack,
+                                                                    replacements,
+                                                                    staged_count + 1u64
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

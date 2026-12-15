@@ -7,6 +7,7 @@ public const DOMAIN_POLICY_OK: u32 = 0u32;
 public const DOMAIN_POLICY_ALIAS_REJECTED: u32 = 1u32;
 public const DOMAIN_POLICY_NOT_FOUND: u32 = 2u32;
 public const DOMAIN_POLICY_AMBIGUOUS: u32 = 3u32;
+public const DOMAIN_POLICY_CAPACITY_EXCEEDED: u32 = 4u32;
 
 public data DomainDefinitionRow [copy] {
     domain_symbol: u32;
@@ -235,17 +236,21 @@ public machine normalize_domain_establishment_routes(
                                                     updated_count: 0u32
                                                 },
                                             false -> {
-                                                let next_staged: u64 = match staged_count < updates.length {
-                                                    true -> {
+                                                transition staged_count >= updates.length {
+                                                    true ->
+                                                        DomainPolicySelectionResult {
+                                                            outcome_kind: DOMAIN_POLICY_CAPACITY_EXCEEDED,
+                                                            failing_domain_symbol: domain_row.domain_symbol,
+                                                            updated_count: 0u32
+                                                        },
+                                                    false -> {
                                                         updates[staged_count] = StagedDomainPolicyUpdate {
                                                             domain_ordinal: clamp_u64_to_u32(domain_index),
                                                             policy_symbol: summary.first_conformance_symbol
                                                         };
-                                                        staged_count + 1u64
-                                                    },
-                                                    false -> staged_count
-                                                };
-                                                stage_loop(target_domains, domain_index + 1u64, domain_total, candidates, updates, next_staged)
+                                                        stage_loop(target_domains, domain_index + 1u64, domain_total, candidates, updates, staged_count + 1u64)
+                                                    }
+                                                }
                                             }
                                         }
                                     }

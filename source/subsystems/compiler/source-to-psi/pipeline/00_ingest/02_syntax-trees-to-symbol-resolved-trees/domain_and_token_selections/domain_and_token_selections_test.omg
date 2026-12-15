@@ -119,6 +119,25 @@ public machine test_domain_access_policy_selection()
     );
     assert_equal_u32(alias_result.outcome_kind, |domain_establishment|::DOMAIN_POLICY_ALIAS_REJECTED);
     assert_equal_u32(alias_result.failing_domain_symbol, 30u32);
+
+    // Zero-capacity staging buffer fails closed and leaves domain rows untouched.
+    mutable cap_domains: [|domain_establishment|::DomainDefinitionRow; 1];
+    cap_domains[0u64] = |domain_establishment|::DomainDefinitionRow {
+        domain_symbol: 40u32,
+        has_alias: false,
+        has_access_policy: true,
+        policy_name_hash: 100u64,
+        selected_policy_symbol: |domain_establishment|::DOMAIN_POLICY_ABSENT
+    };
+    let cap_result: |domain_establishment|::DomainPolicySelectionResult = |domain_establishment|::normalize_domain_establishment_routes(
+        @mutable cap_domains[..],
+        0u64,
+        @conformances[..],
+        @mutable staged[0u64..0u64]
+    );
+    assert_equal_u32(cap_result.outcome_kind, |domain_establishment|::DOMAIN_POLICY_CAPACITY_EXCEEDED);
+    assert_equal_u32(cap_result.failing_domain_symbol, 40u32);
+    assert_equal_u32(cap_domains[0u64].selected_policy_symbol, |domain_establishment|::DOMAIN_POLICY_ABSENT);
 }
 
 // 2. Nominal machine-parameter requirements and trait requirement-identity arguments.
@@ -309,6 +328,62 @@ public machine test_nominal_and_trait_requirement_arguments()
     );
     assert_equal_u32(rejected.outcome_kind, |machine_parameter_requirements|::REQUIREMENT_NORMALIZE_NON_CALLABLE_ARGUMENT);
     assert_equal_u32(rejected.failing_symbol, 12u32);
+
+    // Undersized argument staging buffer fails closed without partially updating arguments.
+    mutable cap_arguments: [|machine_parameter_requirements|::ConformanceArgumentRow; 3];
+    cap_arguments[0u64] = arguments[0u64];
+    cap_arguments[1u64] = arguments[1u64];
+    cap_arguments[2u64] = |machine_parameter_requirements|::ConformanceArgumentRow {
+        argument_kind: |machine_parameter_requirements|::CONFORMANCE_ARG_NAMED,
+        symbol: |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT,
+        symbol_kind: |machine_parameter_requirements|::SYMBOL_KIND_OTHER,
+        symbol_parent_kind: |machine_parameter_requirements|::SYMBOL_KIND_TRAIT,
+        is_visible_from_use: true,
+        path_segment_count: 2u32,
+        trait_lookup_kind: |machine_parameter_requirements|::TRAIT_LOOKUP_UNIQUE,
+        unique_trait_index: 0u32,
+        target_requirement_name_hash: 777u64
+    };
+    let arg_cap_err: |machine_parameter_requirements|::RequirementNormalizationResult = |machine_parameter_requirements|::normalize_trait_machine_requirement_arguments(
+        @conformances[..],
+        0u64,
+        @parameters[..],
+        @mutable cap_arguments[..],
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited[..],
+        @mutable work_stack[..],
+        @mutable argument_staged[0u64..1u64]
+    );
+    assert_equal_u32(arg_cap_err.outcome_kind, |machine_parameter_requirements|::REQUIREMENT_NORMALIZE_CAPACITY_EXCEEDED);
+    assert_equal_u32(arg_cap_err.failing_symbol, 13u32);
+    assert_equal_u32(cap_arguments[2u64].symbol, |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT);
+
+    // Zero-capacity nominal staging buffer fails closed without mutating the pending parameter.
+    parameters[0u64] = |machine_parameter_requirements|::TypeParameterRequirementRow {
+        parameter_symbol: 10u32,
+        parameter_kind: |machine_parameter_requirements|::TYPE_PARAM_KIND_MACHINE_NOMINAL_PENDING,
+        resolved_trait_symbol: |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT,
+        resolved_requirement_symbol: |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT,
+        path_segment_count: 2u32,
+        trait_lookup_kind: |machine_parameter_requirements|::TRAIT_LOOKUP_UNIQUE,
+        unique_trait_index: 0u32,
+        target_requirement_name_hash: 888u64
+    };
+    let nom_cap_err: |machine_parameter_requirements|::RequirementNormalizationResult = |machine_parameter_requirements|::normalize_nominal_machine_parameter_requirements(
+        @mutable parameters[..],
+        0u64,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited[..],
+        @mutable work_stack[..],
+        @mutable nominal_staged[0u64..0u64]
+    );
+    assert_equal_u32(nom_cap_err.outcome_kind, |machine_parameter_requirements|::REQUIREMENT_NORMALIZE_CAPACITY_EXCEEDED);
+    assert_equal_u32(nom_cap_err.failing_symbol, 10u32);
+    assert_equal_u32(parameters[0u64].parameter_kind, |machine_parameter_requirements|::TYPE_PARAM_KIND_MACHINE_NOMINAL_PENDING);
 }
 
 // 3. Semantic-home, foreign-package, and primitive-family token binding rules.

@@ -85,12 +85,20 @@ machine offset_is_excluded(
     }
 }
 
+machine saturating_inc_u32(
+    value: u32
+) -> u32 {
+    match value < 4294967295u32 {
+        true -> value + 1u32,
+        false -> 4294967295u32
+    }
+}
+
 machine plan_proof_facts_loop(
     fact_kinds: @[u8],
     excluded_offsets: @[u32],
     has_authored_exposure: bool,
     index: u64,
-    offset: u32,
     expr_count: u32,
     mem_count: u32,
     pending_mem_count: u32,
@@ -107,47 +115,41 @@ machine plan_proof_facts_loop(
                 pending_authored_membership_count: pending_mem_count,
                 skipped_obligation_count: skipped_count
             },
-        true ->
-            match offset_is_excluded(excluded_offsets, 0u64, offset) {
+        true -> {
+            let excluded: bool = match index <= 4294967295u64 {
+                true -> offset_is_excluded(excluded_offsets, 0u64, index as u32),
+                false -> false
+            };
+            match excluded {
                 true ->
                     plan_proof_facts_loop(
                         fact_kinds,
                         excluded_offsets,
                         has_authored_exposure,
                         index + 1u64,
-                        offset +% 1u32,
                         expr_count,
                         mem_count,
                         pending_mem_count,
-                        skipped_count +% 1u32
+                        saturating_inc_u32(skipped_count)
                     ),
                 false -> {
                     let is_mem: bool = fact_kinds[index] == FACT_KIND_MEMBERSHIP;
                     let next_expr: u32 = match is_mem {
                         true -> expr_count,
-                        false -> expr_count +% 1u32
+                        false -> saturating_inc_u32(expr_count)
                     };
                     let next_mem: u32 = match is_mem {
-                        true -> mem_count +% 1u32,
+                        true -> saturating_inc_u32(mem_count),
                         false -> mem_count
                     };
                     let next_pending: u32 = match is_mem && has_authored_exposure {
-                        true -> pending_mem_count +% 1u32,
+                        true -> saturating_inc_u32(pending_mem_count),
                         false -> pending_mem_count
                     };
-                    plan_proof_facts_loop(
-                        fact_kinds,
-                        excluded_offsets,
-                        has_authored_exposure,
-                        index + 1u64,
-                        offset +% 1u32,
-                        next_expr,
-                        next_mem,
-                        next_pending,
-                        skipped_count
-                    )
+                    plan_proof_facts_loop(fact_kinds, excluded_offsets, has_authored_exposure, index + 1u64, next_expr, next_mem, next_pending, skipped_count)
                 }
             }
+        }
     }
 }
 
@@ -164,7 +166,7 @@ public machine plan_proof_fact_lowering(
                 pending_authored_membership_count: 0u32,
                 skipped_obligation_count: 0u32
             },
-        false -> plan_proof_facts_loop(fact_kinds, excluded_offsets, has_authored_exposure, 0u64, 0u32, 0u32, 0u32, 0u32, 0u32)
+        false -> plan_proof_facts_loop(fact_kinds, excluded_offsets, has_authored_exposure, 0u64, 0u32, 0u32, 0u32, 0u32)
     }
 }
 

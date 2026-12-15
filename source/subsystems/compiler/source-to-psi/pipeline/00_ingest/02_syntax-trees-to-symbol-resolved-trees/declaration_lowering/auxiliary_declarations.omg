@@ -111,9 +111,9 @@ machine scan_wire_members_loop(
             },
         false -> {
             let member: WireCandidateMember = members[index];
-            match member.kind == WIRE_MEMBER_FIELD && member.has_identity {
+            match member.kind == WIRE_MEMBER_FIELD && member.has_identity && field_count < 4294967295u32 {
                 false -> WireSchemaPlan { eligible: false, field_count: 0u32, total_wire_members: 0u32 },
-                true -> scan_wire_members_loop(members, index + 1u64, field_count +% 1u32, remaining - 1u64)
+                true -> scan_wire_members_loop(members, index + 1u64, field_count + 1u32, remaining - 1u64)
             }
         }
     }
@@ -131,13 +131,13 @@ public machine plan_wire_schema_derivation(
                 true -> WireSchemaPlan { eligible: false, field_count: 0u32, total_wire_members: 0u32 },
                 false -> {
                     let scan: WireSchemaPlan = scan_wire_members_loop(members, 0u64, 0u32, members.length);
-                    match scan.eligible {
-                        false -> scan,
+                    match scan.eligible && scan.field_count <= 4294967295u32 - input.retired_identity_count {
+                        false -> WireSchemaPlan { eligible: false, field_count: 0u32, total_wire_members: 0u32 },
                         true ->
                             WireSchemaPlan {
                                 eligible: true,
                                 field_count: scan.field_count,
-                                total_wire_members: scan.field_count +% input.retired_identity_count
+                                total_wire_members: scan.field_count + input.retired_identity_count
                             }
                     }
                 }
@@ -193,7 +193,11 @@ machine resolve_assembly_jump_loop(
             let entry: AsmBlockEntry = blocks[idx];
             match entry.label_id == label_id {
                 true -> AsmJumpResolution { found: true, target_block: index },
-                false -> resolve_assembly_jump_loop(blocks, label_id, index +% 1u32, remaining - 1u64)
+                false ->
+                    match index < 4294967295u32 {
+                        true -> resolve_assembly_jump_loop(blocks, label_id, index + 1u32, remaining - 1u64),
+                        false -> AsmJumpResolution { found: false, target_block: 0u32 }
+                    }
             }
         }
     }
