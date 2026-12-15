@@ -75,7 +75,7 @@ public machine test_ast_extraction_positive_package_and_application_twins()
     // 117..130: "Optimizations"
     // 131..137: "enable"
     // 138..170: "Optimization::ControlFlowCleanup"
-    let source_bytes: @[u8] = "build builder product BuildProduct::Package name package_root Build dependency Source::Path location Source::Bundled Optimizations enable Optimization::ControlFlowCleanup";
+    let source_bytes: @[u8] = "build builder product BuildProduct::Package name package_root Build dependency Source::Path location Source::Bundled Optimizations enable Optimization::ControlFlowCleanup BuildPlan";
     // Decoded string literal bytes:
     //  0..13: "canonical_pkg"
     // 13..16: "src"
@@ -269,11 +269,34 @@ public machine test_ast_extraction_positive_package_and_application_twins()
     require_true(plan.selected_target_profile == |target_prof|::PROFILE_LINUX_X64);
     require_true(plan.dependency_count == 2u64 && plan.path_dependency_count == 1u64 && plan.bundled_dependency_count == 1u64);
     require_true(plan.has_package_root);
+    require_true(plan.build_prelude.inject && !plan.build_prelude.has_alias_for);
+    |planner|::plan_build_manifest(@manifest, "source/subsystems/pkg/build.omg", "unknown_arch", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_INVALID_TARGET && !plan.build_prelude.inject);
+    |extract|::extract_root_data_into_manifest(source_bytes, @tables, make_source_ident(171, 180), @mutable manifest);
+    |extract|::extract_root_data_into_manifest(source_bytes, @tables, make_source_ident(14, 21), @mutable manifest);
+    |planner|::plan_build_manifest(@manifest, "source/subsystems/pkg/build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && !plan.build_prelude.inject);
+    |planner|::manifest_init(@mutable manifest);
+    |extract|::extract_context_init(@mutable context);
+    |extract|::extract_root_data_into_manifest(source_bytes, @tables, make_source_ident(171, 180), @mutable manifest);
+    |extract|::extract_root_machine_into_manifest(
+        source_bytes,
+        decoded_bytes,
+        @tables,
+        @root_members[..],
+        @parameters,
+        build_machine,
+        @mutable context,
+        @mutable manifest
+    );
+    |planner|::plan_build_manifest(@manifest, "source/subsystems/pkg/build.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && !plan.build_prelude.inject);
 
     // Negative twin on same extracted manifest: invalid target fails closed.
     |planner|::plan_build_manifest(@manifest, "source/subsystems/pkg/build.omg", "unknown_arch", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_ERR_INVALID_TARGET);
     require_true(plan.authored_entry.span_end == 0);
+    require_true(!plan.build_prelude.inject && !plan.build_prelude.has_alias_for);
 
     // Negative twin: path escape above workspace root (`pkg/build.omg` with `../foundation`? Depth 1 allows `..`, so test `build.omg` at depth 0!).
     |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
@@ -301,6 +324,7 @@ public machine test_default_entry_requires_one_free_main()
     |planner|::plan_build_manifest(@manifest, "main.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_OK && plan.default_main_slot.exists);
     require_true(plan.authored_entry.span_end == 0);
+    require_true(!plan.build_prelude.inject && !plan.build_prelude.has_alias_for);
     |extract|::extract_root_machine_into_manifest(source, "", @tables, @members[..], @parameters, declaration, @mutable context, @mutable manifest);
     |planner|::plan_build_manifest(@manifest, "main.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_ERR_MULTIPLE_MAIN && !plan.default_main_slot.exists);
@@ -364,6 +388,7 @@ public machine test_ast_extraction_negative_missing_product_and_duplicate_build_
     |planner|::plan_build_manifest(@manifest, "pkg/build.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_ERR_MULTIPLE_BUILD_MACHINES);
     require_true(plan.authored_entry.span_end == 0);
+    require_true(!plan.build_prelude.inject && !plan.build_prelude.has_alias_for);
 }
 
 public machine test_binding_operands_before_target_planning()
@@ -446,6 +471,7 @@ public machine test_binding_operands_before_target_planning()
         match valid {
             true -> {
                 require_true(plan.status == |planner|::PLAN_OK && plan.stage_selection.has_build_root && manifest.bound_profiles_mask != 0);
+                require_true(plan.build_prelude.inject);
                 require_true(plan.binding_count == 1 && plan.binding_indices[0] == 0);
                 require_true(manifest.authored_bindings[0].implementation_index == 4u32 && manifest.authored_bindings[0].implementation_generation == 1u32);
             },

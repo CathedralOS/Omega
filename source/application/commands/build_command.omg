@@ -5,6 +5,7 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -100,6 +101,14 @@ machine extract_all_root_machines(
             true -> {
                 let root_item: |parser|::Root = parsed_file.roots.items[root_index];
                 match root_item {
+                    |parser|::Root::Data { item } -> {
+                        match item {
+                            |records|::DataItem::Definition { definition } -> {
+                                |extract|::extract_root_data_into_manifest(bytes, @parsed_file.roots.tables, definition.name, out_manifest);
+                            },
+                            |records|::DataItem::Alias { .. } -> {}
+                        };
+                    },
                     |parser|::Root::Machine { declaration } -> {
                         |extract|::extract_root_machine_into_manifest(
                             bytes,
