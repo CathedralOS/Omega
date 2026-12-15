@@ -1,0 +1,946 @@
+// Embedded interpreter Layer 3: memory custody, extents, references, storage,
+// original homes, record constructors/operands/storage-bytes, and structural
+// storage, copy/observe, and establish/mutate.
+// Composes canonical subpackages:
+//   - memory-custody
+//   - memory-extents
+//   - memory-references
+//   - memory-storage
+//   - original-homes
+//   - record-constructors
+//   - record-operands
+//   - record-storage-bytes
+//   - structural-storage
+//   - structural-copy-observe
+//   - structural-establish-mutate
+
+use {interpreter_memory_custody}/affine_frontier.omg as mcust_af;
+use {interpreter_memory_custody}/argument_binding.omg as mcust_bind;
+use {interpreter_memory_custody}/field_stores.omg as mcust_store;
+use {interpreter_memory_extents}/extent.omg as mext;
+use {interpreter_memory_extents}/loans_and_claims.omg as mext_lc;
+use {interpreter_memory_extents}/mapping.omg as mext_map;
+use {interpreter_memory_references}/aggregate_views.omg as mref_av;
+use {interpreter_memory_references}/placed.omg as mref_placed;
+use {interpreter_memory_references}/reference_returns.omg as mref_ret;
+use {interpreter_memory_storage}/scalar_slots.omg as mstor_slots;
+use {interpreter_memory_storage}/scalar_storage.omg as mstor_scalar;
+use {interpreter_memory_storage}/structural_identities.omg as mstor_id;
+use {interpreter_memory_storage}/resident_custody.omg as mstor_res;
+use {interpreter_original_homes}/original_homes.omg as ohomes;
+use {interpreter_record_constructors}/record_establish.omg as rcons_rec;
+use {interpreter_record_constructors}/owned_value_staging.omg as rcons_stage;
+use {interpreter_record_constructors}/structural_array_establish.omg as rcons_arr;
+use {interpreter_record_operands}/constructor_claims.omg as rop_claims;
+use {interpreter_record_operands}/operand_frontier.omg as rop_front;
+use {interpreter_record_storage_bytes}/byte_carrier_and_membership_presentation.omg as rbytes_carr;
+use {interpreter_record_storage_bytes}/byte_fields.omg as rbytes_field;
+use {interpreter_record_storage_bytes}/constructor_storage.omg as rbytes_stor;
+use {interpreter_structural_storage}/runtime_structural_storage.omg as sstor_rt;
+use {interpreter_structural_storage}/scalar_array_bindings.omg as sstor_arr;
+use {interpreter_structural_storage}/storage_contents.omg as sstor_cont;
+use {interpreter_structural_storage}/aggregate_view_regions.omg as sstor_avr;
+use {interpreter_structural_copy_observe}/byte_record.omg as scopy_rec;
+use {interpreter_structural_copy_observe}/leaf_copy.omg as scopy_leaf;
+use {interpreter_structural_copy_observe}/structural_observations.omg as scopy_obs;
+use {interpreter_structural_establish_mutate}/structural_establishment.omg as sestab;
+use {interpreter_structural_establish_mutate}/field_mutations.omg as smut_field;
+use {interpreter_structural_establish_mutate}/store_validation.omg as smut_store;
+use {interpreter_structural_establish_mutate}/establishment_contracts.omg as sestab_cont;
+
+public const MEMORY_OK: u8 = 0u8;
+public const MEMORY_ERR_EXTENT_SPLIT_OR_LOAN: u8 = 1u8;
+public const MEMORY_ERR_CLAIM_LEDGER: u8 = 2u8;
+public const MEMORY_ERR_MAPPING_CONTRACT: u8 = 3u8;
+public const MEMORY_ERR_ORIGINAL_HOME_OR_FD: u8 = 4u8;
+public const MEMORY_ERR_REFERENCE_OR_RAM_ACCESS: u8 = 5u8;
+public const MEMORY_ERR_ARGUMENT_BINDING: u8 = 6u8;
+public const MEMORY_ERR_SCALAR_SLOT_OR_LOAN: u8 = 7u8;
+public const MEMORY_ERR_IDENTITY_OR_RESIDENT_CUSTODY: u8 = 8u8;
+public const MEMORY_ERR_AFFINE_FRONTIER: u8 = 9u8;
+public const MEMORY_ERR_RECORD_STAGING_OR_CLAIMS: u8 = 10u8;
+public const MEMORY_ERR_RECORD_ESTABLISH: u8 = 11u8;
+public const MEMORY_ERR_RECORD_BYTE_LAYOUT: u8 = 12u8;
+public const MEMORY_ERR_STRUCTURAL_ESTABLISH: u8 = 13u8;
+public const MEMORY_ERR_STRUCTURAL_STORAGE_GUARD: u8 = 14u8;
+public const MEMORY_ERR_STRUCTURAL_COPY_OBSERVE: u8 = 15u8;
+public const MEMORY_ERR_STRUCTURAL_MUTATE: u8 = 16u8;
+
+public data MemoryExtentAndHomeRequest [copy] {
+    root_base: u64;
+    root_length: u64;
+    split_offset: u64;
+    loan_offset: u64;
+    loan_length: u64;
+    loan_polarity: u8;
+    claim_bound: u64;
+    claim_alignment: u64;
+    claim_committed: u64;
+    mapping_established: bool;
+    native_fd: i32;
+    translate_guest_fd: i32;
+    home_namespace: u64;
+    home_allocation: u64;
+    home_extent: u64;
+    ram_reference: |mref_placed|::AccessReference;
+    ram_slot: |mref_placed|::AccessViewPlanSlot;
+    ram_accessor_kind: u8;
+    ram_offset: u64;
+    ram_width_bits: u16;
+    backing_is_live: bool;
+}
+
+public data MemoryExtentAndHomeOutcome [copy] {
+    status: u8;
+    detail_code: u8;
+    lower_extent_length: u64;
+    active_claim_count: u64;
+    translated_native_fd: i32;
+    resident_referent_count: u64;
+}
+
+public data MemoryCustodyAndSlotsRequest [copy] {
+    scalar_param_type: u32;
+    scalar_arg_type: u32;
+    scalar_arg_value: u64;
+    slot_index: u64;
+    slot_cell_limit: u64;
+    first_loan: |mstor_scalar|::ScalarLoanAccess;
+    second_loan: |mstor_scalar|::ScalarLoanAccess;
+    host_identity: u64;
+    resident_transfer: |mstor_res|::ResidentTransferInput;
+    frontier_place_id: u64;
+    restore_place_id: u64;
+    restore_is_owned_affine: bool;
+}
+
+public data MemoryCustodyAndSlotsOutcome [copy] {
+    status: u8;
+    detail_code: u8;
+    stored_slot_value: u64;
+    loans_alias: bool;
+    frontier_removed: bool;
+    restore_outcome: u8;
+}
+
+public data RecordConstructionRequest [copy] {
+    source_access: u64;
+    has_live_loan: bool;
+    multiplicity: u64;
+    has_claims: bool;
+    source_place: u64;
+    overlaps_prior_consumed: bool;
+    dest_occupied: bool;
+    expected_field_type: u64;
+    actual_field_type: u64;
+    array_declared_length: u64;
+    array_element_type: u64;
+    byte_field_bit_width: u64;
+    byte_field_offset: u64;
+    byte_layout_size: u64;
+    byte_field_input: |rbytes_field|::ByteFieldCheckInput;
+    leaf_ordinal: u64;
+}
+
+public data RecordConstructionOutcome [copy] {
+    status: u8;
+    staged_scalars: u64;
+    array_elements_validated: u64;
+    bound_claim_count: u64;
+    leaf_coord_0: u64;
+}
+
+public data StructuralStorageAndMutateRequest [copy] {
+    establish_place: u64;
+    establish_multiplicity: u64;
+    second_establish_same_place: bool;
+    array_binding_cells: u64;
+    array_cell_limit: u64;
+    lent_host_identity: u64;
+    mutated_identity: u64;
+    byte_record_byte_0: u64;
+    byte_record_byte_1: u64;
+    byte_record_max_value: u64;
+    leaf_copy_is_case: bool;
+    leaf_copy_multiplicity: u64;
+    byte_read_index: u64;
+    byte_read_length: u64;
+    scalar_store_check: |smut_store|::ScalarFieldStoreCheck;
+    move_source_access: u64;
+    move_dest_in_use: bool;
+}
+
+public data StructuralStorageAndMutateOutcome [copy] {
+    status: u8;
+    decoded_field_value: u64;
+    observed_byte_value: u64;
+    array_binding_live: bool;
+    mutation_route: u64;
+}
+
+// Admits memory extents, split/loan bounds, activation claim ledger, mapping activation,
+// original homes + guest FD translation, and RAM/aggregate-view reference checks.
+public machine admit_memory_extent_and_home(
+    request: @MemoryExtentAndHomeRequest
+) -> MemoryExtentAndHomeOutcome {
+    let root_extent: |mext|::Extent = |mext|::Extent {
+        base: request.root_base,
+        length: request.root_length,
+        address_space: 1u64,
+        rights_mask: 7u64,
+        provenance: 1u64,
+        era: 1u64,
+        origin_id: 1u64,
+        lineage_root: 10u64,
+        lineage_path: |mext|::empty_split_path(),
+        sharing: |mext|::SHARING_EXCLUSIVE
+    };
+    let split_result: |mext|::SplitResult = |mext|::extent_split_at(root_extent, request.split_offset);
+    let loan_result: |mext|::LoanResult = |mext|::extent_loan(split_result.lower, request.loan_offset, request.loan_length, request.loan_polarity);
+    match split_result.status != |mext|::EXT_OK || loan_result.status != |mext|::EXT_OK {
+        true ->
+            MemoryExtentAndHomeOutcome {
+                status: MEMORY_ERR_EXTENT_SPLIT_OR_LOAN,
+                detail_code: match split_result.status != |mext|::EXT_OK {
+                    true -> split_result.status,
+                    false -> loan_result.status
+                },
+                lower_extent_length: split_result.lower.length,
+                active_claim_count: 0u64,
+                translated_native_fd: -1i32,
+                resident_referent_count: 0u64
+            },
+        false -> {
+            let empty_claim: |mext_lc|::ActivationClaim = |mext_lc|::ActivationClaim {
+                id: 0u64,
+                site_id: 0u64,
+                branch_id: 0u64,
+                bound: 0u64,
+                alignment: 1u64,
+                committed: 0u64,
+                lineage_root: 0u64,
+                lineage_path: |mext|::empty_split_path()
+            };
+            mutable live_claims: [|mext_lc|::ActivationClaim; 4] = [empty_claim, empty_claim, empty_claim, empty_claim];
+            let establish_res: |mext_lc|::ClaimLedgerOpResult = |mext_lc|::ledger_establish(
+                @mutable live_claims[..],
+                0u64,
+                1u64,
+                100u64,
+                1u64,
+                request.claim_bound,
+                request.claim_alignment,
+                request.claim_committed
+            );
+            match establish_res.status != |mext_lc|::LC_OK {
+                true ->
+                    MemoryExtentAndHomeOutcome {
+                        status: MEMORY_ERR_CLAIM_LEDGER,
+                        detail_code: establish_res.status,
+                        lower_extent_length: split_result.lower.length,
+                        active_claim_count: 0u64,
+                        translated_native_fd: -1i32,
+                        resident_referent_count: 0u64
+                    },
+                false -> {
+                    let grant: |mext_map|::MappingGrant = |mext_map|::MappingGrant {
+                        identity: 50u64,
+                        source_mode: |mext_map|::SOURCE_OWNED,
+                        source_space: 1u64,
+                        destination_space: 1u64,
+                        required_source_rights: 3u64,
+                        required_destination_rights: 3u64,
+                        mapped_rights: 3u64,
+                        mapped_provenance: 1u64,
+                        mapped_era: 1u64,
+                        map_obligations: 1u64,
+                        unmap_obligations: 1u64,
+                        peer_revocation_obligations: 0u64
+                    };
+                    let map_start: |mext_map|::MapStartResult = |mext_map|::begin_mapping(
+                        |mext_map|::SOURCE_OWNED,
+                        split_result.lower.base,
+                        split_result.lower.length,
+                        1u64,
+                        7u64,
+                        split_result.lower,
+                        500u64,
+                        grant
+                    );
+                    let receipt: |mext_map|::MappingTransitionReceipt = |mext_map|::MappingTransitionReceipt {
+                        mapping_id: 500u64,
+                        grant_id: 50u64,
+                        source_base: split_result.lower.base,
+                        mapped_base: split_result.lower.base,
+                        length: split_result.lower.length,
+                        established: request.mapping_established,
+                        established_facts: 1u64
+                    };
+                    let map_active: |mext_map|::MapTransitionResult = |mext_map|::complete_map_activation(map_start.state, receipt);
+                    match map_start.status != |mext_map|::MAP_OK || map_active.status != |mext_map|::MAP_OK {
+                        true ->
+                            MemoryExtentAndHomeOutcome {
+                                status: MEMORY_ERR_MAPPING_CONTRACT,
+                                detail_code: match map_start.status != |mext_map|::MAP_OK {
+                                    true -> map_start.status,
+                                    false -> map_active.status
+                                },
+                                lower_extent_length: split_result.lower.length,
+                                active_claim_count: establish_res.new_len,
+                                translated_native_fd: -1i32,
+                                resident_referent_count: 0u64
+                            },
+                        false -> {
+                            mutable fd_slots: [|ohomes|::GuestDescriptorSlot; 4] = [
+                                |ohomes|::GuestDescriptorSlot { state: |ohomes|::FD_SLOT_EMPTY, native_fd: -1i32 },
+                                |ohomes|::GuestDescriptorSlot { state: |ohomes|::FD_SLOT_EMPTY, native_fd: -1i32 },
+                                |ohomes|::GuestDescriptorSlot { state: |ohomes|::FD_SLOT_EMPTY, native_fd: -1i32 },
+                                |ohomes|::GuestDescriptorSlot { state: |ohomes|::FD_SLOT_EMPTY, native_fd: -1i32 }
+                            ];
+                            let fd_acq: |ohomes|::DescriptorAcquireResult = |ohomes|::acquire_guest_descriptor(@mutable fd_slots[..], 0u64, request.native_fd);
+                            let fd_trans: |ohomes|::DescriptorTranslateResult = |ohomes|::translate_guest_descriptor(
+                                @fd_slots[..],
+                                fd_acq.new_len,
+                                request.translate_guest_fd,
+                                false
+                            );
+                            mutable home_rows: [|ohomes|::OriginalHomeEntry; 2] = [
+                                |ohomes|::OriginalHomeEntry {
+                                    namespace: 0u64,
+                                    allocation: 0u64,
+                                    home_id: 0u64,
+                                    extent: 0u64,
+                                    alignment: 1u64
+                                },
+                                |ohomes|::OriginalHomeEntry {
+                                    namespace: 0u64,
+                                    allocation: 0u64,
+                                    home_id: 0u64,
+                                    extent: 0u64,
+                                    alignment: 1u64
+                                }
+                            ];
+                            let home_ins: |ohomes|::HomeInsertResult = |ohomes|::ensure_original_home(
+                                @mutable home_rows[..],
+                                0u64,
+                                request.home_namespace,
+                                request.home_allocation,
+                                77u64,
+                                request.home_extent,
+                                8u64
+                            );
+                            match !fd_acq.ok || fd_trans.status != |ohomes|::FD_TRANS_OK || home_ins.status != |ohomes|::HOME_OK {
+                                true ->
+                                    MemoryExtentAndHomeOutcome {
+                                        status: MEMORY_ERR_ORIGINAL_HOME_OR_FD,
+                                        detail_code: fd_trans.status,
+                                        lower_extent_length: split_result.lower.length,
+                                        active_claim_count: establish_res.new_len,
+                                        translated_native_fd: fd_trans.native_fd,
+                                        resident_referent_count: 0u64
+                                    },
+                                false -> {
+                                    let ram_auth: u8 = |mref_placed|::authorize_ram_transfer(
+                                        request.ram_reference,
+                                        request.ram_slot,
+                                        request.ram_accessor_kind,
+                                        request.ram_offset,
+                                        request.ram_width_bits
+                                    );
+                                    let empty_entry: |mref_placed|::PrivateEntryRecord = |mref_placed|::empty_private_entry_record();
+                                    let priv_entries: [|mref_placed|::PrivateEntryRecord; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
+                                    let backing_status: u8 = |mref_placed|::validate_access_backing(
+                                        request.ram_reference,
+                                        true,
+                                        request.backing_is_live,
+                                        request.ram_reference.home_machine_id,
+                                        request.backing_is_live,
+                                        true,
+                                        priv_entries,
+                                        0u64
+                                    );
+                                    let view_region: |mref_av|::AggregateViewRegion = |mref_av|::AggregateViewRegion {
+                                        structural_type: 1u64,
+                                        byte_offset: 0u64,
+                                        byte_length: 8u64
+                                    };
+                                    let view_fits: bool = |mref_av|::region_fits(view_region, 8u64, 16u64);
+                                    let empty_ref: |mref_ret|::ReferentKey = |mref_ret|::empty_referent_key();
+                                    let ref_keys: [|mref_ret|::ReferentKey; 8] = [
+                                        empty_ref,
+                                        empty_ref,
+                                        empty_ref,
+                                        empty_ref,
+                                        empty_ref,
+                                        empty_ref,
+                                        empty_ref,
+                                        empty_ref
+                                    ];
+                                    let ret_check: |mref_ret|::ReturnValidationResult = |mref_ret|::validate_return_counts(
+                                        ref_keys,
+                                        0u64,
+                                        empty_ref,
+                                        0u64,
+                                        false,
+                                        0u64,
+                                        0u64
+                                    );
+                                    match ram_auth != |mref_placed|::PLACED_ERR_OK || backing_status != |mref_placed|::PLACED_ERR_OK || !view_fits
+                                            || !ret_check.ok {
+                                        true ->
+                                            MemoryExtentAndHomeOutcome {
+                                                status: MEMORY_ERR_REFERENCE_OR_RAM_ACCESS,
+                                                detail_code: match ram_auth != |mref_placed|::PLACED_ERR_OK {
+                                                    true -> ram_auth,
+                                                    false -> backing_status
+                                                },
+                                                lower_extent_length: split_result.lower.length,
+                                                active_claim_count: establish_res.new_len,
+                                                translated_native_fd: fd_trans.native_fd,
+                                                resident_referent_count: ret_check.resident_count
+                                            },
+                                        false ->
+                                            MemoryExtentAndHomeOutcome {
+                                                status: MEMORY_OK,
+                                                detail_code: 0u8,
+                                                lower_extent_length: split_result.lower.length,
+                                                active_claim_count: establish_res.new_len,
+                                                translated_native_fd: fd_trans.native_fd,
+                                                resident_referent_count: ret_check.resident_count
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Executes checked memory custody: scalar argument binding, dense scalar slot storage,
+// loan aliasing check, structural identity reservation, resident custody transfer,
+// and affine frontier root removal + field-store restoration.
+public machine execute_memory_custody_and_slots(
+    request: @MemoryCustodyAndSlotsRequest
+) -> MemoryCustodyAndSlotsOutcome {
+    let scalar_params: [|mcust_bind|::ScalarParameterDecl; 1] = [|mcust_bind|::ScalarParameterDecl { value_id: 1u64, scalar_type: request.scalar_param_type }];
+    let scalar_args: [|mcust_bind|::ScalarArgumentInput; 1] = [|mcust_bind|::ScalarArgumentInput { scalar_type: request.scalar_arg_type, is_integer: true, integer_admitted: true, raw_value: request.scalar_arg_value }];
+    mutable bound_ids: [u64; 1] = [0u64];
+    let bind_res: |mcust_bind|::ScalarBindResult = |mcust_bind|::bind_scalar_arguments(@scalar_params[..], @scalar_args[..], @mutable bound_ids[..]);
+    match bind_res.status != |mcust_bind|::BIND_OK {
+        true ->
+            MemoryCustodyAndSlotsOutcome {
+                status: MEMORY_ERR_ARGUMENT_BINDING,
+                detail_code: bind_res.status,
+                stored_slot_value: 0u64,
+                loans_alias: false,
+                frontier_removed: false,
+                restore_outcome: |mcust_store|::STORE_RESTORE_MISMATCH
+            },
+        false -> {
+            mutable slot_table: [|mstor_slots|::SlotEntry; 4] = [
+                |mstor_slots|::SlotEntry { occupied: false, value: 0u64 },
+                |mstor_slots|::SlotEntry { occupied: false, value: 0u64 },
+                |mstor_slots|::SlotEntry { occupied: false, value: 0u64 },
+                |mstor_slots|::SlotEntry { occupied: false, value: 0u64 }
+            ];
+            let ins_res: |mstor_slots|::SlotInsertResult = |mstor_slots|::scalar_slot_insert_vacant_dense(
+                @mutable slot_table[..],
+                request.slot_index,
+                request.scalar_arg_value,
+                0u64,
+                0u64,
+                request.slot_cell_limit
+            );
+            let loans_alias: bool = |mstor_scalar|::scalar_loan_may_alias(request.first_loan, request.second_loan);
+            match ins_res.status != |mstor_slots|::SLOT_OK || !loans_alias {
+                true ->
+                    MemoryCustodyAndSlotsOutcome {
+                        status: MEMORY_ERR_SCALAR_SLOT_OR_LOAN,
+                        detail_code: ins_res.status,
+                        stored_slot_value: 0u64,
+                        loans_alias: loans_alias,
+                        frontier_removed: false,
+                        restore_outcome: |mcust_store|::STORE_RESTORE_MISMATCH
+                    },
+                false -> {
+                    let read_slot: |mstor_slots|::SlotEntry = |mstor_slots|::scalar_slot_get_dense(@slot_table[..], request.slot_index);
+                    let reserved_ids: [u64; 2] = [10u64, 20u64];
+                    let reserve_status: u8 = |mstor_id|::validate_reserve_host_at_cursor(
+                        @reserved_ids[..],
+                        2u64,
+                        true,
+                        100u64,
+                        true,
+                        101u64,
+                        request.host_identity
+                    );
+                    let empty_claims: [|mstor_res|::ProjectedClaimEntry; 0] = [];
+                    let empty_receipts: [|mstor_res|::CompletionReceiptEntry; 0] = [];
+                    let resident_status: u8 = |mstor_res|::validate_resident_custody_transfer(request.resident_transfer, @empty_claims[..], @empty_receipts[..]);
+                    match reserve_status != |mstor_id|::RESERVE_OK || resident_status != |mstor_res|::RESIDENT_CUSTODY_OK {
+                        true ->
+                            MemoryCustodyAndSlotsOutcome {
+                                status: MEMORY_ERR_IDENTITY_OR_RESIDENT_CUSTODY,
+                                detail_code: match reserve_status != |mstor_id|::RESERVE_OK {
+                                    true -> reserve_status,
+                                    false -> resident_status
+                                },
+                                stored_slot_value: read_slot.value,
+                                loans_alias: loans_alias,
+                                frontier_removed: false,
+                                restore_outcome: |mcust_store|::STORE_RESTORE_MISMATCH
+                            },
+                        false -> {
+                            let empty_entry: |mcust_af|::FrontierEntry = |mcust_af|::empty_frontier_entry();
+                            let root_entry: |mcust_af|::FrontierEntry = |mcust_af|::FrontierEntry {
+                                place: request.frontier_place_id,
+                                path: |mcust_af|::empty_path(),
+                                structural_type: 1u64
+                            };
+                            let table: |mcust_af|::FrontierTable = |mcust_af|::FrontierTable {
+                                count: 1u64,
+                                entries: [
+                                    root_entry,
+                                    empty_entry,
+                                    empty_entry,
+                                    empty_entry,
+                                    empty_entry,
+                                    empty_entry,
+                                    empty_entry,
+                                    empty_entry
+                                ]
+                            };
+                            let removed: |mcust_af|::RemoveRootResult = |mcust_af|::remove_affine_root(table, request.frontier_place_id);
+                            let field_path: |mcust_af|::PathKey = |mcust_af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
+                            let restore_res: |mcust_store|::RestoreStoreResult = |mcust_store|::restore_store_frontier(
+                                @removed.table,
+                                request.restore_place_id,
+                                false,
+                                request.restore_is_owned_affine,
+                                field_path,
+                                2u64
+                            );
+                            match !removed.removed || restore_res.outcome == |mcust_store|::STORE_RESTORE_MISMATCH {
+                                true ->
+                                    MemoryCustodyAndSlotsOutcome {
+                                        status: MEMORY_ERR_AFFINE_FRONTIER,
+                                        detail_code: restore_res.outcome,
+                                        stored_slot_value: read_slot.value,
+                                        loans_alias: loans_alias,
+                                        frontier_removed: removed.removed,
+                                        restore_outcome: restore_res.outcome
+                                    },
+                                false ->
+                                    MemoryCustodyAndSlotsOutcome {
+                                        status: MEMORY_OK,
+                                        detail_code: 0u8,
+                                        stored_slot_value: read_slot.value,
+                                        loans_alias: loans_alias,
+                                        frontier_removed: removed.removed,
+                                        restore_outcome: restore_res.outcome
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Constructs and validates records, structural arrays, constructor claims/operands,
+// byte-carrier layouts, byte fields, and packed leaf coordinates.
+public machine construct_and_verify_record(
+    request: @RecordConstructionRequest
+) -> RecordConstructionOutcome {
+    let empty_owned_row: |rcons_stage|::OwnedFrontierRow = |rcons_stage|::OwnedFrontierRow { place_id: 0u64, path_tag: 0u64, overlaps_source: false };
+    let owned_frontier: [|rcons_stage|::OwnedFrontierRow; 8] = [
+        empty_owned_row,
+        empty_owned_row,
+        empty_owned_row,
+        empty_owned_row,
+        empty_owned_row,
+        empty_owned_row,
+        empty_owned_row,
+        empty_owned_row
+    ];
+    let stage_owned: |rcons_stage|::StageOwnedOutcome = |rcons_stage|::check_stage_owned_value(
+        request.source_access,
+        request.has_live_loan,
+        request.multiplicity,
+        request.has_claims,
+        request.source_place,
+        owned_frontier,
+        0u64
+    );
+    let empty_op_row: |rop_front|::OperandFrontierRow = |rop_front|::OperandFrontierRow { place_id: 0u64, overlaps_arg: false };
+    let op_frontier: [|rop_front|::OperandFrontierRow; 8] = [
+        empty_op_row,
+        empty_op_row,
+        empty_op_row,
+        empty_op_row,
+        empty_op_row,
+        empty_op_row,
+        empty_op_row,
+        empty_op_row
+    ];
+    let stage_operand: |rop_front|::OperandStageResult = |rop_front|::stage_constructor_operand_check(
+        op_frontier,
+        0u64,
+        request.source_place,
+        true,
+        false,
+        request.overlaps_prior_consumed
+    );
+    let empty_claim_bind: |rop_claims|::ClaimBindingSpec = |rop_claims|::ClaimBindingSpec {
+        claim_id: 0u64,
+        path_tag: 0u64,
+        is_active: false,
+        already_live: false
+    };
+    let claim_bindings: [|rop_claims|::ClaimBindingSpec; 8] = [
+        |rop_claims|::ClaimBindingSpec {
+            claim_id: 10u64,
+            path_tag: 0u64,
+            is_active: true,
+            already_live: false
+        },
+        empty_claim_bind,
+        empty_claim_bind,
+        empty_claim_bind,
+        empty_claim_bind,
+        empty_claim_bind,
+        empty_claim_bind,
+        empty_claim_bind
+    ];
+    let empty_transported: |rop_claims|::TransportedClaim = |rop_claims|::TransportedClaim { claim_id: 0u64, path_tag: 0u64, consumed: false };
+    let transported_claims: [|rop_claims|::TransportedClaim; 8] = [
+        empty_transported,
+        empty_transported,
+        empty_transported,
+        empty_transported,
+        empty_transported,
+        empty_transported,
+        empty_transported,
+        empty_transported
+    ];
+    let bound_claims: |rop_claims|::BoundClaimResult = |rop_claims|::bind_constructor_claims(
+        |rop_claims|::ORIGIN_CONSTRUCTION,
+        true,
+        10u64,
+        claim_bindings,
+        1u64,
+        transported_claims,
+        0u64
+    );
+    match stage_owned.status != |rcons_stage|::STAGE_OK || stage_operand.status != |rop_front|::OP_STAGE_OK || bound_claims.status != |rop_claims|::CLAIM_OK {
+        true ->
+            RecordConstructionOutcome {
+                status: MEMORY_ERR_RECORD_STAGING_OR_CLAIMS,
+                staged_scalars: 0u64,
+                array_elements_validated: 0u64,
+                bound_claim_count: bound_claims.bound_count,
+                leaf_coord_0: 0u64
+            },
+        false -> {
+            let empty_decl: |rcons_rec|::RecordDeclField = |rcons_rec|::RecordDeclField { field_id: 0u64, is_erased: false, expected_type: 0u64 };
+            let decls: [|rcons_rec|::RecordDeclField; 8] = [
+                |rcons_rec|::RecordDeclField {
+                    field_id: 1u64,
+                    is_erased: false,
+                    expected_type: request.expected_field_type
+                },
+                empty_decl,
+                empty_decl,
+                empty_decl,
+                empty_decl,
+                empty_decl,
+                empty_decl,
+                empty_decl
+            ];
+            let empty_init: |rcons_rec|::RecordInitField = |rcons_rec|::RecordInitField {
+                field_id: 0u64,
+                kind: |rcons_rec|::INIT_UNINIT,
+                actual_type: 0u64,
+                is_owned: false,
+                replaces_public_owner: false
+            };
+            let inits: [|rcons_rec|::RecordInitField; 8] = [
+                |rcons_rec|::RecordInitField {
+                    field_id: 1u64,
+                    kind: |rcons_rec|::INIT_SCALAR,
+                    actual_type: request.actual_field_type,
+                    is_owned: true,
+                    replaces_public_owner: false
+                },
+                empty_init,
+                empty_init,
+                empty_init,
+                empty_init,
+                empty_init,
+                empty_init,
+                empty_init
+            ];
+            let rec_res: |rcons_rec|::RecordEstablishResult = |rcons_rec|::validate_record_establishment(request.dest_occupied, decls, 1u64, inits, 1u64);
+            let empty_elem: |rcons_arr|::ArrayElementInput = |rcons_arr|::ArrayElementInput {
+                place_id: 0u64,
+                is_owned: false,
+                element_type: 0u64,
+                whole_qual_mask: 0u64,
+                proj_qual_mask: 0u64,
+                inactive_proj_mask: 0u64
+            };
+            let elems: [|rcons_arr|::ArrayElementInput; 8] = [
+                |rcons_arr|::ArrayElementInput {
+                    place_id: 2u64,
+                    is_owned: true,
+                    element_type: request.array_element_type,
+                    whole_qual_mask: 0u64,
+                    proj_qual_mask: 0u64,
+                    inactive_proj_mask: 0u64
+                },
+                empty_elem,
+                empty_elem,
+                empty_elem,
+                empty_elem,
+                empty_elem,
+                empty_elem,
+                empty_elem
+            ];
+            let arr_res: |rcons_arr|::ArrayEstablishOutcome = |rcons_arr|::validate_structural_array_establishment(
+                |rcons_arr|::SHAPE_FIXED_ARRAY,
+                request.array_declared_length,
+                5u64,
+                request.array_element_type,
+                0u64,
+                0u64,
+                elems,
+                1u64
+            );
+            match rec_res.status != |rcons_rec|::REC_OK || arr_res.status != |rcons_arr|::ARR_OK {
+                true ->
+                    RecordConstructionOutcome {
+                        status: MEMORY_ERR_RECORD_ESTABLISH,
+                        staged_scalars: rec_res.staged_scalars,
+                        array_elements_validated: arr_res.elements_validated,
+                        bound_claim_count: bound_claims.bound_count,
+                        leaf_coord_0: 0u64
+                    },
+                false -> {
+                    let carrier_fields: [|rbytes_carr|::ByteCarrierFieldSpec; 1] = [|rbytes_carr|::ByteCarrierFieldSpec { bit_width: request.byte_field_bit_width, byte_offset: request.byte_field_offset, is_erased: false, carrier_kind: |rbytes_carr|::FIELD_CARRIER_INTEGER, has_known_bit_width: true, logical_matches_stored: true }];
+                    let carrier_valid: bool = |rbytes_carr|::validate_byte_carrier_fields(@carrier_fields[..], 1u64, request.byte_layout_size);
+                    let byte_field_status: u64 = |rbytes_field|::prepare_constructor_byte_field_check(request.byte_field_input);
+                    let coords: |rbytes_stor|::LeafCoords = |rbytes_stor|::leaf_coords_for_ordinal([2u64, 4u64, 1u64, 1u64], 2u64, request.leaf_ordinal);
+                    match !carrier_valid || byte_field_status == |rbytes_field|::BYTE_FIELD_MALFORMED || !coords.ok {
+                        true ->
+                            RecordConstructionOutcome {
+                                status: MEMORY_ERR_RECORD_BYTE_LAYOUT,
+                                staged_scalars: rec_res.staged_scalars,
+                                array_elements_validated: arr_res.elements_validated,
+                                bound_claim_count: bound_claims.bound_count,
+                                leaf_coord_0: 0u64
+                            },
+                        false ->
+                            RecordConstructionOutcome {
+                                status: MEMORY_OK,
+                                staged_scalars: rec_res.staged_scalars,
+                                array_elements_validated: arr_res.elements_validated,
+                                bound_claim_count: bound_claims.bound_count,
+                                leaf_coord_0: coords.coords[0u64]
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Exercises structural establishment, host-atom mutation guards, scalar-array bindings,
+// byte-carrier record decode, leaf copy/observation, and field mutation validation.
+public machine execute_structural_storage_copy_observe_mutate(
+    request: @StructuralStorageAndMutateRequest
+) -> StructuralStorageAndMutateOutcome {
+    let empty_proj: [|sestab_cont|::ProjectedQualificationSummary; 0] = [];
+    let vacant_status: u8 = |sestab_cont|::validate_vacant_structural_local_contract(|sestab_cont|::SHAPE_RECORD, 0u64, 0u64, 0u64, @empty_proj[..], 0u64);
+    let initial_occ: |sestab|::PlaceOccupancy = |sestab|::empty_occupancy();
+    let first_est: |sestab|::EstablishOutcome = |sestab|::establish_structural_local(initial_occ, request.establish_place, request.establish_multiplicity);
+    let final_est: |sestab|::EstablishOutcome = match request.second_establish_same_place {
+        true -> |sestab|::establish_structural_local(first_est.state, request.establish_place, request.establish_multiplicity),
+        false -> first_est
+    };
+    match vacant_status != |sestab_cont|::VACANT_LOCAL_OK || final_est.status != |sestab|::EST_OK {
+        true ->
+            StructuralStorageAndMutateOutcome {
+                status: MEMORY_ERR_STRUCTURAL_ESTABLISH,
+                decoded_field_value: 0u64,
+                observed_byte_value: 0u64,
+                array_binding_live: false,
+                mutation_route: 0u64
+            },
+        false -> {
+            mutable binding_rows: [|sstor_arr|::BindingRow; 2] = [
+                |sstor_arr|::BindingRow {
+                    place_id: 0u64,
+                    live: false,
+                    backing_id: 0u64,
+                    payload_cells: 0u64
+                },
+                |sstor_arr|::BindingRow {
+                    place_id: 0u64,
+                    live: false,
+                    backing_id: 0u64,
+                    payload_cells: 0u64
+                }
+            ];
+            let initial_bindings: |sstor_arr|::BindingsState = |sstor_arr|::BindingsState {
+                row_len: 0u64,
+                live_count: 0u64,
+                budget: |sstor_arr|::CellBudget {
+                    live_cells: 0u64,
+                    peak_cells: 0u64,
+                    limit_cells: request.array_cell_limit
+                }
+            };
+            let publish_res: |sstor_arr|::BindingsOpResult = |sstor_arr|::bindings_publish(
+                @mutable binding_rows[..],
+                initial_bindings,
+                1u64,
+                100u64,
+                request.array_binding_cells
+            );
+            let live_lookup: |sstor_arr|::BindingLookup = |sstor_arr|::bindings_get_live(@binding_rows[..], publish_res.state, 1u64);
+            let lent_atoms: [|sstor_rt|::HostAtomRow; 1] = [|sstor_rt|::HostAtomRow { opaque_identity: request.lent_host_identity, path_len: 0u64, seg0: 0u64, seg1: 0u64, payload_kind: |sstor_rt|::HOST_OPAQUE, host_identity: request.lent_host_identity }];
+            let mutation_guard: u8 = |sstor_rt|::require_guest_storage_mutation(@lent_atoms[..], 1u64, request.mutated_identity, 0u64, 0u64, 0u64);
+            let leaf_valid: u64 = |sstor_cont|::validate_leaf_value(|sstor_cont|::LeafValidationInput {
+                path_matches: true,
+                expected_kind: |sstor_cont|::LEAF_SCALAR,
+                actual_kind: |sstor_cont|::LEAF_SCALAR,
+                logical_type_matches: true,
+                belongs_to_type: true,
+                storage_type_matches: true,
+                fits_storage: true,
+                satisfies_restriction: true,
+                expected_case: 0u64,
+                actual_case: 0u64
+            });
+            let view_fits: bool = |sstor_avr|::aggregate_view_region_fits(
+                |sstor_avr|::AggregateViewRegion { structural_type: 1u64, byte_offset: 0u64, byte_length: 8u64 },
+                8u64,
+                16u64
+            );
+            match publish_res.status != |sstor_arr|::SAB_OK || mutation_guard != |sstor_rt|::SS_OK || leaf_valid != |sstor_cont|::VALIDATE_OK
+                    || !view_fits {
+                true ->
+                    StructuralStorageAndMutateOutcome {
+                        status: MEMORY_ERR_STRUCTURAL_STORAGE_GUARD,
+                        decoded_field_value: 0u64,
+                        observed_byte_value: 0u64,
+                        array_binding_live: live_lookup.found,
+                        mutation_route: 0u64
+                    },
+                false -> {
+                    let zero_leaf: |scopy_rec|::ByteRecordLeaf = |scopy_rec|::ByteRecordLeaf {
+                        field_id: 0u64,
+                        offset: 0u64,
+                        byte_width: 0u64,
+                        max_value: 0u64,
+                        has_field_qualifications: false
+                    };
+                    let layout: |scopy_rec|::ByteRecordLayout = |scopy_rec|::ByteRecordLayout {
+                        total_size: 2u64,
+                        field_count: 1u64,
+                        fields: [
+                            |scopy_rec|::ByteRecordLeaf {
+                                field_id: 1u64,
+                                offset: 0u64,
+                                byte_width: 2u64,
+                                max_value: request.byte_record_max_value,
+                                has_field_qualifications: false
+                            },
+                            zero_leaf,
+                            zero_leaf,
+                            zero_leaf
+                        ],
+                        require_ordered_pair: false
+                    };
+                    let record_bytes: [u64; 16] = [
+                        request.byte_record_byte_0,
+                        request.byte_record_byte_1,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
+                    ];
+                    let decoded: |scopy_rec|::DecodedByteRecord = |scopy_rec|::decode_byte_carrier_record(record_bytes, 16u64, 0u64, true, layout);
+                    let copy_status: u64 = |scopy_leaf|::validate_leaf_copy_header(
+                        request.leaf_copy_is_case,
+                        request.leaf_copy_multiplicity,
+                        false,
+                        false,
+                        false
+                    );
+                    let read_res: |scopy_obs|::ByteSeqReadResult = |scopy_obs|::execute_byte_sequence_read(
+                        record_bytes,
+                        request.byte_read_index,
+                        request.byte_read_length,
+                        8u64
+                    );
+                    match decoded.status != |scopy_rec|::DECODE_OK || copy_status != |scopy_leaf|::COPY_OK || read_res.status != |scopy_obs|::OBS_OK {
+                        true ->
+                            StructuralStorageAndMutateOutcome {
+                                status: MEMORY_ERR_STRUCTURAL_COPY_OBSERVE,
+                                decoded_field_value: decoded.values[0u64],
+                                observed_byte_value: read_res.value,
+                                array_binding_live: live_lookup.found,
+                                mutation_route: 0u64
+                            },
+                        false -> {
+                            let store_valid: u8 = |smut_store|::validate_scalar_field_store_type(request.scalar_store_check);
+                            let move_status: u64 = |smut_field|::validate_move_structural_header(
+                                request.move_source_access,
+                                request.move_dest_in_use,
+                                |smut_field|::MULT_AFFINE,
+                                |smut_field|::MULT_AFFINE,
+                                true,
+                                false,
+                                false
+                            );
+                            let route: u64 = |smut_field|::select_scalar_store_route(false, false, false);
+                            match store_valid != |smut_store|::STORE_VALID || move_status != |smut_field|::MUT_OK {
+                                true ->
+                                    StructuralStorageAndMutateOutcome {
+                                        status: MEMORY_ERR_STRUCTURAL_MUTATE,
+                                        decoded_field_value: decoded.values[0u64],
+                                        observed_byte_value: read_res.value,
+                                        array_binding_live: live_lookup.found,
+                                        mutation_route: route
+                                    },
+                                false ->
+                                    StructuralStorageAndMutateOutcome {
+                                        status: MEMORY_OK,
+                                        decoded_field_value: decoded.values[0u64],
+                                        observed_byte_value: read_res.value,
+                                        array_binding_live: live_lookup.found,
+                                        mutation_route: route
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

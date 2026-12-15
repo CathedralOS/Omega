@@ -1,0 +1,648 @@
+// Embedded interpreter Layer 1: instance admission, activation funding,
+// execution capabilities, and host boundary inputs/values/effects.
+// Composes canonical subpackages:
+//   - embedding/instance-and-program
+//   - embedding/boundary-inputs
+//   - embedding/boundary-values
+//   - embedding/boundary-effects
+//   - activation-funding
+//   - execution-capabilities
+
+use {interpreter_embedding_instance_and_program}/program_facade.omg as prog_facade;
+use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg as decl_inst;
+use {interpreter_embedding_instance_and_program}/program_execution.omg as prog_exec;
+use {interpreter_embedding_instance_and_program}/instance_errors.omg as inst_err;
+use {interpreter_embedding_boundary_inputs}/access_views_and_initialization.omg as binputs_views;
+use {interpreter_embedding_boundary_inputs}/byte_views_and_structural_buffers.omg as binputs_bytes;
+use {interpreter_embedding_boundary_values}/adapters_and_observations.omg as bvalues_adapt;
+use {interpreter_embedding_boundary_values}/result_custody_and_entry_results.omg as bvalues_custody;
+use {interpreter_embedding_boundary_effects}/boundary_predicates.omg as beffects_pred;
+use {interpreter_embedding_boundary_effects}/boundary_results.omg as beffects_res;
+use {interpreter_embedding_boundary_effects}/processor_state_and_supplies.omg as beffects_proc;
+use {interpreter_activation_funding}/activation_funding.omg as funding;
+use {interpreter_activation_funding}/driver_and_results.omg as funding_driver;
+use {interpreter_activation_funding}/step_control_and_spills.omg as funding_step;
+use {interpreter_execution_capabilities}/execution_capabilities.omg as caps;
+use {interpreter_execution_capabilities}/execution_state_and_loop.omg as exec_loop;
+
+public const ADMISSION_OK: u8 = 0u8;
+public const ADMISSION_ERR_ENTRY_REJECTED: u8 = 1u8;
+public const ADMISSION_ERR_SUPPLY_REJECTED: u8 = 2u8;
+public const ADMISSION_ERR_LAYOUT_REJECTED: u8 = 3u8;
+public const ADMISSION_ERR_IMPORT_BINDING_REJECTED: u8 = 4u8;
+public const ADMISSION_ERR_INSTANCE_BUSY_OR_CLOSED: u8 = 5u8;
+public const ADMISSION_ERR_SPONSOR_EXHAUSTED: u8 = 6u8;
+public const ADMISSION_ERR_FUNDING_EXHAUSTED: u8 = 7u8;
+public const ADMISSION_ERR_STEP_CONTROL_REJECTED: u8 = 8u8;
+public const ADMISSION_ERR_SPILL_REJECTED: u8 = 9u8;
+public const ADMISSION_ERR_CAPABILITY_DENIED: u8 = 10u8;
+public const ADMISSION_ERR_BOUNDARY_ROUTE_REJECTED: u8 = 11u8;
+public const ADMISSION_ERR_STEP_PRECHECK_REJECTED: u8 = 12u8;
+public const ADMISSION_ERR_PROCESSOR_STATE_REJECTED: u8 = 13u8;
+public const ADMISSION_ERR_ADAPTER_REJECTED: u8 = 14u8;
+public const ADMISSION_ERR_ACCESS_VIEW_REJECTED: u8 = 15u8;
+public const ADMISSION_ERR_BYTE_VIEW_REJECTED: u8 = 16u8;
+public const ADMISSION_ERR_BOUNDARY_PREDICATE_REJECTED: u8 = 17u8;
+public const ADMISSION_ERR_BOUNDARY_CRASH_REJECTED: u8 = 18u8;
+public const ADMISSION_ERR_CUSTODY_REJECTED: u8 = 19u8;
+
+public data InstanceAdmissionRequest [copy] {
+    entry_input: |prog_facade|::EntryResolutionInput;
+    supply_check: |prog_exec|::RuntimeSupplyRequestCheck;
+    layout_input: |prog_facade|::LayoutSelectionValidationInput;
+    import_binding: |decl_inst|::InstanceImportBindingCheck;
+    active_invocations: u64;
+    instance_error_kind: u8;
+    has_exhaustion_chain: bool;
+    exhaustion_chain_node: |inst_err|::ExecutionErrorChainNode;
+}
+
+public data InstanceAdmissionOutcome [copy] {
+    status: u8;
+    detail_code: u32;
+    resolved_machine_id: u64;
+    sponsor_exhaustion_code: u32;
+}
+
+public data ActivationFundingRequest [copy] {
+    storage_mode: u64;
+    root_machine_id: u64;
+    backing_bytes: u64;
+    backing_alignment: u64;
+    entry_scalar_bits: u64;
+    frame_may_suspend: bool;
+    frame_resident_size: u64;
+    step_activation: |funding_driver|::StepActivationInput;
+    suspension_identity: u64;
+    publication_slot_identity: u64;
+    reply_type_identity: u64;
+    spill_scalar_kind: u8;
+    spill_bit_width: u64;
+    spill_raw_bits: u64;
+}
+
+public data ActivationFundingOutcome [copy] {
+    status: u8;
+    required_entry_bytes: u64;
+    required_frame_bytes: u64;
+    retained_admitted: bool;
+    step_route: u8;
+    parked_state_kind: u8;
+    spill_roundtrip_bits: u64;
+}
+
+public data ExecutionCapabilityRequest [copy] {
+    operation_kind: u32;
+    installed_capabilities: |caps|::InstalledCapabilityFlags;
+    interpreter_owns_execution: bool;
+    completion_is_external: bool;
+    supply_kind: u32;
+    service_reach_installation_bound: bool;
+    program_has_provider: bool;
+    step_precheck: |exec_loop|::OperationStepPrecheck;
+    has_sticky_failure: bool;
+    has_external_completion: bool;
+    has_result: bool;
+    has_crash: bool;
+    unbound_external_demands: u64;
+    rflags_image: u64;
+    environment_target: u8;
+    register_target: u8;
+    is_rflags_register: bool;
+}
+
+public data ExecutionCapabilityOutcome [copy] {
+    status: u8;
+    detail_code: u32;
+    boundary_route: u32;
+    step_decision: u32;
+    resume_action: u32;
+    admitted_rflags: u64;
+}
+
+public data BoundaryMarshalingRequest [copy] {
+    adapter: |bvalues_adapt|::ImportAdapterDescriptor;
+    expected_scalar_carrier: u32;
+    actual_scalar_carrier: u32;
+    access_view_row: |binputs_views|::AccessViewEstablishmentRow;
+    expected_access_view_key: u64;
+    byte_view_capture: |binputs_bytes|::ByteViewCaptureSpec;
+    original_byte_head: u8;
+    current_byte_head: u8;
+    scalar_param_tag: u64;
+    scalar_argument: |beffects_pred|::ScalarArgumentSummary;
+    crash_request: |beffects_res|::BoundaryCrashAdmissionRequest;
+    backing_identity: u64;
+    retained_payload_bytes: u64;
+    entry_value_id: u32;
+    entry_carrier_tag: u32;
+    observed_value_word: u64;
+}
+
+public data BoundaryMarshalingOutcome [copy] {
+    status: u8;
+    detail_code: u32;
+    custody_payload_bytes: u64;
+    entry_result_observed: bool;
+    observed_word: u64;
+}
+
+// Admits an embedded Psi instance entry through canonical program facade,
+// supply selection, layout selection, import binding, and sponsor-exhaustion checks.
+public machine admit_embedded_instance_entry(
+    request: @InstanceAdmissionRequest
+) -> InstanceAdmissionOutcome {
+    let entry_result: |prog_facade|::EntryResolutionResult = |prog_facade|::resolve_program_entry(request.entry_input);
+    match entry_result.status != |prog_facade|::PROGRAM_ENTRY_OK {
+        true ->
+            InstanceAdmissionOutcome {
+                status: ADMISSION_ERR_ENTRY_REJECTED,
+                detail_code: entry_result.status as u32,
+                resolved_machine_id: 0u64,
+                sponsor_exhaustion_code: 0u32
+            },
+        false -> {
+            let supply_status: u32 = |prog_exec|::admit_runtime_supply_request(request.supply_check);
+            match supply_status != |prog_exec|::EXEC_OK {
+                true ->
+                    InstanceAdmissionOutcome {
+                        status: ADMISSION_ERR_SUPPLY_REJECTED,
+                        detail_code: supply_status,
+                        resolved_machine_id: entry_result.machine_id,
+                        sponsor_exhaustion_code: 0u32
+                    },
+                false -> {
+                    let layout_result: |prog_facade|::LayoutSelectionValidationResult = |prog_facade|::validate_program_layout_selection(request.layout_input);
+                    match layout_result.status != |prog_facade|::LAYOUT_SELECT_OK {
+                        true ->
+                            InstanceAdmissionOutcome {
+                                status: ADMISSION_ERR_LAYOUT_REJECTED,
+                                detail_code: layout_result.status as u32,
+                                resolved_machine_id: entry_result.machine_id,
+                                sponsor_exhaustion_code: 0u32
+                            },
+                        false -> {
+                            let bind_status: u8 = |decl_inst|::validate_instance_import_binding(request.import_binding);
+                            match bind_status != |decl_inst|::BIND_IMPORT_OK {
+                                true ->
+                                    InstanceAdmissionOutcome {
+                                        status: ADMISSION_ERR_IMPORT_BINDING_REJECTED,
+                                        detail_code: bind_status as u32,
+                                        resolved_machine_id: entry_result.machine_id,
+                                        sponsor_exhaustion_code: 0u32
+                                    },
+                                false -> {
+                                    let close_status: u8 = |inst_err|::instance_close_check(request.active_invocations);
+                                    match close_status != |inst_err|::CLOSE_ERR_OK {
+                                        true ->
+                                            InstanceAdmissionOutcome {
+                                                status: ADMISSION_ERR_INSTANCE_BUSY_OR_CLOSED,
+                                                detail_code: close_status as u32,
+                                                resolved_machine_id: entry_result.machine_id,
+                                                sponsor_exhaustion_code: 0u32
+                                            },
+                                        false ->
+                                            match request.has_exhaustion_chain {
+                                                true -> {
+                                                    let error_chain: [|inst_err|::ExecutionErrorChainNode; 1] = [request.exhaustion_chain_node];
+                                                    let exhaustion: |inst_err|::SponsorExhaustionResult = |inst_err|::instance_error_sponsor_exhaustion(
+                                                        request.instance_error_kind,
+                                                        @error_chain[..],
+                                                        0u64
+                                                    );
+                                                    match exhaustion.found {
+                                                        true ->
+                                                            InstanceAdmissionOutcome {
+                                                                status: ADMISSION_ERR_SPONSOR_EXHAUSTED,
+                                                                detail_code: exhaustion.exhaustion_code,
+                                                                resolved_machine_id: entry_result.machine_id,
+                                                                sponsor_exhaustion_code: exhaustion.exhaustion_code
+                                                            },
+                                                        false ->
+                                                            InstanceAdmissionOutcome {
+                                                                status: ADMISSION_OK,
+                                                                detail_code: 0u32,
+                                                                resolved_machine_id: entry_result.machine_id,
+                                                                sponsor_exhaustion_code: 0u32
+                                                            }
+                                                    }
+                                                },
+                                                false ->
+                                                    InstanceAdmissionOutcome {
+                                                        status: ADMISSION_OK,
+                                                        detail_code: 0u32,
+                                                        resolved_machine_id: entry_result.machine_id,
+                                                        sponsor_exhaustion_code: 0u32
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates activation backing capacity, step activation routing, park/answer
+// step-control transitions, and scalar spill round-tripping.
+public machine fund_and_admit_activation(
+    request: @ActivationFundingRequest
+) -> ActivationFundingOutcome {
+    let entry_params: [|funding|::TaskValueRow; 1] = [|funding|::TaskValueRow { kind: |funding|::VALUE_SCALAR_INT, size_or_bits: request.entry_scalar_bits, known: true, is_opaque: false }];
+    let entry_prepare: |funding|::SizeOption = |funding|::entry_prepare_bytes(@entry_params[..]);
+    match !entry_prepare.valid {
+        true ->
+            ActivationFundingOutcome {
+                status: ADMISSION_ERR_FUNDING_EXHAUSTED,
+                required_entry_bytes: 0u64,
+                required_frame_bytes: 0u64,
+                retained_admitted: false,
+                step_route: |funding_driver|::STEP_ROUTE_MALFORMED,
+                parked_state_kind: |funding_step|::STEP_STATE_RUNNING,
+                spill_roundtrip_bits: 0u64
+            },
+        false -> {
+            let task_values: [|funding|::TaskValueRow; 1] = [|funding|::TaskValueRow { kind: |funding|::VALUE_STRUCTURAL, size_or_bits: request.frame_resident_size, known: true, is_opaque: false }];
+            let task_states: [|funding|::TaskStateRow; 1] = [|funding|::TaskStateRow { resident_start: 0u64, resident_len: 1u64, crossing_start: 0u64, crossing_len: 0u64 }];
+            let crossing_groups: [|funding|::CrossingGroupRow; 1] = [|funding|::CrossingGroupRow { value_start: 0u64, value_len: 0u64 }];
+            let root_frame: |funding|::TaskFrameRow = |funding|::TaskFrameRow {
+                identity: request.root_machine_id,
+                may_suspend: request.frame_may_suspend,
+                has_unresolved_calls: false,
+                state_start: 0u64,
+                state_len: 1u64,
+                call_start: 0u64,
+                call_len: 0u64
+            };
+            let frame_size: |funding|::SizeOption = |funding|::frame_bytes(root_frame, @task_states[..], @crossing_groups[..], @task_values[..]);
+            match !frame_size.valid {
+                true ->
+                    ActivationFundingOutcome {
+                        status: ADMISSION_ERR_FUNDING_EXHAUSTED,
+                        required_entry_bytes: entry_prepare.bytes,
+                        required_frame_bytes: 0u64,
+                        retained_admitted: false,
+                        step_route: |funding_driver|::STEP_ROUTE_MALFORMED,
+                        parked_state_kind: |funding_step|::STEP_STATE_RUNNING,
+                        spill_roundtrip_bits: 0u64
+                    },
+                false -> {
+                    let frames: [|funding|::TaskFrameRow; 1] = [root_frame];
+                    let sizes: [u64; 1] = [frame_size.bytes];
+                    let calls: [u64; 1] = [0u64];
+                    mutable visit_states: [u64; 1] = [0u64];
+                    mutable bounds: [u64; 1] = [0u64];
+                    mutable pending_slot: [u64; 1] = [0u64];
+                    mutable pending_leaving: [bool; 1] = [false];
+                    let retained_ok: bool = |funding|::supports_retained(
+                        request.storage_mode,
+                        request.root_machine_id,
+                        entry_prepare,
+                        @frames[..],
+                        @sizes[..],
+                        @calls[..],
+                        request.backing_bytes,
+                        request.backing_alignment,
+                        @mutable visit_states[..],
+                        @mutable bounds[..],
+                        @mutable pending_slot[..],
+                        @mutable pending_leaving[..],
+                        8u64
+                    );
+                    let step_route: u8 = |funding_driver|::classify_step_activation(request.step_activation);
+                    match !retained_ok || step_route != |funding_driver|::STEP_ROUTE_ENTER_WORKER {
+                        true ->
+                            ActivationFundingOutcome {
+                                status: ADMISSION_ERR_FUNDING_EXHAUSTED,
+                                required_entry_bytes: entry_prepare.bytes,
+                                required_frame_bytes: frame_size.bytes,
+                                retained_admitted: retained_ok,
+                                step_route: step_route,
+                                parked_state_kind: |funding_step|::STEP_STATE_RUNNING,
+                                spill_roundtrip_bits: 0u64
+                            },
+                        false -> {
+                            let running_state: |funding_step|::StepControlState = |funding_step|::step_control_running();
+                            let park_transition: |funding_step|::StepTransitionResult = |funding_step|::step_control_park(
+                                running_state,
+                                request.suspension_identity,
+                                request.publication_slot_identity,
+                                request.reply_type_identity,
+                                |funding_step|::LEASE_MODE_NONE,
+                                0u64
+                            );
+                            match !park_transition.accepted {
+                                true ->
+                                    ActivationFundingOutcome {
+                                        status: ADMISSION_ERR_STEP_CONTROL_REJECTED,
+                                        required_entry_bytes: entry_prepare.bytes,
+                                        required_frame_bytes: frame_size.bytes,
+                                        retained_admitted: true,
+                                        step_route: step_route,
+                                        parked_state_kind: running_state.state_kind,
+                                        spill_roundtrip_bits: 0u64
+                                    },
+                                false -> {
+                                    let answer_transition: |funding_step|::StepTransitionResult = |funding_step|::step_control_answer_from(
+                                        park_transition.next_state,
+                                        request.suspension_identity,
+                                        request.publication_slot_identity,
+                                        request.reply_type_identity
+                                    );
+                                    match !answer_transition.accepted {
+                                        true ->
+                                            ActivationFundingOutcome {
+                                                status: ADMISSION_ERR_STEP_CONTROL_REJECTED,
+                                                required_entry_bytes: entry_prepare.bytes,
+                                                required_frame_bytes: frame_size.bytes,
+                                                retained_admitted: true,
+                                                step_route: step_route,
+                                                parked_state_kind: park_transition.next_state.state_kind,
+                                                spill_roundtrip_bits: 0u64
+                                            },
+                                        false -> {
+                                            let encoded_spill: |funding_step|::EncodedSpill = |funding_step|::encode_spill_scalar_u64(
+                                                request.spill_scalar_kind,
+                                                request.spill_bit_width,
+                                                request.spill_raw_bits
+                                            );
+                                            match !encoded_spill.should_spill || encoded_spill.byte_width == 0u64 || encoded_spill.byte_width > 8u64 {
+                                                true ->
+                                                    ActivationFundingOutcome {
+                                                        status: ADMISSION_ERR_SPILL_REJECTED,
+                                                        required_entry_bytes: entry_prepare.bytes,
+                                                        required_frame_bytes: frame_size.bytes,
+                                                        retained_admitted: true,
+                                                        step_route: step_route,
+                                                        parked_state_kind: answer_transition.next_state.state_kind,
+                                                        spill_roundtrip_bits: 0u64
+                                                    },
+                                                false -> {
+                                                    let decoded_spill: |funding_step|::DecodedSpill = |funding_step|::decode_spill_scalar_u64(
+                                                        request.spill_scalar_kind,
+                                                        @encoded_spill.bytes[0u64..encoded_spill.byte_width]
+                                                    );
+                                                    match !decoded_spill.valid {
+                                                        true ->
+                                                            ActivationFundingOutcome {
+                                                                status: ADMISSION_ERR_SPILL_REJECTED,
+                                                                required_entry_bytes: entry_prepare.bytes,
+                                                                required_frame_bytes: frame_size.bytes,
+                                                                retained_admitted: true,
+                                                                step_route: step_route,
+                                                                parked_state_kind: answer_transition.next_state.state_kind,
+                                                                spill_roundtrip_bits: 0u64
+                                                            },
+                                                        false ->
+                                                            ActivationFundingOutcome {
+                                                                status: ADMISSION_OK,
+                                                                required_entry_bytes: entry_prepare.bytes,
+                                                                required_frame_bytes: frame_size.bytes,
+                                                                retained_admitted: true,
+                                                                step_route: step_route,
+                                                                parked_state_kind: answer_transition.next_state.state_kind,
+                                                                spill_roundtrip_bits: decoded_spill.unsigned_value
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Authorizes an operation against installed execution capabilities, boundary call
+// supply routing, step-path prechecks, resume action, and processor RFLAGS state.
+public machine authorize_execution_operation(
+    request: @ExecutionCapabilityRequest
+) -> ExecutionCapabilityOutcome {
+    let capability_status: u32 = |caps|::validate_operation_capability(request.operation_kind, request.installed_capabilities);
+    match capability_status != |caps|::CAP_OK {
+        true ->
+            ExecutionCapabilityOutcome {
+                status: ADMISSION_ERR_CAPABILITY_DENIED,
+                detail_code: capability_status,
+                boundary_route: |caps|::BOUNDARY_ROUTE_MALFORMED,
+                step_decision: |exec_loop|::STEP_DECISION_ERROR_MALFORMED,
+                resume_action: |exec_loop|::RESUME_ACTION_ERROR_STICKY_FAILURE,
+                admitted_rflags: 0u64
+            },
+        false -> {
+            let route_outcome: |caps|::BoundaryCallRouteOutcome = |caps|::classify_boundary_call_supply(
+                request.interpreter_owns_execution,
+                request.completion_is_external,
+                request.supply_kind,
+                request.service_reach_installation_bound,
+                request.program_has_provider
+            );
+            match route_outcome.route_kind == |caps|::BOUNDARY_ROUTE_MALFORMED || route_outcome.route_kind == |caps|::BOUNDARY_ROUTE_RECORD_MISSING_PROVIDER {
+                true ->
+                    ExecutionCapabilityOutcome {
+                        status: ADMISSION_ERR_BOUNDARY_ROUTE_REJECTED,
+                        detail_code: route_outcome.route_kind,
+                        boundary_route: route_outcome.route_kind,
+                        step_decision: |exec_loop|::STEP_DECISION_ERROR_MALFORMED,
+                        resume_action: |exec_loop|::RESUME_ACTION_ERROR_STICKY_FAILURE,
+                        admitted_rflags: 0u64
+                    },
+                false -> {
+                    let resume_action: u32 = |exec_loop|::classify_resume_entry_action(
+                        request.has_sticky_failure,
+                        request.has_external_completion,
+                        request.has_result,
+                        request.has_crash,
+                        request.unbound_external_demands
+                    );
+                    let step_decision: u32 = |exec_loop|::decide_operation_step_path(request.step_precheck);
+                    match resume_action == |exec_loop|::RESUME_ACTION_ERROR_STICKY_FAILURE || resume_action == |exec_loop|::RESUME_ACTION_ERROR_UNBOUND_EXTERNAL
+                            || step_decision == |exec_loop|::STEP_DECISION_ERROR_MALFORMED || step_decision == |exec_loop|::STEP_DECISION_METER_EXHAUSTED {
+                        true ->
+                            ExecutionCapabilityOutcome {
+                                status: ADMISSION_ERR_STEP_PRECHECK_REJECTED,
+                                detail_code: step_decision,
+                                boundary_route: route_outcome.route_kind,
+                                step_decision: step_decision,
+                                resume_action: resume_action,
+                                admitted_rflags: 0u64
+                            },
+                        false -> {
+                            let flags_admit: |beffects_proc|::X86FlagsAdmitResult = |beffects_proc|::admit_x86_flags_environment(request.rflags_image);
+                            let sysreg_status: u8 = |beffects_proc|::validate_processor_system_register_install(
+                                request.environment_target,
+                                request.register_target,
+                                request.is_rflags_register
+                            );
+                            match flags_admit.status != |beffects_proc|::STATE_OK || sysreg_status != |beffects_proc|::STATE_OK {
+                                true ->
+                                    ExecutionCapabilityOutcome {
+                                        status: ADMISSION_ERR_PROCESSOR_STATE_REJECTED,
+                                        detail_code: (flags_admit.status as u32) + ((sysreg_status as u32) * 16u32),
+                                        boundary_route: route_outcome.route_kind,
+                                        step_decision: step_decision,
+                                        resume_action: resume_action,
+                                        admitted_rflags: 0u64
+                                    },
+                                false ->
+                                    ExecutionCapabilityOutcome {
+                                        status: ADMISSION_OK,
+                                        detail_code: 0u32,
+                                        boundary_route: route_outcome.route_kind,
+                                        step_decision: step_decision,
+                                        resume_action: resume_action,
+                                        admitted_rflags: flags_admit.rflags
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Marshals and validates boundary inputs, scalar adapter contracts, access views,
+// byte-view immutability, boundary scalar predicates, crash admission, and entry-result custody.
+public machine admit_boundary_marshaling_and_effect(
+    request: @BoundaryMarshalingRequest
+) -> BoundaryMarshalingOutcome {
+    let adapter_status: u8 = |bvalues_adapt|::validate_scalar_import_contract(request.adapter);
+    let expected_carriers: [u32; 1] = [request.expected_scalar_carrier];
+    let actual_carriers: [u32; 1] = [request.actual_scalar_carrier];
+    let carriers_match: bool = |bvalues_adapt|::check_scalar_arguments_match_signature(@expected_carriers[..], 1u64, @actual_carriers[..], 1u64);
+    match adapter_status != |bvalues_adapt|::ADAPTER_CONTRACT_OK || !carriers_match {
+        true ->
+            BoundaryMarshalingOutcome {
+                status: ADMISSION_ERR_ADAPTER_REJECTED,
+                detail_code: adapter_status as u32,
+                custody_payload_bytes: 0u64,
+                entry_result_observed: false,
+                observed_word: 0u64
+            },
+        false -> {
+            let path_segments: [u32; 4] = [1u32, 2u32, 3u32, 4u32];
+            let expected_keys: [u64; 1] = [request.expected_access_view_key];
+            let establishments: [|binputs_views|::AccessViewEstablishmentRow; 1] = [request.access_view_row];
+            mutable handles: [u64; 1] = [0u64];
+            let view_status: u8 = |binputs_views|::validate_access_view_establishments(
+                @path_segments[..],
+                @expected_keys[..],
+                1u64,
+                @establishments[..],
+                1u64,
+                @mutable handles[..]
+            );
+            match view_status != |binputs_views|::ACCESS_VIEW_STATUS_OK {
+                true ->
+                    BoundaryMarshalingOutcome {
+                        status: ADMISSION_ERR_ACCESS_VIEW_REJECTED,
+                        detail_code: view_status as u32,
+                        custody_payload_bytes: 0u64,
+                        entry_result_observed: false,
+                        observed_word: 0u64
+                    },
+                false -> {
+                    let capture_status: u8 = |binputs_bytes|::validate_byte_view_capture_eligibility(request.byte_view_capture);
+                    let original_bytes: [u8; 2] = [request.original_byte_head, 22u8];
+                    let current_bytes: [u8; 2] = [request.current_byte_head, 22u8];
+                    let shared_unchanged: u8 = |binputs_bytes|::verify_shared_byte_view_unchanged(@original_bytes[..], @current_bytes[..]);
+                    match capture_status != |binputs_bytes|::BUFFER_STATUS_OK || shared_unchanged != |binputs_bytes|::BUFFER_STATUS_OK {
+                        true ->
+                            BoundaryMarshalingOutcome {
+                                status: ADMISSION_ERR_BYTE_VIEW_REJECTED,
+                                detail_code: (capture_status as u32) + ((shared_unchanged as u32) * 16u32),
+                                custody_payload_bytes: 0u64,
+                                entry_result_observed: false,
+                                observed_word: 0u64
+                            },
+                        false -> {
+                            let param_tags: [u64; 1] = [request.scalar_param_tag];
+                            let scalar_args: [|beffects_pred|::ScalarArgumentSummary; 1] = [request.scalar_argument];
+                            mutable bound_entries: [|beffects_pred|::BoundScalarEntry; 1] = [|beffects_pred|::BoundScalarEntry { is_undetermined_nan: false, nan_format: |beffects_pred|::FLOAT_FORMAT_NONE, type_tag: 0u64, raw_bits: 0u64 }];
+                            let bind_outcome: |beffects_pred|::ScalarBindingsOutcome = |beffects_pred|::validate_scalar_bindings(
+                                @param_tags[..],
+                                1u64,
+                                @scalar_args[..],
+                                1u64,
+                                @mutable bound_entries[..]
+                            );
+                            match bind_outcome.status != |beffects_pred|::PRED_STATUS_OK {
+                                true ->
+                                    BoundaryMarshalingOutcome {
+                                        status: ADMISSION_ERR_BOUNDARY_PREDICATE_REJECTED,
+                                        detail_code: bind_outcome.status as u32,
+                                        custody_payload_bytes: 0u64,
+                                        entry_result_observed: false,
+                                        observed_word: 0u64
+                                    },
+                                false -> {
+                                    let crash_status: u32 = |beffects_res|::validate_boundary_crash_admission(request.crash_request);
+                                    match crash_status != |beffects_res|::RESULT_OK {
+                                        true ->
+                                            BoundaryMarshalingOutcome {
+                                                status: ADMISSION_ERR_BOUNDARY_CRASH_REJECTED,
+                                                detail_code: crash_status,
+                                                custody_payload_bytes: 0u64,
+                                                entry_result_observed: false,
+                                                observed_word: 0u64
+                                            },
+                                        false -> {
+                                            mutable sorted_backings: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+                                            let initial_totals: |bvalues_custody|::CustodyTotals = |bvalues_custody|::new_custody_totals();
+                                            let updated_totals: |bvalues_custody|::CustodyTotals = |bvalues_custody|::record_byte_backing_custody(
+                                                initial_totals,
+                                                @mutable sorted_backings[..],
+                                                request.backing_identity,
+                                                request.retained_payload_bytes
+                                            );
+                                            mutable entry_slots: [|bvalues_custody|::EntryResultSlot; 1] = [|bvalues_custody|::EntryResultSlot { value_id: request.entry_value_id, expected_carrier_tag: request.entry_carrier_tag, is_observed: false, observed_value_word: 0u64 }];
+                                            let observe_status: u8 = |bvalues_custody|::observe_entry_result_completion(
+                                                0u64,
+                                                1u32,
+                                                1u32,
+                                                @mutable entry_slots[..],
+                                                1u64,
+                                                request.entry_value_id,
+                                                request.entry_carrier_tag,
+                                                request.observed_value_word
+                                            );
+                                            let complete_status: u8 = |bvalues_custody|::require_entry_results_complete(@entry_slots[..], 1u64);
+                                            match updated_totals.status != |bvalues_custody|::CUSTODY_STATUS_OK || observe_status != |bvalues_custody|::ENTRY_RESULT_OK
+                                                    || complete_status != |bvalues_custody|::ENTRY_RESULT_OK {
+                                                true ->
+                                                    BoundaryMarshalingOutcome {
+                                                        status: ADMISSION_ERR_CUSTODY_REJECTED,
+                                                        detail_code: (updated_totals.status as u32) + ((observe_status as u32) * 16u32),
+                                                        custody_payload_bytes: updated_totals.payload_byte_count,
+                                                        entry_result_observed: false,
+                                                        observed_word: 0u64
+                                                    },
+                                                false ->
+                                                    BoundaryMarshalingOutcome {
+                                                        status: ADMISSION_OK,
+                                                        detail_code: 0u32,
+                                                        custody_payload_bytes: updated_totals.payload_byte_count,
+                                                        entry_result_observed: entry_slots[0u64].is_observed,
+                                                        observed_word: entry_slots[0u64].observed_value_word
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

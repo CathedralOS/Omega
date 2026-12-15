@@ -4,6 +4,8 @@
 
 use interpreter.omg as interp;
 use host_boundary.omg as hb;
+use dispatch_and_frames.omg as disp;
+use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg as decl_inst;
 
 public const MAX_RUNTIME_COMPONENTS: u64 = 8u64;
 public const MAX_COMPONENT_CHILDREN: u64 = 4u64;
@@ -304,6 +306,70 @@ public machine prepare_component_binding(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data ComponentCallDispatchOutcome [copy] {
+    error_code: u8;
+    dispatch_status: u8;
+    return_contract_status: u8;
+    binding: TerminalComponentBinding;
+    prepared_argument_count: u64;
+}
+
+// Composes component preparation with canonical call/component dispatch,
+// component argument custody, and component return-contract validation.
+public machine prepare_and_dispatch_component_call(
+    provisions: @RuntimeExecutionProvisionsTable,
+    root_component_id: u64,
+    has_cpu_features: bool,
+    dispatch_request: @|disp|::CallAndComponentDispatchRequest,
+    return_check: |decl_inst|::ComponentReturnCheckInput
+) -> ComponentCallDispatchOutcome {
+    let prep: PrepareComponentOutcome = prepare_component_binding(provisions, root_component_id, has_cpu_features);
+    match prep.error_code != |hb|::RUNTIME_ERR_OK {
+        true ->
+            ComponentCallDispatchOutcome {
+                error_code: prep.error_code,
+                dispatch_status: |disp|::DISPATCH_ERR_COMPONENT_CUSTODY_REJECTED,
+                return_contract_status: |decl_inst|::COMPONENT_RETURN_INACTIVE_OR_WRONG_PROVIDER,
+                binding: empty_component_binding(),
+                prepared_argument_count: 0u64
+            },
+        false -> {
+            let call_out: |disp|::CallAndComponentDispatchOutcome = |disp|::dispatch_call_and_component_boundary(dispatch_request);
+            match call_out.status != |disp|::DISPATCH_OK {
+                true ->
+                    ComponentCallDispatchOutcome {
+                        error_code: |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                        dispatch_status: call_out.status,
+                        return_contract_status: |decl_inst|::COMPONENT_RETURN_NOT_RETURNED,
+                        binding: prep.binding,
+                        prepared_argument_count: call_out.prepared_argument_count
+                    },
+                false -> {
+                    let return_status: u8 = |decl_inst|::validate_component_return_contract(return_check);
+                    match return_status != |decl_inst|::COMPONENT_RETURN_OK {
+                        true ->
+                            ComponentCallDispatchOutcome {
+                                error_code: |hb|::RUNTIME_ERR_COMPONENT_BINDING,
+                                dispatch_status: |disp|::DISPATCH_OK,
+                                return_contract_status: return_status,
+                                binding: prep.binding,
+                                prepared_argument_count: call_out.prepared_argument_count
+                            },
+                        false ->
+                            ComponentCallDispatchOutcome {
+                                error_code: |hb|::RUNTIME_ERR_OK,
+                                dispatch_status: |disp|::DISPATCH_OK,
+                                return_contract_status: return_status,
+                                binding: prep.binding,
+                                prepared_argument_count: call_out.prepared_argument_count
+                            }
                     }
                 }
             }

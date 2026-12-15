@@ -1,6 +1,45 @@
 use interpreter.omg as interp;
 use host_boundary.omg as hb;
 use components.omg as comp;
+use admission_and_funding.omg as admit;
+use dispatch_and_frames.omg as disp;
+use memory_and_records.omg as memrec;
+use {interpreter_embedding_instance_and_program}/program_facade.omg as prog_facade;
+use {interpreter_embedding_instance_and_program}/declarations_and_instance.omg as decl_inst;
+use {interpreter_embedding_instance_and_program}/program_execution.omg as prog_exec;
+use {interpreter_embedding_instance_and_program}/instance_errors.omg as inst_err;
+use {interpreter_embedding_boundary_inputs}/access_views_and_initialization.omg as binputs_views;
+use {interpreter_embedding_boundary_inputs}/byte_views_and_structural_buffers.omg as binputs_bytes;
+use {interpreter_embedding_boundary_values}/adapters_and_observations.omg as bvalues_adapt;
+use {interpreter_embedding_boundary_effects}/boundary_predicates.omg as beffects_pred;
+use {interpreter_embedding_boundary_effects}/boundary_results.omg as beffects_res;
+use {interpreter_embedding_boundary_effects}/processor_state_and_supplies.omg as beffects_proc;
+use {interpreter_activation_funding}/activation_funding.omg as funding;
+use {interpreter_activation_funding}/driver_and_results.omg as funding_driver;
+use {interpreter_activation_funding}/step_control_and_spills.omg as funding_step;
+use {interpreter_execution_capabilities}/execution_capabilities.omg as caps;
+use {interpreter_execution_capabilities}/execution_state_and_loop.omg as exec_loop;
+use {interpreter_vm_and_processor}/vm_dispatch.omg as vm_disp;
+use {interpreter_call_frames}/call_frames.omg as cframes;
+use {interpreter_call_frames}/owned_cleanup_and_opened_contracts.omg as ccleanup;
+use {interpreter_frame_and_cleanup}/scalar_spills.omg as fspills;
+use {interpreter_block_bindings}/arrival_memberships.omg as bbind_arr;
+use {interpreter_block_bindings}/block_cleanup.omg as bbind_clean;
+use {interpreter_terminators}/return_completion.omg as term_ret;
+use {interpreter_calls_and_components}/call_dispatch.omg as calls_disp;
+use {interpreter_calls_and_components}/boundary_completion.omg as calls_comp;
+use {interpreter_calls_and_components}/component_dispatch.omg as comp_disp;
+use {interpreter_calls_and_components}/component_arguments.omg as comp_args;
+use {interpreter_memory_extents}/extent.omg as mext;
+use {interpreter_memory_references}/placed.omg as mref_placed;
+use {interpreter_memory_storage}/scalar_storage.omg as mstor_scalar;
+use {interpreter_memory_storage}/resident_custody.omg as mstor_res;
+use {interpreter_record_constructors}/owned_value_staging.omg as rcons_stage;
+use {interpreter_record_storage_bytes}/byte_fields.omg as rbytes_field;
+use {interpreter_structural_copy_observe}/leaf_copy.omg as scopy_leaf;
+use {interpreter_structural_establish_mutate}/structural_establishment.omg as sestab;
+use {interpreter_structural_establish_mutate}/field_mutations.omg as smut_field;
+use {interpreter_structural_establish_mutate}/store_validation.omg as smut_store;
 
 public trait InterpreterFacadeTests {
     machine run()
@@ -17,6 +56,553 @@ machine assert_true(
         false -> {
             crash Trap;
         }
+    }
+}
+
+machine valid_instance_admission_request(
+) -> |admit|::InstanceAdmissionRequest {
+    |admit|::InstanceAdmissionRequest {
+        entry_input: |prog_facade|::EntryResolutionInput {
+            has_installation: true,
+            installation_identity_matches: true,
+            has_folded_constant_target: false,
+            folded_constant_target_id: 0u64,
+            installation_folded_target_matches: true,
+            has_target_machines: false,
+            target_machines_target_id: 0u64,
+            has_installation_entry: true,
+            installation_entry_machine: 10u64,
+            has_module_entry: true,
+            module_entry_machine: 10u64,
+            target_context_resolved: true,
+            target_context_missing_machine: false,
+            resolved_machine_id: 10u64,
+            resolved_machine_exists: true
+        },
+        supply_check: |prog_exec|::RuntimeSupplyRequestCheck {
+            has_installation: true,
+            installation_identity_matches: true,
+            has_target_machines: false,
+            target_machines_identity_matches: true,
+            has_x86_flags: false,
+            target_accepts_x86_64: true,
+            has_memory_ordering: false,
+            target_accepts_memory_ordering: true,
+            has_native_code_layouts: false,
+            layouts_accept_program_and_target: true,
+            all_layout_machines_exist: true
+        },
+        layout_input: |prog_facade|::LayoutSelectionValidationInput {
+            has_target_layouts: true,
+            layouts_semantic_matches: true,
+            has_target_machines: true,
+            machines_semantic_matches: true,
+            machines_target_matches_layouts: true,
+            has_target_layout_application: false,
+            first_missing_application_id: 0u64,
+            has_targeted_access_lifecycle_plan: false
+        },
+        import_binding: |decl_inst|::InstanceImportBindingCheck {
+            instance_closed_or_discarded: false,
+            declaration_exists: true,
+            declaration_is_external_completion: false,
+            supply_is_component_or_deferred: false,
+            slot_is_required_import: true,
+            supply_is_checked_provider: false,
+            slot_already_bound: false,
+            signature_matches: true,
+            adapter_serves_contained: true,
+            program_is_contained: false
+        },
+        active_invocations: 0u64,
+        instance_error_kind: |inst_err|::INST_ERR_EXECUTION,
+        has_exhaustion_chain: false,
+        exhaustion_chain_node: |inst_err|::ExecutionErrorChainNode {
+            node_kind: |inst_err|::CHAIN_EXECUTION_SITE,
+            has_exhaustion: false,
+            exhaustion_code: 0u32,
+            has_next: false,
+            next_index: 0u64
+        }
+    }
+}
+
+machine valid_activation_funding_request(
+) -> |admit|::ActivationFundingRequest {
+    |admit|::ActivationFundingRequest {
+        storage_mode: |funding|::STORAGE_FIXED,
+        root_machine_id: 10u64,
+        backing_bytes: 256u64,
+        backing_alignment: 8u64,
+        entry_scalar_bits: 64u64,
+        frame_may_suspend: false,
+        frame_resident_size: 32u64,
+        step_activation: |funding_driver|::StepActivationInput {
+            argument_count: 1u64,
+            parked_control_state: |funding_driver|::DRIVER_STEP_RUNNING,
+            shape_has_rejected_case: false,
+            shape_has_execution_carrier: false,
+            execution_backing_supported: true,
+            resumed_operation_position: 0u64,
+            answered_operation_matches: true
+        },
+        suspension_identity: 101u64,
+        publication_slot_identity: 202u64,
+        reply_type_identity: 303u64,
+        spill_scalar_kind: |funding_step|::SPILL_SCALAR_UNSIGNED_INT,
+        spill_bit_width: 32u64,
+        spill_raw_bits: 987654u64
+    }
+}
+
+machine valid_capability_request(
+) -> |admit|::ExecutionCapabilityRequest {
+    |admit|::ExecutionCapabilityRequest {
+        operation_kind: |caps|::OP_KIND_SYSTEM_REG_WRITE,
+        installed_capabilities: |caps|::InstalledCapabilityFlags {
+            has_native_code_layout_for_machine: true,
+            has_x86_flags: true,
+            memory_ordering_supports_fence: true,
+            processor_supports_system_read: true,
+            processor_supports_system_write: true,
+            processor_supports_interrupt_control: true,
+            processor_supports_msrs: true,
+            processor_supports_port_read: true,
+            processor_supports_descriptor_tables: true,
+            processor_supports_cr4_read: true
+        },
+        interpreter_owns_execution: true,
+        completion_is_external: false,
+        supply_kind: |caps|::SUPPLY_CHECKED_PROVIDER,
+        service_reach_installation_bound: true,
+        program_has_provider: true,
+        step_precheck: |exec_loop|::OperationStepPrecheck {
+            has_pending_component: false,
+            has_pending_effect: false,
+            has_pending_reply: false,
+            pending_reply_site_matches: false,
+            meter_charge_succeeded: true,
+            has_compiled_operation: true,
+            has_call_observations: false,
+            has_awaiting_effect: false,
+            has_owned_step: false
+        },
+        has_sticky_failure: false,
+        has_external_completion: false,
+        has_result: false,
+        has_crash: false,
+        unbound_external_demands: 0u64,
+        rflags_image: |beffects_proc|::RFLAGS_ALWAYS_ONE_BIT,
+        environment_target: |beffects_proc|::TARGET_X86_64,
+        register_target: |beffects_proc|::TARGET_X86_64,
+        is_rflags_register: false
+    }
+}
+
+machine valid_boundary_marshaling_request(
+) -> |admit|::BoundaryMarshalingRequest {
+    |admit|::BoundaryMarshalingRequest {
+        adapter: |bvalues_adapt|::ImportAdapterDescriptor {
+            completion_kind: |bvalues_adapt|::COMPLETION_NORMAL_RETURN,
+            structural_parameter_count: 0u64,
+            result_kind: |bvalues_adapt|::IMPORT_RESULT_SCALAR,
+            result_scalar_carrier: 7u32,
+            serves_contained: true
+        },
+        expected_scalar_carrier: 7u32,
+        actual_scalar_carrier: 7u32,
+        access_view_row: |binputs_views|::AccessViewEstablishmentRow {
+            input_key: 42u64,
+            access: |binputs_views|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            view_place: |binputs_views|::PathSliceRange {
+                opaque_identity: 10u64,
+                segment_start_index: 0u64,
+                segment_length: 1u64
+            },
+            referent_place: |binputs_views|::PathSliceRange {
+                opaque_identity: 20u64,
+                segment_start_index: 2u64,
+                segment_length: 1u64
+            },
+            metadata_fingerprint: 1u64
+        },
+        expected_access_view_key: 42u64,
+        byte_view_capture: |binputs_bytes|::ByteViewCaptureSpec {
+            parameter_type_matches_referent: true,
+            declared_access: |binputs_bytes|::BUFFER_ACCESS_SHARED_BORROW,
+            source_access: |binputs_bytes|::BUFFER_ACCESS_SHARED_BORROW,
+            parameter_projected_qualifications_empty: true,
+            parameter_qualifications_empty: true,
+            referent_qualifications_empty: true,
+            referent_projected_qualifications_empty: true
+        },
+        original_byte_head: 11u8,
+        current_byte_head: 11u8,
+        scalar_param_tag: 7u64,
+        scalar_argument: |beffects_pred|::ScalarArgumentSummary {
+            value_kind: |beffects_pred|::SCALAR_VALUE_INTEGER,
+            type_tag: 7u64,
+            raw_bits: 55u64,
+            literal_valid: true
+        },
+        crash_request: |beffects_res|::BoundaryCrashAdmissionRequest {
+            effect_is_boundary_call: true,
+            program_matches: true,
+            machine_matches: true,
+            block_matches: true,
+            boundary_matches: true,
+            scalar_arguments_valid: true,
+            crash_outcome_permitted: true
+        },
+        backing_identity: 800u64,
+        retained_payload_bytes: 64u64,
+        entry_value_id: 9u32,
+        entry_carrier_tag: 7u32,
+        observed_value_word: 12345u64
+    }
+}
+
+machine valid_vm_dispatch_request(
+) -> |disp|::VmScalarDispatchRequest {
+    |disp|::VmScalarDispatchRequest {
+        registered_machine_id: 1u64,
+        lookup_machine_id: 1u64,
+        left_operand: 19u64,
+        right_operand: 23u64,
+        binop_kind: |vm_disp|::BINOP_EXACT_ADD,
+        has_arithmetic_obligation: true,
+        cmp_kind: |vm_disp|::CMP_LT,
+        has_live_frontier_or_claims: false,
+        supports_interrupt_control: true,
+        enable_interrupts: true,
+        cr0_value: 33u64
+    }
+}
+
+machine valid_call_frame_request(
+) -> |disp|::CallFrameLifecycleRequest {
+    |disp|::CallFrameLifecycleRequest {
+        push_count: 3u64,
+        pop_after_push: true,
+        caller_tag: 700u64,
+        cleanup_place_id: 5u64,
+        arg_binding: |cframes|::CallArgBinding {
+            source_place: 12u64,
+            arg_access: |cframes|::ACCESS_OWNED,
+            param_multiplicity: |cframes|::MULT_AFFINE,
+            path_empty: true,
+            source_live: true
+        },
+        result_type: 99u64,
+        callee_type: 99u64,
+        result_multiplicity: |cframes|::MULT_AFFINE,
+        callee_multiplicity: |cframes|::MULT_AFFINE,
+        dest_occupied: false,
+        cleanup_target: |ccleanup|::OwnedCleanupTargetCheck {
+            selection_cleanup_machine_id: 50u64,
+            invocation_cleanup_machine_id: 50u64,
+            selection_declaration_identity: 88u64,
+            declaration_identity: 88u64,
+            declaration_type_id: 99u64,
+            target_scalar_parameter_count: 0u64,
+            target_structural_parameter_count: 1u64,
+            target_parameter_position: 0u64,
+            target_parameter_type_id: 99u64,
+            has_nominal_cleanup_selection: true,
+            subject_access: |ccleanup|::ACCESS_OWNED,
+            declaration_multiplicity: |ccleanup|::MULT_AFFINE,
+            target_result_is_unit: true,
+            target_parameter_access: |ccleanup|::ACCESS_OWNED,
+            target_parameter_multiplicity: |ccleanup|::MULT_AFFINE
+        },
+        spill_kind: |fspills|::SPILL_UINT,
+        spill_width_bits: 32u64,
+        spill_raw_bits: 4096u64
+    }
+}
+
+machine valid_block_terminator_request(
+) -> |disp|::BlockAndTerminatorRequest {
+    let empty_frontier: |bbind_clean|::FrontierEntry = |bbind_clean|::FrontierEntry { place: 0u64, path_len: 0u64 };
+    let empty_claim: |bbind_clean|::ClaimEntry = |bbind_clean|::ClaimEntry {
+        claim_id: 0u64,
+        place: 0u64,
+        path_tag: 0u64,
+        multiplicity: 0u64,
+        kept: false
+    };
+    |disp|::BlockAndTerminatorRequest {
+        source_access: |bbind_arr|::ACCESS_OWNED,
+        source_multiplicity: |bbind_arr|::MULT_UNRESTRICTED,
+        requested_access: |bbind_arr|::ACCESS_SHARED,
+        has_frontier_at_place: false,
+        carrier_access_valid: true,
+        carrier_access: |bbind_arr|::ACCESS_OWNED,
+        value_membership_mask: 3u64,
+        param_membership_mask: 3u64,
+        exit_kind: |bbind_clean|::EXIT_RETURN,
+        returned_place: 10u64,
+        frontier_table: |bbind_clean|::FrontierTable {
+            len: 0u64,
+            entries: [
+                empty_frontier,
+                empty_frontier,
+                empty_frontier,
+                empty_frontier,
+                empty_frontier,
+                empty_frontier,
+                empty_frontier,
+                empty_frontier
+            ]
+        },
+        claim_table: |bbind_clean|::ClaimTable {
+            len: 0u64,
+            entries: [
+                empty_claim,
+                empty_claim,
+                empty_claim,
+                empty_claim,
+                empty_claim,
+                empty_claim,
+                empty_claim,
+                empty_claim
+            ]
+        },
+        caller_kind: |term_ret|::CALLER_STRUCTURAL,
+        returned_kind: |term_ret|::RET_VAL_STRUCTURAL,
+        live_affine_count: 0u64,
+        live_claims_count: 0u64,
+        concrete_type: 77u64,
+        public_owner_type: 77u64,
+        dest_already_occupied: false,
+        linear_place_id: 10u64,
+        structural_place_id: 20u64
+    }
+}
+
+machine valid_extent_and_home_request(
+) -> |memrec|::MemoryExtentAndHomeRequest {
+    mutable ram_ref: |mref_placed|::AccessReference = |mref_placed|::empty_access_reference();
+    ram_ref.carrier = 10u64;
+    ram_ref.byte_offset = 0u64;
+    ram_ref.source_byte_length = 32u64;
+    ram_ref.home_machine_id = 1u64;
+    ram_ref.storage_kind = |mref_placed|::ACCESS_STORAGE_RAM;
+    ram_ref.ram_home_kind = |mref_placed|::RAM_HOME_FRAME;
+
+    mutable ram_slot: |mref_placed|::AccessViewPlanSlot = |mref_placed|::empty_plan_slot();
+    ram_slot.carrier = 10u64;
+    ram_slot.field_byte_offset = 8u64;
+    ram_slot.expected_width_bits = 64u16;
+    ram_slot.accessor_kind = |mref_placed|::ACCESSOR_READ;
+
+    |memrec|::MemoryExtentAndHomeRequest {
+        root_base: 4096u64,
+        root_length: 256u64,
+        split_offset: 128u64,
+        loan_offset: 16u64,
+        loan_length: 32u64,
+        loan_polarity: |mext|::POLARITY_SHARED,
+        claim_bound: 64u64,
+        claim_alignment: 8u64,
+        claim_committed: 32u64,
+        mapping_established: true,
+        native_fd: 5i32,
+        translate_guest_fd: 3i32,
+        home_namespace: 1u64,
+        home_allocation: 2u64,
+        home_extent: 128u64,
+        ram_reference: ram_ref,
+        ram_slot: ram_slot,
+        ram_accessor_kind: |mref_placed|::ACCESSOR_READ,
+        ram_offset: 8u64,
+        ram_width_bits: 64u16,
+        backing_is_live: true
+    }
+}
+
+machine valid_memory_custody_request(
+) -> |memrec|::MemoryCustodyAndSlotsRequest {
+    |memrec|::MemoryCustodyAndSlotsRequest {
+        scalar_param_type: 1u32,
+        scalar_arg_type: 1u32,
+        scalar_arg_value: 777u64,
+        slot_index: 2u64,
+        slot_cell_limit: 8u64,
+        first_loan: |mstor_scalar|::ScalarLoanAccess {
+            borrow: |mstor_scalar|::ACCESS_SHARED,
+            has_atomic: false,
+            atomic_carrier: 0u64,
+            has_bounds: false,
+            min_val: 0u64,
+            max_val: 0u64
+        },
+        second_loan: |mstor_scalar|::ScalarLoanAccess {
+            borrow: |mstor_scalar|::ACCESS_SHARED,
+            has_atomic: false,
+            atomic_carrier: 0u64,
+            has_bounds: false,
+            min_val: 0u64,
+            max_val: 0u64
+        },
+        host_identity: 105u64,
+        resident_transfer: |mstor_res|::ResidentTransferInput {
+            accessor_kind: |mstor_res|::ACCESSOR_KIND_READ,
+            argument_count: 1u64,
+            second_argument_access: |mstor_res|::CUSTODY_ACCESS_OWNED,
+            projection_is_active: true,
+            selected_type_matches_value_type: true,
+            declaration_is_copyable: true,
+            expected_claim_count: 0u64,
+            field_is_vacant: false,
+            store_value_discardable: true,
+            operation_result_kind: |mstor_res|::RESIDENT_RESULT_STRUCTURAL,
+            has_decoded_value: true,
+            result_place_in_use: false,
+            result_type_matches: true,
+            decoded_type_matches: true,
+            result_multiplicity_matches: true,
+            result_establishments_empty: true,
+            result_qualifications_covered: true
+        },
+        frontier_place_id: 5u64,
+        restore_place_id: 6u64,
+        restore_is_owned_affine: true
+    }
+}
+
+machine valid_record_construction_request(
+) -> |memrec|::RecordConstructionRequest {
+    |memrec|::RecordConstructionRequest {
+        source_access: |rcons_stage|::ACCESS_OWNED,
+        has_live_loan: false,
+        multiplicity: |rcons_stage|::MULT_UNRESTRICTED,
+        has_claims: false,
+        source_place: 1u64,
+        overlaps_prior_consumed: false,
+        dest_occupied: false,
+        expected_field_type: 11u64,
+        actual_field_type: 11u64,
+        array_declared_length: 1u64,
+        array_element_type: 11u64,
+        byte_field_bit_width: 32u64,
+        byte_field_offset: 0u64,
+        byte_layout_size: 8u64,
+        byte_field_input: |rbytes_field|::ByteFieldCheckInput {
+            carrier_kind: |rbytes_field|::CARRIER_NONE,
+            carrier_capacity: 0u64,
+            field_predicates: 0u64,
+            arg_access: |rbytes_field|::ACCESS_OWNED,
+            arg_path_len: 0u64,
+            child_path_len: 0u64,
+            binding_kind: |rbytes_field|::BINDING_IMMUTABLE,
+            actual_predicates: 0u64,
+            byte_length: 0u64,
+            is_access_child: false,
+            child_has_projected_quals: false,
+            actual_shape_matches: true,
+            snapshot_holds_quals: true,
+            snapshot_holds_field_preds: true,
+            has_live_affine_discard: false,
+            descriptor_transfer_matches: true,
+            mutable_referent_valid: true,
+            operand_staged_affine: false
+        },
+        leaf_ordinal: 5u64
+    }
+}
+
+machine valid_structural_storage_request(
+) -> |memrec|::StructuralStorageAndMutateRequest {
+    |memrec|::StructuralStorageAndMutateRequest {
+        establish_place: 0u64,
+        establish_multiplicity: |sestab|::MULT_AFFINE,
+        second_establish_same_place: false,
+        array_binding_cells: 4u64,
+        array_cell_limit: 16u64,
+        lent_host_identity: 90u64,
+        mutated_identity: 91u64,
+        byte_record_byte_0: 52u64,
+        byte_record_byte_1: 18u64,
+        byte_record_max_value: 65535u64,
+        leaf_copy_is_case: false,
+        leaf_copy_multiplicity: |scopy_leaf|::MULT_UNRESTRICTED,
+        byte_read_index: 1u64,
+        byte_read_length: 2u64,
+        scalar_store_check: |smut_store|::ScalarFieldStoreCheck {
+            member_is_erased: false,
+            has_package_stored_field_type: false,
+            member_is_callable_scalar: false,
+            source_is_callable_scalar: false,
+            callable_selected_and_admitted: false,
+            scalar_types_equal: true,
+            callable_structurally_widens: false,
+            scalar_belongs_to_type: true
+        },
+        move_source_access: |smut_field|::ACCESS_OWNED,
+        move_dest_in_use: false
+    }
+}
+
+machine valid_call_and_component_request(
+) -> |disp|::CallAndComponentDispatchRequest {
+    |disp|::CallAndComponentDispatchRequest {
+        call_role: |calls_disp|::ROLE_SCALAR,
+        operation_result_role: |calls_disp|::ROLE_SCALAR,
+        wait_ready: true,
+        wait_computed: true,
+        has_suspension_crossing: false,
+        completion_input: |calls_comp|::BoundaryCompletionInput {
+            returned_kind: |calls_comp|::RETURNED_EFFECT_NORMAL,
+            is_provider_reference: false,
+            has_invocation_owned_region: false,
+            has_capture_candidate: false,
+            reference_result_expected: false
+        },
+        component_result: |comp_disp|::ComponentResultInput {
+            provider_matches: true,
+            candidate_matches: true,
+            same_instance_namespace: false,
+            type_and_identity_match: true,
+            owns_linear_claim: false,
+            receiver_is_linear: false,
+            provider_owns_linear: false,
+            both_no_code_affine_cleanup: true,
+            result_place_occupied: false,
+            result_place_claimed: false,
+            result_place_in_affine_frontier: false,
+            returned_claim_count: 0u64,
+            returned_claim_is_whole: false,
+            returned_claim_matches_value: false,
+            op_result_claim_count: 0u64,
+            op_result_claim_is_whole: false
+        },
+        component_prep: |comp_args|::component_preparation_request_new()
+    }
+}
+
+machine valid_component_return_check(
+) -> |decl_inst|::ComponentReturnCheckInput {
+    |decl_inst|::ComponentReturnCheckInput {
+        instance_closed: false,
+        instance_invoked: true,
+        provider_matches: true,
+        entry_matches: true,
+        call_stack_empty: true,
+        live_claims_empty: true,
+        affine_frontier_empty: true,
+        has_normal_result: true,
+        result_kind: |decl_inst|::RETURN_KIND_UNIT_OR_SCALAR,
+        all_qualifications_admitted: true,
+        projected_qualifications_empty: true,
+        result_path_empty: true,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: true,
+        returned_claim_count: 0u64,
+        returned_claim_matches_whole_root: false,
+        result_has_reference_sources: false,
+        has_matching_host_atom: false,
+        has_exposure_namespace: true
     }
 }
 
@@ -75,7 +661,6 @@ machine test_runtime_borrows_the_produced_terminal_storage()
     satisfies InterpreterFacadeTests::run
     crashes? Trap
 {
-    // 1:1 port of `runtime_boundary.rs::runtime_borrows_the_produced_terminal_storage`.
     let produced: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(4242u64, 1u64, 0u64, 0u64, 15u64);
     let reopened: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_reopened_from_bytes(produced);
 
@@ -89,12 +674,10 @@ machine test_runtime_borrows_the_produced_terminal_storage()
     assert_true(prepared.program.terminal_psi_identity == produced.artifact_identity);
     assert_true(prepared.effective_timeout_ms == |hb|::DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS);
 
-    // Timeout exceeding MAX_RUNTIME_PROGRAM_TIMEOUT_MS rejected.
     mutable bad_timeout_req: |hb|::TerminalRuntimeRequest = produced_request;
     bad_timeout_req.timeout_ms = |hb|::MAX_RUNTIME_PROGRAM_TIMEOUT_MS + 1u64;
     assert_true(|hb|::hosted_terminal_program_prepare(@bad_timeout_req).error_code == |hb|::RUNTIME_ERR_CONTAINMENT_VIOLATED);
 
-    // execute, execute_sliced, and execute_streaming paths.
     let full_obs: |hb|::TerminalRuntimeObservation = |hb|::execute(@produced_request);
     assert_true(full_obs.error_code == |hb|::RUNTIME_ERR_OK && full_obs.execution_status == |interp|::STATUS_COMPLETED && full_obs.steps_executed == 15u64
         && !full_obs.streamed_output);
@@ -159,21 +742,18 @@ machine test_component_preparation_companions_and_transitive_children()
     assert_true(ok_outcome.binding.bound_child_count == 1u64 && ok_outcome.binding.bound_child_ids[0u64] == 20u64);
     assert_true(ok_outcome.binding.bound_import_count == 3u64 && ok_outcome.binding.unbound_import_count == 0u64);
 
-    // Companion mismatch on runtime_identity/authority_subject refused.
     mutable bad_companion: |comp|::RuntimeComponentRecord = root_comp;
     bad_companion.component_id = 11u64;
     bad_companion.authority_subject = 999u64;
     assert_true(|comp|::runtime_provisions_add_component(@mutable provisions, bad_companion));
     assert_true(|comp|::prepare_component_binding(@provisions, 11u64, false).error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_COMPANION);
 
-    // Reopened untrusted component artifact refused.
     mutable untrusted_comp: |comp|::RuntimeComponentRecord = child_comp;
     untrusted_comp.component_id = 12u64;
     untrusted_comp.artifact = |interp|::canonical_artifact_reopened_from_bytes(child_artifact);
     assert_true(|comp|::runtime_provisions_add_component(@mutable provisions, untrusted_comp));
     assert_true(|comp|::prepare_component_binding(@provisions, 12u64, false).error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED);
 
-    // Unbound required host import refused.
     mutable unbound_comp: |comp|::RuntimeComponentRecord = child_comp;
     unbound_comp.component_id = 13u64;
     unbound_comp.required_import_count = 5u64;
@@ -181,11 +761,346 @@ machine test_component_preparation_companions_and_transitive_children()
     assert_true(|comp|::runtime_provisions_add_component(@mutable provisions, unbound_comp));
     assert_true(|comp|::prepare_component_binding(@provisions, 13u64, false).error_code == |hb|::RUNTIME_ERR_HOST_IMPORT_UNBOUND);
 
-    // Unadmitted CPU features refused when requested, allowed when not requested.
     mutable bad_cpu_comp: |comp|::RuntimeComponentRecord = child_comp;
     bad_cpu_comp.component_id = 14u64;
     bad_cpu_comp.cpu_features_admitted = false;
     assert_true(|comp|::runtime_provisions_add_component(@mutable provisions, bad_cpu_comp));
     assert_true(|comp|::prepare_component_binding(@provisions, 14u64, true).error_code == |hb|::RUNTIME_ERR_REQUIREMENTS);
     assert_true(|comp|::prepare_component_binding(@provisions, 14u64, false).error_code == |hb|::RUNTIME_ERR_OK);
+}
+
+machine test_embedded_instance_admission_funding_capabilities_and_boundary_twins()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    // Positive twins across Layer 1 (instance admission, activation funding, capabilities, boundary marshaling).
+    let inst_req: |admit|::InstanceAdmissionRequest = valid_instance_admission_request();
+    let inst_ok: |admit|::InstanceAdmissionOutcome = |admit|::admit_embedded_instance_entry(@inst_req);
+    assert_true(inst_ok.status == |admit|::ADMISSION_OK && inst_ok.resolved_machine_id == 10u64);
+
+    let fund_req: |admit|::ActivationFundingRequest = valid_activation_funding_request();
+    let fund_ok: |admit|::ActivationFundingOutcome = |admit|::fund_and_admit_activation(@fund_req);
+    assert_true(fund_ok.status == |admit|::ADMISSION_OK && fund_ok.retained_admitted && fund_ok.spill_roundtrip_bits == 987654u64);
+
+    let cap_req: |admit|::ExecutionCapabilityRequest = valid_capability_request();
+    let cap_ok: |admit|::ExecutionCapabilityOutcome = |admit|::authorize_execution_operation(@cap_req);
+    assert_true(cap_ok.status == |admit|::ADMISSION_OK && cap_ok.admitted_rflags == |beffects_proc|::RFLAGS_ALWAYS_ONE_BIT);
+
+    let bound_req: |admit|::BoundaryMarshalingRequest = valid_boundary_marshaling_request();
+    let bound_ok: |admit|::BoundaryMarshalingOutcome = |admit|::admit_boundary_marshaling_and_effect(@bound_req);
+    assert_true(bound_ok.status == |admit|::ADMISSION_OK && bound_ok.custody_payload_bytes == 64u64 && bound_ok.entry_result_observed && bound_ok.observed_word == 12345u64);
+
+    // Negative twin 1: sponsor exhaustion chain fails closed.
+    mutable sponsor_bad: |admit|::InstanceAdmissionRequest = inst_req;
+    sponsor_bad.has_exhaustion_chain = true;
+    sponsor_bad.exhaustion_chain_node.node_kind = |inst_err|::CHAIN_EFFECT_REJECTED;
+    sponsor_bad.exhaustion_chain_node.has_exhaustion = true;
+    sponsor_bad.exhaustion_chain_node.exhaustion_code = 77u32;
+    let sponsor_out: |admit|::InstanceAdmissionOutcome = |admit|::admit_embedded_instance_entry(@sponsor_bad);
+    assert_true(sponsor_out.status == |admit|::ADMISSION_ERR_SPONSOR_EXHAUSTED && sponsor_out.sponsor_exhaustion_code == 77u32);
+
+    // Negative twin 2: activation funding backing exhaustion fails closed.
+    mutable fund_bad: |admit|::ActivationFundingRequest = fund_req;
+    fund_bad.backing_bytes = 8u64;
+    assert_true(|admit|::fund_and_admit_activation(@fund_bad).status == |admit|::ADMISSION_ERR_FUNDING_EXHAUSTED);
+
+    // Negative twin 3: ungranted capability fails closed.
+    mutable cap_bad: |admit|::ExecutionCapabilityRequest = cap_req;
+    cap_bad.installed_capabilities.processor_supports_system_write = false;
+    assert_true(|admit|::authorize_execution_operation(@cap_bad).status == |admit|::ADMISSION_ERR_CAPABILITY_DENIED);
+
+    // Negative twin 4: reserved RFLAGS bit fails closed.
+    mutable rflags_bad: |admit|::ExecutionCapabilityRequest = cap_req;
+    rflags_bad.rflags_image = 0u64;
+    assert_true(|admit|::authorize_execution_operation(@rflags_bad).status == |admit|::ADMISSION_ERR_PROCESSOR_STATE_REJECTED);
+
+    // Negative twin 5: mutated shared byte-view fails closed.
+    mutable byte_bad: |admit|::BoundaryMarshalingRequest = bound_req;
+    byte_bad.current_byte_head = 99u8;
+    assert_true(|admit|::admit_boundary_marshaling_and_effect(@byte_bad).status == |admit|::ADMISSION_ERR_BYTE_VIEW_REJECTED);
+
+    // Negative twin 6: unpermitted boundary crash fails closed.
+    mutable crash_bad: |admit|::BoundaryMarshalingRequest = bound_req;
+    crash_bad.crash_request.crash_outcome_permitted = false;
+    assert_true(|admit|::admit_boundary_marshaling_and_effect(@crash_bad).status == |admit|::ADMISSION_ERR_BOUNDARY_CRASH_REJECTED);
+}
+
+machine test_vm_dispatch_call_frames_block_bindings_and_terminator_twins()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    // Positive twins across Layer 2 (VM/processor, call frames, block bindings, terminators).
+    let vm_req: |disp|::VmScalarDispatchRequest = valid_vm_dispatch_request();
+    let vm_ok: |disp|::VmScalarDispatchOutcome = |disp|::execute_vm_scalar_step_and_edge(@vm_req);
+    assert_true(vm_ok.status == |disp|::DISPATCH_OK && vm_ok.arithmetic_result == 42u64 && vm_ok.comparison_result == 1u64 && vm_ok.edge_rebound_value == 42u64
+        && vm_ok.cr0_readback == 33u64);
+
+    let frame_req: |disp|::CallFrameLifecycleRequest = valid_call_frame_request();
+    let frame_ok: |disp|::CallFrameLifecycleOutcome = |disp|::push_and_validate_call_frame(@frame_req);
+    assert_true(frame_ok.status == |disp|::DISPATCH_OK && frame_ok.frame_depth_after == 2u64 && frame_ok.cleanup_delta_active && frame_ok.retired_argument_count == 1u64
+        && frame_ok.spill_decoded_bits == 4096u64);
+
+    let term_req: |disp|::BlockAndTerminatorRequest = valid_block_terminator_request();
+    let term_ok: |disp|::BlockAndTerminatorOutcome = |disp|::transition_block_and_terminate(@term_req);
+    assert_true(term_ok.status == |disp|::DISPATCH_OK && term_ok.installed_type == 77u64 && term_ok.homes_disjoint);
+
+    // Negative twin 1: unregistered machine lookup fails closed.
+    mutable vm_missing: |disp|::VmScalarDispatchRequest = vm_req;
+    vm_missing.lookup_machine_id = 99u64;
+    assert_true(|disp|::execute_vm_scalar_step_and_edge(@vm_missing).status == |disp|::DISPATCH_ERR_MACHINE_UNREGISTERED);
+
+    // Negative twin 2: checked u64 addition overflow fails closed with obligation violation.
+    mutable vm_overflow: |disp|::VmScalarDispatchRequest = vm_req;
+    vm_overflow.left_operand = 18446744073709551615u64;
+    vm_overflow.right_operand = 1u64;
+    let vm_ov_out: |disp|::VmScalarDispatchOutcome = |disp|::execute_vm_scalar_step_and_edge(@vm_overflow);
+    assert_true(vm_ov_out.status == |disp|::DISPATCH_ERR_VM_ARITHMETIC_OR_SLOT && vm_ov_out.vm_flow == |vm_disp|::FLOW_OBLIGATION_VIOLATED);
+
+    // Negative twin 3: call-frame depth overflow fails closed.
+    mutable frame_overflow: |disp|::CallFrameLifecycleRequest = frame_req;
+    frame_overflow.push_count = 9u64;
+    assert_true(|disp|::push_and_validate_call_frame(@frame_overflow).status == |disp|::DISPATCH_ERR_FRAME_OVERFLOW_OR_EMPTY);
+
+    // Negative twin 4: invalid owned cleanup target signature fails closed.
+    mutable cleanup_bad: |disp|::CallFrameLifecycleRequest = frame_req;
+    cleanup_bad.cleanup_target.target_result_is_unit = false;
+    assert_true(|disp|::push_and_validate_call_frame(@cleanup_bad).status == |disp|::DISPATCH_ERR_OWNED_CLEANUP_CONTRACT);
+
+    // Negative twin 5: unsettled block cleanup frontier fails closed.
+    mutable unsettled: |disp|::BlockAndTerminatorRequest = term_req;
+    unsettled.frontier_table.len = 1u64;
+    unsettled.frontier_table.entries[0u64] = |bbind_clean|::FrontierEntry { place: 99u64, path_len: 0u64 };
+    assert_true(|disp|::transition_block_and_terminate(@unsettled).status == |disp|::DISPATCH_ERR_BLOCK_CLEANUP_UNSETTLED);
+
+    // Negative twin 6: overlapping linear and structural homes fail closed.
+    mutable overlap_homes: |disp|::BlockAndTerminatorRequest = term_req;
+    overlap_homes.structural_place_id = overlap_homes.linear_place_id;
+    assert_true(|disp|::transition_block_and_terminate(@overlap_homes).status == |disp|::DISPATCH_ERR_TERMINATOR_REJECTED);
+
+    // Negative twin 7: occupied return destination fails closed.
+    mutable occupied_ret: |disp|::BlockAndTerminatorRequest = term_req;
+    occupied_ret.dest_already_occupied = true;
+    assert_true(|disp|::transition_block_and_terminate(@occupied_ret).status == |disp|::DISPATCH_ERR_RETURN_CONTRACT_REJECTED);
+}
+
+machine test_memory_extents_custody_homes_references_and_slots_twins()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    // Positive twins across Layer 3A (extents, claims, mappings, original homes, references, custody, slots).
+    let ext_req: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
+    let ext_ok: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(@ext_req);
+    assert_true(ext_ok.status == |memrec|::MEMORY_OK && ext_ok.lower_extent_length == 128u64 && ext_ok.active_claim_count == 1u64 && ext_ok.translated_native_fd == 5i32);
+
+    let cust_req: |memrec|::MemoryCustodyAndSlotsRequest = valid_memory_custody_request();
+    let cust_ok: |memrec|::MemoryCustodyAndSlotsOutcome = |memrec|::execute_memory_custody_and_slots(@cust_req);
+    assert_true(cust_ok.status == |memrec|::MEMORY_OK && cust_ok.stored_slot_value == 777u64 && cust_ok.loans_alias && cust_ok.frontier_removed);
+
+    // Negative twin 1: out-of-bounds extent loan fails closed.
+    mutable ext_oob: |memrec|::MemoryExtentAndHomeRequest = ext_req;
+    ext_oob.loan_offset = 120u64;
+    ext_oob.loan_length = 32u64;
+    assert_true(|memrec|::admit_memory_extent_and_home(@ext_oob).status == |memrec|::MEMORY_ERR_EXTENT_SPLIT_OR_LOAN);
+
+    // Negative twin 2: committed bytes exceeding claim bound fails closed.
+    mutable claim_bad: |memrec|::MemoryExtentAndHomeRequest = ext_req;
+    claim_bad.claim_committed = 128u64;
+    assert_true(|memrec|::admit_memory_extent_and_home(@claim_bad).status == |memrec|::MEMORY_ERR_CLAIM_LEDGER);
+
+    // Negative twin 3: unestablished mapping receipt fails closed.
+    mutable map_bad: |memrec|::MemoryExtentAndHomeRequest = ext_req;
+    map_bad.mapping_established = false;
+    assert_true(|memrec|::admit_memory_extent_and_home(@map_bad).status == |memrec|::MEMORY_ERR_MAPPING_CONTRACT);
+
+    // Negative twin 4: out-of-bounds guest descriptor fails closed.
+    mutable fd_bad: |memrec|::MemoryExtentAndHomeRequest = ext_req;
+    fd_bad.translate_guest_fd = 99i32;
+    assert_true(|memrec|::admit_memory_extent_and_home(@fd_bad).status == |memrec|::MEMORY_ERR_ORIGINAL_HOME_OR_FD);
+
+    // Negative twin 5: dangling/dead RAM backing fails closed.
+    mutable backing_bad: |memrec|::MemoryExtentAndHomeRequest = ext_req;
+    backing_bad.backing_is_live = false;
+    assert_true(|memrec|::admit_memory_extent_and_home(@backing_bad).status == |memrec|::MEMORY_ERR_REFERENCE_OR_RAM_ACCESS);
+
+    // Negative twin 6: scalar argument type mismatch fails closed.
+    mutable bind_bad: |memrec|::MemoryCustodyAndSlotsRequest = cust_req;
+    bind_bad.scalar_arg_type = 99u32;
+    assert_true(|memrec|::execute_memory_custody_and_slots(@bind_bad).status == |memrec|::MEMORY_ERR_ARGUMENT_BINDING);
+
+    // Negative twin 7: scalar slot cell limit exhaustion fails closed.
+    mutable slot_bad: |memrec|::MemoryCustodyAndSlotsRequest = cust_req;
+    slot_bad.slot_cell_limit = 0u64;
+    assert_true(|memrec|::execute_memory_custody_and_slots(@slot_bad).status == |memrec|::MEMORY_ERR_SCALAR_SLOT_OR_LOAN);
+
+    // Negative twin 8: aliasing host identity reservation fails closed.
+    mutable id_bad: |memrec|::MemoryCustodyAndSlotsRequest = cust_req;
+    id_bad.host_identity = 50u64;
+    assert_true(|memrec|::execute_memory_custody_and_slots(@id_bad).status == |memrec|::MEMORY_ERR_IDENTITY_OR_RESIDENT_CUSTODY);
+}
+
+machine test_record_constructors_operands_bytes_and_structural_storage_twins()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    // Positive twins across Layer 3B (record constructors, operands, byte layouts, structural storage/copy/observe/mutate).
+    let rec_req: |memrec|::RecordConstructionRequest = valid_record_construction_request();
+    let rec_ok: |memrec|::RecordConstructionOutcome = |memrec|::construct_and_verify_record(@rec_req);
+    assert_true(rec_ok.status == |memrec|::MEMORY_OK && rec_ok.staged_scalars == 1u64 && rec_ok.array_elements_validated == 1u64 && rec_ok.bound_claim_count == 1u64
+        && rec_ok.leaf_coord_0 == 1u64);
+
+    let struct_req: |memrec|::StructuralStorageAndMutateRequest = valid_structural_storage_request();
+    let struct_ok: |memrec|::StructuralStorageAndMutateOutcome = |memrec|::execute_structural_storage_copy_observe_mutate(@struct_req);
+    assert_true(struct_ok.status == |memrec|::MEMORY_OK && struct_ok.decoded_field_value == 4660u64 && struct_ok.observed_byte_value == 18u64
+        && struct_ok.array_binding_live && struct_ok.mutation_route == |smut_field|::STORE_ROUTE_DIRECT_FIELD);
+
+    // Negative twin 1: live loan on owned staging fails closed.
+    mutable stage_bad: |memrec|::RecordConstructionRequest = rec_req;
+    stage_bad.has_live_loan = true;
+    assert_true(|memrec|::construct_and_verify_record(@stage_bad).status == |memrec|::MEMORY_ERR_RECORD_STAGING_OR_CLAIMS);
+
+    // Negative twin 2: record field type mismatch fails closed.
+    mutable field_bad: |memrec|::RecordConstructionRequest = rec_req;
+    field_bad.actual_field_type = 999u64;
+    assert_true(|memrec|::construct_and_verify_record(@field_bad).status == |memrec|::MEMORY_ERR_RECORD_ESTABLISH);
+
+    // Negative twin 3: byte-carrier field offset out of layout bounds fails closed.
+    mutable layout_bad: |memrec|::RecordConstructionRequest = rec_req;
+    layout_bad.byte_field_offset = 6u64;
+    layout_bad.byte_layout_size = 8u64;
+    assert_true(|memrec|::construct_and_verify_record(@layout_bad).status == |memrec|::MEMORY_ERR_RECORD_BYTE_LAYOUT);
+
+    // Negative twin 4: duplicate structural establishment on occupied place fails closed.
+    mutable est_bad: |memrec|::StructuralStorageAndMutateRequest = struct_req;
+    est_bad.second_establish_same_place = true;
+    assert_true(|memrec|::execute_structural_storage_copy_observe_mutate(@est_bad).status == |memrec|::MEMORY_ERR_STRUCTURAL_ESTABLISH);
+
+    // Negative twin 5: guest mutation of lent opaque host atom fails closed.
+    mutable host_mut_bad: |memrec|::StructuralStorageAndMutateRequest = struct_req;
+    host_mut_bad.mutated_identity = host_mut_bad.lent_host_identity;
+    assert_true(|memrec|::execute_structural_storage_copy_observe_mutate(@host_mut_bad).status == |memrec|::MEMORY_ERR_STRUCTURAL_STORAGE_GUARD);
+
+    // Negative twin 6: affine case leaf copy forbidden fails closed.
+    mutable copy_bad: |memrec|::StructuralStorageAndMutateRequest = struct_req;
+    copy_bad.leaf_copy_is_case = true;
+    copy_bad.leaf_copy_multiplicity = |scopy_leaf|::MULT_AFFINE;
+    assert_true(|memrec|::execute_structural_storage_copy_observe_mutate(@copy_bad).status == |memrec|::MEMORY_ERR_STRUCTURAL_COPY_OBSERVE);
+
+    // Negative twin 7: structural move into occupied destination fails closed.
+    mutable mut_bad: |memrec|::StructuralStorageAndMutateRequest = struct_req;
+    mut_bad.move_dest_in_use = true;
+    assert_true(|memrec|::execute_structural_storage_copy_observe_mutate(@mut_bad).status == |memrec|::MEMORY_ERR_STRUCTURAL_MUTATE);
+}
+
+machine test_end_to_end_embedded_hosted_session_and_component_dispatch_twins()
+    satisfies InterpreterFacadeTests::run
+    crashes? Trap
+{
+    let artifact: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(7777u64, 10u64, 1u64, 1u64, 8u64);
+    let inst_req: |admit|::InstanceAdmissionRequest = valid_instance_admission_request();
+    let fund_req: |admit|::ActivationFundingRequest = valid_activation_funding_request();
+    let cap_req: |admit|::ExecutionCapabilityRequest = valid_capability_request();
+    let bound_req: |admit|::BoundaryMarshalingRequest = valid_boundary_marshaling_request();
+    let vm_req: |disp|::VmScalarDispatchRequest = valid_vm_dispatch_request();
+    let frame_req: |disp|::CallFrameLifecycleRequest = valid_call_frame_request();
+    let term_req: |disp|::BlockAndTerminatorRequest = valid_block_terminator_request();
+    let ext_req: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
+    let cust_req: |memrec|::MemoryCustodyAndSlotsRequest = valid_memory_custody_request();
+    let rec_req: |memrec|::RecordConstructionRequest = valid_record_construction_request();
+    let struct_req: |memrec|::StructuralStorageAndMutateRequest = valid_structural_storage_request();
+
+    // Positive twin: full hosted embedded runtime execution across all 23 canonical subpackages completes cleanly.
+    let host_req: |hb|::TerminalRuntimeRequest = |hb|::bare_runtime_request(artifact);
+    let hosted_ok: |hb|::EmbeddedHostedExecutionOutcome = |hb|::execute_embedded_hosted_request(
+        @host_req,
+        4u64,
+        @inst_req,
+        @fund_req,
+        @cap_req,
+        @bound_req,
+        @vm_req,
+        @frame_req,
+        @term_req,
+        @ext_req,
+        @cust_req,
+        @rec_req,
+        @struct_req
+    );
+    assert_true(hosted_ok.error_code == |hb|::RUNTIME_ERR_OK && hosted_ok.runtime_error == |interp|::EMBEDDED_OK && hosted_ok.execution_status == |interp|::STATUS_COMPLETED
+        && hosted_ok.steps_executed == 8u64 && hosted_ok.vm_result == 42u64 && hosted_ok.decoded_record_value == 4660u64 && hosted_ok.observed_entry_word == 12345u64);
+
+    // Negative twin 1: reopened untrusted artifact refused before execution.
+    let reopened_req: |hb|::TerminalRuntimeRequest = |hb|::bare_runtime_request(|interp|::canonical_artifact_reopened_from_bytes(artifact));
+    let hosted_untrusted: |hb|::EmbeddedHostedExecutionOutcome = |hb|::execute_embedded_hosted_request(
+        @reopened_req,
+        4u64,
+        @inst_req,
+        @fund_req,
+        @cap_req,
+        @bound_req,
+        @vm_req,
+        @frame_req,
+        @term_req,
+        @ext_req,
+        @cust_req,
+        @rec_req,
+        @struct_req
+    );
+    assert_true(hosted_untrusted.error_code == |hb|::RUNTIME_ERR_INVALID_PROVISION_UNTRUSTED && hosted_untrusted.execution_status == |interp|::STATUS_ABORTED);
+
+    // Negative twin 2: work budget exhaustion halts after step 1 without running step 2.
+    mutable tight_req: |hb|::TerminalRuntimeRequest = host_req;
+    tight_req.work_budget = 3u64;
+    let hosted_budget: |hb|::EmbeddedHostedExecutionOutcome = |hb|::execute_embedded_hosted_request(
+        @tight_req,
+        4u64,
+        @inst_req,
+        @fund_req,
+        @cap_req,
+        @bound_req,
+        @vm_req,
+        @frame_req,
+        @term_req,
+        @ext_req,
+        @cust_req,
+        @rec_req,
+        @struct_req
+    );
+    assert_true(hosted_budget.error_code == |hb|::RUNTIME_ERR_OK && hosted_budget.execution_status == |interp|::STATUS_WORK_EXHAUSTED && hosted_budget.steps_executed == 3u64
+        && hosted_budget.decoded_record_value == 0u64);
+
+    // Component preparation + canonical call/component boundary dispatch + return contract positive & negative twins.
+    mutable comp_rec: |comp|::RuntimeComponentRecord;
+    comp_rec.component_id = 30u64;
+    comp_rec.artifact = artifact;
+    comp_rec.runtime_identity = 7777u64;
+    comp_rec.runtime_entry = 10u64;
+    comp_rec.selection_candidate = 10u64;
+    comp_rec.authority_subject = 7777u64;
+    comp_rec.target_id = 1u64;
+    comp_rec.target_layout_supported = true;
+    comp_rec.has_scalar_applications = true;
+    comp_rec.primary_provider_id = 88u64;
+    comp_rec.cpu_features_admitted = true;
+    comp_rec.required_import_count = 1u64;
+    comp_rec.host_satisfied_import_count = 1u64;
+
+    mutable provisions: |comp|::RuntimeExecutionProvisionsTable = |comp|::runtime_execution_provisions_new();
+    assert_true(|comp|::runtime_provisions_add_component(@mutable provisions, comp_rec));
+
+    let call_comp_req: |disp|::CallAndComponentDispatchRequest = valid_call_and_component_request();
+    let ret_check: |decl_inst|::ComponentReturnCheckInput = valid_component_return_check();
+    let comp_ok: |comp|::ComponentCallDispatchOutcome = |comp|::prepare_and_dispatch_component_call(@provisions, 30u64, true, @call_comp_req, ret_check);
+    assert_true(comp_ok.error_code == |hb|::RUNTIME_ERR_OK && comp_ok.dispatch_status == |disp|::DISPATCH_OK && comp_ok.return_contract_status == |decl_inst|::COMPONENT_RETURN_OK);
+
+    // Negative twin 3: call role mismatch fails closed in component dispatch.
+    mutable bad_role_req: |disp|::CallAndComponentDispatchRequest = call_comp_req;
+    bad_role_req.operation_result_role = |calls_disp|::ROLE_STRUCTURAL;
+    let comp_bad_role: |comp|::ComponentCallDispatchOutcome = |comp|::prepare_and_dispatch_component_call(@provisions, 30u64, true, @bad_role_req, ret_check);
+    assert_true(comp_bad_role.error_code == |hb|::RUNTIME_ERR_COMPONENT_BINDING && comp_bad_role.dispatch_status == |disp|::DISPATCH_ERR_CALL_ROLE_MISMATCH);
+
+    // Negative twin 4: unfinished custody at component return fails closed.
+    mutable bad_ret: |decl_inst|::ComponentReturnCheckInput = ret_check;
+    bad_ret.live_claims_empty = false;
+    let comp_bad_ret: |comp|::ComponentCallDispatchOutcome = |comp|::prepare_and_dispatch_component_call(@provisions, 30u64, true, @call_comp_req, bad_ret);
+    assert_true(comp_bad_ret.error_code == |hb|::RUNTIME_ERR_COMPONENT_BINDING && comp_bad_ret.return_contract_status == |decl_inst|::COMPONENT_RETURN_UNFINISHED_CUSTODY);
 }

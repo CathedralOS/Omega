@@ -287,6 +287,12 @@ impl Packages<'_> {
                             | "source/subsystems/compiler/psi/artifact/wire/structural_type_wire"
                     )
             }
+            // The interpreter facade composes canonical interpreter subpackages without pulling
+            // back the enclosing interpreter umbrella or any compiler/source subsystem.
+            Some("source/subsystems/interpreter/facade") => {
+                dependency != "source/subsystems/interpreter"
+                    && under(dependency, &["source/subsystems/interpreter"])
+            }
             // The native driver consumes saved Psi artifacts alongside its canonical backend packages.
             Some(
                 "source/subsystems/compiler/psi-to-native"

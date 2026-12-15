@@ -4,6 +4,9 @@
 // `source-rust/subsystems/interpreter/host/src/runtime_boundary.rs`.
 
 use interpreter.omg as interp;
+use admission_and_funding.omg as admit;
+use dispatch_and_frames.omg as disp;
+use memory_and_records.omg as memrec;
 
 public const DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 30000u64;
 public const MAX_RUNTIME_PROGRAM_TIMEOUT_MS: u64 = 600000u64;
@@ -314,6 +317,161 @@ public machine execute_streaming(
                         streamed_output: true
                     },
                 false -> execute_installed_core(@hosted, @supplies, MAX_QUANTUM_STEPS)
+            }
+        }
+    }
+}
+
+public data EmbeddedHostedExecutionOutcome [copy] {
+    error_code: u8;
+    runtime_error: u8;
+    detail_status: u8;
+    execution_status: u8;
+    terminal_psi_identity: u64;
+    steps_executed: u64;
+    vm_result: u64;
+    decoded_record_value: u64;
+    observed_entry_word: u64;
+}
+
+// Executes a full hosted embedded Psi session across produced-storage borrowing,
+// supply admission, canonical instance/funding/capability/boundary admission,
+// VM/frame/terminator dispatch, and memory/record/structural execution.
+public machine execute_embedded_hosted_request(
+    request: @TerminalRuntimeRequest,
+    quantum_steps: u64,
+    instance_request: @|admit|::InstanceAdmissionRequest,
+    funding_request: @|admit|::ActivationFundingRequest,
+    capability_request: @|admit|::ExecutionCapabilityRequest,
+    boundary_request: @|admit|::BoundaryMarshalingRequest,
+    vm_request: @|disp|::VmScalarDispatchRequest,
+    frame_request: @|disp|::CallFrameLifecycleRequest,
+    terminator_request: @|disp|::BlockAndTerminatorRequest,
+    extent_request: @|memrec|::MemoryExtentAndHomeRequest,
+    custody_request: @|memrec|::MemoryCustodyAndSlotsRequest,
+    record_request: @|memrec|::RecordConstructionRequest,
+    structural_request: @|memrec|::StructuralStorageAndMutateRequest
+) -> EmbeddedHostedExecutionOutcome {
+    let hosted: HostedTerminalProgram = hosted_terminal_program_prepare(request);
+    match hosted.error_code != RUNTIME_ERR_OK {
+        true ->
+            EmbeddedHostedExecutionOutcome {
+                error_code: hosted.error_code,
+                runtime_error: |interp|::EMBEDDED_ERR_ARTIFACT_SESSION,
+                detail_status: hosted.error_code,
+                execution_status: |interp|::STATUS_ABORTED,
+                terminal_psi_identity: 0u64,
+                steps_executed: 0u64,
+                vm_result: 0u64,
+                decoded_record_value: 0u64,
+                observed_entry_word: 0u64
+            },
+        false -> {
+            let supplies: AdmittedRuntimeSupplies = hosted_program_admit_runtime_supplies(@hosted, false);
+            match supplies.error_code != RUNTIME_ERR_OK || quantum_steps == 0u64 {
+                true ->
+                    EmbeddedHostedExecutionOutcome {
+                        error_code: match quantum_steps == 0u64 {
+                            true -> RUNTIME_ERR_INVALID_QUANTUM,
+                            false -> supplies.error_code
+                        },
+                        runtime_error: |interp|::EMBEDDED_ERR_ARTIFACT_SESSION,
+                        detail_status: RUNTIME_ERR_INVALID_QUANTUM,
+                        execution_status: |interp|::STATUS_ABORTED,
+                        terminal_psi_identity: hosted.program.terminal_psi_identity,
+                        steps_executed: 0u64,
+                        vm_result: 0u64,
+                        decoded_record_value: 0u64,
+                        observed_entry_word: 0u64
+                    },
+                false -> {
+                    mutable session: |interp|::EmbeddedRuntimeSession = |interp|::embedded_runtime_admit_and_start(
+                        @request.artifact,
+                        hosted.program.expected_scalar_args,
+                        hosted.program.expected_structural_inputs,
+                        hosted.work_budget,
+                        instance_request,
+                        funding_request,
+                        capability_request,
+                        boundary_request
+                    );
+                    match session.runtime_error != |interp|::EMBEDDED_OK {
+                        true ->
+                            EmbeddedHostedExecutionOutcome {
+                                error_code: RUNTIME_ERR_REQUIREMENTS,
+                                runtime_error: session.runtime_error,
+                                detail_status: session.detail_status,
+                                execution_status: session.base_session.status,
+                                terminal_psi_identity: hosted.program.terminal_psi_identity,
+                                steps_executed: session.base_session.steps_executed,
+                                vm_result: 0u64,
+                                decoded_record_value: 0u64,
+                                observed_entry_word: 0u64
+                            },
+                        false -> {
+                            let vm_step: |interp|::EmbeddedRuntimeStepOutcome = |interp|::embedded_runtime_execute_vm_frame_step(
+                                @mutable session,
+                                quantum_steps,
+                                vm_request,
+                                frame_request,
+                                terminator_request
+                            );
+                            match vm_step.runtime_error != |interp|::EMBEDDED_OK {
+                                true ->
+                                    EmbeddedHostedExecutionOutcome {
+                                        error_code: RUNTIME_ERR_CONTAINMENT_VIOLATED,
+                                        runtime_error: vm_step.runtime_error,
+                                        detail_status: vm_step.detail_status,
+                                        execution_status: vm_step.status,
+                                        terminal_psi_identity: hosted.program.terminal_psi_identity,
+                                        steps_executed: vm_step.steps_executed,
+                                        vm_result: vm_step.vm_result,
+                                        decoded_record_value: 0u64,
+                                        observed_entry_word: session.observed_entry_word
+                                    },
+                                false ->
+                                    match vm_step.status != |interp|::STATUS_RUNNING {
+                                        true ->
+                                            EmbeddedHostedExecutionOutcome {
+                                                error_code: RUNTIME_ERR_OK,
+                                                runtime_error: |interp|::EMBEDDED_OK,
+                                                detail_status: 0u8,
+                                                execution_status: vm_step.status,
+                                                terminal_psi_identity: hosted.program.terminal_psi_identity,
+                                                steps_executed: vm_step.steps_executed,
+                                                vm_result: vm_step.vm_result,
+                                                decoded_record_value: 0u64,
+                                                observed_entry_word: session.observed_entry_word
+                                            },
+                                        false -> {
+                                            let mem_step: |interp|::EmbeddedRuntimeStepOutcome = |interp|::embedded_runtime_execute_memory_record_step(
+                                                @mutable session,
+                                                quantum_steps,
+                                                extent_request,
+                                                custody_request,
+                                                record_request,
+                                                structural_request
+                                            );
+                                            EmbeddedHostedExecutionOutcome {
+                                                error_code: match mem_step.runtime_error == |interp|::EMBEDDED_OK {
+                                                    true -> RUNTIME_ERR_OK,
+                                                    false -> RUNTIME_ERR_CONTAINMENT_VIOLATED
+                                                },
+                                                runtime_error: mem_step.runtime_error,
+                                                detail_status: mem_step.detail_status,
+                                                execution_status: mem_step.status,
+                                                terminal_psi_identity: hosted.program.terminal_psi_identity,
+                                                steps_executed: mem_step.steps_executed,
+                                                vm_result: mem_step.vm_result,
+                                                decoded_record_value: mem_step.decoded_record_value,
+                                                observed_entry_word: session.observed_entry_word
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

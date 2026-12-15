@@ -1,0 +1,672 @@
+// Embedded interpreter Layer 2: VM/processor dispatch, call frames, frame cleanup,
+// block bindings, terminators, and calls/components.
+// Composes canonical subpackages:
+//   - vm-and-processor
+//   - call-frames
+//   - frame-and-cleanup
+//   - block-bindings
+//   - terminators
+//   - calls-and-components
+
+use {interpreter_vm_and_processor}/vm_dispatch.omg as vm_disp;
+use {interpreter_vm_and_processor}/processor_state.omg as proc_state;
+use {interpreter_call_frames}/call_frames.omg as cframes;
+use {interpreter_call_frames}/call_arguments_and_references.omg as cargs;
+use {interpreter_call_frames}/owned_cleanup_and_opened_contracts.omg as ccleanup;
+use {interpreter_frame_and_cleanup}/frame_store.omg as fstore;
+use {interpreter_frame_and_cleanup}/cleanup_delta.omg as fdelta;
+use {interpreter_frame_and_cleanup}/scalar_spills.omg as fspills;
+use {interpreter_block_bindings}/arrival_memberships.omg as bbind_arr;
+use {interpreter_block_bindings}/block_cleanup.omg as bbind_clean;
+use {interpreter_terminators}/terminator_dispatch.omg as term_disp;
+use {interpreter_terminators}/return_completion.omg as term_ret;
+use {interpreter_terminators}/structural_return.omg as term_sret;
+use {interpreter_terminators}/cleanup_delta.omg as term_delta;
+use {interpreter_calls_and_components}/call_dispatch.omg as calls_disp;
+use {interpreter_calls_and_components}/boundary_completion.omg as calls_comp;
+use {interpreter_calls_and_components}/component_dispatch.omg as comp_disp;
+use {interpreter_calls_and_components}/component_arguments.omg as comp_args;
+
+public const DISPATCH_OK: u8 = 0u8;
+public const DISPATCH_ERR_MACHINE_UNREGISTERED: u8 = 1u8;
+public const DISPATCH_ERR_VM_ARITHMETIC_OR_SLOT: u8 = 2u8;
+public const DISPATCH_ERR_VM_EDGE_BINDING: u8 = 3u8;
+public const DISPATCH_ERR_PROCESSOR_CONTROL: u8 = 4u8;
+public const DISPATCH_ERR_FRAME_OVERFLOW_OR_EMPTY: u8 = 5u8;
+public const DISPATCH_ERR_CALL_TRANSFER_REJECTED: u8 = 6u8;
+public const DISPATCH_ERR_STRUCTURAL_CALL_CONTRACT: u8 = 7u8;
+public const DISPATCH_ERR_OWNED_CLEANUP_CONTRACT: u8 = 8u8;
+public const DISPATCH_ERR_FRAME_SPILL_REJECTED: u8 = 9u8;
+public const DISPATCH_ERR_BLOCK_ARRIVAL_REJECTED: u8 = 10u8;
+public const DISPATCH_ERR_BLOCK_CLEANUP_UNSETTLED: u8 = 11u8;
+public const DISPATCH_ERR_TERMINATOR_REJECTED: u8 = 12u8;
+public const DISPATCH_ERR_RETURN_CONTRACT_REJECTED: u8 = 13u8;
+public const DISPATCH_ERR_CALL_ROLE_MISMATCH: u8 = 14u8;
+public const DISPATCH_ERR_BOUNDARY_WAIT_REJECTED: u8 = 15u8;
+public const DISPATCH_ERR_BOUNDARY_COMPLETION_REJECTED: u8 = 16u8;
+public const DISPATCH_ERR_COMPONENT_CUSTODY_REJECTED: u8 = 17u8;
+public const DISPATCH_ERR_COMPONENT_ARGS_REJECTED: u8 = 18u8;
+
+public data VmScalarDispatchRequest [copy] {
+    registered_machine_id: u64;
+    lookup_machine_id: u64;
+    left_operand: u64;
+    right_operand: u64;
+    binop_kind: u64;
+    has_arithmetic_obligation: bool;
+    cmp_kind: u64;
+    has_live_frontier_or_claims: bool;
+    supports_interrupt_control: bool;
+    enable_interrupts: bool;
+    cr0_value: u64;
+}
+
+public data VmScalarDispatchOutcome [copy] {
+    status: u8;
+    vm_flow: u64;
+    arithmetic_result: u64;
+    comparison_result: u64;
+    edge_rebound_value: u64;
+    cr0_readback: u64;
+}
+
+public data CallFrameLifecycleRequest [copy] {
+    push_count: u64;
+    pop_after_push: bool;
+    caller_tag: u64;
+    cleanup_place_id: u64;
+    arg_binding: |cframes|::CallArgBinding;
+    result_type: u64;
+    callee_type: u64;
+    result_multiplicity: u64;
+    callee_multiplicity: u64;
+    dest_occupied: bool;
+    cleanup_target: |ccleanup|::OwnedCleanupTargetCheck;
+    spill_kind: u8;
+    spill_width_bits: u64;
+    spill_raw_bits: u64;
+}
+
+public data CallFrameLifecycleOutcome [copy] {
+    status: u8;
+    frame_depth_after: u64;
+    popped_tag: u64;
+    cleanup_delta_active: bool;
+    retired_argument_count: u64;
+    spill_decoded_bits: u64;
+}
+
+public data BlockAndTerminatorRequest [copy] {
+    source_access: u64;
+    source_multiplicity: u64;
+    requested_access: u64;
+    has_frontier_at_place: bool;
+    carrier_access_valid: bool;
+    carrier_access: u64;
+    value_membership_mask: u64;
+    param_membership_mask: u64;
+    exit_kind: u64;
+    returned_place: u64;
+    frontier_table: |bbind_clean|::FrontierTable;
+    claim_table: |bbind_clean|::ClaimTable;
+    caller_kind: u64;
+    returned_kind: u64;
+    live_affine_count: u64;
+    live_claims_count: u64;
+    concrete_type: u64;
+    public_owner_type: u64;
+    dest_already_occupied: bool;
+    linear_place_id: u64;
+    structural_place_id: u64;
+}
+
+public data BlockAndTerminatorOutcome [copy] {
+    status: u8;
+    arrival_mask: u64;
+    return_status: u64;
+    installed_type: u64;
+    homes_disjoint: bool;
+}
+
+public data CallAndComponentDispatchRequest [copy] {
+    call_role: u64;
+    operation_result_role: u64;
+    wait_ready: bool;
+    wait_computed: bool;
+    has_suspension_crossing: bool;
+    completion_input: |calls_comp|::BoundaryCompletionInput;
+    component_result: |comp_disp|::ComponentResultInput;
+    component_prep: |comp_args|::ComponentPreparationRequest;
+}
+
+public data CallAndComponentDispatchOutcome [copy] {
+    status: u8;
+    wait_status: u64;
+    completion_action: u8;
+    component_custody_status: u64;
+    prepared_argument_count: u64;
+}
+
+// Executes a checked VM scalar dispatch step: machine registration/lookup,
+// checked u64 arithmetic, comparison, parallel edge binding, and processor sysreg/IF update.
+public machine execute_vm_scalar_step_and_edge(
+    request: @VmScalarDispatchRequest
+) -> VmScalarDispatchOutcome {
+    let empty_table: |vm_disp|::MachineIndexTable = |vm_disp|::empty_machine_table();
+    let registered_table: |vm_disp|::MachineIndexTable = |vm_disp|::register_machine(empty_table, request.registered_machine_id, 0u64);
+    let looked_up_index: u64 = |vm_disp|::lookup_machine_index(registered_table, request.lookup_machine_id);
+    match looked_up_index == |vm_disp|::MISSING_INDEX {
+        true ->
+            VmScalarDispatchOutcome {
+                status: DISPATCH_ERR_MACHINE_UNREGISTERED,
+                vm_flow: |vm_disp|::FLOW_MALFORMED,
+                arithmetic_result: 0u64,
+                comparison_result: 0u64,
+                edge_rebound_value: 0u64,
+                cr0_readback: 0u64
+            },
+        false -> {
+            let initial_slots: |vm_disp|::VmFrameSlots = |vm_disp|::empty_frame_slots();
+            let slots_with_left: |vm_disp|::VmFrameSlots = |vm_disp|::set_frame_slot(initial_slots, 0u64, request.left_operand);
+            let slots_ready: |vm_disp|::VmFrameSlots = |vm_disp|::set_frame_slot(slots_with_left, 1u64, request.right_operand);
+            let binop_step: |vm_disp|::VmStepResult = |vm_disp|::execute_fast_u64_binop(
+                slots_ready,
+                request.binop_kind,
+                2u64,
+                0u64,
+                1u64,
+                request.has_arithmetic_obligation
+            );
+            match binop_step.flow != |vm_disp|::FLOW_ADVANCE {
+                true ->
+                    VmScalarDispatchOutcome {
+                        status: DISPATCH_ERR_VM_ARITHMETIC_OR_SLOT,
+                        vm_flow: binop_step.flow,
+                        arithmetic_result: 0u64,
+                        comparison_result: 0u64,
+                        edge_rebound_value: 0u64,
+                        cr0_readback: 0u64
+                    },
+                false -> {
+                    let cmp_step: |vm_disp|::VmStepResult = |vm_disp|::execute_fast_u64_cmp(binop_step.slots, request.cmp_kind, 3u64, 0u64, 1u64);
+                    match cmp_step.flow != |vm_disp|::FLOW_ADVANCE {
+                        true ->
+                            VmScalarDispatchOutcome {
+                                status: DISPATCH_ERR_VM_ARITHMETIC_OR_SLOT,
+                                vm_flow: cmp_step.flow,
+                                arithmetic_result: |vm_disp|::get_frame_slot(binop_step.slots, 2u64),
+                                comparison_result: 0u64,
+                                edge_rebound_value: 0u64,
+                                cr0_readback: 0u64
+                            },
+                        false -> {
+                            let arg_slots: [u64; 8] = [2u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                            let param_slots: [u64; 8] = [4u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                            let edge_plan: |vm_disp|::FastEdgePlan = |vm_disp|::FastEdgePlan {
+                                target_block: 1u64,
+                                arg_slots: arg_slots,
+                                param_slots: param_slots,
+                                arg_count: 2u64,
+                                has_self_rebind: |vm_disp|::compute_edge_has_self_rebind(arg_slots, param_slots, 2u64)
+                            };
+                            let edge_step: |vm_disp|::VmStepResult = |vm_disp|::execute_fast_edge_binding(
+                                cmp_step.slots,
+                                edge_plan,
+                                request.has_live_frontier_or_claims
+                            );
+                            match edge_step.flow != |vm_disp|::FLOW_ADVANCE {
+                                true ->
+                                    VmScalarDispatchOutcome {
+                                        status: DISPATCH_ERR_VM_EDGE_BINDING,
+                                        vm_flow: edge_step.flow,
+                                        arithmetic_result: |vm_disp|::get_frame_slot(binop_step.slots, 2u64),
+                                        comparison_result: |vm_disp|::get_frame_slot(cmp_step.slots, 3u64),
+                                        edge_rebound_value: 0u64,
+                                        cr0_readback: 0u64
+                                    },
+                                false -> {
+                                    mutable processor: |proc_state|::ProcessorState = |proc_state|::empty_processor_state();
+                                    processor.supports_interrupt_control = request.supports_interrupt_control;
+                                    let with_cr0: |proc_state|::ProcessorState = |proc_state|::write_system_register(
+                                        processor,
+                                        |proc_state|::SYSREG_CR0,
+                                        request.cr0_value
+                                    );
+                                    let cr0_read: |proc_state|::ProcessorReadResult = |proc_state|::read_system_register(with_cr0, |proc_state|::SYSREG_CR0);
+                                    let if_update: |proc_state|::ProcessorUpdateResult = |proc_state|::set_interrupt_flag(with_cr0, request.enable_interrupts);
+                                    match cr0_read.status != |proc_state|::PROC_OK || if_update.status != |proc_state|::PROC_OK {
+                                        true ->
+                                            VmScalarDispatchOutcome {
+                                                status: DISPATCH_ERR_PROCESSOR_CONTROL,
+                                                vm_flow: |vm_disp|::FLOW_ADVANCE,
+                                                arithmetic_result: |vm_disp|::get_frame_slot(binop_step.slots, 2u64),
+                                                comparison_result: |vm_disp|::get_frame_slot(cmp_step.slots, 3u64),
+                                                edge_rebound_value: |vm_disp|::get_frame_slot(edge_step.slots, 4u64),
+                                                cr0_readback: cr0_read.value
+                                            },
+                                        false ->
+                                            VmScalarDispatchOutcome {
+                                                status: DISPATCH_OK,
+                                                vm_flow: |vm_disp|::FLOW_ADVANCE,
+                                                arithmetic_result: |vm_disp|::get_frame_slot(binop_step.slots, 2u64),
+                                                comparison_result: |vm_disp|::get_frame_slot(cmp_step.slots, 3u64),
+                                                edge_rebound_value: |vm_disp|::get_frame_slot(edge_step.slots, 4u64),
+                                                cr0_readback: cr0_read.value
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_frames_bounded_loop(
+    store: |fstore|::FrameStore,
+    caller_tag: u64,
+    remaining_pushes: u64
+) -> |fstore|::FrameStore
+    requires remaining_pushes <= 12u64
+    terminates by remaining_pushes
+{
+    match remaining_pushes == 0u64 {
+        true -> store,
+        false -> {
+            let next_tag: u64 = match caller_tag < 18446744073709551615u64 {
+                true -> caller_tag + 1u64,
+                false -> caller_tag
+            };
+            push_frames_bounded_loop(|fstore|::push_frame(store, caller_tag), next_tag, remaining_pushes - 1u64)
+        }
+    }
+}
+
+// Validates call-frame push/pop capacity, cleanup deltas, transferred call sources,
+// structural call contracts, owned cleanup target contracts, and scalar spill encoding.
+public machine push_and_validate_call_frame(
+    request: @CallFrameLifecycleRequest
+) -> CallFrameLifecycleOutcome {
+    match request.push_count == 0u64 || request.push_count >= |fstore|::MAX_FRAMES {
+        true ->
+            CallFrameLifecycleOutcome {
+                status: DISPATCH_ERR_FRAME_OVERFLOW_OR_EMPTY,
+                frame_depth_after: 0u64,
+                popped_tag: 0u64,
+                cleanup_delta_active: false,
+                retired_argument_count: 0u64,
+                spill_decoded_bits: 0u64
+            },
+        false -> {
+            let initial_store: |fstore|::FrameStore = |fstore|::new_frame_store();
+            let pushed_store: |fstore|::FrameStore = push_frames_bounded_loop(initial_store, request.caller_tag, request.push_count);
+            let popped: |fstore|::PopResult = match request.pop_after_push {
+                true -> |fstore|::pop_frame(pushed_store),
+                false -> |fstore|::PopResult { ok: true, saved_tag: request.caller_tag, store: pushed_store }
+            };
+            match !popped.ok {
+                true ->
+                    CallFrameLifecycleOutcome {
+                        status: DISPATCH_ERR_FRAME_OVERFLOW_OR_EMPTY,
+                        frame_depth_after: pushed_store.current,
+                        popped_tag: 0u64,
+                        cleanup_delta_active: false,
+                        retired_argument_count: 0u64,
+                        spill_decoded_bits: 0u64
+                    },
+                false -> {
+                    let cleanup_place: u64 = match request.cleanup_place_id <= 62u64 {
+                        true -> request.cleanup_place_id,
+                        false -> 0u64
+                    };
+                    let delta_start: |fdelta|::CleanupDeltaState = |fdelta|::CleanupDeltaState { base_mask: 0u64, added_mask: 0u64, removed_mask: 0u64 };
+                    let delta_added: |fdelta|::DeltaEditResult = |fdelta|::delta_add(delta_start, cleanup_place);
+                    let delta_active: bool = |fdelta|::delta_contains(delta_added.state, cleanup_place);
+                    let empty_binding: |cframes|::CallArgBinding = |cframes|::CallArgBinding {
+                        source_place: 0u64,
+                        arg_access: |cframes|::ACCESS_SHARED,
+                        param_multiplicity: |cframes|::MULT_UNRESTRICTED,
+                        path_empty: true,
+                        source_live: true
+                    };
+                    let arg_bindings: [|cframes|::CallArgBinding; 8] = [
+                        request.arg_binding,
+                        empty_binding,
+                        empty_binding,
+                        empty_binding,
+                        empty_binding,
+                        empty_binding,
+                        empty_binding,
+                        empty_binding
+                    ];
+                    let transfer_plan: |cframes|::TransferPlan = |cframes|::plan_transferred_call_sources(arg_bindings, 1u64);
+                    match transfer_plan.status != |cframes|::FRAME_OK {
+                        true ->
+                            CallFrameLifecycleOutcome {
+                                status: DISPATCH_ERR_CALL_TRANSFER_REJECTED,
+                                frame_depth_after: popped.store.current,
+                                popped_tag: popped.saved_tag,
+                                cleanup_delta_active: delta_active,
+                                retired_argument_count: 0u64,
+                                spill_decoded_bits: 0u64
+                            },
+                        false -> {
+                            let call_contract: u64 = |cframes|::validate_structural_result_call(
+                                request.result_type,
+                                request.callee_type,
+                                request.result_multiplicity,
+                                request.callee_multiplicity,
+                                true,
+                                true,
+                                request.dest_occupied,
+                                false
+                            );
+                            let carrier_ok: bool = |cargs|::call_access_covers(|cargs|::ARG_ACCESS_MUTABLE_BORROW, |cargs|::ARG_ACCESS_SHARED_BORROW);
+                            match call_contract != |cframes|::FRAME_OK || !carrier_ok {
+                                true ->
+                                    CallFrameLifecycleOutcome {
+                                        status: DISPATCH_ERR_STRUCTURAL_CALL_CONTRACT,
+                                        frame_depth_after: popped.store.current,
+                                        popped_tag: popped.saved_tag,
+                                        cleanup_delta_active: delta_active,
+                                        retired_argument_count: transfer_plan.retired_count,
+                                        spill_decoded_bits: 0u64
+                                    },
+                                false -> {
+                                    let cleanup_status: u8 = |ccleanup|::validate_owned_cleanup_target(request.cleanup_target);
+                                    match cleanup_status != |ccleanup|::CLEANUP_OK {
+                                        true ->
+                                            CallFrameLifecycleOutcome {
+                                                status: DISPATCH_ERR_OWNED_CLEANUP_CONTRACT,
+                                                frame_depth_after: popped.store.current,
+                                                popped_tag: popped.saved_tag,
+                                                cleanup_delta_active: delta_active,
+                                                retired_argument_count: transfer_plan.retired_count,
+                                                spill_decoded_bits: 0u64
+                                            },
+                                        false -> {
+                                            let spill_enc: |fspills|::SpillEncoded = |fspills|::encode_spill_scalar(
+                                                request.spill_kind,
+                                                request.spill_width_bits,
+                                                request.spill_raw_bits
+                                            );
+                                            let spill_dec: |fspills|::SpillDecoded = |fspills|::decode_spill_scalar(
+                                                request.spill_kind,
+                                                spill_enc.bytes,
+                                                spill_enc.width
+                                            );
+                                            match !spill_enc.should_spill || !spill_dec.ok {
+                                                true ->
+                                                    CallFrameLifecycleOutcome {
+                                                        status: DISPATCH_ERR_FRAME_SPILL_REJECTED,
+                                                        frame_depth_after: popped.store.current,
+                                                        popped_tag: popped.saved_tag,
+                                                        cleanup_delta_active: delta_active,
+                                                        retired_argument_count: transfer_plan.retired_count,
+                                                        spill_decoded_bits: 0u64
+                                                    },
+                                                false ->
+                                                    CallFrameLifecycleOutcome {
+                                                        status: DISPATCH_OK,
+                                                        frame_depth_after: popped.store.current,
+                                                        popped_tag: popped.saved_tag,
+                                                        cleanup_delta_active: delta_active,
+                                                        retired_argument_count: transfer_plan.retired_count,
+                                                        spill_decoded_bits: spill_dec.bits
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates block arrival memberships, block cleanup settlement, terminator
+// successor preparation, return completion installation, and home disjointness.
+public machine transition_block_and_terminate(
+    request: @BlockAndTerminatorRequest
+) -> BlockAndTerminatorOutcome {
+    let empty_change: |bbind_arr|::QualificationChangeRow = |bbind_arr|::QualificationChangeRow {
+        machine_id: 0u64,
+        edge_id: 0u64,
+        arg_ordinal: 0u64,
+        source_place: 0u64,
+        dest_place: 0u64
+    };
+    let change_catalog: |bbind_arr|::ChangeCatalog = |bbind_arr|::ChangeCatalog {
+        len: 0u64,
+        rows: [
+            empty_change,
+            empty_change,
+            empty_change,
+            empty_change,
+            empty_change,
+            empty_change,
+            empty_change,
+            empty_change
+        ]
+    };
+    let arrival: |bbind_arr|::ArrivalMembershipResult = |bbind_arr|::present_arrival_memberships(
+        @change_catalog,
+        1u64,
+        1u64,
+        0u64,
+        10u64,
+        0u64,
+        20u64,
+        request.value_membership_mask,
+        request.param_membership_mask
+    );
+    let source_ok: bool = |bbind_arr|::borrowed_argument_source_check(
+        true,
+        request.source_access,
+        request.source_multiplicity,
+        request.requested_access,
+        request.has_frontier_at_place,
+        request.carrier_access_valid,
+        request.carrier_access
+    );
+    match !arrival.ok || !source_ok {
+        true ->
+            BlockAndTerminatorOutcome {
+                status: DISPATCH_ERR_BLOCK_ARRIVAL_REJECTED,
+                arrival_mask: arrival.membership_mask,
+                return_status: |term_ret|::COMP_MALFORMED,
+                installed_type: 0u64,
+                homes_disjoint: false
+            },
+        false ->
+            match request.frontier_table.len > 8u64 || request.claim_table.len > 8u64 {
+                true ->
+                    BlockAndTerminatorOutcome {
+                        status: DISPATCH_ERR_BLOCK_CLEANUP_UNSETTLED,
+                        arrival_mask: arrival.membership_mask,
+                        return_status: |term_ret|::COMP_UNSETTLED_FRONTIER,
+                        installed_type: 0u64,
+                        homes_disjoint: false
+                    },
+                false -> {
+                    let cleanup_settled: bool = |bbind_clean|::check_cleanup_exit_settled(
+                        request.exit_kind,
+                        request.returned_place,
+                        @request.frontier_table,
+                        @request.claim_table
+                    );
+                    match !cleanup_settled {
+                        true ->
+                            BlockAndTerminatorOutcome {
+                                status: DISPATCH_ERR_BLOCK_CLEANUP_UNSETTLED,
+                                arrival_mask: arrival.membership_mask,
+                                return_status: |term_ret|::COMP_UNSETTLED_FRONTIER,
+                                installed_type: 0u64,
+                                homes_disjoint: false
+                            },
+                        false -> {
+                            let zero_arg: |term_disp|::EdgeStructArg = |term_disp|::EdgeStructArg { place_id: 0u64, has_runtime_index: false };
+                            let successor_args: [|term_disp|::EdgeStructArg; 8] = [
+                                |term_disp|::EdgeStructArg { place_id: request.returned_place, has_runtime_index: true },
+                                zero_arg,
+                                zero_arg,
+                                zero_arg,
+                                zero_arg,
+                                zero_arg,
+                                zero_arg,
+                                zero_arg
+                            ];
+                            let successor_sel: |term_disp|::SuccessorSelection = |term_disp|::prepare_successor_arguments(successor_args, 1u64);
+                            let zero_row: |term_sret|::ReturnFrontierRow = |term_sret|::ReturnFrontierRow { place_id: 0u64, path_tag: 0u64 };
+                            let ret_rows: [|term_sret|::ReturnFrontierRow; 8] = [
+                                zero_row,
+                                zero_row,
+                                zero_row,
+                                zero_row,
+                                zero_row,
+                                zero_row,
+                                zero_row,
+                                zero_row
+                            ];
+                            let dest_vacant: bool = |term_sret|::destination_frontier_is_vacant(@ret_rows, 0u64, request.returned_place);
+                            let linear_places: [u64; 1] = [request.linear_place_id];
+                            let structural_places: [u64; 1] = [request.structural_place_id];
+                            let homes_disjoint: bool = |term_delta|::verify_homes_disjoint(@linear_places[..], @structural_places[..]);
+                            match successor_sel.capacity_exceeded || !dest_vacant || !homes_disjoint {
+                                true ->
+                                    BlockAndTerminatorOutcome {
+                                        status: DISPATCH_ERR_TERMINATOR_REJECTED,
+                                        arrival_mask: arrival.membership_mask,
+                                        return_status: |term_ret|::COMP_MALFORMED,
+                                        installed_type: 0u64,
+                                        homes_disjoint: homes_disjoint
+                                    },
+                                false -> {
+                                    let return_install: |term_ret|::ReturnInstallResult = |term_ret|::settle_and_install_return(
+                                        request.caller_kind,
+                                        request.returned_kind,
+                                        request.live_affine_count,
+                                        request.live_claims_count,
+                                        false,
+                                        false,
+                                        request.concrete_type,
+                                        request.public_owner_type,
+                                        false,
+                                        request.dest_already_occupied
+                                    );
+                                    match return_install.status != |term_ret|::COMP_OK {
+                                        true ->
+                                            BlockAndTerminatorOutcome {
+                                                status: DISPATCH_ERR_RETURN_CONTRACT_REJECTED,
+                                                arrival_mask: arrival.membership_mask,
+                                                return_status: return_install.status,
+                                                installed_type: return_install.installed_type,
+                                                homes_disjoint: true
+                                            },
+                                        false ->
+                                            BlockAndTerminatorOutcome {
+                                                status: DISPATCH_OK,
+                                                arrival_mask: arrival.membership_mask,
+                                                return_status: return_install.status,
+                                                installed_type: return_install.installed_type,
+                                                homes_disjoint: true
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Dispatches direct call roles, boundary waits, boundary effect completions,
+// component result custody, and component argument preparation.
+public machine dispatch_call_and_component_boundary(
+    request: @CallAndComponentDispatchRequest
+) -> CallAndComponentDispatchOutcome {
+    let role_status: u64 = |calls_disp|::direct_call_role_matches(request.call_role, request.operation_result_role);
+    match role_status != |calls_disp|::ROLE_OK {
+        true ->
+            CallAndComponentDispatchOutcome {
+                status: DISPATCH_ERR_CALL_ROLE_MISMATCH,
+                wait_status: |calls_disp|::WAIT_REJECTED_NO_CROSSING,
+                completion_action: |calls_comp|::COMPLETION_ACTION_MALFORMED,
+                component_custody_status: |comp_disp|::COMP_ISOLATION_REJECT,
+                prepared_argument_count: 0u64
+            },
+        false -> {
+            let wait_result: |calls_disp|::BoundaryWaitResult = |calls_disp|::boundary_wait_decision(
+                request.wait_ready,
+                request.wait_computed,
+                request.has_suspension_crossing,
+                false,
+                0u64,
+                1u64
+            );
+            match wait_result.status == |calls_disp|::WAIT_REJECTED_NO_CROSSING {
+                true ->
+                    CallAndComponentDispatchOutcome {
+                        status: DISPATCH_ERR_BOUNDARY_WAIT_REJECTED,
+                        wait_status: wait_result.status,
+                        completion_action: |calls_comp|::COMPLETION_ACTION_MALFORMED,
+                        component_custody_status: |comp_disp|::COMP_ISOLATION_REJECT,
+                        prepared_argument_count: 0u64
+                    },
+                false -> {
+                    let completion_action: u8 = |calls_comp|::classify_boundary_effect_completion(request.completion_input);
+                    match completion_action == |calls_comp|::COMPLETION_ACTION_REJECT_UNSUPPORTED || completion_action == |calls_comp|::COMPLETION_ACTION_MALFORMED {
+                        true ->
+                            CallAndComponentDispatchOutcome {
+                                status: DISPATCH_ERR_BOUNDARY_COMPLETION_REJECTED,
+                                wait_status: wait_result.status,
+                                completion_action: completion_action,
+                                component_custody_status: |comp_disp|::COMP_ISOLATION_REJECT,
+                                prepared_argument_count: 0u64
+                            },
+                        false -> {
+                            let custody_status: u64 = |comp_disp|::component_result_custody_check(request.component_result);
+                            match custody_status != |comp_disp|::COMP_OK {
+                                true ->
+                                    CallAndComponentDispatchOutcome {
+                                        status: DISPATCH_ERR_COMPONENT_CUSTODY_REJECTED,
+                                        wait_status: wait_result.status,
+                                        completion_action: completion_action,
+                                        component_custody_status: custody_status,
+                                        prepared_argument_count: 0u64
+                                    },
+                                false -> {
+                                    let prepared: |comp_args|::PreparedComponentArguments = |comp_args|::prepare_component_arguments(@request.component_prep);
+                                    match prepared.status != |comp_args|::ARG_PREP_OK {
+                                        true ->
+                                            CallAndComponentDispatchOutcome {
+                                                status: DISPATCH_ERR_COMPONENT_ARGS_REJECTED,
+                                                wait_status: wait_result.status,
+                                                completion_action: completion_action,
+                                                component_custody_status: custody_status,
+                                                prepared_argument_count: prepared.prepared_count
+                                            },
+                                        false ->
+                                            CallAndComponentDispatchOutcome {
+                                                status: DISPATCH_OK,
+                                                wait_status: wait_result.status,
+                                                completion_action: completion_action,
+                                                component_custody_status: custody_status,
+                                                prepared_argument_count: prepared.prepared_count
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
