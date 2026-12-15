@@ -40,7 +40,14 @@ for a separate example of bounding that accumulation.
 ## Evidence and limits
 
 Omega checks the integer arithmetic, input contracts and declared result
-bounds. [Bounds.lean](Bounds.lean) proves two error bounds for independent
+bounds. For both series, Omega checks that the result of each call to
+`product` or `log_product`, multiplied by 10¹⁸ and added to the exact
+remainder, recovers the original wide product. For `round_product` the
+same identity uses the product plus 500000000 and a divisor of 10⁹.
+These checks tie the discarded digits to the actual returned integers.
+They leave the accumulated error across the series and range reduction open.
+
+[Bounds.lean](Bounds.lean) proves two error bounds for independent
 mathematical models of the integer algorithms.
 
 * `FixedExp.accurate` bounds the absolute difference between the coefficient

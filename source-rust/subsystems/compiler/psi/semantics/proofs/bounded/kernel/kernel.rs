@@ -159,6 +159,7 @@ pub(crate) fn decide_validated_primitive_after_size_check(
         (PrimitiveJudgment::ClosedIntegerRelation, relation) => {
             closed_mathematical_relation(relation)? == Some(true)
                 || quotient_remainder::unconditional_remainder_bound(relation)?
+                || quotient_remainder::reconstruction(relation)?
         }
         (
             PrimitiveJudgment::ClosedIeeeFloatRelation,

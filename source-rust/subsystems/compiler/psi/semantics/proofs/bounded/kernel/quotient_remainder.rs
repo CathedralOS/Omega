@@ -250,3 +250,44 @@ pub(crate) fn quotient_or_remainder_implication(
         })
     }
 }
+
+/// Truncating integer division, including a negative dividend or divisor,
+/// satisfies dividend = quotient * divisor + remainder. Require the same
+/// mathematical operands throughout and a provably nonzero closed divisor.
+/// Formation of the dividend is checked independently, as for reflexivity.
+pub(crate) fn reconstruction(proposition: &Proposition) -> Result<bool, KernelError> {
+    let Proposition::IntegerMathEqual(left, right) = proposition else {
+        return Ok(false);
+    };
+    Ok(reconstructs(left, right)? || reconstructs(right, left)?)
+}
+
+fn reconstructs(
+    dividend: &IntegerMathTerm,
+    expression: &IntegerMathTerm,
+) -> Result<bool, KernelError> {
+    let IntegerMathTerm::Add(left, right) = expression else {
+        return Ok(false);
+    };
+    for (product, remainder) in [(left, right), (right, left)] {
+        let IntegerMathTerm::Remainder(subject, divisor) = remainder.as_ref() else {
+            continue;
+        };
+        let IntegerMathTerm::Multiply(first, second) = product.as_ref() else {
+            continue;
+        };
+        if subject.as_ref() != dividend {
+            continue;
+        }
+        for (quotient, multiplier) in [(first, second), (second, first)] {
+            if let IntegerMathTerm::Quotient(numerator, denominator) = quotient.as_ref()
+                && numerator == subject
+                && denominator == divisor
+                && multiplier == divisor
+            {
+                return Ok(eval_closed(divisor)?.is_some_and(|value| !value.is_zero()));
+            }
+        }
+    }
+    Ok(false)
+}
