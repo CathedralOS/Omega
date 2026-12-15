@@ -2,6 +2,8 @@
 // not the free machine with a satisfies clause. Resolve the selected
 // forwarding body and type its call against the real helper declaration.
 // Its callee's own body closure still belongs to ordinary demand.
+use source-syntax/source_syntax.omg as syntax;
+use {syntax_trees_text}/identifiers.omg as ids;
 use source-syntax/entry_realization.omg as realized;
 use source-syntax/entry_candidates.omg as candidates;
 use source-syntax/entry_calling.omg as calling;
@@ -381,6 +383,141 @@ machine callee(
                     }
                 },
                 _ -> 0
+            }
+        }
+    }
+}
+
+// Keep the selected helper page alive with its module. Nested declarations
+// use indices in this page, independent of the entry and calling pages.
+public data Shapes {
+    source_id: u32;
+    generation: u32;
+    scope: u32;
+    parsed: |syntax|::ParsedText;
+}
+
+public machine clear_shapes(
+    page: @mutable Shapes
+) {
+    page.source_id = 0;
+    page.generation = 0;
+    page.scope = 0;
+    |parser|::clear(@mutable page.parsed.roots);
+}
+
+public machine bind_shapes(
+    input: @[u8],
+    entry: |driver|::EntryContractSourceFile,
+    shapes: |driver|::EntryContractSourceFile,
+    generation: u32,
+    plan: Plan,
+    workspace: @mutable |candidates|::Workspace,
+    page: @mutable Shapes
+) -> bool
+    crashes? Trap
+{
+    let start: u64 = shapes.source.offset;
+    let len: u64 = shapes.source.length;
+    let pos: u64 = entry.source.offset;
+    let size: u64 = entry.source.length;
+    let scope: u32 = plan.scope;
+    transition {
+        !entry.is_selected || !shapes.is_selected || entry.package_root_id != shapes.package_root_id || entry.source_id == shapes.source_id || shapes.source_id > 4294967295 ->
+            false,
+        start > input.length || len > input.length - start || pos > input.length || size > input.length - pos -> false,
+        generation == 0 || plan.call.generation != generation || scope <= |symbols|::ROOT_SYMBOL || workspace.symbols.file_alias_count != 1 -> false,
+        workspace.symbols.file_aliases[0].scope != scope || workspace.symbols.file_aliases[0].importer != entry.source_id -> false,
+        _ -> {
+            let source: @[u8] = @input[start..start + len];
+            let id: u32 = shapes.source_id as u32;
+            transition |syntax|::parse_page(source, id, generation, true, @mutable page.parsed) in |syntax|::ParseResult::Complete {
+                false -> false,
+                true -> {
+                    let entry_source: @[u8] = @input[pos..pos + size];
+                    let shape_name: @[u8] = |calling|::text(
+                        entry_source,
+                        module_alias(entry_source, @workspace.page.roots, "entry_shapes", 0, |ids|::Identifier { .. })
+                    );
+                    let calling_name: @[u8] = |calling|::text(source, module_alias(source, @page.parsed.roots, "calling", 0, |ids|::Identifier { .. }));
+                    transition shape_name.length > 0 && calling_name.length > 0 {
+                        false -> false,
+                        true -> bind_imports(entry.source_id, source, shape_name, calling_name, id, generation, scope, @mutable workspace.symbols, page)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bind_imports(
+    importer: u64,
+    source: @[u8],
+    shapes_alias: @[u8],
+    calling_alias: @[u8],
+    id: u32,
+    generation: u32,
+    calling_scope: u32,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    page: @mutable Shapes
+) -> bool {
+    let name: u32 = |symbols|::intern_name(@mutable table.names, shapes_alias);
+    let abi: u32 = |symbols|::intern_name(@mutable table.names, calling_alias);
+    transition {
+        name == 0 || abi == 0 || table.file_aliases[0].name == name -> false,
+        _ -> {
+            let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+            let owner: u32 = table.active_module;
+            table.active_module = scope;
+            let indexed: bool = index_helpers(source, @page.parsed.roots, page.parsed.roots.count, table, 0);
+            table.active_module = owner;
+            transition scope > |symbols|::ROOT_SYMBOL && indexed {
+                false -> false,
+                true -> {
+                    table.file_aliases[1] = |symbols|::FileAlias {
+                        importer: importer,
+                        name: name,
+                        scope: scope,
+                        same_instance: true
+                    };
+                    table.file_aliases[2] = |symbols|::FileAlias {
+                        importer: id as u64,
+                        name: abi,
+                        scope: calling_scope,
+                        same_instance: true
+                    };
+                    table.file_alias_count = 3;
+                    page.scope = scope;
+                    page.generation = generation;
+                    page.source_id = id;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine module_alias(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    stem: @[u8],
+    index: u64,
+    found: |ids|::Identifier
+) -> |ids|::Identifier
+    requires index <= roots.import_count
+    terminates by roots.import_count - index
+{
+    transition {
+        index == roots.import_count -> found,
+        index >= roots.imports.length -> |ids|::Identifier { .. },
+        _ -> {
+            let part: u64 = roots.imports[index].components.start.arena_index as u64;
+            transition {
+                roots.imports[index].root.kind != |ids|::IDENT_KIND_MISSING || roots.imports[index].components.count != 1 || part == 0 || part > roots.members.length ->
+                    module_alias(source, roots, stem, index + 1, found),
+                !|keywords|::lexeme_equals(|calling|::text(source, roots.members[part - 1]), stem) -> module_alias(source, roots, stem, index + 1, found),
+                found.kind != |ids|::IDENT_KIND_MISSING -> |ids|::Identifier { .. },
+                _ -> module_alias(source, roots, stem, index + 1, roots.imports[index].alias)
             }
         }
     }
