@@ -857,6 +857,59 @@ public machine test_c_numeric_boundaries_positive_and_negative(
 // Test 3: Byte sequences (95, 104, 105, 113, 151, 152, 58, 59, 60, 86)
 // ============================================================================
 
+machine run_cpu_supports(
+    bufs: @mutable EngineTestBufs,
+    architecture_tag: u8,
+    feature_tag: u8,
+    result_type: |places|::ScalarTypeWire
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    let blocks_offset: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 1u32);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 450u64, 1u64, result_type);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 159u8);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], architecture_tag);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], feature_tag);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 923u64);
+    require_ok(writer.offset <= 4096u64);
+    register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
+    run_module(bufs, writer.offset, 0u64, 0u64)
+}
+
+machine require_unavailable_feature(
+    bufs: @mutable EngineTestBufs
+)
+    terminates?
+    crashes? Trap
+{
+    // x86-64 AVX2
+    let event: |eng|::RunEvent = run_cpu_supports(bufs, 0u8, 8u8, scalar_bool_type());
+    require_ok(
+        match event {
+            |eng|::RunEvent::Unavailable -> true,
+            _ -> false
+        }
+    );
+    let result: |st|::ScalarLookupResult = |st|::frame_get_scalar(@bufs.vm, 1u64);
+    require_ok(!result.found);
+}
+
+public machine test_cpu_supports_requires_observations(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    require_unavailable_feature(bufs);
+}
+
 machine run_byte_read(
     bufs: @mutable EngineTestBufs,
     index: u64,
