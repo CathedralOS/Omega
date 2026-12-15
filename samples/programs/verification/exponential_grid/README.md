@@ -20,6 +20,15 @@ the sampler includes terms through order d + 1. The two identities in
 nonnegative witness that the change is at most 1 / (d + 1). The proof uses
 induction in Omega. It does not assume the convergence of the series.
 
+The library squares its approximation. `squared_approximants` samples the
+squares of the same rational sums. `sample_ceiling` bounds each unsquared
+sum by three, so the sum of any pair is at most six. Multiplying by the
+change between them bounds the change of their squares. For common
+denominator P and squared numerator change G, `squared_cauchy_bound`
+proves 6P² = (d + 1)G + R with G and R natural. Thus every extension
+changes the squared value by at most 6 / (d + 1). Taking d = 6k makes
+this less than 1 / k for any positive k.
+
 The upper sum counts term 16 twice. The proof machine `bounded` establishes by induction
 that the denominator equals the tail numerator plus a natural remainder. With factor
 equal to the index, initial gap 8704 − 2 × index, stride 512 and unit 1, the successive

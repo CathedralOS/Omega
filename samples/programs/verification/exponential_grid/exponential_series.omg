@@ -496,3 +496,213 @@ public machine stable_rounding(
         )
     );
 }
+
+machine triple(
+    value: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ -> (|nat|::add(value, |nat|::add(value, value)))
+    }
+}
+
+// Write 3 - (1 + x + x * tail) as 2 * (1 - x) + x * (1 - tail).
+machine sample_room(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    unit: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ ->
+            (|nat|::add(
+                |nat|::mul(|nat|::add(gap, gap), denominator(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)),
+                |nat|::mul(factor, slack(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit))
+            ))
+    }
+}
+
+machine sample_ceiling(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    unit: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(triple(sample_bottom(depth, factor, gap, unit)), |nat|::add(sample_top(depth, factor, gap, unit), sample_room(depth, factor, gap, unit)))
+{
+    bounded(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit);
+}
+
+// On a common denominator, the difference of squares is the
+// increment times the sum. Both samples are at most three.
+machine product_bound(
+    common: |nat|::Nat,
+    total: |nat|::Nat,
+    increment: |nat|::Nat,
+    depth: |nat|::Nat,
+    unused: |nat|::Nat,
+    room: |nat|::Nat,
+    ceiling: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(common, |nat|::add(|nat|::add(|nat|::mul(depth, increment), increment), unused)), |proof|::Identity::<|nat|::Nat>(ceiling, |nat|::add(total, room))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(common, ceiling), |nat|::add(|nat|::add(|nat|::mul(depth, |nat|::mul(total, increment)), |nat|::mul(total, increment)), |nat|::add(|nat|::mul(unused, total), |nat|::mul(common, room))))
+{
+}
+
+machine square_modulus(
+    later: |nat|::Nat,
+    earlier: |nat|::Nat,
+    common: |nat|::Nat,
+    increment: |nat|::Nat,
+    depth: |nat|::Nat,
+    unused: |nat|::Nat,
+    later_room: |nat|::Nat,
+    earlier_room: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(later, |nat|::add(earlier, increment)), |proof|::Identity::<|nat|::Nat>(common, |nat|::add(|nat|::add(|nat|::mul(depth, increment), increment), unused)), |proof|::Identity::<|nat|::Nat>(triple(common), |nat|::add(later, later_room)), |proof|::Identity::<|nat|::Nat>(triple(common), |nat|::add(earlier, earlier_room))
+    ensures |proof|::Identity::<|nat|::Nat>(square(later), |nat|::add(square(earlier), |nat|::mul(|nat|::add(later, earlier), increment))), |proof|::Identity::<|nat|::Nat>(|nat|::add(triple(square(common)), triple(square(common))), |nat|::add(|nat|::add(|nat|::mul(depth, |nat|::mul(|nat|::add(later, earlier), increment)), |nat|::mul(|nat|::add(later, earlier), increment)), |nat|::add(|nat|::mul(unused, |nat|::add(later, earlier)), |nat|::mul(common, |nat|::add(later_room, earlier_room)))))
+{
+    product_bound(
+        common,
+        |nat|::add(later, earlier),
+        increment,
+        depth,
+        unused,
+        |nat|::add(later_room, earlier_room),
+        |nat|::add(triple(common), triple(common))
+    );
+    square_difference(later, earlier, increment);
+}
+
+machine square_growth(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    unit: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ ->
+            (|nat|::mul(
+                |nat|::add(
+                    |nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)),
+                    |nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))
+                ),
+                |nat|::mul(
+                    |nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)),
+                    sample_bottom(depth, factor, gap, unit)
+                )
+            ))
+    }
+}
+
+machine square_reserve(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    unit: |nat|::Nat
+) -> |nat|::Nat {
+    transition {
+        _ ->
+            (|nat|::add(
+                |nat|::mul(
+                    |nat|::mul(
+                        |nat|::add(
+                            |nat|::mul(gap, denominator(|nat|::add(depth, more), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)),
+                            |nat|::mul(factor, surplus(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit))
+                        ),
+                        sample_bottom(depth, factor, gap, unit)
+                    ),
+                    |nat|::add(
+                        |nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)),
+                        |nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))
+                    )
+                ),
+                |nat|::mul(
+                    |nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)),
+                    |nat|::add(
+                        |nat|::mul(sample_room(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)),
+                        |nat|::mul(sample_room(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))
+                    )
+                )
+            ))
+    }
+}
+
+machine scaled_ceiling(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    unit: |nat|::Nat,
+    scale: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(triple(|nat|::mul(sample_bottom(depth, factor, gap, unit), scale)), |nat|::add(|nat|::mul(sample_top(depth, factor, gap, unit), scale), |nat|::mul(sample_room(depth, factor, gap, unit), scale)))
+{
+    sample_ceiling(depth, factor, gap, unit);
+}
+
+machine common_bounds(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    unit: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)), |nat|::add(|nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)), |nat|::mul(|nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), sample_bottom(depth, factor, gap, unit)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)), |nat|::add(|nat|::add(|nat|::mul(depth, |nat|::mul(|nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), sample_bottom(depth, factor, gap, unit))), |nat|::mul(|nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), sample_bottom(depth, factor, gap, unit))), |nat|::mul(|nat|::add(|nat|::mul(gap, denominator(|nat|::add(depth, more), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), |nat|::mul(factor, surplus(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit))), sample_bottom(depth, factor, gap, unit)))), |proof|::Identity::<|nat|::Nat>(triple(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(|nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)), |nat|::mul(sample_room(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)))), |proof|::Identity::<|nat|::Nat>(triple(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))), |nat|::add(|nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)), |nat|::mul(sample_room(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))))
+{
+    cauchy_bound(depth, more, factor, gap, unit);
+    scaled_ceiling(depth, factor, gap, unit, sample_bottom(|nat|::add(depth, more), factor, gap, unit));
+    scaled_ceiling(|nat|::add(depth, more), factor, gap, unit, sample_bottom(depth, factor, gap, unit));
+}
+
+// For every extension, the squared sample increases by at most
+// 6 / (depth + 1). Growth and reserve are nonnegative by construction.
+public machine squared_cauchy_bound(
+    depth: |nat|::Nat,
+    more: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    unit: |nat|::Nat
+)
+    ensures |proof|::Identity::<|nat|::Nat>(square(|nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit))), |nat|::add(square(|nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))), square_growth(depth, more, factor, gap, unit))), |proof|::Identity::<|nat|::Nat>(|nat|::add(triple(square(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)))), triple(square(|nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))))), |nat|::add(|nat|::add(|nat|::mul(depth, square_growth(depth, more, factor, gap, unit)), square_growth(depth, more, factor, gap, unit)), square_reserve(depth, more, factor, gap, unit)))
+{
+    common_bounds(depth, more, factor, gap, unit);
+    square_modulus(
+        |nat|::mul(sample_top(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)),
+        |nat|::mul(sample_top(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)),
+        |nat|::mul(sample_bottom(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit)),
+        |nat|::mul(|nat|::mul(factor, extra(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)), sample_bottom(depth, factor, gap, unit)),
+        depth,
+        |nat|::mul(
+            |nat|::add(
+                |nat|::mul(gap, denominator(|nat|::add(depth, more), factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit)),
+                |nat|::mul(factor, surplus(depth, more, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), unit))
+            ),
+            sample_bottom(depth, factor, gap, unit)
+        ),
+        |nat|::mul(sample_room(|nat|::add(depth, more), factor, gap, unit), sample_bottom(depth, factor, gap, unit)),
+        |nat|::mul(sample_room(depth, factor, gap, unit), sample_bottom(|nat|::add(depth, more), factor, gap, unit))
+    );
+}
+
+// Sample the square directly. At depth 6 * precision the extension
+// bound is strictly below 1 / precision for positive precision.
+public machine squared_partial_sum(
+    argument: Argument,
+    depth: |nat|::Nat
+) -> |rat|::Rat {
+    let top: |nat|::Nat = sample_top(depth, argument.factor, argument.gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
+    let bottom: |nat|::Nat = sample_bottom(depth, argument.factor, argument.gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero });
+    transition {
+        _ -> |rat|::Rat {
+                num: |int|::IntPair { pos: square(top), neg: |nat|::Nat::Zero },
+                den: square(bottom)
+            }
+    }
+}
+
+public machine squared_approximants(
+    argument: Argument
+) -> |cauchy|::Sequence<Argument, squared_partial_sum> {
+    |cauchy|::Sequence { state: argument }
+}
