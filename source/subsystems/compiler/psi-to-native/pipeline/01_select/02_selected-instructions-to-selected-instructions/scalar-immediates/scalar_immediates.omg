@@ -95,8 +95,7 @@ public machine stamp_clear(
                 table.stamps[i] = 0u32;
                 zero_stamps(table, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -112,8 +111,7 @@ public machine stamp_insert(
             table.stamps[idx] = table.generation;
             table.values[idx] = val;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -126,8 +124,7 @@ public machine stamp_remove(
         true -> {
             table.stamps[idx] = 0u32;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -218,6 +215,35 @@ public machine fold_block_scalar_immediates(
         }
     }
 
+    machine invalidate_masked_referencing(
+        masked_mod64: @mutable StampU64Table,
+        target: u32
+    ) {
+        clear_loop(masked_mod64, target as u64, 0u64)
+
+        machine clear_loop(
+            table: @mutable StampU64Table,
+            target_u64: u64,
+            idx: u64
+        )
+            requires idx <= MAX_VREGS
+            terminates by MAX_VREGS - idx
+        {
+            transition idx < MAX_VREGS {
+                true -> {
+                    match table.generation != 0u32 && table.stamps[idx] == table.generation && table.values[idx] == target_u64 {
+                        true -> {
+                            table.stamps[idx] = 0u32;
+                        },
+                        _ -> {}
+                    };
+                    clear_loop(table, target_u64, idx + 1u64)
+                },
+                _ -> {}
+            }
+        }
+    }
+
     machine process_one(
         arch: u8,
         insts: @mutable [ScalarInst],
@@ -235,6 +261,7 @@ public machine fold_block_scalar_immediates(
                 stamp_insert(consts, ins.dst, ins.imm);
                 stamp_insert(clean_bits, ins.dst, bit_width_u64(ins.imm) as u64);
                 stamp_remove(masked_mod64, ins.dst);
+                invalidate_masked_referencing(masked_mod64, ins.dst);
                 0u64
             },
             _ ->
@@ -259,6 +286,7 @@ public machine fold_block_scalar_immediates(
                             }
                         };
                         stamp_remove(masked_mod64, ins.dst);
+                        invalidate_masked_referencing(masked_mod64, ins.dst);
                         0u64
                     },
                     _ ->
@@ -266,7 +294,14 @@ public machine fold_block_scalar_immediates(
                             true -> {
                                 stamp_remove(consts, ins.dst);
                                 stamp_insert(clean_bits, ins.dst, 6u64);
-                                stamp_insert(masked_mod64, ins.dst, ins.lhs as u64);
+                                stamp_remove(masked_mod64, ins.dst);
+                                invalidate_masked_referencing(masked_mod64, ins.dst);
+                                match ins.lhs != ins.dst {
+                                    true -> {
+                                        stamp_insert(masked_mod64, ins.dst, ins.lhs as u64);
+                                    },
+                                    _ -> {}
+                                };
                                 0u64
                             },
                             _ ->
@@ -281,7 +316,17 @@ public machine fold_block_scalar_immediates(
                                                     _ ->
                                                         match ins.op == OP_SHL_I64 {
                                                             true -> fold_shl(insts, i, ins, consts, clean_bits, masked_mod64),
-                                                            _ -> 0u64
+                                                            _ ->
+                                                                match ins.op == OP_NOP || ins.op == OP_CMP_ZERO || ins.op == OP_CMP_IMM {
+                                                                    true -> 0u64,
+                                                                    _ -> {
+                                                                        stamp_remove(consts, ins.dst);
+                                                                        stamp_remove(clean_bits, ins.dst);
+                                                                        stamp_remove(masked_mod64, ins.dst);
+                                                                        invalidate_masked_referencing(masked_mod64, ins.dst);
+                                                                        0u64
+                                                                    }
+                                                                }
                                                         }
                                                 }
                                         }
@@ -306,6 +351,7 @@ public machine fold_block_scalar_immediates(
         let lc: |cb|::OptU64 = stamp_get(consts, ins.lhs);
         let rc: |cb|::OptU64 = stamp_get(consts, ins.rhs);
         stamp_remove(masked_mod64, ins.dst);
+        invalidate_masked_referencing(masked_mod64, ins.dst);
         match lc.some && rc.some {
             true -> {
                 let sum: u64 = wrapping_add_u64(lc.value, rc.value);
@@ -371,6 +417,7 @@ public machine fold_block_scalar_immediates(
         let lc: |cb|::OptU64 = stamp_get(consts, ins.lhs);
         let rc: |cb|::OptU64 = stamp_get(consts, ins.rhs);
         stamp_remove(masked_mod64, ins.dst);
+        invalidate_masked_referencing(masked_mod64, ins.dst);
         match lc.some && rc.some {
             true -> {
                 let diff: u64 = wrapping_sub_u64(lc.value, rc.value);
@@ -472,7 +519,8 @@ public machine fold_block_scalar_immediates(
         stamp_remove(consts, ins.dst);
         stamp_remove(clean_bits, ins.dst);
         stamp_remove(masked_mod64, ins.dst);
-        match raw_opt.some && raw_opt.value <= 4294967295u64 {
+        invalidate_masked_referencing(masked_mod64, ins.dst);
+        match raw_opt.some && raw_opt.value <= 4294967295u64 && (raw_opt.value as u32) != ins.rhs {
             true -> {
                 insts[i] = ScalarInst {
                     op: OP_SHL_I64,

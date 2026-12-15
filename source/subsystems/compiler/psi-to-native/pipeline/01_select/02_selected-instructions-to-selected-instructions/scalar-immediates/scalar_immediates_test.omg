@@ -259,3 +259,112 @@ public machine test_bva_reassociation_and_provenance_merge()
         has_edges_or_obligations: false
     }));
 }
+
+public machine test_scalar_immediates_invalidation_and_tags_fail_closed()
+    satisfies ScalarImmediatesTests::run
+    crashes? Trap
+{
+    mutable consts: |si|::StampU64Table;
+    mutable clean_bits: |si|::StampU64Table;
+    mutable masked_mod64: |si|::StampU64Table;
+
+    // 1. Redefining r1 via OP_MUL_I64 must clear stale constant consts[r1],
+    //    and redefining r7 after r6 = r7 & 63 must invalidate masked_mod64[r6].
+    mutable block: [|si|::ScalarInst; 6] = [
+        |si|::ScalarInst {
+            op: |si|::OP_MAT_I64,
+            lhs: 0u32,
+            rhs: 0u32,
+            dst: 1u32,
+            imm: 5u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_MUL_I64,
+            lhs: 2u32,
+            rhs: 3u32,
+            dst: 1u32,
+            imm: 0u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_CMP_I64,
+            lhs: 0u32,
+            rhs: 1u32,
+            dst: 0u32,
+            imm: 0u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_AND_MASK6,
+            lhs: 7u32,
+            rhs: 0u32,
+            dst: 6u32,
+            imm: 0u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_MAT_I64,
+            lhs: 0u32,
+            rhs: 0u32,
+            dst: 7u32,
+            imm: 999u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_SHL_I64,
+            lhs: 0u32,
+            rhs: 6u32,
+            dst: 8u32,
+            imm: 0u64
+        }
+    ];
+    let rewrites: u64 = |si|::fold_block_scalar_immediates(
+        |tp|::ARCH_AARCH64,
+        @mutable block[..],
+        6u64,
+        @mutable consts,
+        @mutable clean_bits,
+        @mutable masked_mod64
+    );
+    require_true(rewrites == 0u64);
+    require_true(block[2u64].op == |si|::OP_CMP_I64 && block[2u64].rhs == 1u32);
+    require_true(block[5u64].op == |si|::OP_SHL_I64 && block[5u64].rhs == 6u32);
+    require_true(!|si|::stamp_get(@consts, 1u32).some);
+
+    // 2. Self-masking r7 = r7 & 63 must NOT trigger a spurious self-rewrite on OP_SHL_I64.
+    mutable self_mask: [|si|::ScalarInst; 2] = [
+        |si|::ScalarInst {
+            op: |si|::OP_AND_MASK6,
+            lhs: 7u32,
+            rhs: 0u32,
+            dst: 7u32,
+            imm: 0u64
+        },
+        |si|::ScalarInst {
+            op: |si|::OP_SHL_I64,
+            lhs: 0u32,
+            rhs: 7u32,
+            dst: 8u32,
+            imm: 0u64
+        }
+    ];
+    require_true(|si|::fold_block_scalar_immediates(
+        |tp|::ARCH_AARCH64,
+        @mutable self_mask[..],
+        2u64,
+        @mutable consts,
+        @mutable clean_bits,
+        @mutable masked_mod64
+    ) == 0u64);
+
+    // 3. fold_zero_extend_width rejects invalid extend_width_bits not in {8, 16, 32}.
+    require_true(!|bsf|::fold_zero_extend_width(1u32, 0u8, true, 0x1234u64, false, 64u8).rewritten);
+    require_true(!|bsf|::fold_zero_extend_width(1u32, 4u8, true, 0x1234u64, false, 64u8).rewritten);
+    require_true(!|bsf|::fold_zero_extend_width(1u32, 64u8, false, 0u64, true, 16u8).rewritten);
+    // Positive twin: width 16 still folds cleanly.
+    let ok_zext: |bsf|::RewriteDecision = |bsf|::fold_zero_extend_width(1u32, 16u8, true, 0x123456u64, false, 64u8);
+    require_true(ok_zext.rewritten && ok_zext.constant_result == 0x3456u64);
+
+    // 4. fold_shift_with_constant rejects invalid shift_kind at both shift 0 and non-zero shifts.
+    require_true(!|bsf|::fold_shift_with_constant(3u8, 1u32, 0u64).rewritten);
+    require_true(!|bsf|::fold_shift_with_constant(99u8, 1u32, 4u64).rewritten);
+    // Positive twin: SHIFT_KIND_RIGHT_SIGNED folds to BIT_OP_SHR_I64_IMM.
+    let ok_shr: |bsf|::RewriteDecision = |bsf|::fold_shift_with_constant(|bsf|::SHIFT_KIND_RIGHT_SIGNED, 1u32, 4u64);
+    require_true(ok_shr.rewritten && ok_shr.target_op == |bsf|::BIT_OP_SHR_I64_IMM && ok_shr.shift_or_width == 4u8);
+}
