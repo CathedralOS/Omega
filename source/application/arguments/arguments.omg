@@ -2002,31 +2002,19 @@ machine build_arguments(
                     transition step {
                         BuildStep::Next -> build_arguments(args, output, names, options),
                         BuildStep::Stop { command } -> command,
-                        BuildStep::Value { directory } -> {
+                        BuildStep::Value { kind } -> {
                             let value_index: u64 = args.index;
                             transition next_value(args, output) {
-                                |argv|::ArgumentRead::End ->
-                                    Invocation::BuildUsage {
-                                        reason: match directory {
-                                            true -> |compile|::BuildRefusal::MissingDirectory,
-                                            false -> |compile|::BuildRefusal::MissingTarget
-                                        }
-                                    },
+                                |argv|::ArgumentRead::End -> Invocation::BuildUsage { reason: missing_build_value(kind, false) },
                                 |argv|::ArgumentRead::Ok { length as n } -> {
-                                    transition {
-                                        n > output.length -> Invocation::ReadError,
-                                        directory && !|policies|::option_value_admissible(@output[..n]) ->
-                                            Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingDirectory },
-                                        !directory && !|policies|::take_value_admissible(@output[..n]) ->
-                                            Invocation::BuildUsage { reason: |compile|::BuildRefusal::InvalidTarget },
-                                        _ -> {
-                                            match directory {
-                                                true -> {
-                                                    options.directory_arg_index = value_index;
-                                                },
-                                                false -> |compile|::add_target(names, @output[..n])
-                                            };
-                                            build_arguments(args, output, names, options)
+                                    transition n <= output.length {
+                                        false -> Invocation::ReadError,
+                                        true -> {
+                                            transition accept_build_value(kind, @output[..n], value_index, options, names) {
+                                                BuildStep::Next -> build_arguments(args, output, names, options),
+                                                BuildStep::Stop { command } -> command,
+                                                _ -> Invocation::ReadError
+                                            }
                                         }
                                     }
                                 },
@@ -2041,9 +2029,91 @@ machine build_arguments(
     }
 }
 
+data BuildValue [copy] {
+    case Directory;
+    case Target;
+    case Psi;
+    case Quota;
+}
+
+machine missing_build_value(
+    kind: BuildValue,
+    invalid: bool
+) -> |compile|::BuildRefusal {
+    match kind {
+        BuildValue::Directory -> |compile|::BuildRefusal::MissingDirectory,
+        BuildValue::Target ->
+            match invalid {
+                true -> |compile|::BuildRefusal::InvalidTarget,
+                false -> |compile|::BuildRefusal::MissingTarget
+            },
+        BuildValue::Psi ->
+            match invalid {
+                true -> |compile|::BuildRefusal::InvalidPsi,
+                false -> |compile|::BuildRefusal::MissingPsi
+            },
+        BuildValue::Quota ->
+            match invalid {
+                true -> |compile|::BuildRefusal::InvalidQuota,
+                false -> |compile|::BuildRefusal::MissingQuota
+            }
+    }
+}
+
+machine accept_build_value(
+    kind: BuildValue,
+    value: @[u8],
+    index: u64,
+    options: @mutable |compile|::BuildOptions,
+    names: @mutable |compile|::TargetNames
+) -> BuildStep {
+    let valid: bool = match kind {
+        BuildValue::Directory -> |policies|::option_value_admissible(value),
+        _ -> |policies|::take_value_admissible(value)
+    };
+    transition {
+        !valid -> BuildStep::Stop {
+                command: Invocation::BuildUsage { reason: missing_build_value(kind, true) }
+            },
+        kind in BuildValue::Psi && !|tokens|::has_psi_extension(value) ->
+            BuildStep::Stop {
+                command: Invocation::BuildUsage { reason: |compile|::BuildRefusal::PsiExtension }
+            },
+        kind in BuildValue::Quota -> {
+            let number: |policies|::OptionalU64 = match value.length > 0 && value[0] == 43u8 {
+                true -> parse_u64_decimal(@value[1..]),
+                false -> parse_u64_decimal(value)
+            };
+            transition number.found {
+                false -> BuildStep::Stop {
+                        command: Invocation::BuildUsage { reason: |compile|::BuildRefusal::QuotaNumber }
+                    },
+                true -> {
+                    options.psi.limited = true;
+                    options.psi.limit = number.value;
+                    BuildStep::Next
+                }
+            }
+        },
+        _ -> {
+            match kind {
+                BuildValue::Target -> |compile|::add_target(names, value),
+                BuildValue::Directory -> {
+                    options.directory_arg_index = index;
+                },
+                BuildValue::Psi -> {
+                    options.psi.path_index = index;
+                },
+                _ -> {}
+            };
+            BuildStep::Next
+        }
+    }
+}
+
 data BuildStep [copy] {
     case Next;
-    case Value(directory: bool);
+    case Value(kind: BuildValue);
     case Stop(command: Invocation);
 }
 
@@ -2064,6 +2134,21 @@ machine set_build_switch(
     }
 }
 
+machine build_value(
+    kind: BuildValue,
+    duplicate: bool,
+    length: u64
+) -> BuildStep {
+    match duplicate {
+        true -> BuildStep::Stop {
+                command: Invocation::BuildUsage {
+                    reason: |compile|::BuildRefusal::Duplicate { length: length }
+                }
+            },
+        false -> BuildStep::Value { kind: kind }
+    }
+}
+
 machine build_option(
     token: @[u8],
     index: u64,
@@ -2077,17 +2162,10 @@ machine build_option(
         |tokens|::bytes_equal(token, "--verify") -> set_build_switch(@mutable options.verify, token.length),
         |tokens|::bytes_equal(token, "--tests") -> set_build_switch(@mutable options.tests, token.length),
         |tokens|::bytes_equal(token, "--compare-tests") -> set_build_switch(@mutable options.compare_tests, token.length),
-        |tokens|::bytes_equal(token, "--target") -> BuildStep::Value { directory: false },
-        |tokens|::bytes_equal(token, "--build-dir") -> {
-            transition options.directory_arg_index != 0 {
-                true -> BuildStep::Stop {
-                        command: Invocation::BuildUsage {
-                            reason: |compile|::BuildRefusal::Duplicate { length: token.length }
-                        }
-                    },
-                false -> BuildStep::Value { directory: true }
-            }
-        },
+        |tokens|::bytes_equal(token, "--target") -> BuildStep::Value { kind: BuildValue::Target },
+        |tokens|::bytes_equal(token, "--build-dir") -> build_value(BuildValue::Directory, options.directory_arg_index != 0, token.length),
+        |tokens|::bytes_equal(token, "--emit-psi") -> build_value(BuildValue::Psi, options.psi.path_index != 0, token.length),
+        |tokens|::bytes_equal(token, "--max-psi-output-bytes") -> build_value(BuildValue::Quota, options.psi.limited, token.length),
         token.length > 0 && token[0] == 45u8 -> BuildStep::Stop { command: Invocation::Unavailable },
         options.root_arg_index != 0 -> BuildStep::Stop {
                 command: Invocation::BuildUsage {
@@ -2881,6 +2959,10 @@ public machine parse(
                     let token: @[u8] = @output[0..length];
                     transition {
                         |tokens|::bytes_equal(token, "build") -> parse_build(@mutable args, output, names),
+                        (|tokens|::bytes_equal(token, "--emit-psi") || |tokens|::bytes_equal(token, "--max-psi-output-bytes")) && args.index > 0 -> {
+                            args.index = args.index - 1;
+                            parse_build(@mutable args, output, names)
+                        },
                         |tokens|::bytes_equal(token, "packages") -> packages_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "source") -> source_command(@mutable args, output),
                         |tokens|::bytes_equal(token, "psi") -> psi_command(@mutable args, output),

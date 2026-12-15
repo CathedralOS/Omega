@@ -485,6 +485,17 @@ machine build_usage_error(
             };
             |err|::ErrorConsole::write_line("`");
         },
+        |compile|::BuildRefusal::MissingPsi -> |err|::ErrorConsole::write_line("--emit-psi requires a value"),
+        |compile|::BuildRefusal::InvalidPsi -> |err|::ErrorConsole::write_line("--emit-psi requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::PsiExtension -> |err|::ErrorConsole::write_line("--emit-psi requires a .psi output file"),
+        |compile|::BuildRefusal::MissingQuota -> |err|::ErrorConsole::write_line("--max-psi-output-bytes requires a value"),
+        |compile|::BuildRefusal::InvalidQuota -> |err|::ErrorConsole::write_line("--max-psi-output-bytes requires a nonempty value, not an option"),
+        |compile|::BuildRefusal::QuotaNumber -> |err|::ErrorConsole::write_line("--max-psi-output-bytes requires a nonnegative integer byte count"),
+        |compile|::BuildRefusal::QuotaNeedsPsi -> |err|::ErrorConsole::write_line("--max-psi-output-bytes requires --emit-psi"),
+        |compile|::BuildRefusal::PsiWithDirectory ->
+            |err|::ErrorConsole::write_line("--emit-psi saves one file for one source compilation; supply the output path directly"),
+        |compile|::BuildRefusal::PsiWithCheck ->
+            |err|::ErrorConsole::write_line("--emit-psi requests a portable product and cannot take native installation assumptions or --check"),
         |compile|::BuildRefusal::MissingDirectory -> |err|::ErrorConsole::write_line("--build-dir requires a directory"),
         |compile|::BuildRefusal::MissingTarget -> |err|::ErrorConsole::write_line("--target requires a value"),
         |compile|::BuildRefusal::InvalidTarget -> |err|::ErrorConsole::write_line("--target requires a nonempty value, not an option"),

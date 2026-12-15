@@ -204,3 +204,25 @@ public machine test_target_refusal_rendering()
     let prefix: @[u8] = "\n  error: unknown target profile `foo\\tbar`; expected ";
     assert_true(escaped > prefix.length && prefix.length <= output.length && |tp|::bytes_eq(@output[..prefix.length], prefix));
 }
+
+public machine test_portable_output_preserves_zero_quota()
+    satisfies ProjectBuildAndCompileFlagsTests::run
+    crashes? Trap
+{
+    mutable options: |pb|::BuildOptions = |pb|::BuildOptions { root_arg_index: 4, .. };
+    options.psi.limited = true;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::QuotaNeedsPsi),
+        _ -> assert_true(false)
+    };
+    options.psi.path_index = 3;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Build { request } -> assert_true(request.psi.path_index == 3 && request.psi.limited && request.psi.limit == 0),
+        _ -> assert_true(false)
+    };
+    options.directory_arg_index = 6;
+    match |pb|::finish_build_arguments(@options) {
+        |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::PsiWithDirectory),
+        _ -> assert_true(false)
+    };
+}

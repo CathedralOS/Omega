@@ -212,7 +212,16 @@ public machine validate_compile_flag_combinations(
 // arguments/compile.rs::parse_source and arguments.rs::parse_command.
 // The build subcommand checks syntax before help and resolves mode errors
 // before asking the compiler to prepare a source project.
+// A zero path index leaves the output in native mode. Keep the quota's
+// presence separate because zero is a valid, inclusive limit.
+public data PsiOutput [copy] {
+    path_index: u64;
+    limited: bool;
+    limit: u64;
+}
+
 public data BuildOptions {
+    psi: PsiOutput;
     help: bool;
     verbose: bool;
     offline: bool;
@@ -230,6 +239,15 @@ public data BuildRefusal [copy] {
     case Duplicate(length: u64);
     case Extra(length: u64);
     case MissingDirectory;
+    case MissingPsi;
+    case InvalidPsi;
+    case PsiExtension;
+    case MissingQuota;
+    case InvalidQuota;
+    case QuotaNumber;
+    case QuotaNeedsPsi;
+    case PsiWithDirectory;
+    case PsiWithCheck;
     case MissingTarget;
     case InvalidTarget;
     case FloorOnly;
@@ -260,12 +278,12 @@ public machine finish_build_arguments(
         options.floor_only,
         options.verify,
         options.tests || options.compare_tests,
-        false,
+        options.psi.path_index != 0,
         options.saved,
+        options.psi.limited,
         false,
         false,
-        false,
-        options.offline || options.check_only,
+        options.offline || options.check_only || options.psi.path_index != 0,
         options.directory_arg_index != 0
     );
     transition {
@@ -282,12 +300,16 @@ public machine finish_build_arguments(
                     false -> BuildRefusal::Tests
                 }
             },
+        mode in CompileFlagValidation::MaxPsiOutputRequiresEmitPsi -> BuildDecision::Refused { reason: BuildRefusal::QuotaNeedsPsi },
+        mode in CompileFlagValidation::EmitPsiWithBuildDir -> BuildDecision::Refused { reason: BuildRefusal::PsiWithDirectory },
+        mode in CompileFlagValidation::EmitPsiDisallowedFlags -> BuildDecision::Refused { reason: BuildRefusal::PsiWithCheck },
         mode in CompileFlagValidation::SavedPsiDisallowedFlags -> BuildDecision::Refused { reason: BuildRefusal::SavedFlags },
         options.check_only -> BuildDecision::Refused { reason: BuildRefusal::CheckOnly },
         options.saved -> BuildDecision::Refused { reason: BuildRefusal::SavedSource },
         _ ->
             BuildDecision::Build {
                 request: ProjectBuildRequest {
+                    psi: options.psi,
                     root_arg_index: options.root_arg_index,
                     directory_arg_index: options.directory_arg_index,
                     offline: options.offline,
@@ -302,6 +324,7 @@ public machine finish_build_arguments(
 // Process argument zero is the program, so a zero directory index means
 // no --build-dir. Retain indices across reuse of the argument read buffer.
 public data ProjectBuildRequest [copy] {
+    psi: PsiOutput;
     root_arg_index: u64;
     directory_arg_index: u64;
     offline: bool;
