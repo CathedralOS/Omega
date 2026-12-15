@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -192,4 +191,209 @@ public machine test_elf_entry_and_hosted_receiver_image_custody()
         x86_64_instructions_valid: false
     };
     assert_true(|hrc|::validate_hosted_receiver_image(linux_args_check, @elf_header[..]) == |hrc|::STATUS_OK);
+}
+
+public machine test_hosted_receiver_target_format_backing_and_offset_bounds_fail_closed()
+    satisfies HostedReceiverCustodyTests::run
+    crashes? Trap
+{
+    let elf_header: [u8; 32] = [
+        127u8,
+        69u8,
+        76u8,
+        70u8,
+        2u8,
+        1u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        2u8,
+        0u8,
+        62u8,
+        0u8,
+        1u8,
+        0u8,
+        0u8,
+        0u8,
+        64u8,
+        0u8,
+        64u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+
+    // Unknown target_kind must fail entry selection rather than falling through to x86_64.
+    let unknown_target: |hrc|::HostedReceiverImageCheck = |hrc|::HostedReceiverImageCheck {
+        target_kind: 99u32,
+        object_format: |hrc|::OBJECT_FORMAT_ELF,
+        has_binding: true,
+        binding_check: valid_binding_check(),
+        has_prepared_shim: true,
+        shim_matches_expected: true,
+        object_matches_expected: true,
+        base_text_len: 64u64,
+        expected_shim_len: 48u64,
+        actual_text_len: 112u64,
+        prefix_text_matches: true,
+        tail_text_matches_expected_shim: true,
+        relocations_match_expected: true,
+        shim_offset: 64u64,
+        unique_region_valid: true,
+        final_text_len: 112u64,
+        macho_main_points_to_offset: true,
+        pe_entry_points_to_offset: true,
+        has_hosted_entry: true,
+        backing_kind: |hrc|::BACKING_RECEIVER,
+        final_shim_matches_expected_bytes: true,
+        partitions_valid: true,
+        text_address: 4194304u64,
+        entry_function_text_offset: 0u64,
+        windows_x64_instructions_valid: true,
+        windows_arm64_instructions_valid: true,
+        aarch64_instructions_valid: true,
+        x86_64_instructions_valid: true
+    };
+    assert_true(|hrc|::validate_hosted_receiver_image(unknown_target, @elf_header[..]) == |hrc|::STATUS_ENTRY_SELECTION_FAILED);
+
+    // Target/object-format mismatch (Windows x64 claiming ELF) must fail entry selection.
+    let mismatched_format: |hrc|::HostedReceiverImageCheck = |hrc|::HostedReceiverImageCheck {
+        target_kind: |hrc|::TARGET_WINDOWS_X64,
+        object_format: |hrc|::OBJECT_FORMAT_ELF,
+        has_binding: true,
+        binding_check: valid_binding_check(),
+        has_prepared_shim: true,
+        shim_matches_expected: true,
+        object_matches_expected: true,
+        base_text_len: 64u64,
+        expected_shim_len: 48u64,
+        actual_text_len: 112u64,
+        prefix_text_matches: true,
+        tail_text_matches_expected_shim: true,
+        relocations_match_expected: true,
+        shim_offset: 64u64,
+        unique_region_valid: true,
+        final_text_len: 112u64,
+        macho_main_points_to_offset: true,
+        pe_entry_points_to_offset: true,
+        has_hosted_entry: true,
+        backing_kind: |hrc|::BACKING_RECEIVER,
+        final_shim_matches_expected_bytes: true,
+        partitions_valid: true,
+        text_address: 4194304u64,
+        entry_function_text_offset: 0u64,
+        windows_x64_instructions_valid: true,
+        windows_arm64_instructions_valid: true,
+        aarch64_instructions_valid: true,
+        x86_64_instructions_valid: true
+    };
+    assert_true(|hrc|::validate_hosted_receiver_image(mismatched_format, @elf_header[..]) == |hrc|::STATUS_ENTRY_SELECTION_FAILED);
+
+    // Non-Linux target using BACKING_LINUX_ARGUMENTS must fail with STATUS_BACKING_MISMATCH.
+    let macos_linux_args: |hrc|::HostedReceiverImageCheck = |hrc|::HostedReceiverImageCheck {
+        target_kind: |hrc|::TARGET_MACOS_ARM64,
+        object_format: |hrc|::OBJECT_FORMAT_MACHO,
+        has_binding: true,
+        binding_check: valid_binding_check(),
+        has_prepared_shim: true,
+        shim_matches_expected: true,
+        object_matches_expected: true,
+        base_text_len: 64u64,
+        expected_shim_len: 48u64,
+        actual_text_len: 112u64,
+        prefix_text_matches: true,
+        tail_text_matches_expected_shim: true,
+        relocations_match_expected: true,
+        shim_offset: 64u64,
+        unique_region_valid: true,
+        final_text_len: 112u64,
+        macho_main_points_to_offset: true,
+        pe_entry_points_to_offset: false,
+        has_hosted_entry: true,
+        backing_kind: |hrc|::BACKING_LINUX_ARGUMENTS,
+        final_shim_matches_expected_bytes: true,
+        partitions_valid: false,
+        text_address: 4194304u64,
+        entry_function_text_offset: 0u64,
+        windows_x64_instructions_valid: false,
+        windows_arm64_instructions_valid: false,
+        aarch64_instructions_valid: true,
+        x86_64_instructions_valid: false
+    };
+    assert_true(|hrc|::validate_hosted_receiver_image(macos_linux_args, @elf_header[..]) == |hrc|::STATUS_BACKING_MISMATCH);
+
+    // Shim offset past base_text_len cannot contain expected_shim_len inside actual_text_len.
+    let bad_shim_offset: |hrc|::HostedReceiverImageCheck = |hrc|::HostedReceiverImageCheck {
+        target_kind: |hrc|::TARGET_LINUX_X64,
+        object_format: |hrc|::OBJECT_FORMAT_ELF,
+        has_binding: true,
+        binding_check: valid_binding_check(),
+        has_prepared_shim: true,
+        shim_matches_expected: true,
+        object_matches_expected: true,
+        base_text_len: 64u64,
+        expected_shim_len: 48u64,
+        actual_text_len: 112u64,
+        prefix_text_matches: true,
+        tail_text_matches_expected_shim: true,
+        relocations_match_expected: true,
+        shim_offset: 80u64,
+        unique_region_valid: true,
+        final_text_len: 112u64,
+        macho_main_points_to_offset: false,
+        pe_entry_points_to_offset: false,
+        has_hosted_entry: true,
+        backing_kind: |hrc|::BACKING_RECEIVER,
+        final_shim_matches_expected_bytes: true,
+        partitions_valid: true,
+        text_address: 4194304u64,
+        entry_function_text_offset: 0u64,
+        windows_x64_instructions_valid: false,
+        windows_arm64_instructions_valid: false,
+        aarch64_instructions_valid: false,
+        x86_64_instructions_valid: true
+    };
+    assert_true(|hrc|::validate_hosted_receiver_image(bad_shim_offset, @elf_header[..]) == |hrc|::STATUS_UNIQUE_REGION_FAILED);
+
+    // Entry function offset past base_text_len must fail with STATUS_ADDRESS_OVERFLOW.
+    let bad_entry_offset: |hrc|::HostedReceiverImageCheck = |hrc|::HostedReceiverImageCheck {
+        target_kind: |hrc|::TARGET_LINUX_X64,
+        object_format: |hrc|::OBJECT_FORMAT_ELF,
+        has_binding: true,
+        binding_check: valid_binding_check(),
+        has_prepared_shim: true,
+        shim_matches_expected: true,
+        object_matches_expected: true,
+        base_text_len: 64u64,
+        expected_shim_len: 48u64,
+        actual_text_len: 112u64,
+        prefix_text_matches: true,
+        tail_text_matches_expected_shim: true,
+        relocations_match_expected: true,
+        shim_offset: 64u64,
+        unique_region_valid: true,
+        final_text_len: 112u64,
+        macho_main_points_to_offset: false,
+        pe_entry_points_to_offset: false,
+        has_hosted_entry: true,
+        backing_kind: |hrc|::BACKING_RECEIVER,
+        final_shim_matches_expected_bytes: true,
+        partitions_valid: true,
+        text_address: 4194304u64,
+        entry_function_text_offset: 65u64,
+        windows_x64_instructions_valid: false,
+        windows_arm64_instructions_valid: false,
+        aarch64_instructions_valid: false,
+        x86_64_instructions_valid: true
+    };
+    assert_true(|hrc|::validate_hosted_receiver_image(bad_entry_offset, @elf_header[..]) == |hrc|::STATUS_ADDRESS_OVERFLOW);
 }

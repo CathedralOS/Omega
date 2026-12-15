@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -78,4 +77,36 @@ public machine test_family_states_transport_and_opaque_preemption()
         |bf|::STATE_FLAGS
     );
     assert_true(opaque_unmasked.status == |bf|::ERR_UNSUPPORTED);
+}
+
+public machine test_unsorted_lookup_unknown_family_and_opaque_validation_fail_closed()
+    satisfies BodyFootprintTests::run
+    crashes? Trap
+{
+    let unsorted: [|bf|::RowKey; 2] = [
+        |bf|::RowKey { machine_id: 2u64, instruction_id: 1u64 },
+        |bf|::RowKey { machine_id: 1u64, instruction_id: 1u64 }
+    ];
+    assert_true(!|bf|::lookup_encoded_row(@unsorted[..], |bf|::RowKey { machine_id: 2u64, instruction_id: 1u64 }).found);
+
+    let duplicate: [|bf|::RowKey; 2] = [
+        |bf|::RowKey { machine_id: 1u64, instruction_id: 5u64 },
+        |bf|::RowKey { machine_id: 1u64, instruction_id: 5u64 }
+    ];
+    assert_true(!|bf|::lookup_encoded_row(@duplicate[..], |bf|::RowKey { machine_id: 1u64, instruction_id: 5u64 }).found);
+
+    let ordinary: |bf|::FamilyStateEffect = |bf|::classify_family_machine_states(|bf|::FAM_ORDINARY);
+    assert_true(ordinary.states_mask == 0u64 && ordinary.clobbers_mask == 0u64);
+
+    let unknown_fam: |bf|::FamilyStateEffect = |bf|::classify_family_machine_states(99u64);
+    assert_true(unknown_fam.states_mask == 127u64 && unknown_fam.clobbers_mask == 127u64);
+
+    let bad_caller: |bf|::OpaqueCallCheck = |bf|::validate_opaque_provider_call(2u64, |bf|::PREEMPTION_UNMASKED, 0u64, |bf|::STATE_FLAGS);
+    assert_true(bad_caller.status == |bf|::ERR_UNSUPPORTED && !bad_caller.opaque_control && bad_caller.added_states == 0u64 && bad_caller.added_clobbers == 0u64);
+
+    let bad_provider: |bf|::OpaqueCallCheck = |bf|::validate_opaque_provider_call(|bf|::PREEMPTION_UNMASKED, 2u64, 0u64, |bf|::STATE_FLAGS);
+    assert_true(bad_provider.status == |bf|::ERR_UNSUPPORTED && bad_provider.added_states == 0u64);
+
+    let bad_mask: |bf|::OpaqueCallCheck = |bf|::validate_opaque_provider_call(|bf|::PREEMPTION_UNMASKED, |bf|::PREEMPTION_UNMASKED, 0u64, 128u64);
+    assert_true(bad_mask.status == |bf|::ERR_UNSUPPORTED && !bad_mask.opaque_control && bad_mask.added_states == 0u64 && bad_mask.added_clobbers == 0u64);
 }

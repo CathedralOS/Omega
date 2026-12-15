@@ -21,6 +21,7 @@ public const STATE_EXTENDED: u64 = 8u64;
 public const STATE_FLAGS: u64 = 16u64;
 public const STATE_INSTRUCTION_POINTER: u64 = 32u64;
 public const STATE_STACK_POINTER: u64 = 64u64;
+const ALL_MACHINE_STATES: u64 = 127u64;
 
 public const FAM_ORDINARY: u64 = 0u64;
 public const FAM_CODE_SEGMENT_RELOAD: u64 = 1u64;
@@ -78,6 +79,29 @@ machine key_equal(
     b: RowKey
 ) -> bool {
     a.machine_id == b.machine_id && a.instruction_id == b.instruction_id
+}
+
+machine rows_strictly_sorted(
+    rows: @[RowKey],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx >= rows.length {
+        true -> true,
+        false -> {
+            let next_idx: u64 = idx + 1u64;
+            match next_idx >= rows.length {
+                true -> true,
+                false ->
+                    match key_less(rows[idx], rows[next_idx]) {
+                        true -> rows_strictly_sorted(rows, next_idx),
+                        false -> false
+                    }
+            }
+        }
+    }
 }
 
 machine verify_owners_loop(
@@ -162,7 +186,11 @@ public machine lookup_encoded_row(
     rows: @[RowKey],
     target: RowKey
 ) -> RowLookupResult {
-    bs_row_key(rows, target, 0u64, rows.length)
+    // Reject unsorted or duplicate row tables before binary search so lookup cannot silently miss or pick an arbitrary duplicate.
+    match rows_strictly_sorted(rows, 0u64) {
+        false -> RowLookupResult { found: false, index: 0u64 },
+        true -> bs_row_key(rows, target, 0u64, rows.length)
+    }
 }
 
 public machine is_valid_internal_call_transport(
@@ -182,41 +210,50 @@ public machine is_valid_internal_call_transport(
 public machine classify_family_machine_states(
     family: u64
 ) -> FamilyStateEffect {
-    match family == FAM_CODE_SEGMENT_RELOAD || family == FAM_DATA_SEGMENT_RELOAD {
-        true -> FamilyStateEffect {
-                states_mask: STATE_CONTROL | STATE_SEGMENT,
-                clobbers_mask: STATE_SEGMENT
-            },
+    match family == FAM_ORDINARY {
+        true -> FamilyStateEffect { states_mask: 0u64, clobbers_mask: 0u64 },
         false ->
-            match family == FAM_FX_STATE_SAVE {
+            match family == FAM_CODE_SEGMENT_RELOAD || family == FAM_DATA_SEGMENT_RELOAD {
                 true -> FamilyStateEffect {
-                        states_mask: STATE_VECTOR_REGISTERS | STATE_EXTENDED | STATE_CONTROL,
-                        clobbers_mask: 0u64
+                        states_mask: STATE_CONTROL | STATE_SEGMENT,
+                        clobbers_mask: STATE_SEGMENT
                     },
                 false ->
-                    match family == FAM_FX_STATE_RESTORE {
-                        true -> {
-                            let m: u64 = STATE_VECTOR_REGISTERS | STATE_EXTENDED | STATE_CONTROL;
-                            FamilyStateEffect { states_mask: m, clobbers_mask: m }
-                        },
+                    match family == FAM_FX_STATE_SAVE {
+                        true -> FamilyStateEffect {
+                                states_mask: STATE_VECTOR_REGISTERS | STATE_EXTENDED | STATE_CONTROL,
+                                clobbers_mask: 0u64
+                            },
                         false ->
-                            match family == FAM_PRIVILEGE_RETURN {
+                            match family == FAM_FX_STATE_RESTORE {
                                 true -> {
-                                    let m: u64 = STATE_CONTROL | STATE_SEGMENT | STATE_FLAGS | STATE_INSTRUCTION_POINTER | STATE_STACK_POINTER;
+                                    let m: u64 = STATE_VECTOR_REGISTERS | STATE_EXTENDED | STATE_CONTROL;
                                     FamilyStateEffect { states_mask: m, clobbers_mask: m }
                                 },
                                 false ->
-                                    match family == FAM_SEGMENT_SELECTOR_READ {
-                                        true -> FamilyStateEffect { states_mask: STATE_SEGMENT, clobbers_mask: 0u64 },
+                                    match family == FAM_PRIVILEGE_RETURN {
+                                        true -> {
+                                            let m: u64 = STATE_CONTROL | STATE_SEGMENT | STATE_FLAGS | STATE_INSTRUCTION_POINTER | STATE_STACK_POINTER;
+                                            FamilyStateEffect { states_mask: m, clobbers_mask: m }
+                                        },
                                         false ->
-                                            match family == FAM_CONTROL_REG_READ || family == FAM_GDT_STORE || family == FAM_INTERRUPT_CPU_CHECK
-                                                    || family == FAM_TASK_REG_READ {
-                                                true -> FamilyStateEffect { states_mask: STATE_CONTROL, clobbers_mask: 0u64 },
+                                            match family == FAM_SEGMENT_SELECTOR_READ {
+                                                true -> FamilyStateEffect { states_mask: STATE_SEGMENT, clobbers_mask: 0u64 },
                                                 false ->
-                                                    match family == FAM_GDT_LOAD || family == FAM_TASK_REG_ACTIVATE || family == FAM_INTERRUPT_TASK_COMMIT
-                                                            || family == FAM_INTERRUPT_TABLE_PUB || family == FAM_CONTROL_REG_WRITE {
-                                                        true -> FamilyStateEffect { states_mask: STATE_CONTROL, clobbers_mask: STATE_CONTROL },
-                                                        false -> FamilyStateEffect { states_mask: 0u64, clobbers_mask: 0u64 }
+                                                    match family == FAM_CONTROL_REG_READ || family == FAM_GDT_STORE || family == FAM_INTERRUPT_CPU_CHECK
+                                                            || family == FAM_TASK_REG_READ {
+                                                        true -> FamilyStateEffect { states_mask: STATE_CONTROL, clobbers_mask: 0u64 },
+                                                        false ->
+                                                            match family == FAM_GDT_LOAD || family == FAM_TASK_REG_ACTIVATE || family == FAM_INTERRUPT_TASK_COMMIT
+                                                                    || family == FAM_INTERRUPT_TABLE_PUB || family == FAM_CONTROL_REG_WRITE {
+                                                                true -> FamilyStateEffect { states_mask: STATE_CONTROL, clobbers_mask: STATE_CONTROL },
+                                                                false ->
+                                                                    // Unknown instruction families fail closed by assuming all machine states are touched and clobbered.
+                                                                    FamilyStateEffect {
+                                                                        states_mask: ALL_MACHINE_STATES,
+                                                                        clobbers_mask: ALL_MACHINE_STATES
+                                                                    }
+                                                            }
                                                     }
                                             }
                                     }
@@ -232,7 +269,9 @@ public machine validate_opaque_provider_call(
     callback_count: u64,
     permitted_transitive_mask: u64
 ) -> OpaqueCallCheck {
-    match callback_count != 0u64 {
+    let preemption_valid: bool = caller_preemption <= PREEMPTION_MASKED && provider_preemption <= PREEMPTION_MASKED;
+    let mask_valid: bool = (permitted_transitive_mask & ALL_MACHINE_STATES) == permitted_transitive_mask;
+    match callback_count != 0u64 || !preemption_valid || !mask_valid {
         true -> OpaqueCallCheck {
                 status: ERR_UNSUPPORTED,
                 opaque_control: false,

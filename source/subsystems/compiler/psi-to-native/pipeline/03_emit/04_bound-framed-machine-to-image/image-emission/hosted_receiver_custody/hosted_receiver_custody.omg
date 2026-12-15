@@ -130,7 +130,32 @@ machine target_instructions_valid(
                 _ -> {
                     match check.target_kind == TARGET_LINUX_ARM64 || check.target_kind == TARGET_MACOS_ARM64 {
                         true -> check.aarch64_instructions_valid,
-                        _ -> check.x86_64_instructions_valid
+                        _ -> {
+                            match check.target_kind == TARGET_LINUX_X64 || check.target_kind == TARGET_MACOS_X64 {
+                                true -> check.x86_64_instructions_valid,
+                                _ -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine target_matches_object_format(
+    target_kind: u32,
+    object_format: u32
+) -> bool {
+    match target_kind == TARGET_LINUX_X64 || target_kind == TARGET_LINUX_ARM64 {
+        true -> object_format == OBJECT_FORMAT_ELF,
+        _ -> {
+            match target_kind == TARGET_MACOS_X64 || target_kind == TARGET_MACOS_ARM64 {
+                true -> object_format == OBJECT_FORMAT_MACHO,
+                _ -> {
+                    match target_kind == TARGET_WINDOWS_X64 || target_kind == TARGET_WINDOWS_ARM64 {
+                        true -> object_format == OBJECT_FORMAT_COFF,
+                        _ -> false
                     }
                 }
             }
@@ -151,11 +176,13 @@ public machine validate_hosted_receiver_image(
             match shim_object_ok {
                 false -> STATUS_SHIM_OR_OBJECT_MISMATCH,
                 _ -> {
-                    let span_ok: bool = check.actual_text_len >= check.shim_offset && check.actual_text_len <= check.final_text_len && check.unique_region_valid;
+                    // Require the shim to start at or before base_text_len so expected_shim_len fits within actual_text_len - shim_offset.
+                    let span_ok: bool = check.shim_offset <= check.base_text_len && check.actual_text_len <= check.final_text_len && check.unique_region_valid;
                     match span_ok {
                         false -> STATUS_UNIQUE_REGION_FAILED,
                         _ -> {
-                            let entry_selected: bool = match check.object_format == OBJECT_FORMAT_MACHO {
+                            let format_matches_target: bool = target_matches_object_format(check.target_kind, check.object_format);
+                            let entry_selected: bool = format_matches_target && match check.object_format == OBJECT_FORMAT_MACHO {
                                 true -> check.macho_main_points_to_offset,
                                 _ -> {
                                     match check.object_format == OBJECT_FORMAT_COFF {
@@ -177,9 +204,15 @@ public machine validate_hosted_receiver_image(
                                         _ -> {
                                             match check.backing_kind == BACKING_LINUX_ARGUMENTS {
                                                 true -> {
-                                                    match check.final_shim_matches_expected_bytes {
-                                                        true -> STATUS_OK,
-                                                        _ -> STATUS_SHIM_OR_OBJECT_MISMATCH
+                                                    let is_linux_target: bool = check.target_kind == TARGET_LINUX_X64 || check.target_kind == TARGET_LINUX_ARM64;
+                                                    match is_linux_target {
+                                                        false -> STATUS_BACKING_MISMATCH,
+                                                        _ -> {
+                                                            match check.final_shim_matches_expected_bytes {
+                                                                true -> STATUS_OK,
+                                                                _ -> STATUS_SHIM_OR_OBJECT_MISMATCH
+                                                            }
+                                                        }
                                                     }
                                                 },
                                                 _ -> {
@@ -189,8 +222,8 @@ public machine validate_hosted_receiver_image(
                                                             match check.partitions_valid {
                                                                 false -> STATUS_PARTITIONS_FAILED,
                                                                 _ -> {
-                                                                    let addresses_ok: bool = check.text_address <= MAX_U64 - check.entry_function_text_offset
-                                                                        && check.text_address <= MAX_U64 - check.shim_offset;
+                                                                    let addresses_ok: bool = check.entry_function_text_offset <= check.base_text_len
+                                                                        && check.text_address <= MAX_U64 - check.entry_function_text_offset && check.text_address <= MAX_U64 - check.shim_offset;
                                                                     match addresses_ok {
                                                                         false -> STATUS_ADDRESS_OVERFLOW,
                                                                         _ -> {
