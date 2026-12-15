@@ -35,6 +35,7 @@ Use [the proof map](references/proof-map.md) to locate the relevant implementati
 - Look for a nonempty closed group of unfinished workers. If A waits on B's lock and B waits on A's, a third worker printing logs does not rule out deadlock. A cycle with an available alternative supplier needs more analysis. Use the chosen model's exact blocking predicate.
 - Reproduce the smallest relevant interleaving. Preserve the input, build and state needed to repeat it. A timeout alone cannot distinguish a deadlock from a slow build, starvation, livelock or a missing external response. A trace can establish a counterexample only if its transitions are legal.
 - Turn the example into an invariant for all permitted schedules. For a lock order, prove that every blocked acquisition strictly decreases the same well-founded rank through all held locks. For try-lock, add ownership only on success and preserve prior holds on failure. For signals, show which admitted actor can supply each wait and why a group cannot close over those dependencies.
+- Preserve the caller's contract under contention. Turning a healthy wait into a `Busy` error can make the model pass while valid programs fail. For a [leaf lock](references/validation.md#check-contended-leaf-locks), prove the owner can always advance and bound its protected work. Check the result of every concurrent call.
 
 ## If the goal is a guarantee
 
