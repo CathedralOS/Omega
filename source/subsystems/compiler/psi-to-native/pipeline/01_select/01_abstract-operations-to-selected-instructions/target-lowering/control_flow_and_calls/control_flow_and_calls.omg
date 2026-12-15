@@ -61,6 +61,7 @@ public const ERR_OWNED_ARG_INVALID: u8 = 11u8;
 public const ERR_LIFECYCLE_INVALID: u8 = 12u8;
 public const ERR_EDGE_CAPACITY_EXCEEDED: u8 = 13u8;
 public const ERR_INVALID_ACCESS: u8 = 14u8;
+public const ERR_OWNED_CAPACITY_EXCEEDED: u8 = 15u8;
 
 // ---------------------------------------------------------------------------
 // 1. CFG construction with strictly-sorted block IDs + binary search
@@ -87,8 +88,10 @@ machine check_strictly_sorted_blocks_loop(
     blocks: @[BlockTermSpec],
     idx: u64
 ) -> bool
-    requires idx <= blocks.length
-    terminates by blocks.length - idx
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
 {
     transition idx < blocks.length {
         false -> true,
@@ -112,8 +115,10 @@ machine bsearch_block_loop(
     lo: u64,
     span: u64
 ) -> u64
-    requires lo <= blocks.length
-    requires span <= blocks.length - lo
+    requires lo <=
+    blocks.length
+    requires span <=
+    blocks.length - lo
     terminates by span
 {
     match span == 0u64 {
@@ -177,8 +182,10 @@ machine add_block_edges_loop(
     tidx: u64,
     out: @mutable CfgAdjacency
 ) -> u8
-    requires blocks.length <= MAX_BLOCKS
-    requires src_pos < blocks.length
+    requires
+    blocks.length <= MAX_BLOCKS
+    requires src_pos <
+    blocks.length
     requires tidx <= targets.length
     terminates by targets.length - tidx
 {
@@ -224,9 +231,12 @@ machine build_cfg_blocks_loop(
     found_entry: u64,
     out: @mutable CfgAdjacency
 ) -> u8
-    requires blocks.length <= MAX_BLOCKS
-    requires pos <= blocks.length
-    terminates by blocks.length - pos
+    requires
+    blocks.length <= MAX_BLOCKS
+    requires pos <=
+    blocks.length
+    terminates by
+    blocks.length - pos
 {
     match pos == blocks.length {
         true ->
@@ -380,17 +390,28 @@ machine classify_params_into_loop(
                     match p.access == ACCESS_OWNED {
                         true -> {
                             let owned_cap: u64 = owned_places.length;
-                            match contains_u64_loop(owned_places, owned_count, p.place, 0u64) || owned_count >= owned_cap {
-                                true -> ClassifiedBlockParamsSummary {
+                            match contains_u64_loop(owned_places, owned_count, p.place, 0u64) {
+                                true ->
+                                    ClassifiedBlockParamsSummary {
                                         error: ERR_DUPLICATE_OWNED_HOME,
                                         join_count: joins,
                                         view_count: views,
                                         owned_count: owned_count
                                     },
-                                _ -> {
-                                    owned_places[owned_count] = p.place;
-                                    classify_params_into_loop(params, idx + 1u64, joins, views, owned_places, owned_count + 1u64)
-                                }
+                                _ ->
+                                    match owned_count >= owned_cap {
+                                        true ->
+                                            ClassifiedBlockParamsSummary {
+                                                error: ERR_OWNED_CAPACITY_EXCEEDED,
+                                                join_count: joins,
+                                                view_count: views,
+                                                owned_count: owned_count
+                                            },
+                                        _ -> {
+                                            owned_places[owned_count] = p.place;
+                                            classify_params_into_loop(params, idx + 1u64, joins, views, owned_places, owned_count + 1u64)
+                                        }
+                                    }
                             }
                         },
                         _ ->
@@ -576,8 +597,10 @@ public machine result_qualifications_match_with_scratch(
     match minted_count == 0u64 && callee_count == 0u64 {
         true -> actual_count == 0u64,
         _ ->
-            match (minted_count == 0u64 && callee_count == actual_count && slices_eq_u64_loop(callee_quals, actual, actual_count)
-                    && is_strictly_sorted_u64_loop(actual, 0u64)) {
+            match (minted_count == 0u64 && callee_count == actual_count && slices_eq_u64_loop(callee_quals, actual, actual_count) && is_strictly_sorted_u64_loop(
+                    actual,
+                    0u64
+                )) {
                 true -> true,
                 _ ->
                     match callee_count <= exp_buf.length && minted_count <= exp_buf.length - callee_count && actual_count <= act_buf.length {
@@ -590,8 +613,7 @@ public machine result_qualifications_match_with_scratch(
                                 true -> {
                                     _ = sort_u64_loop(exp_buf, exp_total, 1u64);
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             let exp_len: u64 = dedup_u64_loop(exp_buf, exp_total, 0u64, 0u64);
 
@@ -600,8 +622,7 @@ public machine result_qualifications_match_with_scratch(
                                 true -> {
                                     _ = sort_u64_loop(act_buf, actual_count, 1u64);
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             };
                             let act_len: u64 = dedup_u64_loop(act_buf, actual_count, 0u64, 0u64);
 

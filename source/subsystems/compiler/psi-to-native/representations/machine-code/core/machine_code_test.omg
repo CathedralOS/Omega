@@ -568,6 +568,30 @@ public machine test_encoding_records_and_import_program_join(
         @bufs.imp_b[0u64..2u64]
     );
     require_true(jr_bad.status == |imp|::JOIN_ERR_BODY_CONFLICT && jr_bad.new_len == 2u64);
+
+    // Conflicting duplicates within the incoming slice itself must also fail atomically.
+    bufs.imp_b[0u64] = |imp|::EncodedImportRow {
+        identity_digest: id_c,
+        body_digest: body_1,
+        local_stack_bytes: 0u64
+    };
+    bufs.imp_b[1u64] = |imp|::EncodedImportRow {
+        identity_digest: id_c,
+        body_digest: body_9,
+        local_stack_bytes: 0u64
+    };
+    let jr_intra_bad: |imp|::ImportJoinResult = |imp|::import_program_join(
+        1u32,
+        true,
+        body_1,
+        @mutable bufs.imp_a[..],
+        2u64,
+        1u32,
+        true,
+        body_1,
+        @bufs.imp_b[0u64..2u64]
+    );
+    require_true(jr_intra_bad.status == |imp|::JOIN_ERR_BODY_CONFLICT && jr_intra_bad.new_len == 2u64);
 }
 
 public machine test_fragments_lookup_and_origin_elision(
@@ -840,4 +864,31 @@ public machine test_calls_and_boundary_contracts(
     };
     require_true(|bnd|::boundary_settlements_find_unique_function(@bufs.settle_funcs[0u64..1u64], 5u64).status == |cl|::UNIQUE_FN_OK);
     require_true(|bnd|::boundary_result_is_unit(|bnd|::BOUNDARY_RES_UNIT));
+
+    // Negative twins: unknown exec_kind fails closed even with empty claim slices.
+    let cust_unknown: |bnd|::CustodyDeriveResult = |bnd|::derive_completion_provider_custody(
+        99u8,
+        pe_ok.value,
+        @bufs.claim_sources[0u64..0u64],
+        @bufs.claim_receipts[0u64..0u64],
+        @mutable bufs.custody_out[..]
+    );
+    require_true(!cust_unknown.ok);
+
+    // Negative twins: unknown branch field kind fails closed in compute_field_value / branch_reaches / patch_branch_bytes.
+    let bad_fv: |be|::FieldValueResult = |be|::compute_field_value(99u8, 0u32, 0i64);
+    require_true(bad_fv.status == |be|::PATCH_ERR_INVALID_FIELD);
+    let bad_reach: |be|::ReachResult = |be|::branch_reaches(99u8, 0u32, 0i64);
+    require_true(bad_reach.status == |be|::PATCH_ERR_INVALID_FIELD && !bad_reach.reaches);
+
+    // Negative twins: unknown ImageAddressFields kind fails closed in shifted, unshifted, and encode_identity.
+    let bad_img: |enc|::ImageAddressFields = |enc|::ImageAddressFields { kind: 99u8, offset_a: 16u64, offset_b: 32u64 };
+    require_true(!|enc|::image_address_fields_shifted(bad_img, 4u64).found);
+    require_true(!|enc|::image_address_fields_unshifted(bad_img, 4u64).found);
+    require_true(|enc|::image_address_fields_encode_identity(bad_img).len == 0u64);
+
+    // Negative twins: restore_len > restores.length and opts len > opts.length fail closed.
+    require_true(!|sf|::validate_frame_unwind(48u64, 0u64, 48u64, @bufs.restores[0u64..1u64], 2u64));
+    let bad_rules: |rp|::SelectedLayoutRules = |rp|::select_layout_rules(|rp|::PHASE_FUNCTION_RELATIVE_LAYOUT, @bufs.opts[0u64..1u64], 2u64, |rp|::ARCH_X86_64);
+    require_true(bad_rules.status == |rp|::LAYOUT_CAT_ERR_UNSUPPORTED_SELECTION);
 }

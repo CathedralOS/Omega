@@ -225,8 +225,12 @@ public machine import_program_join(
                         },
                     _ -> {
                         let dup_in_prefix: |lay|::OptIndex = find_first_identity(@incoming[0u64..i], @incoming[i].identity_digest);
-                        match dup_in_prefix.found {
-                            true -> validate_and_count(existing, incoming, i + 1u64, new_count),
+                        match dup_in_prefix.found && dup_in_prefix.index < i {
+                            true ->
+                                match import_row_eq(@incoming[dup_in_prefix.index], @incoming[i]) {
+                                    true -> validate_and_count(existing, incoming, i + 1u64, new_count),
+                                    _ -> |lay|::OptIndex { found: false, index: 0u64 }
+                                },
                             _ -> validate_and_count(existing, incoming, i + 1u64, new_count + 1u64)
                         }
                     }

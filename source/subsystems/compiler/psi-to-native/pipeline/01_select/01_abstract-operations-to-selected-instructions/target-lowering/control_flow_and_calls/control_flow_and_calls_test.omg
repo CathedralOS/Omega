@@ -165,33 +165,101 @@ public machine test_cfg_construction_and_block_params()
     };
     require_true(|cfc|::classify_block_structural_params(@params[0u64..4u64]).error == |cfc|::ERR_DUPLICATE_OWNED_HOME);
 
-    params[3u64] = |cfc|::BlockParamSpec {
-        place: 4u64,
-        access: 99u8,
-        is_address_join: false
-    };
+    params[3u64] = |cfc|::BlockParamSpec { place: 4u64, access: 99u8, is_address_join: false };
     require_true(|cfc|::classify_block_structural_params(@params[0u64..4u64]).error == |cfc|::ERR_INVALID_ACCESS);
 
     // classify_block_structural_params_into lifts the 16-param fixed cap.
     mutable wide_params: [|cfc|::BlockParamSpec; 18];
-    wide_params[0u64] = |cfc|::BlockParamSpec { place: 100u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[1u64] = |cfc|::BlockParamSpec { place: 101u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[2u64] = |cfc|::BlockParamSpec { place: 102u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[3u64] = |cfc|::BlockParamSpec { place: 103u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[4u64] = |cfc|::BlockParamSpec { place: 104u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[5u64] = |cfc|::BlockParamSpec { place: 105u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[6u64] = |cfc|::BlockParamSpec { place: 106u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[7u64] = |cfc|::BlockParamSpec { place: 107u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[8u64] = |cfc|::BlockParamSpec { place: 108u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[9u64] = |cfc|::BlockParamSpec { place: 109u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[10u64] = |cfc|::BlockParamSpec { place: 110u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[11u64] = |cfc|::BlockParamSpec { place: 111u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[12u64] = |cfc|::BlockParamSpec { place: 112u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[13u64] = |cfc|::BlockParamSpec { place: 113u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[14u64] = |cfc|::BlockParamSpec { place: 114u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[15u64] = |cfc|::BlockParamSpec { place: 115u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[16u64] = |cfc|::BlockParamSpec { place: 116u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
-    wide_params[17u64] = |cfc|::BlockParamSpec { place: 117u64, access: |cfc|::ACCESS_OWNED, is_address_join: false };
+    wide_params[0u64] = |cfc|::BlockParamSpec {
+        place: 100u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[1u64] = |cfc|::BlockParamSpec {
+        place: 101u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[2u64] = |cfc|::BlockParamSpec {
+        place: 102u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[3u64] = |cfc|::BlockParamSpec {
+        place: 103u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[4u64] = |cfc|::BlockParamSpec {
+        place: 104u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[5u64] = |cfc|::BlockParamSpec {
+        place: 105u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[6u64] = |cfc|::BlockParamSpec {
+        place: 106u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[7u64] = |cfc|::BlockParamSpec {
+        place: 107u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[8u64] = |cfc|::BlockParamSpec {
+        place: 108u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[9u64] = |cfc|::BlockParamSpec {
+        place: 109u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[10u64] = |cfc|::BlockParamSpec {
+        place: 110u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[11u64] = |cfc|::BlockParamSpec {
+        place: 111u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[12u64] = |cfc|::BlockParamSpec {
+        place: 112u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[13u64] = |cfc|::BlockParamSpec {
+        place: 113u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[14u64] = |cfc|::BlockParamSpec {
+        place: 114u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[15u64] = |cfc|::BlockParamSpec {
+        place: 115u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[16u64] = |cfc|::BlockParamSpec {
+        place: 116u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
+    wide_params[17u64] = |cfc|::BlockParamSpec {
+        place: 117u64,
+        access: |cfc|::ACCESS_OWNED,
+        is_address_join: false
+    };
     mutable wide_owned: [u64; 18];
     let wide_cls: |cfc|::ClassifiedBlockParamsSummary = |cfc|::classify_block_structural_params_into(@wide_params[..], @mutable wide_owned[..]);
     require_true(wide_cls.error == |cfc|::ERR_OK && wide_cls.owned_count == 18u64 && wide_owned[17u64] == 117u64);
@@ -227,13 +295,44 @@ public machine test_calls_owned_args_and_access_lifecycles()
 
     // >16 unsorted qualifications work via caller-provided scratch and fail closed on the 16-element stack wrapper
     let wide_cq: [u64; 17] = [
-        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64,
-        10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64,
+        17u64
     ];
     let wide_minted: [u64; 1] = [18u64];
     let wide_actual: [u64; 18] = [
-        18u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64,
-        9u64, 10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64
+        18u64,
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64,
+        17u64
     ];
     mutable exp_scratch: [u64; 18];
     mutable act_scratch: [u64; 18];
@@ -569,4 +668,31 @@ public machine test_call_contract_opened_args_and_structural_routing()
     require_true(|cr|::result_registers_live_view(true, false));
     require_true(|cr|::result_registers_live_view(false, true));
     require_true(!|cr|::result_registers_live_view(false, false));
+
+    // Invalid argument_access tag must not route as borrowed StorageArgument.
+    mutable invalid_access_facts: |cr|::StructuralArgumentRoutingFacts = projection_facts;
+    invalid_access_facts.argument_access = 99u8;
+    require_true(
+        match |cr|::select_structural_argument_route(invalid_access_facts) {
+            |cr|::StructuralArgumentRoute::StorageArgument -> false,
+            _ -> true
+        }
+    );
+
+    // Distinct ERR_OWNED_CAPACITY_EXCEEDED when owned output slice fills with distinct homes.
+    let two_owned: [|cfc|::BlockParamSpec; 2] = [
+        |cfc|::BlockParamSpec {
+            place: 10u64,
+            access: |cfc|::ACCESS_OWNED,
+            is_address_join: false
+        },
+        |cfc|::BlockParamSpec {
+            place: 20u64,
+            access: |cfc|::ACCESS_OWNED,
+            is_address_join: false
+        }
+    ];
+    mutable one_slot: [u64; 1];
+    let cap_err: |cfc|::ClassifiedBlockParamsSummary = |cfc|::classify_block_structural_params_into(@two_owned[..], @mutable one_slot[..]);
+    require_true(cap_err.error == |cfc|::ERR_OWNED_CAPACITY_EXCEEDED && cap_err.owned_count == 1u64);
 }
