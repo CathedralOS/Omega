@@ -991,6 +991,73 @@ machine emit_selection(
     }
 }
 
+// A range belongs to its indexed parent. It has no independent runtime
+// value. Both the worklist and the emitter read the same selector.
+data Index [copy] {
+    case Element;
+    case Window(bounds: |exprs|::TableRangeExpression);
+}
+
+machine selector(
+    tables: @|trees|::SyntaxTreeTables,
+    index: |rel|::PageHandle
+) -> Index {
+    let id: u64 = index.arena_index as u64;
+    transition id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length {
+        false -> Index::Element,
+        true ->
+            match tables.expressions.nodes[id - 1] {
+                |exprs|::ExpressionNode::Range { expression } -> Index::Window { bounds: expression },
+                _ -> Index::Element
+            }
+    }
+}
+
+machine emit_window(
+    program: @mutable |lpir|::LoweredProgram,
+    block: u32,
+    collection: u32,
+    view: u32,
+    bounds: |exprs|::TableRangeExpression,
+    values: @ExprValueMap
+) -> u32 {
+    let start: u32 = count(program, block, values, bounds.start);
+    let end: u32 = count(program, block, values, bounds.end);
+    transition {
+        (bounds.start.arena_index != 0 && start == 0) || ((bounds.end_inclusive || bounds.end.arena_index != 0) && end == 0) -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+            |lpir|::VALUE_NONE
+        },
+        _ -> {
+            // As in Rust collection_window, inclusive ranges go through
+            // ordinary strict addition and its overflow obligation.
+            let stop: u32 = match bounds.end_inclusive {
+                false -> end,
+                true -> {
+                    let one: u32 = |lpir|::append_inst(program, block, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 1);
+                    |lpir|::append_inst(program, block, |lpir|::OP_ADD, |tside|::TYPE_U64, end, one, 0)
+                }
+            };
+            |lpir|::append_inst(program, block, |lpir|::OP_COLLECTION_WINDOW, view, collection, start, stop as u64)
+        }
+    }
+
+    machine count(
+        program: @mutable |lpir|::LoweredProgram,
+        block: u32,
+        values: @ExprValueMap,
+        bound: |rel|::PageHandle
+    ) -> u32 {
+        let value: u32 = get_expr_val(values, bound);
+        let id: u64 = value as u64;
+        transition {
+            id == 0 || id > program.insts.length || id >(program.inst_count as u64) -> |lpir|::VALUE_NONE,
+            program.insts[id - 1].type_id == |tside|::TYPE_U64 -> value,
+            _ -> |lpir|::append_inst(program, block, |lpir|::OP_CAST, |tside|::TYPE_U64, value, 0, 0)
+        }
+    }
+}
+
 machine finish_lower_expr(
     source: @[u8],
     decoded: @[u8],
@@ -1124,7 +1191,19 @@ machine finish_lower_expr(
                                 },
                                 |exprs|::ExpressionNode::Borrow { expression } -> {
                                     let target_val: u32 = get_expr_val(val_map, expression.target);
-                                    |lpir|::append_inst(program, block_id, |lpir|::OP_BORROW, expr_ty, target_val, expression.access as u32, 0u64)
+                                    let id: u64 = target_val as u64;
+                                    // The direct syntax @xs[a..b] denotes the view itself.
+                                    match id > 0 && id <= program.insts.length && program.insts[id - 1].op == |lpir|::OP_COLLECTION_WINDOW {
+                                        false -> |lpir|::append_inst(program, block_id, |lpir|::OP_BORROW, expr_ty, target_val, expression.access as u32, 0u64),
+                                        true ->
+                                            match expression.access == 0 && program.insts[id - 1].type_id == expr_ty {
+                                                true -> target_val,
+                                                false -> {
+                                                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0);
+                                                    |lpir|::VALUE_NONE
+                                                }
+                                            }
+                                    }
                                 },
                                 |exprs|::ExpressionNode::Binary { expression } -> {
                                     let lhs_val: u32 = get_expr_val(val_map, expression.left);
@@ -1181,8 +1260,18 @@ machine finish_lower_expr(
                                 },
                                 |exprs|::ExpressionNode::Member { value } -> {
                                     let recv_val: u32 = get_expr_val(val_map, value.receiver);
-                                    let field_offset: u32 = member_field_offset(typed, prepared, slot, program);
-                                    |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_READ, expr_ty, recv_val, field_offset, 0u64)
+                                    let ty: u32 = |tside|::reference_carrier(@typed.pool, get_expr_type(typed, value.receiver));
+                                    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+                                    // Typing admits exactly one built-in collection member.
+                                    // An ordinary record field named length has its own symbol.
+                                    match (kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY) && typed.member_fields[slot] == 0
+                                            && expr_ty == |tside|::TYPE_U64 {
+                                        true -> |lpir|::append_inst(program, block_id, |lpir|::OP_COLLECTION_LENGTH, expr_ty, recv_val, 0, 0),
+                                        false -> {
+                                            let field_offset: u32 = member_field_offset(typed, prepared, slot, program);
+                                            |lpir|::append_inst(program, block_id, |lpir|::OP_FIELD_READ, expr_ty, recv_val, field_offset, 0u64)
+                                        }
+                                    }
                                 },
                                 |exprs|::ExpressionNode::StructLiteral { value } -> {
                                     let constructor: u32 = resolved.expr_syms[slot];
@@ -1207,8 +1296,13 @@ machine finish_lower_expr(
                                 },
                                 |exprs|::ExpressionNode::Indexed { expression } -> {
                                     let coll_val: u32 = get_expr_val(val_map, expression.collection);
-                                    let idx_val: u32 = get_expr_val(val_map, expression.index);
-                                    |lpir|::append_inst(program, block_id, |lpir|::OP_INDEX_READ, expr_ty, coll_val, idx_val, 0u64)
+                                    match selector(tables, expression.index) {
+                                        Index::Window { bounds } -> emit_window(program, block_id, coll_val, expr_ty, bounds, val_map),
+                                        Index::Element -> {
+                                            let idx_val: u32 = get_expr_val(val_map, expression.index);
+                                            |lpir|::append_inst(program, block_id, |lpir|::OP_INDEX_READ, expr_ty, coll_val, idx_val, 0u64)
+                                        }
+                                    }
                                 },
                                 |exprs|::ExpressionNode::Call { value } -> {
                                     let selected: |pside|::CallTarget = prepared.calls[slot].target;
@@ -2150,7 +2244,13 @@ machine drain_lower_worklist(
                                                                 |exprs|::ExpressionNode::ArrayLiteral { elements } ->
                                                                     push_expr_handles(tables, elements, stack, program),
                                                                 |exprs|::ExpressionNode::Indexed { expression } -> {
-                                                                    push_work(stack, WORK_EXPR_EXPAND, expression.index, 0u32, program);
+                                                                    match selector(tables, expression.index) {
+                                                                        Index::Window { bounds } -> {
+                                                                            push_work(stack, WORK_EXPR_EXPAND, bounds.end, 0, program);
+                                                                            push_work(stack, WORK_EXPR_EXPAND, bounds.start, 0, program);
+                                                                        },
+                                                                        Index::Element -> push_work(stack, WORK_EXPR_EXPAND, expression.index, 0, program)
+                                                                    };
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.collection, 0u32, program);
                                                                 },
                                                                 |exprs|::ExpressionNode::Block { value } -> {
