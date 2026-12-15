@@ -1,4 +1,6 @@
 use validation.omg as cap;
+use build_section.omg as section;
+use {wire}/record_views.omg as views;
 
 public trait CliArgumentPoliciesTests {
     machine run()
@@ -16,6 +18,57 @@ machine assert_true(
             crash Trap;
         }
     }
+}
+
+public machine test_build_and_run_sections_preserve_literal_tokens()
+    satisfies CliArgumentPoliciesTests::run
+    crashes? Trap
+{
+    mutable cursor: |section|::Cursor = |section|::Cursor { .. };
+    mutable fields: [|views|::FieldSpan; 6];
+    mutable pool: [u8; 31];
+    assert_true(|section|::take("--verbose", true, @mutable cursor, @mutable fields[..], @mutable pool[..]) in |section|::Step::Retained);
+    assert_true(|section|::take("", true, @mutable cursor, @mutable fields[..], @mutable pool[..]) in |section|::Step::Retained);
+    assert_true(|section|::take("--verbose", true, @mutable cursor, @mutable fields[..], @mutable pool[..]) in |section|::Step::Retained);
+    assert_true(|section|::take("two words", true, @mutable cursor, @mutable fields[..], @mutable pool[..]) in |section|::Step::Retained);
+    assert_true(|section|::take("\xc3\xa9", true, @mutable cursor, @mutable fields[..], @mutable pool[..]) in |section|::Step::Retained);
+    assert_true(|section|::take("--", true, @mutable cursor, @mutable fields[..], @mutable pool[..]) in |section|::Step::Guest);
+    assert_true(cursor.count == 5 && cursor.used == 29);
+    assert_true(|section|::take("--", false, @mutable cursor, @mutable fields[..], @mutable pool[..]) in |section|::Step::Retained);
+    assert_true(cursor.count == 6 && cursor.used == 31);
+    assert_true(|views|::view_bytes_equal(@pool[..], fields[0], "--verbose"));
+    assert_true(fields[1].offset == 9 && fields[1].length == 0);
+    assert_true(|views|::view_bytes_equal(@pool[..], fields[2], "--verbose"));
+    assert_true(|views|::view_bytes_equal(@pool[..], fields[3], "two words"));
+    assert_true(|views|::view_bytes_equal(@pool[..], fields[4], "\xc3\xa9"));
+    assert_true(|views|::view_bytes_equal(@pool[..], fields[5], "--"));
+}
+
+public machine test_refused_section_token_leaves_the_live_prefix_unchanged()
+    satisfies CliArgumentPoliciesTests::run
+    crashes? Trap
+{
+    mutable cursor: |section|::Cursor = |section|::Cursor { .. };
+    mutable fields: [|views|::FieldSpan; 2];
+    mutable pool: [u8; 2];
+    assert_true(|section|::take("x", false, @mutable cursor, @mutable fields[..], @mutable pool[..]) in |section|::Step::Retained);
+    match |section|::take("\xff", false, @mutable cursor, @mutable fields[..], @mutable pool[..]) {
+        |section|::Step::Refused { issue } -> assert_true(issue in |section|::Issue::InvalidUtf8),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |section|::take("\0", true, @mutable cursor, @mutable fields[..], @mutable pool[..]) {
+        |section|::Step::Refused { issue } -> assert_true(issue in |section|::Issue::Nul),
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|section|::take("xy", false, @mutable cursor, @mutable fields[..], @mutable pool[..]) in |section|::Step::Refused);
+    assert_true(|section|::take("", true, @mutable cursor, @mutable fields[..1], @mutable pool[..]) in |section|::Step::Refused);
+    assert_true(cursor.count == 1 && cursor.used == 1 && |views|::view_bytes_equal(@pool[..], fields[0], "x"));
+    assert_true(|section|::take("y", true, @mutable cursor, @mutable fields[..], @mutable pool[..]) in |section|::Step::Retained);
+    assert_true(cursor.count == 2 && cursor.used == 2 && |views|::view_bytes_equal(@pool[..], fields[1], "y"));
 }
 
 public machine test_token_and_directory_mapping_policies()

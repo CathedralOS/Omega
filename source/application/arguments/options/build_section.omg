@@ -1,0 +1,71 @@
+// arguments/arguments.rs::take_section. After the opening separator all
+// tokens are literal. Only run can switch recipients at a second separator.
+use {omega}/language/core/collections/byte_observation.omg as observation;
+use {wire}/codec_bytes.omg as storage;
+use {wire}/record_views.omg as views;
+
+public data Cursor [copy] {
+    count: u64;
+    used: u64;
+}
+
+public data Step [copy] {
+    case Retained;
+    case Guest;
+    case Refused(issue: Issue);
+}
+
+public data Issue [copy] {
+    case BeforeRoot(short: bool);
+    case Saved;
+    case InvalidUtf8;
+    case Nul;
+    case Capacity;
+}
+
+// The byte pool is dense. Equal offsets are significant for empty tokens.
+// A rejected token must leave both live prefixes unchanged.
+public machine take(
+    token: @[u8],
+    stop_at_guest: bool,
+    cursor: @mutable Cursor,
+    spans: @mutable [|views|::FieldSpan],
+    pool: @mutable [u8]
+) -> Step {
+    let index: u64 = cursor.count;
+    let start: u64 = cursor.used;
+    transition {
+        stop_at_guest && token.length == 2 && token[0] == 45u8 && token[1] == 45u8 -> Step::Guest,
+        !|observation|::valid_utf8(token) -> Step::Refused { issue: Issue::InvalidUtf8 },
+        !|observation|::no_nul(token) -> Step::Refused { issue: Issue::Nul },
+        index >= spans.length -> Step::Refused { issue: Issue::Capacity },
+        _ -> {
+            let written: |storage|::WriteResult = |storage|::write_bytes(pool, start, token);
+            transition written.ok {
+                false -> Step::Refused { issue: Issue::Capacity },
+                true -> {
+                    spans[index] = |views|::FieldSpan { offset: start, length: token.length };
+                    cursor.count = index + 1;
+                    cursor.used = written.next_pos;
+                    Step::Retained
+                }
+            }
+        }
+    }
+}
+
+public machine diagnostic(
+    issue: Issue
+) -> @[u8] {
+    match issue {
+        Issue::BeforeRoot { short } ->
+            match short {
+                true -> "-- must follow the Build source path",
+                false -> "--build-args must follow the Build source path"
+            },
+        Issue::Saved -> "--build-args requires a source Build",
+        Issue::InvalidUtf8 -> "Build arguments must be UTF-8",
+        Issue::Nul -> "Build arguments cannot contain NUL",
+        Issue::Capacity -> "Build arguments exceed hosted storage"
+    }
+}
