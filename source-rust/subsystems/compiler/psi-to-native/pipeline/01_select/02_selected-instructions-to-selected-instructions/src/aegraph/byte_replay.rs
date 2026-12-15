@@ -810,6 +810,14 @@ fn compare_production_traces() {
         if audit_shifts {
             coverage.shift_catalog = Some(Default::default());
         }
+        if let Some(image) = std::env::var_os("OMEGA_DAG_MACHO_IMAGE") {
+            assert_eq!(
+                std::env::split_paths(&traces).count(),
+                1,
+                "expected one trace per image"
+            );
+            coverage.require_image(image.into());
+        }
         let mut failures = 0;
         let input = BufReader::new(std::fs::File::open(&path).unwrap());
         for (offset, line) in input.lines().enumerate() {
