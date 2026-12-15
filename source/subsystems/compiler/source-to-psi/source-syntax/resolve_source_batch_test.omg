@@ -369,3 +369,42 @@ public machine test_measure_is_not_silently_dropped_during_resolution()
         }
     };
 }
+
+public machine test_requires_facts_bind_before_machine_locals()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine f(x: u64) requires x >= 10 && x <= 100 {} machine g(x: u64) requires x < 20 requires x > 0 {}";
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    let x: u32 = |side|::lookup_name_id(@symbols.names, "x");
+    let a: u32 = |side|::lookup_lexical(
+        @symbols,
+        |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "f"), |side|::NS_VALUE),
+        x,
+        |side|::NS_VALUE
+    );
+    let b: u32 = |side|::lookup_lexical(
+        @symbols,
+        |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "g"), |side|::NS_VALUE),
+        x,
+        |side|::NS_VALUE
+    );
+    check(a != 0 && b != 0 && a != b);
+    check(symbols.expr_syms[0] == a && symbols.expr_syms[3] == a);
+    check(symbols.expr_syms[7] == b && symbols.expr_syms[10] == b);
+
+    file.roots.clauses.items[0].facts.start.generation = 0;
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+    let later_source: @[u8] = "machine f() requires later > 0 { let later: u64 = 1; }";
+    check(|syntax|::parse_text(later_source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(later_source, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+    file.roots.clauses.used = 0;
+    |resolve_batch|::resolve_parsed_file(later_source, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_INVALID_HANDLE);
+}
