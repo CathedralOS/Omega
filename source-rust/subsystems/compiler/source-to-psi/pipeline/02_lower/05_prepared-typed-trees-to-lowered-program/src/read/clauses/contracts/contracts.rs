@@ -387,6 +387,7 @@ pub(in crate::read) fn formal_place(
 mod bytes_and_comparisons;
 mod family_alternatives;
 mod identity;
+mod natural_identity;
 mod projections;
 mod reading;
 

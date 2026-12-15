@@ -673,6 +673,18 @@ impl Program<'_> {
         {
             return self.float_meaning_identity(id, scope, left, right);
         }
+        if !self.mathematical
+            && self.typed.core_vocabulary(subject_type)
+                == Some(language_core::core_vocabulary::CoreVocabulary::ProofNatural)
+        {
+            let left = self
+                .clause_term(id, scope, left, ClauseUse::Natural)?
+                .integer(id)?;
+            let right = self
+                .clause_term(id, scope, right, ClauseUse::Natural)?
+                .integer(id)?;
+            return mathematical_relation(BinaryOperator::Equal, left, right, id);
+        }
         // The mathematical signature owns recursive data and records containing it.
         // A runtime contract can state an Identity over that data, but its terms
         // need a mathematical interpretation before the checker can judge them.

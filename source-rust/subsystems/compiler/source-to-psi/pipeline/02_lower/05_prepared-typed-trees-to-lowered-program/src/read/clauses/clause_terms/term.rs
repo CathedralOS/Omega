@@ -95,6 +95,22 @@ impl Program<'_> {
             usage = slot.expect("usage preserved when match is conditional");
         }
 
+        if matches!(usage, ClauseUse::Natural) {
+            let ExpressionNode::Cast(cast) = table.expression(expression) else {
+                return Err(unavailable(
+                    "natural identity without an exact integer conversion",
+                ));
+            };
+            if !self.exact_natural_cast(cast) {
+                return Err(violation("expected an exact conversion to core Nat"));
+            }
+            let term = self
+                .clause_term(id, scope, cast.value, ClauseUse::Integer)?
+                .integer(id)?;
+            Self::check_natural_formation(id, &term)?;
+            return Ok(ClauseTerm::Integer(term));
+        }
+
         let build_zero = |program: &mut Self,
                           root_ty: ValueType,
                           zero_origin: SourceOrigin|
