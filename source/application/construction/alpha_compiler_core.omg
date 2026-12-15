@@ -4333,6 +4333,48 @@ public machine check_selector(
 }
 
 // Each pattern literal must fit the original subject, even in a later arm.
+// A small untyped subject defaults to a byte. A pattern must not
+// infer a wider carrier from its own declaration. Keep uncertain
+// wide or negated literal subjects out of this path.
+machine pattern_subject(
+    kind: u64
+) -> u64 {
+    transition {
+        small_literal(kind) || kind == BOUNDED_BYTE -> SCALAR_U8,
+        kind == EXPR_U64_ONLY || kind == NEGATED_I32 || negative_i32(kind) -> 0,
+        _ -> scalar_shape(kind)
+    }
+}
+
+// A qualified pattern names a typed constant. Its value fitting the
+// subject is insufficient if it was declared with a different carrier.
+public machine constant_pattern(
+    st: @mutable CompilerState,
+    subject: u64
+) -> u64 {
+    next_tok(st);
+    let unit: u64 = qualified_unit(st);
+    expect(st, TK_IDENT);
+    expect(st, TK_PIPE);
+    expect(st, TK_DCOLON);
+    let ci: u64 = find_const(st, st.tok_start, st.tok_len, unit);
+    expect(st, TK_IDENT);
+    transition ci < MAX_CONSTS {
+        true -> {
+            let shape: u64 = scalar_shape(st.c_kind[ci] as u64);
+            match shape >= SCALAR_U8 && shape <= SCALAR_U64 && pattern_subject(subject) == shape {
+                true -> {},
+                _ -> set_err(st, ERR_TYPING)
+            };
+            st.c_val[ci]
+        },
+        _ -> {
+            set_err(st, ERR_RESOLUTION);
+            0
+        }
+    }
+}
+
 public machine check_integer_pattern(
     st: @mutable CompilerState,
     subject: u64,

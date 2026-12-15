@@ -763,6 +763,7 @@ def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
         verify_entry_units(binary, gen2_exe)
         verify_service_imports(binary, gen2_exe)
         verify_file_calls(binary, gen2_exe)
+        verify_pattern_constants(binary, gen2_exe)
         verify_file_records(binary, gen2_exe)
         verify_file_constants(binary, gen2_exe)
         verify_byte_guarantees(binary, gen2_exe)
@@ -1192,6 +1193,44 @@ def verify_file_records(native: Path, rebuilt: Path) -> None:
             check_resolution(native, rebuilt, packet, status, 42 if not status else None, source)
 
 
+def verify_pattern_constants(native: Path, rebuilt: Path) -> None:
+    """Resolve integer patterns by file, visibility and declared scalar type."""
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases/transition_constants"
+    refusals = {
+        "bare": 249, "boolean": 249, "narrow": 249, "private": 248, "missing": 248,
+        "unknown": 248, "nofallback": 250, "cycle": 250, "bad": 249, "constname": 248,
+    }
+    for name, packet, outcome, expected in fixture_rows(directory):
+        # Typed literal subjects and computed constant declarations are separate features.
+        if name in ("fold", "matchfold", "expression"):
+            continue
+        status = refusals[name] if outcome == "refuse" else 0
+        check_resolution(native, rebuilt, packet, status, expected if not status else None, name)
+
+    for form, subject, arms, status in (
+        ("transition", "7", "|api|::W -> 42, _ -> 3", 249),
+        ("transition", "7", "|api|::N -> 42, |api|::W -> 2, _ -> 3", 249),
+        ("transition", "256", "|api|::W -> 42, _ -> 3", 249),
+        ("transition", "7 as u32", "|api|::W -> 42, _ -> 3", 0),
+        ("match", "7", "|api|::W -> 42, _ -> 3", 249),
+        ("transition", "7", "|api|::N -> 42, _ -> 3", 0),
+        ("transition", "7 as u8", "|api|::N -> 42, _ -> 3", 0),
+        ("transition", "7 as u32", "|api|::N -> 42, _ -> 3", 249),
+        ("transition", "7 as u8", "6 -> 2, |api|::N -> 42, _ -> 3", 0),
+        ("transition", "7 as u8", "6 -> 2, |api|::OTHER -> 42, _ -> 3", 248),
+        ("transition", "7 as u8", "|api|::N -> 42, |api|::OTHER -> 2, _ -> 3", 248),
+        ("match", "7 as u8", "|api|::N -> 42, _ -> 3", 0),
+        ("match", "7 as u8", "|api|::N -> 42, false -> 3", 250),
+        ("match", "7 as u8", "|api|::N -> 42, true -> 3", 250),
+        ("match", "7 as u8", "|api|::N -> 42", 250),
+    ):
+        source = f"use api.omg; const N: u8 = 6; machine main() -> u8 {{ {form} {subject} {{ {arms} }} }}"
+        files = [(0, "main.omg", source.encode()), (0, "api.omg", b"const N: u8 = 7; const W: u32 = 7;")]
+        for entry, ordered in enumerate((files, files[::-1])):
+            packet = encode_packet([("app", 0)], [], ordered, entry, "main")
+            check_resolution(native, rebuilt, packet, status, 42 if not status else None, source)
+
+
 def verify_file_calls(native: Path, rebuilt: Path) -> None:
     """Bind qualified calls to the named file in the caller's package scope."""
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
@@ -1612,6 +1651,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_entry_units(binary, g2_exe)
         verify_service_imports(binary, g2_exe)
         verify_file_calls(binary, g2_exe)
+        verify_pattern_constants(binary, g2_exe)
         verify_file_records(binary, g2_exe)
         verify_file_constants(binary, g2_exe)
         verify_byte_guarantees(binary, g2_exe)
