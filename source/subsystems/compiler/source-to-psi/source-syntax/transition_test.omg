@@ -8,6 +8,7 @@ use {syntax_trees_text}/relocation.omg as spans;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/expressions/values.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 
 public trait TransitionTests {
     machine run()
@@ -284,6 +285,153 @@ public machine test_tuple_transition_bindings_end_before_the_wildcard_target()
     check(file.roots.tables.expressions.nodes[4] in |values|::ExpressionNode::Member);
     check(file.roots.tables.expressions.nodes[5] in |values|::ExpressionNode::Member);
     check(file.roots.tables.expressions.nodes[6] in |values|::ExpressionNode::Name);
+}
+
+public machine test_positional_transition_keeps_the_guard_on_the_single_pattern()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine choose() { transition packet { (_, payload, ..) if payload -> payload, () -> 0, (limit) -> 1, _ -> payload } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
+    let dispatches: @|flow|::DispatchPage = @file.roots.tables.statements.dispatches;
+    check(dispatches.used.arms == 4 && dispatches.used.patterns == 3 && table.match_field_count == 3);
+    check(dispatches.arms[0].guard in |flow|::TransitionGuardNode::Always);
+    check(dispatches.patterns[0].capture.arena_index == 1);
+    match file.roots.tables.statements.dispatches.patterns[0].pattern {
+        |values|::MatchPattern::Destructure { pattern } -> {
+            check(pattern.has_rest && pattern.fields.count == 3 && pattern.head.arena_index == 0);
+            positional_projection(table, pattern.guard, 1u32, 1u32);
+        },
+        _ -> check(false)
+    };
+    positional_projection(table, value_target(file.roots.tables.statements.targets[0]), 1u32, 1u32);
+    match file.roots.tables.statements.dispatches.patterns[1].pattern {
+        |values|::MatchPattern::Destructure { pattern } -> check(pattern.fields.count == 0 && !pattern.has_rest),
+        _ -> check(false)
+    };
+    check(dispatches.patterns[2].pattern in |values|::MatchPattern::Value);
+    check(dispatches.arms[3].patterns.count == 0);
+    check(expression_node(table, value_target(file.roots.tables.statements.targets[3])) in |values|::ExpressionNode::Name);
+}
+
+public machine test_positional_transition_tuple_defers_bindings_until_the_guard()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine choose() { transition (packet, state) { ((_, payload), (ready,)) if ready -> payload, ((payload,), Status { code: payload }) -> payload, _ -> payload } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    let table: @|values|::ExpressionTable = @file.roots.tables.expressions;
+    let dispatches: @|flow|::DispatchPage = @file.roots.tables.statements.dispatches;
+    check(dispatches.used.arms == 3 && dispatches.used.patterns == 4 && table.match_field_count == 5);
+    check(dispatches.patterns[0].capture.arena_index == 1 && dispatches.patterns[1].capture.arena_index == 2);
+    match file.roots.tables.statements.dispatches.arms[0].guard {
+        |flow|::TransitionGuardNode::When { condition } -> positional_projection(table, condition, 2u32, 0u32),
+        _ -> check(false)
+    };
+    positional_projection(table, value_target(file.roots.tables.statements.targets[0]), 1u32, 1u32);
+    positional_projection(table, value_target(file.roots.tables.statements.targets[1]), 1u32, 0u32);
+    match file.roots.tables.expressions.match_fields[4].action {
+        |values|::MatchFieldAction::Equal { value } -> check(expression_node(table, value) in |values|::ExpressionNode::Name),
+        _ -> check(false)
+    };
+    check(expression_node(table, value_target(file.roots.tables.statements.targets[2])) in |values|::ExpressionNode::Name);
+}
+
+machine value_target(
+    target: |flow|::TransitionTargetNode
+) -> |spans|::PageHandle
+    crashes? Trap
+{
+    transition target {
+        |flow|::TransitionTargetNode::Value { expression } -> expression,
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine expression_node(
+    table: @|values|::ExpressionTable,
+    handle: |spans|::PageHandle
+) -> |values|::ExpressionNode
+    crashes? Trap
+{
+    let index: u64 = handle.arena_index as u64;
+    transition index > 0 && index <= table.count && index <= table.nodes.length {
+        true -> table.nodes[index - 1],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine positional_projection(
+    table: @|values|::ExpressionTable,
+    read: |spans|::PageHandle,
+    capture: u32,
+    position: u32
+)
+    crashes? Trap
+{
+    match expression_node(table, read) {
+        |values|::ExpressionNode::Member { value } -> {
+            check(value.member.owned_len == 0 && value.selector.tag == |semantics|::PATTERN_SELECTOR_POSITION && value.selector.position == position);
+            match expression_node(table, value.receiver) {
+                |values|::ExpressionNode::SavedSubject { value as saved } -> check(saved.capture.arena_index == capture && saved.pattern_head.arena_index == 0),
+                _ -> check(false)
+            };
+        },
+        _ -> check(false)
+    };
+}
+
+public machine test_positional_transition_refuses_invalid_components_and_duplicate_bindings()
+    satisfies TransitionTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    rejected(
+        @mutable file,
+        "machine choose() { transition packet { (item, item) -> 0 } }",
+        "pattern binding `item` is introduced more than once in this pattern"
+    );
+    rejected(
+        @mutable file,
+        "machine choose() { transition (packet, state) { ((item,), Status { code as item }) -> 0 } }",
+        "tuple destructure binding `item` is introduced by more than one subject; rename one binding with `as`"
+    );
+    rejected(
+        @mutable file,
+        "machine choose() { transition packet { (.., item) -> 0 } }",
+        "`..` waives the remaining components, so it is the last thing in a positional pattern"
+    );
+    rejected(
+        @mutable file,
+        "machine choose() { transition (packet, state) { ((item,), (1,)) -> 0 } }",
+        "positional patterns only allow bindings, `_`, or a trailing `..`; use `Type { field: value, .. }` to match a field value"
+    );
+
+    machine rejected(
+        file: @mutable |syntax|::ParsedText,
+        source: @[u8],
+        message: @[u8]
+    )
+        crashes? Trap
+    {
+        match |syntax|::parse_text(source, file) {
+            |syntax|::ParseResult::Parse { error } -> {
+                mutable bytes: [u8; 128];
+                let size: u64 = |expected|::error_message(source, error, @mutable bytes[..]);
+                check(|keywords|::lexeme_equals(@bytes[..size], message));
+            },
+            _ -> check(false)
+        };
+        check(file.roots.tables.statements.dispatches.used.patterns == 0 && file.roots.tables.statements.dispatches.used.arms == 0);
+        check(file.roots.tables.expressions.match_field_count == 0 && file.roots.tables.expressions.subject_count == 0);
+    }
 }
 
 public machine test_named_transition_fields_and_tuple_scope()

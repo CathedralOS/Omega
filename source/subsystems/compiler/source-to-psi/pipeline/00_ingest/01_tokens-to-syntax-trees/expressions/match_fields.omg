@@ -296,12 +296,17 @@ public machine bind_row(
     let subject: u64 = frame.subjects.start.arena_index as u64;
     transition {
         offset == (frame.subjects.count as u64) -> true,
+        subject + offset > 4294967295 -> false,
         offset >= |values|::MATCH_ARM_CAPACITY || first == 0 || subject == 0 || first + offset - 1 >= table.patterns.length -> false,
         _ -> {
             let component: |values|::MatchPattern = table.patterns[first + offset - 1];
             let bound: bool = match component {
                 |values|::MatchPattern::Destructure { pattern } -> {
-                    bind_component(source, table, pending, frame, pattern, subject + offset)
+                    let capture: |rel|::PageHandle = |rel|::PageHandle {
+                        arena_index: (subject + offset) as u32,
+                        generation: frame.subjects.start.generation
+                    };
+                    bind_component(source, table, pending, frame, pattern, capture)
                 },
                 _ -> true
             };
@@ -313,49 +318,32 @@ public machine bind_row(
     }
 }
 
-machine bind_component(
+public machine bind_component(
     source: @[u8],
     table: @mutable |values|::ExpressionTable,
     pending: @mutable |arms|::Pending,
     frame: @mutable |arms|::Frame,
     pattern: |values|::TableDestructurePattern,
-    subject: u64
+    capture: |rel|::PageHandle
 ) -> bool {
     let binding: u64 = pattern.subject_binding.arena_index as u64;
-    transition subject <= 4294967295 {
-        false -> false,
-        true -> {
-            let capture: |rel|::PageHandle = |rel|::PageHandle {
-                arena_index: subject as u32,
-                generation: frame.subjects.start.generation
-            };
-            let saved: |rel|::PageHandle = |arms|::save_subject(table, capture, pattern.head);
-            transition {
-                saved.arena_index == 0 -> false,
-                binding == 0 ->
-                    bind_row_fields(
-                        source,
-                        pending,
-                        frame,
-                        saved,
-                        @table.match_fields[..],
-                        pattern.fields.start.arena_index as u64,
-                        pattern.fields.count as u64
-                    ),
-                binding <= table.spans.length -> {
-                    let name: |rel|::SyntaxSpan = table.spans[binding - 1].span;
-                    name.start <= name.end && name.end <= 4294967295 && bind_name(
-                        source,
-                        pending,
-                        frame,
-                        saved,
-                        0,
-                        |tokens|::TokenSpan { start: name.start as u32, end: name.end as u32 }
-                    )
-                },
-                _ -> false
-            }
-        }
+    let saved: |rel|::PageHandle = |arms|::save_subject(table, capture, pattern.head);
+    transition {
+        saved.arena_index == 0 -> false,
+        binding == 0 ->
+            bind_row_fields(source, pending, frame, saved, @table.match_fields[..], pattern.fields.start.arena_index as u64, pattern.fields.count as u64),
+        binding <= table.spans.length -> {
+            let name: |rel|::SyntaxSpan = table.spans[binding - 1].span;
+            name.start <= name.end && name.end <= 4294967295 && bind_name(
+                source,
+                pending,
+                frame,
+                saved,
+                0,
+                |tokens|::TokenSpan { start: name.start as u32, end: name.end as u32 }
+            )
+        },
+        _ -> false
     }
 }
 
