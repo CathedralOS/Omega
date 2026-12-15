@@ -2306,7 +2306,7 @@ public machine check_blocking(
                         true -> set_err(st, ERR_CHECKING),
                         _ -> {
                             let head: u64 = st.incoming[target];
-                            mark_callers(st, head);
+                            mark_callers(st, head, MAX_FIXUPS);
                         }
                     };
                 },
@@ -2318,20 +2318,23 @@ public machine check_blocking(
     }
 }
 
+// Each link must point strictly backwards. Keep the independent step
+// bound explicit so the bootstrap checker can verify termination.
 machine mark_callers(
     st: @mutable CompilerState,
-    head: u64
+    head: u64,
+    fuel: u64
 )
-    terminates by head
+    terminates by fuel
 {
     transition {
         head == 0 || st.err != ERR_OK -> {},
-        head <= MAX_FIXUPS -> {
+        head <= MAX_FIXUPS && fuel > 0 -> {
             let link: u64 = st.fx_pos[head - 1] / OUT_CAP;
             let prior: u64 = link / MAX_MACHINES;
             mark_blocking(st, link % MAX_MACHINES);
             transition prior < head {
-                true -> mark_callers(st, prior),
+                true -> mark_callers(st, prior, fuel - 1),
                 _ -> set_err(st, ERR_CAPACITY)
             }
         },
