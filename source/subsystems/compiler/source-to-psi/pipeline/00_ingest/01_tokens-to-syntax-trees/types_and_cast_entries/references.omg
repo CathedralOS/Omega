@@ -65,6 +65,8 @@ data Embedded [copy] {
 }
 
 data Probe [copy] {
+    static_count: u64;
+    static_depth: u64;
     request: Embedded;
     constraints: u64;
     cursor: |input|::ParserCursor;
@@ -888,6 +890,8 @@ public machine initialize(
     stack.expressions.match_fields.used = 0;
     stack.expressions.matches.bound = 0;
     stack.expressions.field_lists = |expressions|::ExpressionLists { page_used: fields, .. };
+    stack.expressions.static_lists.count = 0;
+    stack.expressions.static_lists.depth = 0;
     stack.expressions.lists = |expressions|::ExpressionLists { .. };
     stack.expressions.goal = |expressions|::Goal::Expression;
 }
@@ -1010,6 +1014,8 @@ machine begin_probe(
         matches: stack.expressions.matches.used,
         match_fields: stack.expressions.match_fields.used,
         bound: stack.expressions.matches.bound,
+        static_count: stack.expressions.static_lists.count,
+        static_depth: stack.expressions.static_lists.depth,
         lists: stack.expressions.lists
     }
 }
@@ -1030,6 +1036,8 @@ machine rewind_probe(
     stack.expressions.matches.used = probe.matches;
     stack.expressions.match_fields.used = probe.match_fields;
     stack.expressions.matches.bound = probe.bound;
+    stack.expressions.static_lists.count = probe.static_count;
+    stack.expressions.static_lists.depth = probe.static_depth;
     stack.expressions.lists = probe.lists;
 }
 
