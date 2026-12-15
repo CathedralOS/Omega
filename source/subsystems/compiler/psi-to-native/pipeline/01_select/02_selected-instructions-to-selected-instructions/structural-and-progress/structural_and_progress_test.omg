@@ -173,6 +173,45 @@ public machine test_structural_references_resolve(
         @mutable bufs.defined[..]
     );
     require_true(bad_origin == |sv|::REF_ERR_BAD_ORIGIN);
+    bufs.origins[0u64].kind = |sv|::ORIGIN_INST;
+
+    // Dirty scratch positive twin: stale `true` flags in `defined` must be cleared before marking.
+    bufs.defined[0u64] = true;
+    bufs.defined[1u64] = true;
+    bufs.defined[2u64] = true;
+    bufs.defined[3u64] = true;
+    let dirty_ok: u8 = |sv|::references_resolve(
+        true,
+        2u64,
+        0u32,
+        @bufs.inst_refs[..],
+        @bufs.op_vregs[..],
+        @bufs.succ_blocks[..],
+        @bufs.origins[..],
+        @bufs.call_mem_ids[..],
+        @mutable bufs.defined[..]
+    );
+    require_true(dirty_ok == |sv|::REF_OK);
+
+    // Dirty scratch negative twin: stale `defined[3] = true` must not hide missing call ID 3.
+    bufs.call_mem_ids[1u64] = 3u32;
+    bufs.defined[0u64] = true;
+    bufs.defined[1u64] = true;
+    bufs.defined[2u64] = true;
+    bufs.defined[3u64] = true;
+    let dirty_missing: u8 = |sv|::references_resolve(
+        true,
+        2u64,
+        0u32,
+        @bufs.inst_refs[..],
+        @bufs.op_vregs[..],
+        @bufs.succ_blocks[..],
+        @bufs.origins[..],
+        @bufs.call_mem_ids[..],
+        @mutable bufs.defined[..]
+    );
+    require_true(dirty_missing == |sv|::REF_ERR_MISSING_CALL_OR_MEM);
+    bufs.call_mem_ids[1u64] = 2u32;
 }
 
 public machine test_call_reachability_and_promotion_invariants(
@@ -379,6 +418,56 @@ public machine test_call_reachability_and_promotion_invariants(
         @mutable before_scratch[..],
         @mutable after_scratch[..]
     ));
+
+    // Dirty scratch positive twin for calls_and_entry_unchanged: stale `true` entries in `used` must be cleared.
+    bufs.used[0u64] = true;
+    bufs.used[1u64] = true;
+    bufs.used[2u64] = true;
+    require_true(|sv|::calls_and_entry_unchanged(0u32, 0u32, @bufs.before_calls[..], @bufs.after_calls[..], @mutable bufs.used[..]));
+
+    // Dirty scratch negative & positive twins for calls_stay_within_reach:
+    // stale `reached`/`expanded` flags must be cleared before DFS.
+    bufs.targets[0u64] = 1u32;
+    bufs.targets[1u64] = 2u32;
+    bufs.target_lens[0u64] = 1u32;
+    bufs.reached[0u64] = true;
+    bufs.reached[1u64] = true;
+    bufs.reached[2u64] = true;
+    bufs.reached[3u64] = true;
+    bufs.expanded[0u64] = true;
+    bufs.expanded[1u64] = true;
+    bufs.expanded[2u64] = true;
+    bufs.expanded[3u64] = true;
+    bufs.after_calls[0u64] = 3u32;
+    require_true(!|sv|::calls_stay_within_reach(
+        @bufs.target_starts[..],
+        @bufs.target_lens[..],
+        @bufs.targets[0u64..2u64],
+        0u32,
+        @bufs.after_calls[0u64..1u64],
+        @mutable bufs.reached[..],
+        @mutable bufs.expanded[..],
+        @mutable bufs.pending[..]
+    ));
+    bufs.reached[0u64] = true;
+    bufs.reached[1u64] = true;
+    bufs.reached[2u64] = true;
+    bufs.reached[3u64] = true;
+    bufs.expanded[0u64] = true;
+    bufs.expanded[1u64] = true;
+    bufs.expanded[2u64] = true;
+    bufs.expanded[3u64] = true;
+    bufs.after_calls[0u64] = 2u32;
+    require_true(|sv|::calls_stay_within_reach(
+        @bufs.target_starts[..],
+        @bufs.target_lens[..],
+        @bufs.targets[0u64..2u64],
+        0u32,
+        @bufs.after_calls[0u64..1u64],
+        @mutable bufs.reached[..],
+        @mutable bufs.expanded[..],
+        @mutable bufs.pending[..]
+    ));
 }
 
 public machine test_progress_measure_ranks_and_block_resets(
@@ -454,4 +543,17 @@ public machine test_progress_measure_ranks_and_block_resets(
     );
     // 3 (mem) + 4 (ranks) + 2 (branch reader implicit uses) = 9
     require_true(r2.ok && r2.total == 9u64 && r2.next_stamp == 4u64);
+
+    // Negative twin: unknown operand access tag (> ACCESS_USE_DEF) must fail closed.
+    bufs.pm_ops[1u64].access = 3u8;
+    let r3: |pm|::ContributionResult = |pm|::function_contribution(
+        0u64,
+        @bufs.pm_blocks[..],
+        @bufs.pm_insts[..],
+        @bufs.pm_ops[0u64..2u64],
+        r2.next_stamp,
+        @mutable bufs.stamps[..],
+        @mutable bufs.ranks[..]
+    );
+    require_true(!r3.ok);
 }
