@@ -296,6 +296,26 @@ public machine validate_executed_workspace_selection_plan(
         }
     }
 
+    machine has_duplicate_member_path_before(
+        members: @[WorkspaceMemberObservationSummary],
+        target_path_id: u64,
+        limit_index: u64,
+        scan_index: u64
+    ) -> bool
+        requires limit_index <= members.length && scan_index <= limit_index
+        terminates by limit_index - scan_index
+        reaches none
+    {
+        match scan_index == limit_index {
+            true -> false,
+            false ->
+                match members[scan_index].member_path_id == target_path_id {
+                    true -> true,
+                    false -> has_duplicate_member_path_before(members, target_path_id, limit_index, scan_index + 1u64)
+                }
+        }
+    }
+
     machine scan_members(
         target_pkg_id: u64,
         members: @[WorkspaceMemberObservationSummary],
@@ -363,36 +383,52 @@ public machine validate_executed_workspace_selection_plan(
                                             root_commitment: root_hash
                                         },
                                     false ->
-                                        match has_duplicate_name_before(members, member.package_name_id, member_index, 0u64) {
+                                        match member.declaration_kind > BUILD_DECL_WORKSPACE || has_duplicate_member_path_before(
+                                                members,
+                                                member.member_path_id,
+                                                member_index,
+                                                0u64
+                                            ) {
                                             true ->
                                                 WorkspaceSelectionPlanResult {
-                                                    status: WORKSPACE_ERR_DUPLICATE_PACKAGE_NAME,
+                                                    status: WORKSPACE_ERR_ROSTER_MISMATCH,
                                                     selected_member_index: 0u64,
                                                     selected_member_path_id: 0u64,
                                                     total_declaration_bytes: member_accounting.observed_bytes,
                                                     root_commitment: root_hash
                                                 },
-                                            false -> {
-                                                let now_found: bool = found_selected || member.package_name_id == target_pkg_id;
-                                                let next_idx: u64 = match member.package_name_id == target_pkg_id {
-                                                    true -> member_index,
-                                                    false -> selected_idx
-                                                };
-                                                let next_path: u64 = match member.package_name_id == target_pkg_id {
-                                                    true -> member.member_path_id,
-                                                    false -> selected_path
-                                                };
-                                                scan_members(
-                                                    target_pkg_id,
-                                                    members,
-                                                    member_accounting.observed_bytes,
-                                                    now_found,
-                                                    next_idx,
-                                                    next_path,
-                                                    root_hash,
-                                                    member_index + 1u64
-                                                )
-                                            }
+                                            false ->
+                                                match has_duplicate_name_before(members, member.package_name_id, member_index, 0u64) {
+                                                    true ->
+                                                        WorkspaceSelectionPlanResult {
+                                                            status: WORKSPACE_ERR_DUPLICATE_PACKAGE_NAME,
+                                                            selected_member_index: 0u64,
+                                                            selected_member_path_id: 0u64,
+                                                            total_declaration_bytes: member_accounting.observed_bytes,
+                                                            root_commitment: root_hash
+                                                        },
+                                                    false -> {
+                                                        let now_found: bool = found_selected || member.package_name_id == target_pkg_id;
+                                                        let next_idx: u64 = match member.package_name_id == target_pkg_id {
+                                                            true -> member_index,
+                                                            false -> selected_idx
+                                                        };
+                                                        let next_path: u64 = match member.package_name_id == target_pkg_id {
+                                                            true -> member.member_path_id,
+                                                            false -> selected_path
+                                                        };
+                                                        scan_members(
+                                                            target_pkg_id,
+                                                            members,
+                                                            member_accounting.observed_bytes,
+                                                            now_found,
+                                                            next_idx,
+                                                            next_path,
+                                                            root_hash,
+                                                            member_index + 1u64
+                                                        )
+                                                    }
+                                                }
                                         }
                                 }
                         }
@@ -484,10 +520,12 @@ public machine verify_project_directories(
     let root_status: u8 = same_directory_identity(retained.root_identity, reopened_root);
     match root_status != DIR_CUSTODY_OK {
         true -> root_status,
-        false ->
-            match reopened_build.is_symlink || !reopened_build.is_directory {
-                true -> DIR_CUSTODY_ERR_SYMLINK_REFUSED,
+        false -> {
+            let build_status: u8 = same_directory_identity(retained.build_identity, reopened_build);
+            match build_status != DIR_CUSTODY_OK {
+                true -> build_status,
                 false -> same_directory_identity(retained.state_identity, reopened_state)
             }
+        }
     }
 }

@@ -518,4 +518,123 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
         _ -> false
     };
     require_true(is_target_err);
+    occurrences[3u64].target_profile = 7u64;
+
+    // Unsorted package_key_ids, unknown request purpose, and trailing/leading unknown requester_key_id fail closed with zeroed masks.
+    let unsorted_keys: [u64; 4] = [20u64, 10u64, 30u64, 40u64];
+    let bad_keys_v: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks(
+        @unsorted_keys[..],
+        4u64,
+        10u64,
+        @requests[..],
+        4u64,
+        @mutable masks
+    );
+    require_true(
+        match bad_keys_v {
+            |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
+            _ -> false
+        }
+    );
+    require_true(masks[0u64] == 0u8 && masks[1u64] == 0u8);
+
+    mutable bad_purpose_reqs: [|oros|::DependencyRequestEdge; 4] = requests;
+    bad_purpose_reqs[0u64].purpose = 99u8;
+    let bad_purpose_v: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks(
+        @package_keys[..],
+        4u64,
+        10u64,
+        @bad_purpose_reqs[..],
+        4u64,
+        @mutable masks
+    );
+    require_true(
+        match bad_purpose_v {
+            |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
+            _ -> false
+        }
+    );
+
+    mutable trailing_unknown_reqs: [|oros|::DependencyRequestEdge; 5] = [
+        requests[0u64],
+        requests[1u64],
+        requests[2u64],
+        requests[3u64],
+        |oros|::DependencyRequestEdge {
+            requester_key_id: 999u64,
+            purpose: |oros|::PURPOSE_BUILD,
+            selected_key_id: 20u64
+        }
+    ];
+    let trailing_unknown_v: |oros|::OccurrenceRosterVerdict = |oros|::derive_occurrence_purpose_masks(
+        @package_keys[..],
+        4u64,
+        10u64,
+        @trailing_unknown_reqs[..],
+        5u64,
+        @mutable masks
+    );
+    require_true(
+        match trailing_unknown_v {
+            |oros|::OccurrenceRosterVerdict::UnknownPackage -> true,
+            _ -> false
+        }
+    );
+
+    // Unsorted sorted_package_identities fails closed in validate_lock_target_occurrences.
+    let unsorted_idents: [u64; 4] = [200u64, 100u64, 300u64, 400u64];
+    let unsorted_ident_v: |oros|::LockTargetVerdict = |oros|::validate_lock_target_occurrences(
+        false,
+        false,
+        @package_keys[..],
+        @package_identities[..],
+        @unsorted_idents[..],
+        4u64,
+        10u64,
+        @requests[..],
+        4u64,
+        @occurrences[..],
+        6u64,
+        7u64,
+        555u64,
+        555u64
+    );
+    require_true(
+        match unsorted_ident_v {
+            |oros|::LockTargetVerdict::SourceCoverage -> true,
+            _ -> false
+        }
+    );
+
+    // Unsorted packages or baselines fail closed in validate_policy_source_membership.
+    let unsorted_pkgs: [u64; 3] = [30u64, 10u64, 20u64];
+    let unsorted_baselines: [|pm|::PolicyBaselineRow; 2] = [
+        |pm|::PolicyBaselineRow {
+            package_id: 20u64,
+            context_id: 1u32,
+            referenced_pkg: 10u64,
+            has_boundary_owner: false,
+            owner_pkg: 0u64
+        },
+        |pm|::PolicyBaselineRow {
+            package_id: 10u64,
+            context_id: 1u32,
+            referenced_pkg: 20u64,
+            has_boundary_owner: false,
+            owner_pkg: 0u64
+        }
+    ];
+    require_true(
+        match |pm|::validate_policy_source_membership(@unsorted_pkgs[..], 3u64, @unsorted_baselines[..], 0u64) {
+            |pm|::MembershipVerdict::MissingSourcePackage -> true,
+            _ -> false
+        }
+    );
+    let sorted_pkgs_ok: [u64; 3] = [10u64, 20u64, 30u64];
+    require_true(
+        match |pm|::validate_policy_source_membership(@sorted_pkgs_ok[..], 3u64, @unsorted_baselines[..], 2u64) {
+            |pm|::MembershipVerdict::BoundaryApplicationMismatch -> true,
+            _ -> false
+        }
+    );
 }

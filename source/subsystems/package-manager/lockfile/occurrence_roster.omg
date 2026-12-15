@@ -140,8 +140,7 @@ machine build_csr_edge_ranges_loop(
     terminates by package_count - package_index
 {
     transition package_index >= package_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             let package_key_id: u64 = package_key_ids[package_index];
             let range_start: u64 = advance_requests_before_key_loop(requests, request_count, request_cursor, package_key_id);
@@ -154,8 +153,7 @@ machine build_csr_edge_ranges_loop(
             match range_end <= request_count {
                 true ->
                     build_csr_edge_ranges_loop(package_key_ids, package_count, package_index + 1u64, requests, request_count, range_end, edge_starts, edge_ends),
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -170,8 +168,7 @@ machine init_unresolved_targets_loop(
     terminates by request_count - edge_index
 {
     transition edge_index >= request_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             edge_targets[edge_index] = UNRESOLVED_TARGET;
             init_unresolved_targets_loop(edge_targets, edge_index + 1u64, request_count)
@@ -188,8 +185,7 @@ machine clear_purpose_masks_loop(
     terminates by package_count - package_index
 {
     transition package_index >= package_count {
-        true -> {
-        },
+        true -> {},
         false -> {
             purpose_masks[package_index] = 0u8;
             clear_purpose_masks_loop(purpose_masks, package_index + 1u64, package_count)
@@ -390,6 +386,69 @@ machine has_unreachable_package_loop(
     }
 }
 
+machine u64_strictly_ascending_step(
+    values: @[u64],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= values.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            transition values[idx - 1u64] < values[idx] {
+                false -> false,
+                true -> u64_strictly_ascending_step(values, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine u64_strictly_ascending(
+    values: @[u64],
+    count: u64
+) -> bool
+    requires count <= values.length
+{
+    transition count <= 1u64 {
+        true -> true,
+        false -> u64_strictly_ascending_step(values, count, 1u64)
+    }
+}
+
+machine validate_requests_step(
+    package_key_ids: @[u64],
+    package_count: u64,
+    requests: @[DependencyRequestEdge],
+    request_count: u64,
+    idx: u64
+) -> bool
+    requires package_count <= package_key_ids.length && package_count <= MAX_LOCK_PACKAGES
+    requires request_count <= requests.length && request_count <= MAX_LOCK_REQUESTS
+    requires idx <= request_count
+    terminates by request_count - idx
+{
+    transition idx == request_count {
+        true -> true,
+        false -> {
+            let req: DependencyRequestEdge = requests[idx];
+            let purpose_ok: bool = req.purpose == PURPOSE_PRODUCT || req.purpose == PURPOSE_BUILD;
+            let order_ok: bool = match idx == 0u64 {
+                true -> true,
+                false -> requests[idx - 1u64].requester_key_id <= req.requester_key_id
+            };
+            let requester_known: bool = binary_search_u64_loop(package_key_ids, req.requester_key_id, 0u64, package_count) < package_count;
+            match purpose_ok && order_ok && requester_known {
+                false -> false,
+                true -> validate_requests_step(package_key_ids, package_count, requests, request_count, idx + 1u64)
+            }
+        }
+    }
+}
+
 public machine derive_occurrence_purpose_masks(
     package_key_ids: @[u64],
     package_count: u64,
@@ -402,46 +461,63 @@ public machine derive_occurrence_purpose_masks(
     requires request_count <= requests.length && request_count <= MAX_LOCK_REQUESTS
 {
     clear_purpose_masks_loop(purpose_masks, 0u64, package_count);
-    let root_index: u64 = binary_search_u64_loop(package_key_ids, root_key_id, 0u64, package_count);
-    match root_index >= package_count || root_index >= MAX_LOCK_PACKAGES {
+    match !u64_strictly_ascending(package_key_ids, package_count) || !validate_requests_step(package_key_ids, package_count, requests, request_count, 0u64) {
         true -> OccurrenceRosterVerdict::UnknownPackage,
         false -> {
-            purpose_masks[root_index] = PURPOSE_PRODUCT_MASK;
-            match request_count == 0u64 {
-                true ->
-                    match has_unreachable_package_loop(purpose_masks, 0u64, package_count) {
-                        true -> OccurrenceRosterVerdict::UnreachablePackage,
-                        false -> OccurrenceRosterVerdict::Ok
-                    },
+            let root_index: u64 = binary_search_u64_loop(package_key_ids, root_key_id, 0u64, package_count);
+            match root_index >= package_count || root_index >= MAX_LOCK_PACKAGES {
+                true -> OccurrenceRosterVerdict::UnknownPackage,
                 false -> {
-                    mutable edge_starts: [u64; 16];
-                    mutable edge_ends: [u64; 16];
-                    mutable edge_targets: [u64; 32];
-                    mutable pending_stack: [u64; 16];
-                    build_csr_edge_ranges_loop(package_key_ids, package_count, 0u64, requests, request_count, 0u64, @mutable edge_starts, @mutable edge_ends);
-                    init_unresolved_targets_loop(@mutable edge_targets, 0u64, request_count);
-                    purpose_masks[root_index] = PURPOSE_PRODUCT_MASK | IN_PENDING_MASK;
-                    pending_stack[0u64] = root_index;
-                    let propagated_ok: bool = propagate_worklist_loop(
-                        package_key_ids,
-                        package_count,
-                        requests,
-                        request_count,
-                        @edge_starts,
-                        @edge_ends,
-                        @mutable edge_targets,
-                        purpose_masks,
-                        @mutable pending_stack,
-                        1u64,
-                        64u64
-                    );
-                    match !propagated_ok {
-                        true -> OccurrenceRosterVerdict::UnknownPackage,
-                        false ->
+                    purpose_masks[root_index] = PURPOSE_PRODUCT_MASK;
+                    match request_count == 0u64 {
+                        true ->
                             match has_unreachable_package_loop(purpose_masks, 0u64, package_count) {
                                 true -> OccurrenceRosterVerdict::UnreachablePackage,
                                 false -> OccurrenceRosterVerdict::Ok
+                            },
+                        false -> {
+                            mutable edge_starts: [u64; 16];
+                            mutable edge_ends: [u64; 16];
+                            mutable edge_targets: [u64; 32];
+                            mutable pending_stack: [u64; 16];
+                            build_csr_edge_ranges_loop(
+                                package_key_ids,
+                                package_count,
+                                0u64,
+                                requests,
+                                request_count,
+                                0u64,
+                                @mutable edge_starts,
+                                @mutable edge_ends
+                            );
+                            init_unresolved_targets_loop(@mutable edge_targets, 0u64, request_count);
+                            purpose_masks[root_index] = PURPOSE_PRODUCT_MASK | IN_PENDING_MASK;
+                            pending_stack[0u64] = root_index;
+                            let propagated_ok: bool = propagate_worklist_loop(
+                                package_key_ids,
+                                package_count,
+                                requests,
+                                request_count,
+                                @edge_starts,
+                                @edge_ends,
+                                @mutable edge_targets,
+                                purpose_masks,
+                                @mutable pending_stack,
+                                1u64,
+                                64u64
+                            );
+                            match !propagated_ok {
+                                true -> {
+                                    clear_purpose_masks_loop(purpose_masks, 0u64, package_count);
+                                    OccurrenceRosterVerdict::UnknownPackage
+                                },
+                                false ->
+                                    match has_unreachable_package_loop(purpose_masks, 0u64, package_count) {
+                                        true -> OccurrenceRosterVerdict::UnreachablePackage,
+                                        false -> OccurrenceRosterVerdict::Ok
+                                    }
                             }
+                        }
                     }
                 }
             }
@@ -709,61 +785,65 @@ public machine validate_lock_target_occurrences(
         false ->
             match has_catalog_preparation {
                 true -> LockTargetVerdict::MultipleBuildEntries,
-                false -> {
-                    mutable purpose_masks: [u8; 16];
-                    let roster_verdict: OccurrenceRosterVerdict = derive_occurrence_purpose_masks(
-                        package_key_ids,
-                        package_count,
-                        root_key_id,
-                        requests,
-                        request_count,
-                        @mutable purpose_masks
-                    );
-                    let roster_ok: bool = match roster_verdict {
-                        OccurrenceRosterVerdict::Ok -> true,
-                        _ -> false
-                    };
-                    match !roster_ok {
-                        true -> LockTargetVerdict::OccurrenceCoverage,
+                false ->
+                    match !u64_strictly_ascending(sorted_package_identities, package_count) {
+                        true -> LockTargetVerdict::SourceCoverage,
                         false -> {
-                            let expected_count: u64 = sum_occurrence_counts_loop(@purpose_masks, 0u64, package_count, 0u64);
-                            match occurrence_count != expected_count {
+                            mutable purpose_masks: [u8; 16];
+                            let roster_verdict: OccurrenceRosterVerdict = derive_occurrence_purpose_masks(
+                                package_key_ids,
+                                package_count,
+                                root_key_id,
+                                requests,
+                                request_count,
+                                @mutable purpose_masks
+                            );
+                            let roster_ok: bool = match roster_verdict {
+                                OccurrenceRosterVerdict::Ok -> true,
+                                _ -> false
+                            };
+                            match !roster_ok {
                                 true -> LockTargetVerdict::OccurrenceCoverage,
                                 false -> {
-                                    let expected_has_execution_profile: bool = match occurrence_count > 0u64 {
-                                        true -> occurrences[0u64].has_build_execution_profile,
-                                        false -> false
-                                    };
-                                    let expected_execution_profile: u64 = match occurrence_count > 0u64 {
-                                        true -> occurrences[0u64].build_execution_profile,
-                                        false -> 0u64
-                                    };
-                                    let rows_verdict: LockTargetVerdict = validate_lock_occurrences_loop(
-                                        package_identities,
-                                        sorted_package_identities,
-                                        @purpose_masks,
-                                        package_count,
-                                        0u64,
-                                        occurrences,
-                                        occurrence_count,
-                                        0u64,
-                                        target_profile,
-                                        expected_has_execution_profile,
-                                        expected_execution_profile
-                                    );
-                                    match is_valid_lock_verdict(rows_verdict) {
-                                        false -> rows_verdict,
-                                        true ->
-                                            match decision_subject_digest != source_subject_digest {
-                                                true -> LockTargetVerdict::DecisionSourceMismatch,
-                                                false -> LockTargetVerdict::Valid
+                                    let expected_count: u64 = sum_occurrence_counts_loop(@purpose_masks, 0u64, package_count, 0u64);
+                                    match occurrence_count != expected_count {
+                                        true -> LockTargetVerdict::OccurrenceCoverage,
+                                        false -> {
+                                            let expected_has_execution_profile: bool = match occurrence_count > 0u64 {
+                                                true -> occurrences[0u64].has_build_execution_profile,
+                                                false -> false
+                                            };
+                                            let expected_execution_profile: u64 = match occurrence_count > 0u64 {
+                                                true -> occurrences[0u64].build_execution_profile,
+                                                false -> 0u64
+                                            };
+                                            let rows_verdict: LockTargetVerdict = validate_lock_occurrences_loop(
+                                                package_identities,
+                                                sorted_package_identities,
+                                                @purpose_masks,
+                                                package_count,
+                                                0u64,
+                                                occurrences,
+                                                occurrence_count,
+                                                0u64,
+                                                target_profile,
+                                                expected_has_execution_profile,
+                                                expected_execution_profile
+                                            );
+                                            match is_valid_lock_verdict(rows_verdict) {
+                                                false -> rows_verdict,
+                                                true ->
+                                                    match decision_subject_digest != source_subject_digest {
+                                                        true -> LockTargetVerdict::DecisionSourceMismatch,
+                                                        false -> LockTargetVerdict::Valid
+                                                    }
                                             }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
             }
     }
 }
