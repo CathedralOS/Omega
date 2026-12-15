@@ -15,6 +15,7 @@ use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/source-syntax/entry_vocabulary.omg as vocabulary;
 use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
 use {psi_artifact_codec}/canonical_publish.omg as publisher;
+use {psi_artifact_codec}/entry_signatures.omg as signatures;
 
 public data InstalledProjection {
     candidates: |frontend|::Workspace;
@@ -84,7 +85,17 @@ machine append_projection(
                         physical_source_digest,
                         @names.declaration.bytes[..declaration],
                         @names.application.bytes[..application],
-                        @names.service.bytes[..surface]
+                        @names.service.bytes[..surface],
+                        |signatures|::Formals {
+                            count: names.methods.items[0].parameter_count,
+                            identities: names.methods.items[0].parameter_ids,
+                            declared: names.methods.items[0].declared_type_signature
+                        },
+                        |signatures|::Formals {
+                            count: names.methods.items[1].parameter_count,
+                            identities: names.methods.items[1].parameter_ids,
+                            declared: names.methods.items[1].declared_type_signature
+                        }
                     )
             },
         _ -> false

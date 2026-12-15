@@ -29,6 +29,7 @@ use module_psi_report.omg as mrep;
 use scalar_inspection.omg as si;
 use envelope.omg as env;
 use entry_receipt.omg as er;
+use entry_signatures.omg;
 use canonical_publish.omg as canon;
 use tests/fixtures/entry/program.omg as entry_fixture;
 use calling_policy_requests.omg as policies;
@@ -1527,7 +1528,16 @@ public machine test_canonical_entry_contracts(
 {
     unit_program(bufs);
     let before_names: u64 = bufs.input.name_len;
-    require_ok(!|canon|::append_toolchain_entry(@mutable bufs.input, "linux_x86_64", sample_digest(7), "Entry", "App", "truncated"));
+    require_ok(!|canon|::append_toolchain_entry(
+        @mutable bufs.input,
+        "linux_x86_64",
+        sample_digest(7),
+        "Entry",
+        "App",
+        "truncated",
+        |entry_signatures|::Formals { .. },
+        |entry_signatures|::Formals { .. }
+    ));
     require_ok(bufs.input.name_len == before_names && bufs.input.interfaces.entry_count == 0 && bufs.input.interfaces.schema_count == 0);
     |entry_fixture|::add_contracts(@mutable bufs.input, sample_digest(7), sample_digest(9));
     let linux: |ssw|::ByteSpan = bufs.input.interfaces.entries[0].target;

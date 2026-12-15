@@ -6,7 +6,25 @@ use {psi_wire_service_schema_wire}/service_schema_wire.omg as wire;
 use {psi_wire_service_schema_wire}/schema_header.omg as header;
 use {psi_wire_service_schema_wire}/receiver.omg;
 
+use {psi_wire_service_schema_wire}/method_body.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use closed_module.omg as closed;
+
+public data Formals [copy] {
+    count: u64;
+    identities: [u64; 4];
+    declared: [u8; 32];
+}
+
+public data Parameter [copy] {
+    identity: u64;
+    type_name: |wire|::ByteSpan;
+}
+
 public data Signature [copy] {
+    parameter_count: u64;
+    parameters: [Parameter; 4];
+    result_type: |wire|::ByteSpan;
     id: u64;
     requirement: |wire|::ByteSpan;
     application: |wire|::ByteSpan;
@@ -19,7 +37,9 @@ public data Pair [copy] {
 
 public machine prepare(
     surface: @[u8],
-    base: u64
+    base: u64,
+    physical: Formals,
+    storage: Formals
 ) -> Pair {
     mutable names: [|wire|::ByteSpan; 256];
     let decoded: |header|::Decoded = |header|::decode_surface(surface, 0, 0, 0, @mutable names[..]);
@@ -37,10 +57,12 @@ public machine prepare(
                 _ -> {
                     let remaining: u64 = (decoded.value.receiver_count as u64) - 1;
                     let owners: Owners = resolve(surface, requirements, root.offset, remaining, Owners { .. });
-                    let first: Signature = signature(surface, base, @names[..count], requirements[0] as u64, owners.first as u64);
-                    let second: Signature = signature(surface, base, @names[..count], requirements[1] as u64, owners.second as u64);
+                    mutable first: Signature = signature(surface, base, @names[..count], requirements[0] as u64, owners.first as u64);
+                    mutable second: Signature = signature(surface, base, @names[..count], requirements[1] as u64, owners.second as u64);
                     match {
                         first.id == 0 || second.id == 0 || first.id == second.id -> Pair { .. },
+                        !attach_layouts(surface, base, @names[..count], owners.end, requirements, physical, storage, @mutable first, @mutable second) ->
+                            Pair { .. },
                         first.id < second.id -> Pair { first: first, second: second },
                         _ -> Pair { first: second, second: first }
                     }
@@ -51,6 +73,7 @@ public machine prepare(
 }
 
 data Owners [copy] {
+    end: u64;
     first: u32;
     second: u32;
 }
@@ -65,7 +88,7 @@ machine resolve(
     terminates by remaining
 {
     transition remaining == 0 {
-        true -> owners,
+        true -> Owners { first: owners.first, second: owners.second, end: offset },
         false -> {
             let row: |receiver|::Decoded = |receiver|::decode(surface, offset);
             transition {
@@ -77,9 +100,9 @@ machine resolve(
                     transition {
                         inherited.code != |wire|::OK -> Owners { .. },
                         inherited.value == requirements[0] && owners.first == 0 ->
-                            resolve(surface, requirements, row.offset, remaining - 1, Owners { first: row.value.application, second: owners.second }),
+                            resolve(surface, requirements, row.offset, remaining - 1, Owners { first: row.value.application, second: owners.second,.. }),
                         inherited.value == requirements[1] && owners.second == 0 ->
-                            resolve(surface, requirements, row.offset, remaining - 1, Owners { first: owners.first, second: row.value.application }),
+                            resolve(surface, requirements, row.offset, remaining - 1, Owners { first: owners.first, second: row.value.application,.. }),
                         _ -> Owners { .. }
                     }
                 }
@@ -133,7 +156,102 @@ machine signature(
                     Signature {
                         id: id,
                         requirement: requirement_span,
-                        application: application_span
+                        application: application_span,
+                        ..
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The encoder emits physical and storage methods in source order. Join
+// them to the inherited requirements before sorting by signature ID.
+machine attach_layouts(
+    surface: @[u8],
+    base: u64,
+    names: @[|wire|::ByteSpan],
+    offset: u64,
+    requirements: [u32; 2],
+    physical: Formals,
+    storage: Formals,
+    first: @mutable Signature,
+    second: @mutable Signature
+) -> bool {
+    let count: |wire|::ReadU32 = |wire|::read_u32_le(surface, offset);
+    transition count.code == |wire|::OK && count.value == 2 {
+        false -> false,
+        true -> {
+            let entry: |method_body|::Decoded = |method_body|::decode(surface, count.offset);
+            let inherited: |method_body|::Decoded = |method_body|::decode(surface, entry.offset);
+            let left: u32 = entry.header.value.requirement_identity;
+            let right: u32 = inherited.header.value.requirement_identity;
+            transition {
+                entry.status != |codec|::CODEC_OK || inherited.status != |codec|::CODEC_OK || inherited.offset != surface.length -> false,
+                left == requirements[0] && right == requirements[1] ->
+                    bind(surface, base, names, entry, physical, first) && bind(surface, base, names, inherited, storage, second),
+                left == requirements[1] && right == requirements[0] ->
+                    bind(surface, base, names, entry, physical, second) && bind(surface, base, names, inherited, storage, first),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine bind(
+    surface: @[u8],
+    base: u64,
+    names: @[|wire|::ByteSpan],
+    row: |method_body|::Decoded,
+    formals: Formals,
+    output: @mutable Signature
+) -> bool {
+    let result_id: u64 = row.result_type as u64;
+    mutable types: [u32; 4];
+    transition {
+        formals.count > types.length || formals.count != row.header.value.parameter_count as u64 || formals.count != row.header.parameter_types.count as u64 ->
+            false,
+        !|closed|::digest32_eq(@formals.declared, @row.header.value.declared_type_signature) -> false,
+        row.has_result != (result_id != 0) || result_id > names.length -> false,
+        |wire|::load_identity_values(surface, row.header.parameter_types.start, @mutable types[..formals.count], 0) != |wire|::OK -> false,
+        _ -> {
+            output.parameter_count = formals.count;
+            match result_id > 0 && result_id <= names.length {
+                true -> {
+                    output.result_type = relocate(base, names[result_id - 1]);
+                },
+                false -> {}
+            };
+            (!row.has_result || output.result_type.len != 0) && parameters(base, names, types, formals, output, 0)
+        }
+    }
+}
+
+machine parameters(
+    base: u64,
+    names: @[|wire|::ByteSpan],
+    types: [u32; 4],
+    formals: Formals,
+    output: @mutable Signature,
+    ordinal: u64
+) -> bool
+    requires ordinal <= 4
+    terminates by 4 - ordinal
+{
+    transition {
+        ordinal == formals.count -> true,
+        ordinal >= 4 -> false,
+        _ -> {
+            let index: u64 = types[ordinal] as u64;
+            let identity: u64 = formals.identities[ordinal];
+            transition {
+                index == 0 || index > names.length || identity == 0 -> false,
+                _ -> {
+                    let name: |wire|::ByteSpan = relocate(base, names[index - 1]);
+                    output.parameters[ordinal] = Parameter { identity: identity, type_name: name };
+                    transition name.len == 0 {
+                        true -> false,
+                        false -> parameters(base, names, types, formals, output, ordinal + 1)
                     }
                 }
             }

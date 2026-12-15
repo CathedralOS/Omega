@@ -2,6 +2,7 @@
 // callable_identity.rs::signature_types_in_context for installed entry
 // declarations. Operand types keep ordinary names. The signature binds
 // package-qualified names and elided regions in declaration order.
+use {compiler_foundation}/semantic-records/boundary.omg;
 use entry_policy.omg as text;
 use {psi_application_identity}/encoding.omg as enc;
 use {psi_service_surface}/commitment.omg;
@@ -29,6 +30,7 @@ public data Method {
     name: |text|::Text;
     requirement: |text|::Text;
     parameter_count: u64;
+    parameter_ids: [u64; MAX_ENTRY_PARAMETERS];
     parameters: [|text|::Text; MAX_ENTRY_PARAMETERS];
     result: |text|::Text;
     declared_type_signature: [u8; 32];
@@ -204,6 +206,45 @@ machine encode(
             |text|::start(@mutable method.requirement, "");
             |enc|::named_callable(@mutable method.requirement.bytes[..], @mutable method.requirement.writer, |text|::text(@nominal), |text|::text(@params), "");
             valid && commitment.ok && method.result.writer.ok && params.writer.ok && path.writer.ok && nominal.writer.ok && method.requirement.writer.ok
+                && retain_formals(source, generation, roots, signature, method, 0)
+        }
+    }
+}
+
+// A runtime formal is identified by the completed requirement and its
+// authored name. The normalized service surface keeps types but omits names.
+machine retain_formals(
+    source: @[u8],
+    generation: u32,
+    roots: @|parser|::ParsedRootItems,
+    signature: |machines|::Machine,
+    method: @mutable Method,
+    ordinal: u64
+) -> bool
+    requires ordinal <= MAX_ENTRY_PARAMETERS
+    terminates by MAX_ENTRY_PARAMETERS - ordinal
+{
+    let start: u64 = signature.parameters.start.arena_index as u64;
+    transition {
+        ordinal == method.parameter_count -> true,
+        ordinal >= MAX_ENTRY_PARAMETERS || start == 0 -> false,
+        _ -> {
+            let position: u64 = start - 1 + ordinal;
+            transition position < roots.parameters.used as u64 && position < roots.parameters.items.length {
+                false -> false,
+                true -> {
+                    let identifier: |ids|::Identifier = roots.parameters.items[position].name;
+                    let name: @[u8] = |calling|::text(source, identifier);
+                    transition identifier.source_gen == generation && identifier.source_span.source_id == signature.span.source_id && name.length > 0 {
+                        false -> false,
+                        true -> {
+                            let identity: u64 = |boundary|::nominal_callback_native_parameter_id(|text|::text(@method.requirement), name);
+                            method.parameter_ids[ordinal] = identity;
+                            retain_formals(source, generation, roots, signature, method, ordinal + 1)
+                        }
+                    }
+                }
+            }
         }
     }
 }
