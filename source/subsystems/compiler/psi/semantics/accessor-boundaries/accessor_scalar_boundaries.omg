@@ -54,7 +54,7 @@ public machine validate_region_leaf_projection(
     transition logical_scalar == stored_scalar {
         false -> bad,
         true -> {
-            transition width_bytes <= 536870911u64 {
+            transition width_bytes > 0u64 && width_bytes <= 536870911u64 {
                 false -> bad,
                 true -> {
                     let bits: u64 = width_bytes * 8u64;
@@ -62,15 +62,20 @@ public machine validate_region_leaf_projection(
                     transition bits == expected_bits {
                         false -> bad,
                         true -> {
-                            transition rel_byte_offset <= region_byte_length {
+                            transition region_byte_offset <= 18446744073709551615u64 - region_byte_length {
                                 false -> bad,
                                 true -> {
-                                    transition width_bytes <= region_byte_length - rel_byte_offset {
+                                    transition rel_byte_offset <= region_byte_length {
                                         false -> bad,
                                         true -> {
-                                            transition region_byte_offset <= 18446744073709551615u64 - rel_byte_offset {
+                                            transition width_bytes <= region_byte_length - rel_byte_offset {
                                                 false -> bad,
-                                                true -> RegionProjectionResult { ok: true, byte_offset: region_byte_offset + rel_byte_offset }
+                                                true -> {
+                                                    transition region_byte_offset <= 18446744073709551615u64 - rel_byte_offset {
+                                                        false -> bad,
+                                                        true -> RegionProjectionResult { ok: true, byte_offset: region_byte_offset + rel_byte_offset }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -107,7 +112,7 @@ machine find_unique_op_step(
             transition r.boundary == boundary {
                 false -> find_unique_op_step(rows, idx + 1u64, boundary, found_count, found_idx, found_kind),
                 true -> {
-                    transition found_count >= 1u64 {
+                    transition found_count >= 1u64 || (r.op_kind != ACCESSOR_READ && r.op_kind != ACCESSOR_WRITE) {
                         true -> UniqueOpResult { ok: false, row_idx: 0u64, op_kind: 0u8 },
                         false -> find_unique_op_step(rows, idx + 1u64, boundary, 1u64, idx, r.op_kind)
                     }
@@ -189,44 +194,49 @@ public machine resolve_accessor_boundary_demand(
         observation: 0u8,
         placement_byte_extent: 0u64
     };
-    transition !value_is_scalar && op_kind == ACCESSOR_READ && !value_is_copyable {
+    transition op_kind != ACCESSOR_READ && op_kind != ACCESSOR_WRITE {
         true -> bad,
         false -> {
-            transition !has_extent {
+            transition !value_is_scalar && op_kind == ACCESSOR_READ && !value_is_copyable {
                 true -> bad,
                 false -> {
-                    let slot: SlotTransferResult = select_slot_transfer(
-                        has_descriptor,
-                        desc_offset,
-                        desc_bits,
-                        desc_obs,
-                        has_region,
-                        reg_offset,
-                        reg_bits,
-                        reg_obs
-                    );
-                    transition slot.ok {
-                        false -> bad,
-                        true -> {
-                            transition op_kind == ACCESSOR_READ {
-                                true ->
-                                    AccessorDemandResult {
-                                        ok: true,
-                                        access: ACCESS_SHARED_BORROW,
-                                        byte_offset: slot.byte_offset,
-                                        transfer_width_bits: slot.transfer_width_bits,
-                                        observation: slot.observation,
-                                        placement_byte_extent: extent
-                                    },
-                                false ->
-                                    AccessorDemandResult {
-                                        ok: true,
-                                        access: ACCESS_MUTABLE_BORROW,
-                                        byte_offset: slot.byte_offset,
-                                        transfer_width_bits: slot.transfer_width_bits,
-                                        observation: slot.observation,
-                                        placement_byte_extent: extent
+                    transition !has_extent {
+                        true -> bad,
+                        false -> {
+                            let slot: SlotTransferResult = select_slot_transfer(
+                                has_descriptor,
+                                desc_offset,
+                                desc_bits,
+                                desc_obs,
+                                has_region,
+                                reg_offset,
+                                reg_bits,
+                                reg_obs
+                            );
+                            transition slot.ok {
+                                false -> bad,
+                                true -> {
+                                    transition op_kind == ACCESSOR_READ {
+                                        true ->
+                                            AccessorDemandResult {
+                                                ok: true,
+                                                access: ACCESS_SHARED_BORROW,
+                                                byte_offset: slot.byte_offset,
+                                                transfer_width_bits: slot.transfer_width_bits,
+                                                observation: slot.observation,
+                                                placement_byte_extent: extent
+                                            },
+                                        false ->
+                                            AccessorDemandResult {
+                                                ok: true,
+                                                access: ACCESS_MUTABLE_BORROW,
+                                                byte_offset: slot.byte_offset,
+                                                transfer_width_bits: slot.transfer_width_bits,
+                                                observation: slot.observation,
+                                                placement_byte_extent: extent
+                                            }
                                     }
+                                }
                             }
                         }
                     }
