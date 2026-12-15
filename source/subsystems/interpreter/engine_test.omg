@@ -948,7 +948,7 @@ machine run_byte_field_access(
     length_type: |places|::ScalarTypeWire,
     value_type: |places|::ScalarTypeWire,
     read_type: |places|::ScalarTypeWire,
-    store_returns_value: bool
+    scalar_store_tag: u8
 ) -> |eng|::RunEvent
     terminates?
     crashes? Trap
@@ -967,7 +967,10 @@ machine run_byte_field_access(
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 462u64, 2u64, 21u64);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
-    write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 463u64);
+    match scalar_store_tag == 58u8 {
+        true -> write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 463u64, 6u64, scalar_u8_type()),
+        false -> write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 463u64)
+    };
     write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 58u8);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
@@ -979,7 +982,7 @@ machine run_byte_field_access(
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 465u64, 3u64, scalar_u64_type(), 1u64, 0u64);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 466u64, 4u64, value_type, 254u64, 0u64);
-    match store_returns_value {
+    match scalar_store_tag == 60u8 {
         true -> write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 467u64, 6u64, scalar_u8_type()),
         false -> write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 467u64)
     };
@@ -1024,12 +1027,12 @@ public machine test_byte_field_store_replaces_one_byte(
 {
     let byte: |places|::ScalarTypeWire = scalar_u8_type();
     let count: |places|::ScalarTypeWire = scalar_u64_type();
-    require_ok(is_complete_unit(run_byte_field_access(bufs, count, byte, byte, false)));
+    require_ok(is_complete_unit(run_byte_field_access(bufs, count, byte, byte, 0u8)));
     require_ok(bufs.vm.scalar_vals[1u64].lo == 9u64 && bufs.vm.scalar_vals[4u64].lo == 254u64);
     check_byte_field_contents(bufs, 0x09080706050403feu64);
-    require_ok(is_malformed(run_byte_field_access(bufs, count, scalar_u32_type(), byte, false)));
+    require_ok(is_malformed(run_byte_field_access(bufs, count, scalar_u32_type(), byte, 0u8)));
     check_byte_field_contents(bufs, 0x0908070605040302u64);
-    require_ok(is_malformed(run_byte_field_access(bufs, count, scalar_u64_type(), byte, false)));
+    require_ok(is_malformed(run_byte_field_access(bufs, count, scalar_u64_type(), byte, 0u8)));
     check_byte_field_contents(bufs, 0x0908070605040302u64);
 }
 
@@ -1042,10 +1045,12 @@ public machine test_byte_field_result_types(
 {
     let byte: |places|::ScalarTypeWire = scalar_u8_type();
     let count: |places|::ScalarTypeWire = scalar_u64_type();
-    require_ok(is_malformed(run_byte_field_access(bufs, scalar_i64_type(), byte, byte, false)));
-    require_ok(is_malformed(run_byte_field_access(bufs, count, byte, scalar_u32_type(), false)));
-    require_ok(is_malformed(run_byte_field_access(bufs, count, byte, byte, true)));
+    require_ok(is_malformed(run_byte_field_access(bufs, scalar_i64_type(), byte, byte, 0u8)));
+    require_ok(is_malformed(run_byte_field_access(bufs, count, byte, scalar_u32_type(), 0u8)));
+    require_ok(is_malformed(run_byte_field_access(bufs, count, byte, byte, 60u8)));
     check_byte_field_contents(bufs, 0x0908070605040302u64);
+    require_ok(is_malformed(run_byte_field_access(bufs, count, byte, byte, 58u8)));
+    require_ok(bufs.vm.byte_field_count == 0u64);
 }
 
 machine run_byte_access(
