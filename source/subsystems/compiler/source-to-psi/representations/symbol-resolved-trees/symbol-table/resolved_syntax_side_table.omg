@@ -69,6 +69,7 @@ public const REFUSAL_AMBIGUOUS_MEMBERSHIP: u8 = 10u8;
 public const REFUSAL_DUPLICATE_MEMBER: u8 = 11u8;
 public const REFUSAL_UNSUPPORTED_MATHEMATICS: u8 = 12u8;
 public const REFUSAL_INVALID_CONSTRUCTOR_APPLICATION: u8 = 13u8;
+public const REFUSAL_DATA_OWNED_MACHINE: u8 = 14u8;
 
 public data NamePool {
     bytes: [u8; MAX_NAME_BYTES];
@@ -123,6 +124,8 @@ public data ResolvedSyntaxSideTable {
     symbol_decl_index: [u32; MAX_SYMBOLS];
     // Authored machine name spans, indexed by symbol rather than interned text.
     machine_name_spans: [|rel|::SyntaxSourceSpan; MAX_SYMBOLS];
+    // Attached data is distinct from the physical module containing the machine.
+    machine_attached_data: [u32; MAX_SYMBOLS];
     machine_overloads: [MachineOverload; MAX_SYMBOLS];
     // Authored domains only. Constraint seeds are not membership targets.
     domain_count: u64;
@@ -645,6 +648,7 @@ public machine insert_symbol_raw(
             resolved.symbol_is_public[slot] = is_public;
             resolved.symbol_decl_index[slot] = decl_index;
             resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
+            resolved.machine_attached_data[slot] = SYMBOL_NONE;
             resolved.machine_overloads[slot] = MachineOverload { .. };
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
             resolved.alias_target_name[slot] = 0u32;

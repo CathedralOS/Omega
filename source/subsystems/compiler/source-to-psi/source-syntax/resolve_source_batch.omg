@@ -1,5 +1,6 @@
 // Stage 02 root dispatch shared by a single parsed file and the independent
 // pages of one module. See resolve.rs index_declarations and finish_resolution.
+use {source_admission}/custody.omg;
 use source-syntax/parse_source_batch.omg as batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
@@ -23,7 +24,7 @@ public machine resolve_parsed_file(
         true -> {
             mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
             index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms, resolved);
-            resolve_roots(source, roots, @roots.members[0..member_count], @root_syms, 0u64, item_count, resolved);
+            resolve_roots(source, roots, @roots.members[0..member_count], @root_syms, 0u64, item_count, false, resolved);
         }
     }
 }
@@ -84,6 +85,7 @@ machine resolve_roots(
     root_syms: @[u32; |parser|::ROOT_ITEM_CAPACITY],
     root_index: u64,
     limit: u64,
+    toolchain: bool,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length
@@ -118,11 +120,13 @@ machine resolve_roots(
                     |stage02_resolve|::resolve_mathematical_definition(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Constant { declaration } ->
                     |stage02_resolve|::resolve_const_body(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, resolved),
-                |parser|::Root::Machine { declaration } ->
-                    |stage02_resolve|::resolve_machine_body(source, @roots.tables, @roots.signatures, @roots.parameters, members, declaration, sym, resolved),
+                |parser|::Root::Machine { declaration } -> {
+                    |stage02_resolve|::resolve_machine_attachment(source, members, declaration, sym, toolchain, resolved);
+                    |stage02_resolve|::resolve_machine_body(source, @roots.tables, @roots.signatures, @roots.parameters, members, declaration, sym, resolved);
+                },
                 _ -> {}
             };
-            resolve_roots(source, roots, members, root_syms, root_index + 1u64, limit, resolved)
+            resolve_roots(source, roots, members, root_syms, root_index + 1u64, limit, toolchain, resolved)
         },
         false -> {}
     }
@@ -185,7 +189,7 @@ public machine resolve_with_entry(
     |stage02_resolve|::init_side_table(resolved);
     transition {
         additional.length > bindings.length -> ModuleResult::Capacity,
-        !visit_page(entry, entry_id, roots, entry_binding, resolved, true) -> ModuleResult::InvalidPage { index: 0 },
+        !visit_page(entry, entry_id, roots, entry_binding, resolved, false, true) -> ModuleResult::InvalidPage { index: 0 },
         !|stage02_resolve|::is_ok(resolved) -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
         additional.length > 0 && (additional[0].file.source_id.index <= entry_id || additional[0].parsed.roots.tables.text.sources[0].generation <= entry_binding.generation) ->
             ModuleResult::InvalidPage { index: 1 },
@@ -193,7 +197,7 @@ public machine resolve_with_entry(
             let indexed: ModuleResult = visit(bytes, additional, bindings, resolved, true, true, 0);
             transition {
                 !(indexed in ModuleResult::Complete) -> indexed,
-                !visit_page(entry, entry_id, roots, entry_binding, resolved, false) -> ModuleResult::InvalidPage { index: 0 },
+                !visit_page(entry, entry_id, roots, entry_binding, resolved, false, false) -> ModuleResult::InvalidPage { index: 0 },
                 !|stage02_resolve|::is_ok(resolved) -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
                 _ -> visit(bytes, additional, bindings, resolved, false, true, 0)
             }
@@ -230,7 +234,16 @@ machine visit(
                 start <= bytes.length -> {
                     let tail: @[u8] = @bytes[start..bytes.length];
                     let valid: bool = match len <= tail.length {
-                        true -> visit_page(@tail[0..len], id, @pages[index].parsed.roots, @mutable bindings[index], resolved, indexing),
+                        true ->
+                            visit_page(
+                                @tail[0..len],
+                                id,
+                                @pages[index].parsed.roots,
+                                @mutable bindings[index],
+                                resolved,
+                                pages[index].file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+                                indexing
+                            ),
                         false -> false
                     };
                     transition {
@@ -251,6 +264,7 @@ machine visit_page(
     roots: @|parser|::ParsedRootItems,
     binding: @mutable ResolvedPage,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    toolchain: bool,
     indexing: bool
 ) -> bool {
     let count: u64 = roots.count;
@@ -279,7 +293,7 @@ machine visit_page(
         },
         _ -> {
             resolved.active_module = binding.module_scope;
-            resolve_roots(source, roots, @roots.members[0..used], @binding.root_syms, 0, count, resolved);
+            resolve_roots(source, roots, @roots.members[0..used], @binding.root_syms, 0, count, toolchain, resolved);
             resolved.active_module = |rside|::ROOT_SYMBOL;
             binding.static_syms = resolved.static_syms;
             binding.type_syms = resolved.type_syms;
@@ -496,7 +510,7 @@ public machine resolve_imported_with_entry(
         terminates by pages.length - index
     {
         transition {
-            index == 0 && !visit_page(entry, entry_id, roots, entry_binding, resolved, indexing) -> ModuleResult::InvalidPage { index: 0 },
+            index == 0 && !visit_page(entry, entry_id, roots, entry_binding, resolved, false, indexing) -> ModuleResult::InvalidPage { index: 0 },
             !|rside|::is_ok(resolved) -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
             index == pages.length -> ModuleResult::Complete,
             _ -> {
@@ -509,7 +523,7 @@ public machine resolve_imported_with_entry(
                     id <= entry_id || gen <= entry_binding.generation || (index > 0 && (id <= bindings[index - 1].source_id || gen <= bindings[index - 1].generation)) ->
                         ModuleResult::InvalidPage { index: index },
                     start > end || end > bytes.length || len != end - start -> ModuleResult::InvalidPage { index: index },
-                    !visit_page(@bytes[start..end], id, @pages[index].parsed.roots, @mutable bindings[index], resolved, indexing) ->
+                    !visit_page(@bytes[start..end], id, @pages[index].parsed.roots, @mutable bindings[index], resolved, pages[index].file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN, indexing) ->
                         ModuleResult::InvalidPage { index: index },
                     !|rside|::is_ok(resolved) -> ModuleResult::Refused { source_id: id, refusal: resolved.refusal },
                     _ -> pass(entry, entry_id, roots, bytes, pages, entry_binding, bindings, resolved, indexing, index + 1)
