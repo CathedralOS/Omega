@@ -9,6 +9,7 @@ use commands/build.omg;
 use {system}/virtual_memory.omg as vm;
 use commands/staged_entry.omg as staged;
 use commands/build_directory.omg as output;
+use commands/build_lease.omg as lease;
 use {omega_package_manager}/driver/staged_entry.omg as project;
 use {system}/arguments.omg as argv;
 use {system}/console.omg as out;
@@ -227,7 +228,7 @@ machine execute_targets(
     transition parts.parent_end <= entry.length {
         false -> unavailable(),
         true -> {
-            blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], directory, windows, @mutable dirs);
+            blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, windows, @mutable dirs);
             transition dirs.count > 0 && dirs.count <= dirs.rows.length {
                 false -> unavailable(),
                 true -> {
@@ -248,6 +249,7 @@ machine execute_targets(
                     };
                     let rows: @[|output|::Directory] = @dirs.rows[..dirs.count];
                     plan_targets(rows, dirs.batch, result, entry, @path[..], request, @project, 0);
+                    blocks? |output|::release(rows, 0);
                     match dirs.batch {
                         false -> {},
                         true -> {
@@ -314,7 +316,7 @@ machine plan_targets(
                 },
                 false -> {}
             };
-            let selected: |staged|::Preparation = match rows[index].created {
+            let selected: |staged|::Preparation = match rows[index].acquisition in |lease|::Acquisition::Held {
                 true -> result,
                 false -> |staged|::Preparation::Unavailable
             };
@@ -349,34 +351,35 @@ machine report_preparation(
 )
     reaches |process|::StandardError
 {
-    mutable message: [u8; 12288];
-    let length: u64 = match row.created {
-        true -> preparation_message(result, entry, path, @mutable message[..]),
-        false -> {
-            match row.length <= row.path.length {
-                true ->
-                    join_message(
-                        @mutable message[..],
-                        "another compilation is already using build directory `",
-                        @row.path[..row.length],
-                        "` (cannot create the occupancy record); if that compile is gone, remove `.omega-occupant`",
-                        "",
-                        ""
-                    ),
-                false -> 0u64
-            }
-        }
-    };
-    transition length > 0 && length <= message.length {
-        false -> unavailable(),
-        true -> {
-            mutable rendered: [u8; 50176];
-            let size: u64 = |compile|::render_build_error(@message[..length], verbose, @mutable rendered[..]);
-            transition size > 0 && size <= rendered.length {
-                true -> |err|::ErrorConsole::write_line(@rendered[..size]),
+    match row.acquisition {
+        |lease|::Acquisition::Held { .. } -> {
+            mutable message: [u8; 12288];
+            let length: u64 = preparation_message(result, entry, path, @mutable message[..]);
+            match length > 0 && length <= message.length {
+                true -> report_error(@message[..length], verbose),
                 false -> unavailable()
-            }
+            };
+        },
+        |lease|::Acquisition::Refused { length } -> {
+            match length > 0 && length <= row.storage.length {
+                true -> report_error(@row.storage[..length], verbose),
+                false -> unavailable()
+            };
         }
+    }
+}
+
+machine report_error(
+    message: @[u8],
+    verbose: bool
+)
+    reaches |process|::StandardError
+{
+    mutable rendered: [u8; 68608];
+    let size: u64 = |compile|::render_build_error(message, verbose, @mutable rendered[..]);
+    transition size > 0 && size <= rendered.length {
+        true -> |err|::ErrorConsole::write_line(@rendered[..size]),
+        false -> unavailable()
     }
 }
 

@@ -55,9 +55,12 @@ public machine test_wit_naming_owner_records_and_companions()
     let chk_trunc: |od|::OwnerCheckResult = |od|::check_owner_record(@buf[0u64..29u64], @root_a[..]);
     require_true(chk_trunc.status == |od|::OWNER_INVALID);
 
-    let id1: |od|::DirectoryIdentity = |od|::DirectoryIdentity { canonical_path_hash: 1u64, dev: 2u64, ino: 3u64 };
-    let id2: |od|::DirectoryIdentity = |od|::DirectoryIdentity { canonical_path_hash: 1u64, dev: 2u64, ino: 4u64 };
-    require_true(|od|::confirm_admitted(id1, id1) && !|od|::confirm_admitted(id1, id2));
+    let original: |od|::ObjectIdentity = |od|::ObjectIdentity::Known { dev: 2u64, ino: 3u64 };
+    let replaced: |od|::ObjectIdentity = |od|::ObjectIdentity::Known { dev: 2u64, ino: 4u64 };
+    require_true(|od|::confirm_admitted("/out", original, "/out", original));
+    require_true(!|od|::confirm_admitted("/out", original, "/other", original));
+    require_true(!|od|::confirm_admitted("/out", original, "/out", replaced));
+    require_true(!|od|::same_object(|od|::ObjectIdentity::Unavailable, |od|::ObjectIdentity::Unavailable));
 
     // 2b. `.omega-occupant` record formatting, detail extraction, and default build dir path.
     let host_name: [u8; 6] = "devbox";
@@ -369,6 +372,15 @@ public machine test_lease_conflicts_and_record_boundaries()
     require_true(|od|::format_conflict(|od|::Conflict::InvalidOwner, "/out", "", "", @mutable message[..8]) == 0);
     let parsed: |cw|::WriteNameResult = |od|::format_occupant_detail("header\r\nroot one.omg\r\npid 42\r\n", @mutable message[..]);
     require_true(parsed.ok && parsed.len <= message.length && |cw|::bytes_eq(@message[..parsed.len], "root one.omg, pid 42"));
+    let incomplete: |cw|::WriteNameResult = |od|::format_occupant_detail("header\nroot one.omg\r", @mutable message[..]);
+    require_true(incomplete.ok && incomplete.len <= message.length && |cw|::bytes_eq(@message[..incomplete.len], "root one.omg\r"));
+    let unnumbered: |cw|::WriteNameResult = |od|::format_occupant_record("one.omg", 0, "-", 1000, @mutable message[..]);
+    require_true(unnumbered.ok && unnumbered.len <= message.length && |cw|::bytes_eq(
+        @message[..unnumbered.len],
+        "omega-build-directory-occupant 1\nroot one.omg\nhost -\nunix_ms 1000\n"
+    ));
+    let short: |cw|::WriteNameResult = |od|::format_occupant_record("one.omg", 42, "-", 1000, @mutable message[..44]);
+    require_true(!short.ok);
     let empty: |od|::OwnerCheckResult = |od|::check_owner_record("omega-build-directory-owner 1\nroot \n", "one.omg");
     require_true(empty.status == |od|::OWNER_INVALID);
 }
