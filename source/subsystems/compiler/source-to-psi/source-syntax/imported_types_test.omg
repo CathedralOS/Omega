@@ -243,6 +243,57 @@ public machine test_call_arguments_use_the_selected_constructor_destination()
     );
 }
 
+public machine test_nested_constructors_use_the_declared_field_type()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine rule<'text>(name: @'text[u8]) -> |src|::Rule<'text> { |src|::Rule { region: |src|::Region::Subject { name: name } } }public data Region<'text> { case Subject(name: @'text[u8]); } public data Rule<'text> { region: Region<'text>; }",
+        143,
+        ConstructorResult::Lifetime { slot: 1 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine rule<'text>(name: @'text[u8]) -> |src|::Rule<'text> { |src|::Rule { region: |src|::Region { name: name } } }public data Region<'text> { name: @'text[u8]; } public data Rule<'text> { region: Region<'text>; }",
+        134,
+        ConstructorResult::Lifetime { slot: 1 }
+    );
+    constructor_fixture(
+        "use a.omg as src; data Region<'text> { case Subject(name: @'text[u8]); } machine rule<'text>(name: @'text[u8]) -> |src|::Rule<'text> { |src|::Rule { region: Region::Subject { name: name } } }public data Region<'text> { case Subject(name: @'text[u8]); } public data Rule<'text> { region: Region<'text>; }",
+        191,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine rule<'text>(name: @'text[u8]) -> |src|::Rule<'text> { |src|::Rule { region: |src|::Region::Subject { name: true } } }public data Region<'text> { case Subject(name: @'text[u8]); } public data Rule<'text> { region: Region<'text>; }",
+        143,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine rule() -> |src|::Rule { |src|::Rule { field: |src|::Optional::None } }public data Optional<T> { case Some(value: T); case None; } public data Rule { field: Optional<u64>; }",
+        96,
+        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine rule() -> |src|::Rule { |src|::Rule { field: |src|::Optional::<bool>::None {} } }public data Optional<T> { case Some(value: T); case None; } public data Rule { field: Optional<u64>; }",
+        107,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Header { |src|::Header { tag: \"ok\", values: [1, 255] } }public data Header { tag: [u8; 2]; values: [u8; 2]; }",
+        99,
+        ConstructorResult::Arrays
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Header { |src|::Header { tag: \"bad\", values: [1, 255] } }public data Header { tag: [u8; 2]; values: [u8; 2]; }",
+        100,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Header { |src|::Header { tag: \"ok\", values: [1, 255u64] } }public data Header { tag: [u8; 2]; values: [u8; 2]; }",
+        102,
+        ConstructorResult::Mismatch
+    );
+}
+
 public machine test_imported_empty_cases_take_only_their_own_destination()
     satisfies ImportedTypesTests::run
     crashes? Trap
@@ -410,6 +461,7 @@ data ConstructorResult [copy] {
     case Lifetime(slot: u64);
     case Missing;
     case InvalidApplication;
+    case Arrays;
     case Records;
     case CaseValue(argument: u32);
     case Mismatch;
@@ -483,6 +535,13 @@ machine constructor_fixture(
                 ConstructorResult::Lifetime { slot } -> {
                     check(result in |type_batch|::ModuleResult::Complete);
                     check_lifetime_instance(@typed.pool, @output[0], bindings[0].root_syms[0], slot);
+                },
+                ConstructorResult::Arrays -> {
+                    check(result in |type_batch|::ModuleResult::Complete);
+                    let tag: u32 = output[0].expr_types[0];
+                    check(|types|::type_kind(@typed.pool, tag) == |types|::TY_KIND_ARRAY);
+                    check(|types|::type_data_a(@typed.pool, tag) == |types|::TYPE_U8);
+                    check(output[0].expr_types[1] == |types|::TYPE_U8 && output[0].expr_types[2] == |types|::TYPE_U8);
                 },
                 ConstructorResult::Records -> {
                     check(result in |type_batch|::ModuleResult::Complete);
