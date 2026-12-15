@@ -1866,11 +1866,37 @@ machine check_instruction(
                                         inst.arg_b
                                     ),
                                 false -> {
-                                    match inst.imm_u64 == 0u64 {
+                                    match inst.imm_u64 == 0u64 || inst.imm_u64 == 3u64 {
                                         true -> {
                                             let rhs_ok: bool = inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES
                                                 && verdict.value_has_bounds[(inst.arg_b - 1u32) as u64] && verdict.value_max[(inst.arg_b - 1u32) as u64] < (bit_width as u64);
+                                            let defined: bool = rhs_ok && (inst.op == |lpir|::OP_SHR || exact_left_fits(
+                                                inst.arg_a,
+                                                verdict.value_max[(inst.arg_b - 1u32) as u64],
+                                                bit_width,
+                                                is_signed,
+                                                get_value_kb(workspace, inst.arg_a, bit_width),
+                                                verdict
+                                            ));
                                             match {
+                                                // A trapping shift owns a Trap site. Definedness discharges its coverage
+                                                // obligation without changing the operation into an exact shift.
+                                                inst.imm_u64 == 3u64 -> {
+                                                    let routes: CrashContract = contract_for(workspace, machine_idx);
+                                                    match {
+                                                        !workspace.normal_path -> {},
+                                                        defined || routes.trap.unconditional -> record_discharged_obligation(verdict),
+                                                        _ ->
+                                                            |cverdict|::record_refusal(
+                                                                verdict,
+                                                                |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                                                machine_idx,
+                                                                block_idx,
+                                                                inst_id,
+                                                                |lpir|::CRASH_TRAP
+                                                            )
+                                                    };
+                                                },
                                                 !rhs_ok ->
                                                     |cverdict|::record_refusal(
                                                         verdict,
@@ -1880,7 +1906,7 @@ machine check_instruction(
                                                         inst_id,
                                                         inst.arg_b
                                                     ),
-                                                inst.op == |lpir|::OP_SHL && !exact_left_fits(inst.arg_a, verdict.value_max[(inst.arg_b - 1u32) as u64], bit_width, is_signed, get_value_kb(workspace, inst.arg_a, bit_width), verdict) ->
+                                                !defined ->
                                                     |cverdict|::record_refusal(
                                                         verdict,
                                                         |cverdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW,
