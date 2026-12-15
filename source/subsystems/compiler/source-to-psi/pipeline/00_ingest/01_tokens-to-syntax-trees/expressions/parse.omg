@@ -1684,16 +1684,7 @@ public machine ordinary_name(
         |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE && depth > stack.base && depth <= stack.frames.length -> {
             transition stack.frames[depth - 1] {
                 Frame::Match { state } -> {
-                    let pattern_head: bool = match
-                    state.phase {
-                        |arms|::Phase::Condition ->
-                        state.subjects.count == 1 && cursor.pos == state.arm_start_token, |arms|::Phase::TuplePattern {
-                            start_token,..
-                        }
-                        -> cursor.pos == start_token as u64, _ -> false
-                    }
-                    ;
-                    transition pattern_head {
+                    transition at_pattern_head(state.phase, state.subjects.count, state.arm_start_token, cursor.pos) {
                         true -> {
                             mutable next: |arms|::Frame = state;
                             next.decomposition.head = handle;
@@ -1707,6 +1698,19 @@ public machine ordinary_name(
             }
         },
         _ -> ordinary
+    }
+}
+
+machine at_pattern_head(
+    phase: |arms|::Phase,
+    subject_count: u32,
+    arm_start_token: u64,
+    position: u64
+) -> bool {
+    transition phase {
+        |arms|::Phase::Condition -> subject_count == 1 && position == arm_start_token,
+        |arms|::Phase::TuplePattern { start_token,.. } -> position == start_token as u64,
+        _ -> false
     }
 }
 
@@ -2172,7 +2176,9 @@ public machine resume_proof_selectors(
                             transition {
                                 frame.phase in |arms|::Phase::TuplePattern ->
                                     finish_named_pattern(source, stream, @mutable tables.expressions, stack, depth, frame, first, rest),
-                                |named_fields|::publish(source, @mutable tables.expressions, @mutable stack.matches, @mutable frame, @mutable stack.match_fields, first) && |selectors|::bind(source, @tables.statements.dispatches, @mutable stack.matches, @mutable frame) ->
+                                !|named_fields|::publish(source, @mutable tables.expressions, @mutable stack.matches, @mutable frame, @mutable stack.match_fields, first) ->
+                                    Step::Stop { result: ExpressionResult::Incomplete },
+                                |selectors|::bind(source, @tables.statements.dispatches, @mutable stack.matches, @mutable frame) ->
                                     match_after_pattern(stream, stack, depth, frame, rest),
                                 _ -> Step::Stop { result: ExpressionResult::Incomplete }
                             }
