@@ -151,6 +151,20 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
     require_ok(!lowered_refused.ok && lowered_refused.error_code == |canonical_stage07|::CANONICAL_PUB_LOWERING_REFUSED && lowered_refused.written == 0u64);
     program.refusal.kind = |lowered_ir|::LOWER_REFUSAL_NONE;
 
+    // A proof for another instruction cannot authorize an exact operation.
+    verdict.exact_arithmetic_proved[1] = true;
+    let unproved: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!unproved.ok && unproved.written == 0 && unproved.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
+    verdict.exact_arithmetic_proved[1] = false;
+    verdict.exact_arithmetic_proved[2] = true;
+
     // Negative twin 3: empty program fails closed.
     program.machine_count = 0u32;
     let empty_res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
@@ -238,6 +252,7 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
     require_ok(!tampered_check.ok && tampered_check.machine_count == 0u64);
 
     // Check the emitted operation, not just rejection/acceptance.
+    verdict.exact_arithmetic_proved[2] = false;
     program.insts[2].imm_u64 = 2;
     let sat: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
         @resolved,
@@ -404,6 +419,8 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
 
     mutable verdict: |checked_verdict|::CheckedProgramVerdict;
     |checked_verdict|::init_checked_verdict(@mutable verdict);
+    // Instruction slot 10 adds five to a widened u32, which always fits in u64.
+    verdict.exact_arithmetic_proved[10] = true;
     verdict.admitted = true;
 
     let res: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
@@ -507,6 +524,7 @@ public machine test_publish_canonical_psiart_custody_and_malformed_negative_twin
 
     mutable verdict: |checked_verdict|::CheckedProgramVerdict;
     |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.exact_arithmetic_proved[2] = true;
     verdict.admitted = true;
 
     // 1. Mismatched custody identity (`stage07_build_bindings` / `stage07_source` / `stage07_production_and_build`).
