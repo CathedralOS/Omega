@@ -27,6 +27,47 @@ pub struct SeededTypingBase {
     typed: Arc<TypedTrees>,
 }
 
+/// A prechecked base narrowed to its own exact selection. Only the
+/// declaration projection and its paired allocations are reusable. Each
+/// extension still installs its current bindings and source coordinates.
+#[derive(Clone)]
+pub struct ProjectedTypingBase(SeededTypingBase);
+
+impl ProjectedTypingBase {
+    pub fn matches(&self, masked: &SourceMap) -> bool {
+        self.0
+            .typed
+            .symbols
+            .source_map()
+            .is_some_and(|base| base.equivalent_selected_for_base_reuse(masked))
+    }
+
+    pub fn activate(
+        mut self,
+        sources: Arc<SourceMap>,
+        current_sources: Arc<SourceMap>,
+        bindings: Vec<SourceScopedTopLevelBinding>,
+    ) -> Result<SeededTypingBase, Vec<Diagnostic>> {
+        if self
+            .0
+            .typed
+            .symbols
+            .source_map()
+            .is_none_or(|base| !base.selected_files().eq(sources.selected_files()))
+        {
+            return Err(vec![
+                Diagnostic::error(
+                    "projected base activation changed its selected source coordinates",
+                )
+                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+            ]);
+        }
+        self.0.replace_sources(Arc::clone(&sources));
+        self.0
+            .activate_projected(sources, current_sources, bindings)
+    }
+}
+
 impl PartialEq for SeededTypingBase {
     fn eq(&self, other: &Self) -> bool {
         (Arc::ptr_eq(&self.resolved, &other.resolved) || self.resolved == other.resolved)
@@ -110,12 +151,29 @@ impl SeededTypingBase {
     /// exactly this program. A selection that still names a declaration
     /// of an unselected file is the caller's to reject.
     pub fn activate_sources(
-        mut self,
+        self,
         sources: Arc<SourceMap>,
         current_sources: Arc<SourceMap>,
         bindings: Vec<SourceScopedTopLevelBinding>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let mut resolved = Arc::unwrap_or_clone(self.resolved_base_for_extension()?);
+        self.project_sources(&sources)?
+            .activate_projected(sources, current_sources, bindings)
+    }
+
+    /// Form the projection on the base itself, before binding any extension.
+    pub fn into_prechecked_projection(self) -> Result<ProjectedTypingBase, Vec<Diagnostic>> {
+        let sources = self.typed.symbols.source_map().ok_or_else(|| {
+            vec![
+                Diagnostic::error("prechecked projection requires source coordinates")
+                    .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+            ]
+        })?;
+        self.project_sources(&sources).map(ProjectedTypingBase)
+    }
+
+    fn project_sources(mut self, sources: &SourceMap) -> Result<Self, Vec<Diagnostic>> {
+        self.prepare_allocations()?;
+        let mut resolved = Arc::unwrap_or_clone(self.resolved);
         if resolved
             .symbols
             .source_map()
@@ -131,9 +189,9 @@ impl SeededTypingBase {
         // A selected continuation owns its typed program by now, so the
         // projection narrows it in place. A base still shared with a
         // retained source is copied here, once, and left unchanged.
-        let mut typed = crate::source_state::declaration_projection::project_source_declarations(
+        let typed = crate::source_state::declaration_projection::project_source_declarations(
             Arc::unwrap_or_clone(self.typed),
-            &sources,
+            sources,
         );
         let selection = crate::source_state::references::DeclarationSelection::from_program(&typed);
         macro_rules! select_roots {
@@ -172,6 +230,20 @@ impl SeededTypingBase {
         resolved
             .generic_binding_overlaps
             .retain(|row| selection.contains(row.machine));
+        Ok(Self {
+            resolved: Arc::new(resolved),
+            typed: Arc::new(typed),
+        })
+    }
+
+    fn activate_projected(
+        self,
+        sources: Arc<SourceMap>,
+        current_sources: Arc<SourceMap>,
+        bindings: Vec<SourceScopedTopLevelBinding>,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let mut typed = Arc::unwrap_or_clone(self.typed);
+        let mut resolved = Arc::unwrap_or_clone(self.resolved);
         let previous_symbols = std::mem::take(&mut typed.symbols);
         let symbols = if Arc::ptr_eq(&sources, &current_sources) || sources == current_sources {
             previous_symbols

@@ -1332,7 +1332,7 @@ fn try_prepare_via_prechecked_base(
     // Compare the exact base projection on both paths. The active catalogue can
     // have a longer unselected tail. Rebind to it before extending the base.
     let base_sources_arc = Arc::new(base_sources);
-    if let Some(mut loaded) =
+    if let Some(loaded) =
         core_store::load_prechecked_base_by_key(base_key, &base_sources_arc, will_retain)
     {
         let mut pre_checks = loaded.pending_pre_checks;
@@ -1344,10 +1344,7 @@ fn try_prepare_via_prechecked_base(
         if rejoined {
             syntax.drop_deferred_matching(|id| activation_sources.source_is_selected(id));
             syntax.materialize_deferred(sources, source_items, timings)?;
-            loaded
-                .typing
-                .replace_sources(Arc::clone(&activation_sources));
-            let typing = loaded.typing.activate_sources(
+            let typing = loaded.typing.activate(
                 Arc::clone(&activation_sources),
                 Arc::clone(sources),
                 context.bindings.clone(),
@@ -1417,9 +1414,9 @@ fn try_prepare_via_prechecked_base(
         &base_sources_arc,
         &base_typing,
         &pre_checks,
-        will_retain,
     );
 
+    let original_checks = pre_checks.clone();
     if pre_checks.iter_mut().any(|pending| {
         pending
             .rejoin_source_authority(&activation_sources, context.declaration_scope.clone())
@@ -1427,8 +1424,9 @@ fn try_prepare_via_prechecked_base(
     }) {
         return Ok(None);
     }
-    base_typing.replace_sources(Arc::clone(&activation_sources));
-    let typing = base_typing.activate_sources(
+    let projected = base_typing.into_prechecked_projection()?;
+    core_store::retain_prechecked_projection(base_key, &projected, &original_checks, will_retain);
+    let typing = projected.activate(
         Arc::clone(&activation_sources),
         Arc::clone(sources),
         context.bindings.clone(),
