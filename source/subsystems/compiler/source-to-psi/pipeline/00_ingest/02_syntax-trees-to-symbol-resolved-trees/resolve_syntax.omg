@@ -1632,13 +1632,17 @@ machine resolve_static_argument(
             match tables.expressions.static_arguments[index - 1] {
                 |exprs|::StaticMachineArgument::Name { path, application } -> {
                     let first: u64 = path.start.arena_index as u64;
-                    let end: u64 = first + (path.count as u64);
+                    let start: u64 = match first > 0 {
+                        true -> first - 1,
+                        false -> 0
+                    };
+                    let end: u64 = start + (path.count as u64);
                     let arguments: |rel|::PageHandleSpan = application.arguments;
-                    transition {
-                        path.start.generation != handle.generation || first == 0 || end <= first || end - 1 >(tables.expressions.path_count as u64) || end - 1 > tables.expressions.path_members.length || (arguments.count > 0 && arguments.start.generation != handle.generation) ->
-                            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
-                        _ -> {
-                            let members: @[|ids|::Identifier] = @tables.expressions.path_members[first - 1..end - 1];
+                    let current: bool = path.start.generation == handle.generation && (arguments.count == 0 || arguments.start.generation == handle.generation);
+                    transition current && first > 0 && start < end && end <= (tables.expressions.path_count as u64) && end <= tables.expressions.path_members.length {
+                        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                        true -> {
+                            let members: @[|ids|::Identifier] = @tables.expressions.path_members[start..end];
                             let name: u32 = |declarations|::declaration_path_name(source, tables, members, resolved);
                             let symbol: u32 = |declarations|::static_argument_symbol(resolved, owner, name, members[0].source_span.source_id);
                             resolved.static_syms[index - 1] = symbol;
