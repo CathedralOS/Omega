@@ -32,6 +32,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inspection_and_diagnostics" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "project_build_and_compile_flags" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "run_and_saved_program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi/representations/tokens" }));
     let source_to_psi: DependencyRegistration = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi" })
