@@ -441,7 +441,7 @@ fn check(witness: &str, width: usize, observation: &str) -> Check<()> {
 }
 
 #[cfg(test)]
-pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> Check<[usize; 3]> {
+pub(crate) fn check_evidence(witness: &str, width: usize, observation: &str) -> Check<[usize; 4]> {
     verify(witness, width, observation, &Premises::default(), false)
 }
 
@@ -622,7 +622,7 @@ pub(crate) fn verify(
     observation: &str,
     premises: &Premises,
     use_parameter_ranges: bool,
-) -> Check<[usize; 3]> {
+) -> Check<[usize; 4]> {
     let result = verify_with_transfers(
         witness,
         width,
@@ -654,7 +654,7 @@ fn verify_with_transfers(
     premises: &Premises,
     use_parameter_ranges: bool,
     authorized: Option<(u64, &[u32])>,
-) -> Check<[usize; 3]> {
+) -> Check<[usize; 4]> {
     let fields = witness.split('!').collect::<Vec<_>>();
     let [class, live, constants, incoming, external, emitted] = fields.as_slice() else {
         return Err(Invalid("missing witness fields"));
@@ -774,7 +774,7 @@ fn verify_with_transfers(
         before,
         &mut incoming_facts,
     )?;
-    let mut counts = [incoming_facts.len(), incoming_facts.len(), 0];
+    let mut counts = [incoming_facts.len(), incoming_facts.len(), 0, 0];
     let retained = match (*mode, *emitted) {
         ("keep", "=") if before == after => reference.clone(),
         ("rewrite", text) => {

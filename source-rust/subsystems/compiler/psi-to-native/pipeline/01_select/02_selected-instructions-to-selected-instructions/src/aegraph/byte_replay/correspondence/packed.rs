@@ -10,7 +10,7 @@ pub(super) fn verify(
     witness: &str,
     width: usize,
     observation: &str,
-) -> Check<[usize; 3]> {
+) -> Check<[usize; 4]> {
     let fields = witness.split('!').collect::<Vec<_>>();
     let [scalar, live, constants, incoming, external, emitted] = fields.as_slice() else {
         return Err(Invalid("missing packed fields"));
@@ -144,7 +144,7 @@ pub(super) fn verify(
             return Err(Invalid("packed graph differs"));
         }
     }
-    Ok([0; 3])
+    Ok([0; 4])
 }
 
 #[test]

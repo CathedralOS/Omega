@@ -11,7 +11,7 @@ mod tests;
 pub(super) struct Value(Vec<(Vec<usize>, u64)>);
 
 impl Value {
-    fn constant(&self) -> Option<u64> {
+    pub(super) fn constant(&self) -> Option<u64> {
         match self.0.as_slice() {
             [] => Some(0),
             [(terms, bits)] if terms.is_empty() => Some(*bits),
