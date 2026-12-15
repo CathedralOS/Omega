@@ -66,7 +66,7 @@ public machine test_nested_machine_reads_package_constant()
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
     let constant: u32 = |envelope|::resolved_lookup_symbol(@workspace, |envelope|::STAGE02_ROOT_SYMBOL, "port", |envelope|::STAGE02_NS_VALUE);
     require_ok(constant != |envelope|::STAGE02_SYMBOL_NONE);
-    require_ok(selects(@workspace.resolved.expr_syms, constant, 0u64));
+    require_ok(selects(@workspace.resolved.expr_syms[..], constant, 0u64));
 
     machine selects(
         symbols: @[u32],
