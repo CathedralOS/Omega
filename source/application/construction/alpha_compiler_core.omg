@@ -10,7 +10,7 @@ public const MAX_UNIT_BYTES: u64 = 196608;
 public const OUT_CAP: u64 = 393216;
 public const MAX_CONSTS: u64 = 224;
 public const MAX_DATAS: u64 = 16;
-public const MAX_FIELDS: u64 = 128;
+public const MAX_FIELDS: u64 = 256;
 public const MAX_MACHINES: u64 = 512;
 public const MAX_FIXUPS: u64 = 5120;
 public const TOP_SCOPE: u64 = 999999;
@@ -240,13 +240,13 @@ public data CompilerState {
     cur_data: u64;
     last_dtype: u64;
     last_access: u8;
-    f_start: [u64; 128];
-    f_len: [u64; 128];
-    f_off: [u64; 128];
+    f_start: [u64; 256];
+    f_len: [u64; 256];
+    f_off: [u64; 256];
     // Keep the array element type even when several types share a
     // word-sized load or store. Zero is unclassified.
-    f_kind: [u64; 128];
-    f_owner: [u64; 128];
+    f_kind: [u64; 256];
+    f_owner: [u64; 256];
     f_count: u64;
     data_size: u64;
     m_start: [u64; 512];
