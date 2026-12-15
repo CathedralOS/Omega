@@ -3,7 +3,6 @@
 // A matching path alone never grants toolchain origin.
 use installed_prelude.omg as installed;
 use build_imports.omg as imports;
-use installed_core.omg as core_files;
 use {build_inputs_import_resolution}/import_bindings.omg as bindings;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -14,6 +13,7 @@ use {symbol_table}/source_selection.omg as sources;
 // Keep declaration and namespace coordinates stable. Follow them with the
 // distinct core sources imported by the Build vocabulary (assembly/toolchain.rs).
 public const PRELUDE_UNIT_COUNT: u64 = |imports|::PRELUDE_COUNT;
+public const LOCAL_BASE: u64 = 1 + PRELUDE_UNIT_COUNT;
 public const FILE_CAPACITY: u64 = |imports|::FILE_COUNT;
 public const PRELUDE_OK: u8 = 0;
 public const PRELUDE_INVALID_SOURCE: u8 = 1;
@@ -276,18 +276,22 @@ machine retain_namespaces(
 machine retain_imports(
     entry: u64,
     chosen: @|imports|::Selection,
+    files: @[|custody|::SourceFile],
+    locals: u64,
     prepared: @mutable PreparedSources
 ) -> bool {
     mutable selected: [|bindings|::SelectedSourceEntry; FILE_CAPACITY];
     mutable requests: [|bindings|::ResolvedImportRow; |imports|::IMPORT_CAPACITY];
     mutable retained: [|bindings|::RetainedImportBinding; |imports|::IMPORT_CAPACITY];
     mutable ids: [u64; FILE_CAPACITY];
-    let count: u64 = PRELUDE_UNIT_COUNT +| chosen.additional;
+    let installed_count: u64 = PRELUDE_UNIT_COUNT +| chosen.additional;
+    let count: u64 = installed_count +| locals;
     let edges: u64 = chosen.count;
     transition {
         count > selected.length || edges > requests.length || chosen.additional > prepared.file_count -> false,
         !select_units(@prepared.units, chosen, prepared.file_count - chosen.additional, @mutable selected, @mutable ids, 0, 0) -> false,
-        !collect_imports(entry, chosen, @ids, @mutable requests, 0) -> false,
+        installed_count > count || !select_locals(files, @mutable selected, installed_count, count) -> false,
+        !collect_imports(entry, prepared.file_count, locals, chosen, @ids, @mutable requests, 0) -> false,
         _ -> {
             let result: |bindings|::RetainBindingsResult = |bindings|::retain_import_bindings(@selected[..count], @requests[..edges], @mutable retained[..]);
             transition result.status == |bindings|::RETAIN_OK && result.count == edges {
@@ -338,8 +342,44 @@ machine retain_imports(
         }
     }
 
+    // File IDs are catalog keys, independent of the dense source IDs.
+    // Local keys follow the whole installed catalog, including omitted units.
+    machine select_locals(
+        files: @[|custody|::SourceFile],
+        selected: @mutable [|bindings|::SelectedSourceEntry; FILE_CAPACITY],
+        start: u64,
+        end: u64
+    ) -> bool
+        requires start <= end && end <= selected.length
+        terminates by end - start
+    {
+        transition start == end {
+            true -> true,
+            false -> {
+                let index: u64 = end - 1;
+                let slot: u64 = index - start;
+                let id: u64 = LOCAL_BASE +| slot;
+                transition {
+                    id >= files.length || files[id].origin != |custody|::SOURCE_ORIGIN_USER || files[id].dependency_scope != |provenance|::DEP_SCOPE_BUILD ->
+                        false,
+                    _ -> {
+                        selected[index] = |bindings|::SelectedSourceEntry {
+                            file_id: FILE_CAPACITY +| slot,
+                            dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+                            source_id: id,
+                            ..
+                        };
+                        select_locals(files, selected, start, index)
+                    }
+                }
+            }
+        }
+    }
+
     machine collect_imports(
         entry: u64,
+        file_count: u64,
+        locals: u64,
         chosen: @|imports|::Selection,
         ids: @[u64; FILE_CAPACITY],
         rows: @mutable [|bindings|::ResolvedImportRow; |imports|::IMPORT_CAPACITY],
@@ -351,24 +391,37 @@ machine retain_imports(
         transition i < chosen.count {
             false -> true,
             true -> {
-                let edge: |core_files|::InstalledImport = chosen.edges[i];
-                transition edge.importer_slot <= ids.length && edge.target_slot < ids.length {
+                let edge: |imports|::Occurrence = chosen.edges[i];
+                let source: u64 = match edge.importer {
+                    |imports|::Importer::Installed { slot } ->
+                        match slot < ids.length {
+                            true -> ids[slot],
+                            false -> file_count
+                        },
+                    |imports|::Importer::Authored { source_id } ->
+                        match {
+                            source_id == 0 -> entry,
+                            source_id >= LOCAL_BASE && source_id < LOCAL_BASE +| locals -> source_id,
+                            _ -> file_count
+                        }
+                };
+                let target: u64 = match edge.target {
+                    |imports|::Target::Installed { slot } -> slot,
+                    |imports|::Target::Local { slot } -> FILE_CAPACITY +| slot
+                };
+                transition source < file_count && target < FILE_CAPACITY +| locals {
                     false -> false,
                     true -> {
-                        let source: u64 = match edge.importer_slot < ids.length {
-                            true -> ids[edge.importer_slot],
-                            false -> entry
-                        };
                         let row: |bindings|::ResolvedImportRow = |bindings|::ResolvedImportRow {
                             importer_source_id: source,
                             importer_scope: |provenance|::DEP_SCOPE_BUILD,
                             ordinal: edge.ordinal,
-                            target_file_id: edge.target_slot,
+                            target_file_id: target,
                             alias_id: edge.ordinal,
                             ..
                         };
                         insert(rows, row, i);
-                        collect_imports(entry, chosen, ids, rows, i + 1)
+                        collect_imports(entry, file_count, locals, chosen, ids, rows, i + 1)
                     }
                 }
             }
@@ -578,6 +631,8 @@ public machine prepare_sources(
                                     transition retain_namespaces(@files[..count], used, @units, @mutable prepared.roots, 1) && retain_imports(
                                             entry_source_id,
                                             @chosen,
+                                            @files[..count],
+                                            imports_in.local_count,
                                             @mutable prepared
                                         ) {
                                         false -> refused(PRELUDE_INCOMPLETE),
@@ -620,82 +675,35 @@ public machine prepare_sources(
     }
 }
 
-// Keep the installed prefix stable. Assign the captured files their final
-// identities here, then bind each local use to that same file table.
-public machine bind_local_imports(
-    requests: @|imports|::EntryImports,
+// Local pages need final source IDs before their own imports are known.
+// The fixed prelude always precedes them. Optional units follow the closure.
+public machine seed_prelude(
+    files: @mutable [|custody|::SourceFile],
+    bytes: @mutable [u8],
+    offset: u64
+) -> u64 {
+    mutable admitted: [bool; PRELUDE_UNIT_COUNT];
+    mutable chosen: |imports|::Selection;
+    append_units(@admitted, @chosen, files, 1, bytes, offset, 0)
+}
+
+public machine install_locals(
     captured: @[|custody|::SourceFile],
     files: @mutable [|custody|::SourceFile],
-    selection: @mutable |sources|::SourceSelection,
-    prepared: @mutable PreparedSources
-) -> bool {
-    let first: u64 = prepared.file_count;
+    index: u64
+) -> bool
+    requires index <= captured.length
+    terminates by captured.length - index
+{
+    let slot: u64 = LOCAL_BASE +| index;
     transition {
-        first == 0 || first > files.length || first != selection.flag_len || requests.local_count > captured.length -> false,
-        requests.count > requests.targets.length || requests.local_count > files.length - first -> false,
-        _ -> install(requests, captured, files, selection, prepared, 0) && bind_uses(requests, first, prepared, 0)
-    }
-
-    machine install(
-        requests: @|imports|::EntryImports,
-        captured: @[|custody|::SourceFile],
-        files: @mutable [|custody|::SourceFile],
-        selection: @mutable |sources|::SourceSelection,
-        prepared: @mutable PreparedSources,
-        index: u64
-    ) -> bool
-        requires index <= requests.local_count && requests.local_count <= captured.length
-        terminates by requests.local_count - index
-    {
-        let slot: u64 = prepared.file_count;
-        transition {
-            index == requests.local_count -> true,
-            slot >= files.length || slot >= selection.flags.length -> false,
-            captured[index].origin != |custody|::SOURCE_ORIGIN_USER || captured[index].dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
-            _ -> {
-                files[slot] = captured[index];
-                files[slot].source_id.index = slot;
-                selection.flags[slot] = true;
-                selection.flag_len = slot + 1;
-                prepared.file_count = slot + 1;
-                install(requests, captured, files, selection, prepared, index + 1)
-            }
-        }
-    }
-
-    machine bind_uses(
-        requests: @|imports|::EntryImports,
-        first: u64,
-        prepared: @mutable PreparedSources,
-        index: u64
-    ) -> bool
-        requires index <= requests.count && requests.count <= requests.targets.length
-        terminates by requests.count - index
-    {
-        transition index == requests.count {
-            true -> true,
-            false -> {
-                let target: |imports|::Target = requests.targets[index];
-                transition target {
-                    |imports|::Target::Local { slot } -> {
-                        let id: u64 = first +| slot;
-                        let at: u64 = prepared.import_count;
-                        transition {
-                            id < first || id >= prepared.file_count || id - first != slot || at >= prepared.imports.length -> false,
-                            _ -> {
-                                prepared.imports[at] = |sources|::SourceImportBinding {
-                                    importer_source_id: 0,
-                                    import_ordinal: index,
-                                    declaration_source_id: id
-                                };
-                                prepared.import_count = at + 1;
-                                bind_uses(requests, first, prepared, index + 1)
-                            }
-                        }
-                    },
-                    _ -> bind_uses(requests, first, prepared, index + 1)
-                }
-            }
+        index == captured.length -> true,
+        slot >= files.length -> false,
+        captured[index].origin != |custody|::SOURCE_ORIGIN_USER || captured[index].dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
+        _ -> {
+            files[slot] = captured[index];
+            files[slot].source_id.index = slot;
+            install_locals(captured, files, index + 1)
         }
     }
 }

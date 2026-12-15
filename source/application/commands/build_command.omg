@@ -1,3 +1,4 @@
+use {source_admission}/custody.omg;
 use arguments/build_inputs.omg as capture;
 use {compiler_source_to_psi}/source-syntax/build_receiver.omg as receiver;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
@@ -267,8 +268,15 @@ public machine load(
                     };
                     match parsed && project.roots.free_build_machine_count > 0 {
                         true ->
-                            blocks? |build_sources|::retain(source, @project.workspace.parsed.roots, prefix, inventory, @mutable project.build_inputs)
-                                || failure("omega: cannot capture the selected Build sources"),
+                            blocks? retain_build(
+                                SourceCommand::Build { verbose: verbose },
+                                display_path,
+                                source,
+                                @project.workspace.parsed.roots,
+                                prefix,
+                                inventory,
+                                @mutable project.build_inputs
+                            ),
                         false -> parsed
                     }
                 },
@@ -280,6 +288,32 @@ public machine load(
             |input|::release(move buffer);
             ok
         }
+    }
+}
+
+public machine retain_build(
+    command: SourceCommand,
+    display_path: @[u8],
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    inputs: @mutable |build_sources|::Workspace
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition blocks? |build_sources|::retain(source, roots, prefix, inventory, inputs) {
+        |batch|::BatchResult::Complete { .. } -> true,
+        |batch|::BatchResult::Refused { source_id, error } -> {
+            report_build_input_error(command, display_path, BuildInputResult::ParseFailed { source_id: source_id, error: error }, inputs);
+            false
+        },
+        |batch|::BatchResult::PageCapacity -> failure("omega: Build sources exceed hosted storage"),
+        _ -> failure("omega: cannot capture the selected Build sources")
     }
 }
 
@@ -505,8 +539,13 @@ public machine report_build_input_error(
 )
     reaches |process|::StandardError
 {
-    let reason: @[u8] = build_input_error(outcome);
-    transition build_location(outcome) {
+    let location: BuildLocation = build_location(outcome);
+    let installed: bool = match location {
+        BuildLocation::File { source_id,.. } -> source_id < inputs.files.length && |custody|::source_origin_is_toolchain(inputs.files[source_id].origin),
+        _ -> false
+    };
+    let reason: @[u8] = build_input_error(outcome, installed);
+    transition location {
         BuildLocation::Unknown ->
             match outcome {
                 BuildInputResult::ReceiverRefused { .. } -> source_error(command, "", "", "", "", reason),
@@ -541,27 +580,36 @@ public machine report_build_input_error(
 }
 
 machine build_input_error(
-    outcome: BuildInputResult
+    outcome: BuildInputResult,
+    installed: bool
 ) -> @[u8] {
     transition outcome {
         BuildInputResult::InvalidSelection -> "invalid Build source selection",
         BuildInputResult::Capacity -> "Build sources exceed hosted storage",
         BuildInputResult::ParseFailed { error,.. } ->
             match error {
-                |syntax|::ParseResult::TokenCapacity -> "installed Build source exceeds hosted token storage",
-                _ -> "could not parse the installed Build source"
+                |syntax|::ParseResult::TokenCapacity ->
+                    match installed {
+                        true -> "installed Build source exceeds hosted token storage",
+                        false -> "authored Build source exceeds hosted token storage"
+                    },
+                _ ->
+                    match installed {
+                        true -> "could not parse the installed Build source",
+                        false -> "could not parse the authored Build source"
+                    }
             },
         BuildInputResult::Resolution { result } -> {
             transition result {
                 |resolver|::ModuleResult::InvalidPage { .. } -> "invalid Build declaration page",
                 |resolver|::ModuleResult::Capacity -> "Build declarations exceed name resolution storage",
-                |resolver|::ModuleResult::Refused { source_id, refusal } -> {
+                |resolver|::ModuleResult::Refused { refusal,.. } -> {
                     transition {
                         refusal.kind == |symbols|::REFUSAL_CAPACITY -> "Build name table is full",
                         refusal.kind == |symbols|::REFUSAL_DUPLICATE_DECLARATION -> "duplicate declaration in Build scope",
                         refusal.kind == |symbols|::REFUSAL_UNDECLARED_TYPE -> "undeclared type in Build scope",
                         refusal.kind == |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> "undeclared identifier in Build scope",
-                        source_id == 0 -> "could not resolve names in the authored Build",
+                        !installed -> "could not resolve names in the authored Build",
                         _ -> "could not resolve names in the installed Build declarations"
                     }
                 },
@@ -570,10 +618,10 @@ machine build_input_error(
         },
         BuildInputResult::Typing { result } -> {
             transition result {
-                |typing|::ModuleResult::Refused { source_id, refusal } -> {
+                |typing|::ModuleResult::Refused { refusal,.. } -> {
                     transition {
-                        refusal.kind == |types|::TYPE_REFUSAL_UNDECLARED_TYPE && source_id != 0 -> "undeclared type in installed Build declarations",
-                        source_id == 0 -> "type error in the authored Build",
+                        refusal.kind == |types|::TYPE_REFUSAL_UNDECLARED_TYPE && installed -> "undeclared type in installed Build declarations",
+                        !installed -> "type error in the authored Build",
                         _ -> "type error in installed Build declarations"
                     }
                 },
@@ -589,8 +637,8 @@ machine build_input_error(
         },
         BuildInputResult::Preparation { result } ->
             match result {
-                |preparation|::ModuleResult::Refused { source_id,.. } ->
-                    match source_id == 0 {
+                |preparation|::ModuleResult::Refused { .. } ->
+                    match !installed {
                         true -> "could not prepare the authored Build",
                         false -> "could not prepare installed Build declarations"
                     },
@@ -599,8 +647,8 @@ machine build_input_error(
             },
         BuildInputResult::Lowering { result } ->
             match result {
-                |lowering|::ModuleResult::Refused { source_id,.. } ->
-                    match source_id == 0 {
+                |lowering|::ModuleResult::Refused { .. } ->
+                    match !installed {
                         true -> "could not lower the authored Build",
                         false -> "could not lower installed Build declarations"
                     },
