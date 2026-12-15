@@ -302,7 +302,7 @@ public machine select_target(
 public data BuildInputResult [copy] {
     case InvalidSelection;
     case Capacity;
-    case ParseFailed;
+    case ParseFailed(source_id: u64, error: |syntax|::ParseResult);
     case Resolution(result: |resolver|::ModuleResult);
     case Typing(result: |typing|::ModuleResult);
     case Selection(entry: |execution|::BuildMachineSelectResult);
@@ -319,7 +319,7 @@ public machine prepare_build(
     transition |build_sources|::prepare(plan, logical_path, inputs) {
         |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
         |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
-        |batch|::BatchResult::Refused { .. } -> BuildInputResult::ParseFailed,
+        |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error },
         |batch|::BatchResult::Complete { .. } -> {
             let resolved: |resolver|::ModuleResult = |build_sources|::resolve_entry(
                 @frontend_workspace.parsed.roots,
@@ -348,6 +348,37 @@ public machine prepare_build(
     }
 }
 
+data BuildLocation [copy] {
+    case File(source_id: u64, start: u64);
+    case Unknown;
+}
+
+machine build_location(
+    outcome: BuildInputResult
+) -> BuildLocation {
+    transition outcome {
+        BuildInputResult::ParseFailed { source_id, error } -> {
+            let start: u64 = match error {
+                |syntax|::ParseResult::Lex { error as lex } -> lex.span_start,
+                |syntax|::ParseResult::Parse { error as parse } -> parse.start,
+                _ -> 0
+            };
+            BuildLocation::File { source_id: source_id, start: start }
+        },
+        BuildInputResult::Resolution { result } ->
+            match result {
+                |resolver|::ModuleResult::Refused { source_id, refusal } -> BuildLocation::File { source_id: source_id, start: refusal.span_start },
+                _ -> BuildLocation::Unknown
+            },
+        BuildInputResult::Typing { result } ->
+            match result {
+                |typing|::ModuleResult::Refused { source_id, refusal } -> BuildLocation::File { source_id: source_id, start: refusal.span_start },
+                _ -> BuildLocation::Unknown
+            },
+        _ -> BuildLocation::Unknown
+    }
+}
+
 public machine report_build_input_error(
     command: SourceCommand,
     path: @[u8],
@@ -356,30 +387,34 @@ public machine report_build_input_error(
 )
     reaches |process|::StandardError
 {
-    let start: u64 = match outcome {
-        BuildInputResult::Resolution { result } ->
-            match result {
-                |resolver|::ModuleResult::Refused { source_id, refusal } ->
-                    match source_id == 0 {
-                        true -> refusal.span_start,
-                        false -> inputs.source_length
-                    },
-                _ -> inputs.source_length
-            },
-        BuildInputResult::Typing { result } ->
-            match result {
-                |typing|::ModuleResult::Refused { source_id, refusal } ->
-                    match source_id == 0 {
-                        true -> refusal.span_start,
-                        false -> inputs.source_length
-                    },
-                _ -> inputs.source_length
-            },
-        _ -> inputs.source_length
-    };
-    transition start < inputs.source_length && inputs.source_length <= inputs.pool.length {
-        true -> report_source_error(command, path, @inputs.pool[..inputs.source_length], start, build_input_error(outcome)),
-        false -> source_error(command, "", path, "", ": ", build_input_error(outcome))
+    let reason: @[u8] = build_input_error(outcome);
+    transition build_location(outcome) {
+        BuildLocation::Unknown -> source_error(command, "", path, "", ": ", reason),
+        BuildLocation::File { source_id, start } -> {
+            transition {
+                source_id == 0 && start <= inputs.source_length && inputs.source_length <= inputs.pool.length ->
+                    report_source_error(command, path, @inputs.pool[..inputs.source_length], start, reason),
+                source_id == 0 || source_id >= inputs.files.length -> source_error(command, "", path, "", ": ", reason),
+                _ -> {
+                    let name_start: u64 = inputs.files[source_id].path.start;
+                    let name_length: u64 = inputs.files[source_id].path.len;
+                    let offset: u64 = inputs.files[source_id].source.start;
+                    let length: u64 = inputs.files[source_id].source.len;
+                    transition {
+                        name_start > inputs.pool.length || name_length == 0 || name_length > inputs.pool.length - name_start || offset > inputs.pool.length || length > inputs.pool.length - offset || start > length ->
+                            source_error(command, "", path, "", ": ", reason),
+                        _ ->
+                            report_source_error(
+                                command,
+                                @inputs.pool[name_start..name_start + name_length],
+                                @inputs.pool[offset..offset + length],
+                                start,
+                                reason
+                            )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -389,7 +424,11 @@ machine build_input_error(
     transition outcome {
         BuildInputResult::InvalidSelection -> "invalid Build source selection",
         BuildInputResult::Capacity -> "Build sources exceed hosted storage",
-        BuildInputResult::ParseFailed -> "could not parse the installed Build declarations",
+        BuildInputResult::ParseFailed { error,.. } ->
+            match error {
+                |syntax|::ParseResult::TokenCapacity -> "installed Build source exceeds hosted token storage",
+                _ -> "could not parse the installed Build source"
+            },
         BuildInputResult::Resolution { result } -> {
             transition result {
                 |resolver|::ModuleResult::InvalidPage { .. } -> "invalid Build declaration page",
