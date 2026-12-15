@@ -113,23 +113,29 @@ machine named_u64(
         false -> false,
         true ->
             match table.nodes[index - 1] {
-                |types|::TypeReferenceNode::Named { name } -> {
-                    let first: u64 = name.path.start.arena_index as u64;
-                    transition {
-                        name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 1 || name.path.start.generation != generation -> false,
-                        first > 0 && first <= table.used && first <= table.names.length -> {
-                            let ident: |ids|::Identifier = table.names[first - 1];
-                            let start: u64 = ident.source_span.span.start;
-                            let end: u64 = ident.source_span.span.end;
-                            transition ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length {
-                                true -> |keywords|::lexeme_equals(@source[start..end], "u64"),
-                                false -> false
-                            }
-                        },
-                        _ -> false
-                    }
-                },
+                |types|::TypeReferenceNode::Named { name } -> u64_path(source, table, name, generation),
                 _ -> false
             }
+    }
+    machine u64_path(
+        source: @[u8],
+        table: @|types|::TypeReferenceTable,
+        name: |types|::StaticName,
+        generation: u32
+    ) -> bool {
+        let first: u64 = name.path.start.arena_index as u64;
+        transition {
+            name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 1 || name.path.start.generation != generation -> false,
+            first > 0 && first <= table.used && first <= table.names.length -> {
+                let ident: |ids|::Identifier = table.names[first - 1];
+                let start: u64 = ident.source_span.span.start;
+                let end: u64 = ident.source_span.span.end;
+                transition ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= source.length {
+                    true -> |keywords|::lexeme_equals(@source[start..end], "u64"),
+                    false -> false
+                }
+            },
+            _ -> false
+        }
     }
 }
