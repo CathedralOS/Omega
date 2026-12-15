@@ -59,9 +59,10 @@ data OmegaRetainedFile {
 }
 
 // The source directory maps captured ordinals to this dense prefix of retained
-// syntax. Skipped dependency files need only their descriptors.
+// syntax. Every Product descriptor can be demanded. Skipped dependency
+// files need only their descriptors.
 data OmegaConstructionSyntax {
-    entries: [OmegaRetainedFile; 512];
+    entries: [OmegaRetainedFile; 16384];
     count: i32;
 }
 
@@ -302,7 +303,7 @@ machine OmegaScalarCompiler::index_demanded_units(@mutable self, source: @[u8], 
         // Subject units check every root strictly; dependency units keep their
         // declaration environment for name resolution and defer out-of-profile
         // declarations unless demanded by the subject closure.
-        transition (eligible == 1) && (self.construction.syntax.count < 512) &&
+        transition (eligible == 1) && (self.construction.syntax.count < 16384) &&
             ((is_subject == 0) ||
                 ((self.construction.collected_blocks == self.parser.implementation_count) &&
                 (self.parser.root_count == free_count + self.parser.implementation_count + self.parser.use_count +

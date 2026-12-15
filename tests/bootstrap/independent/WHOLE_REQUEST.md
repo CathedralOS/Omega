@@ -576,10 +576,16 @@ It checks the counts before loading syntax. Guest requests retain the
 64-package, 256-edge and 512-Build-file limits.
 The temporary Build scope occupies one source descriptor during its
 activation. Original source ordinals, package owners, path spans and byte
-coordinates stay available to the resolver. The per-file directory maps
-a demanded ordinal to one of its 512 retained parsers. Unused dependency
-files have no retained syntax slot. Guest-only requests retain the
+coordinates stay available to the resolver. The per-file directory can
+retain a parser for every Product ordinal in a sealed deployment. Unused
+dependency files have no retained syntax slot. Guest-only requests retain the
 previous 512 Product-row header and 511 Product rows plus one active Build.
+
+The `retained-product-files` fixture demands all 604 Product files. Two
+files together exceed the pooled expression table. Product checking then
+retains each subject file and resolves a call to the last supplier file.
+`retained-product-files-invalid` changes that call's result from `42` to
+`true` and expects the type error at the last file's original byte offset.
 
 The `wide-capture-import` fixture has 515 Product files and four authored
 Build files. It includes two suppliers of `late.omg` with different results.
