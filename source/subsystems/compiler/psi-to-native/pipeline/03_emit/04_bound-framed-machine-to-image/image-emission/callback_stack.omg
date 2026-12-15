@@ -301,11 +301,11 @@ machine find_roster_row(
 }
 
 machine clear_states_loop(
-    states: @mutable [u8; 64],
+    states: @mutable [u8],
     idx: u64,
     count: u64
 ) -> u64
-    requires count <= 64u64 && idx <= count
+    requires count <= states.length && idx <= count
     terminates by count - idx
 {
     transition idx < count {
@@ -609,7 +609,7 @@ public machine derive_callback_stack_demand(
                     },
                 false -> {
                     let roster_sorted: bool = roster_is_strictly_sorted(roster);
-                    _ = clear_states_loop(@mutable ws.states, 0u64, roster.length);
+                    _ = clear_states_loop(@mutable ws.states[..], 0u64, roster.length);
                     ws.states[root_idx] = STATE_VISITING;
                     ws.stack_node[0u64] = root_idx;
                     ws.stack_edge[0u64] = 0u64;
