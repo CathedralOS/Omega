@@ -218,3 +218,101 @@ public machine test_requires_facts_bind_before_machine_locals()
     |type_batch|::type_resolved_file(invalid, @file.roots, @symbols, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_NON_BOOL_CONDITION);
 }
+
+public machine test_measure_fields_follow_their_source_page()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    // Only the second file defines the first subject's field.
+    let bytes: @[u8] = "measure Counter::Rank(c: Counter) -> u64 { c.value }data Counter { value: u64; } measure Other(x: bool) -> bool { x }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 52), file(1, 52, 65)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..52],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    let field: u32 = |side|::find_child_by_name_and_kind(
+        @symbols,
+        bindings[1].root_syms[0],
+        |side|::lookup_name_id(@symbols.names, "value"),
+        |side|::KIND_FIELD
+    );
+    check(field != 0 && output[0].member_fields[1] == field);
+    check(output[0].expr_types[1] == |types|::TYPE_U64 && output[1].expr_types[0] == |types|::TYPE_BOOL);
+    check(output[1].member_fields[1] == 0 && typed.member_fields[1] == 0);
+    |type_batch|::load_page(@output[0], @mutable typed);
+    check(typed.member_fields[1] == field);
+    |type_batch|::load_page(@output[1], @mutable typed);
+    check(typed.member_fields[1] == 0);
+
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    mutable facts: [|prepare|::PreparedPage; 2];
+    match |prepare|::prepare_with_entry(
+            @pages[0].parsed.roots,
+            @bindings[0],
+            @pages[1..],
+            @bindings[1..],
+            @output[..],
+            @mutable symbols,
+            @mutable typed,
+            @mutable prepared,
+            @mutable facts[..]
+        ) {
+        |prepare|::ModuleResult::Refused { source_id, start } -> check(source_id == 0 && start == 17),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(prepared.refusal.kind == |prep|::PREP_REFUSAL_UNSUPPORTED_MEASURE);
+    check(prepared.refusal.related_symbol == bindings[0].root_syms[0] && prepared.refusal.span_end == 21);
+}
+
+public machine test_measure_body_diagnostics_precede_preparation()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    check_type("data Counter { value: u64; } measure Bad(c: Counter) -> u64 { c.missing }", |types|::TYPE_REFUSAL_UNKNOWN_FIELD);
+    check_type("measure Counter::Order lexicographic { value }", |types|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS);
+    check_type("const Wrong: bool = 1u64;", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    check_type("measure Counter::Rank(x: u64) -> u64 { x + 1u64 }", |types|::TYPE_REFUSAL_NONE);
+
+    machine check_type(
+        source: @[u8],
+        expected: u8
+    )
+        crashes? Trap
+    {
+        mutable file: |syntax|::ParsedText;
+        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        mutable typed: |types|::TypedSyntaxSideTable;
+        check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+        check(|side|::is_ok(@symbols));
+        |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+        check(typed.refusal.kind == expected);
+        match expected == |types|::TYPE_REFUSAL_NONE {
+            true -> {
+                check(typed.expr_types[2] == |types|::TYPE_U64);
+                mutable prepared: |prep|::PreparedSyntaxSideTable;
+                |prepare|::prepare_typed_file(@file.roots, @symbols, @typed, @mutable prepared);
+                check(prepared.refusal.kind == |prep|::PREP_REFUSAL_UNSUPPORTED_MEASURE);
+                check(prepared.refusal.span_start == 17 && prepared.refusal.span_end == 21);
+            },
+            false -> {}
+        }
+    }
+}
