@@ -2085,7 +2085,7 @@ CLI_DEPENDENCIES = {
     'stage03_package_fields': (),
     'stage03_package_openings': (),
     'stage03_patterns': (),
-    'stage03_selections': (),
+    'stage03_selections': ('compiler_foundation',),
     'stage03_type_reference_lowering': (),
     'stage03_typing_queries': (),
     'stage03_undeclared_type_names': (),

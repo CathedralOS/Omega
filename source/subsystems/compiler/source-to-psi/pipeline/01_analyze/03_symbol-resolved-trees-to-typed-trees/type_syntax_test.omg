@@ -890,8 +890,6 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
         false,
         @empty_visiting[..],
         @float_eq_fields[..],
-        0u8,
-        0u64,
         0u64,
         4u64,
         @mutable typed
@@ -909,8 +907,6 @@ public machine test_callable_contracts_constructors_selections_and_atomics_twins
         true,
         @empty_visiting[..],
         @float_eq_fields[..],
-        0u8,
-        0u64,
         0u64,
         4u64,
         @mutable typed

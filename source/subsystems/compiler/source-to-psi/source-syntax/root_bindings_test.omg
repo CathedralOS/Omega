@@ -65,7 +65,7 @@ machine binding(
         true -> {
             let count: u64 = page.roots.tables.expressions.count;
             check(count > 0 && count <= resolved.call_routes.length);
-            check(resolved.call_routes[count - 1] == expected);
+            check(resolved.call_routes[count - 1].kind == expected);
         },
         false -> {}
     };

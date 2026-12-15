@@ -2165,7 +2165,7 @@ machine drain_prep_worklist(
                                                 |exprs|::ExpressionNode::Cast { expression } ->
                                                     push_work(stack, WORK_EXPR_EXPAND, expression.value, work.require_const, prepared),
                                                 |exprs|::ExpressionNode::Call { value } -> {
-                                                    match resolved.call_routes[expr_slot] == |rside|::CALL_ROOT_PATH || resolved.call_routes[expr_slot] == |rside|::CALL_ROOT_DESCRIPTION {
+                                                    match |rside|::is_selection(resolved.call_routes[expr_slot]) {
                                                         true -> {
                                                             // A protocol requirement has no ordinary callable body. Refuse until
                                                             // the Build activation and Product operands can be prepared together.

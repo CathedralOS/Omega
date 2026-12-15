@@ -63,15 +63,27 @@ public const NS_VALUE: u32 = 2u32;
 public const NS_DOMAIN: u32 = 4u32;
 public const NS_MATHEMATICAL: u32 = 8u32;
 
-// Fail-closed refusal kinds.
-// Indexed by the frozen call expression. A root selection retains the
-// authored paths on that page. Only the builder and an optional description
-// are expressions of the running Build.
+// Product operands stay on the frozen syntax page. A designated call
+// carries the language operation, not a provisional Build machine symbol.
+public data CallRoute [copy] {
+    kind: u8;
+    operation: u8;
+}
+
 public const CALL_ORDINARY: u8 = 0;
 public const CALL_PUBLIC_ONLY: u8 = 1;
 public const CALL_ROOT_PATH: u8 = 2;
 public const CALL_ROOT_DESCRIPTION: u8 = 3;
 
+public const CALL_PRODUCT: u8 = 4;
+
+public machine is_selection(
+    route: CallRoute
+) -> bool {
+    route.kind == CALL_ROOT_PATH || route.kind == CALL_ROOT_DESCRIPTION || route.kind == CALL_PRODUCT
+}
+
+// Fail-closed refusal kinds.
 public const REFUSAL_NONE: u8 = 0u8;
 public const REFUSAL_DUPLICATE_DECLARATION: u8 = 1u8;
 public const REFUSAL_UNDECLARED_TYPE: u8 = 2u8;
@@ -143,6 +155,8 @@ public data ResolvedSyntaxSideTable {
     shared_end: u32;
     selection_protocol: u32;
     selection_receiver: u32;
+    selection_module: u32;
+    selection_target: u32;
     names: NamePool;
     symbol_count: u32;
     symbol_kind: [u8; MAX_SYMBOLS];
@@ -171,7 +185,7 @@ public data ResolvedSyntaxSideTable {
     type_syms: [u32; MAX_TYPE_SYMS];
     expr_syms: [u32; MAX_EXPR_SYMS];
     // Overload visibility and designated operands follow this page.
-    call_routes: [u8; MAX_EXPR_SYMS];
+    call_routes: [CallRoute; MAX_EXPR_SYMS];
     // A single subject expression can serve several membership facts.
     fact_syms: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     refusal: ResolveRefusal;
@@ -757,6 +771,8 @@ public machine init_side_table(
     resolved.shared_end = 0;
     resolved.selection_protocol = SYMBOL_NONE;
     resolved.selection_receiver = SYMBOL_NONE;
+    resolved.selection_module = SYMBOL_NONE;
+    resolved.selection_target = SYMBOL_NONE;
     resolved.names.count = 0u32;
     resolved.names.byte_len = 0u32;
     resolved.symbol_count = 0u32;
@@ -771,7 +787,7 @@ public machine init_side_table(
     clear_syms(@mutable resolved.static_syms[..], 0u64);
     clear_syms(@mutable resolved.type_syms[..], 0u64);
     clear_syms(@mutable resolved.expr_syms[..], 0u64);
-    mutable routes: [u8; MAX_EXPR_SYMS];
+    mutable routes: [CallRoute; MAX_EXPR_SYMS];
     resolved.call_routes = routes;
     clear_syms(@mutable resolved.fact_syms[..], 0u64);
 
