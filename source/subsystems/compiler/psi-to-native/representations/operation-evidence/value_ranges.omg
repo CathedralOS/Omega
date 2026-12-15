@@ -619,15 +619,19 @@ machine next_pow2_minus_1_nonneg(
     match i128_le(v, zero) {
         true -> zero,
         _ ->
-            match !i128_lt(v, umax) {
-                true -> umax,
-                _ -> {
-                    let bits: u8 = u64_bit_width(v.lo);
-                    match bits >= 64u8 {
+            match i128_gt(v, umax) {
+                true -> i128_max_val(),
+                _ ->
+                    match i128_eq(v, umax) {
                         true -> umax,
-                        _ -> i128_from_u64((1u64 <<% (bits as u64)) -% 1u64)
+                        _ -> {
+                            let bits: u8 = u64_bit_width(v.lo);
+                            match bits >= 64u8 {
+                                true -> umax,
+                                _ -> i128_from_u64((1u64 <<% (bits as u64)) -% 1u64)
+                            }
+                        }
                     }
-                }
             }
     }
 }
@@ -957,7 +961,7 @@ public machine value_range_shift_right(
 ) -> OptValueRange {
     let zero: I128 = i128_from_u64(0u64);
     let cb: I128 = i128_from_u64(carrier_bits as u64);
-    match i128_lt(shift.min, zero) || !i128_lt(shift.max, cb) {
+    match carrier_bits == 0u8 || carrier_bits > 64u8 || i128_lt(shift.min, zero) || !i128_lt(shift.max, cb) {
         true -> vr_none(),
         _ -> {
             let k_min: u8 = match shift.min.lo < 64u64 {
@@ -992,7 +996,10 @@ public machine value_range_shift_left_checked(
 ) -> ValueRange {
     let zero: I128 = i128_from_u64(0u64);
     let cb: I128 = i128_from_u64(carrier_bits as u64);
-    match !i128_lt(v.min, zero) && !i128_lt(shift.min, zero) && i128_lt(shift.max, cb) && !i128_lt(carrier.max, zero) {
+    match carrier_bits >= 1u8 && carrier_bits <= 64u8 && !i128_lt(v.min, zero) && !i128_lt(shift.min, zero) && i128_lt(shift.max, cb) && !i128_lt(
+            carrier.max,
+            zero
+        ) {
         true -> {
             let k_min: u8 = match shift.min.lo < 64u64 {
                 true -> shift.min.lo as u8,
@@ -1752,7 +1759,7 @@ public machine value_order_decides(
     known: ValueOrder,
     predicate: ValueOrder
 ) -> u8 {
-    match known.bits == 0u8 {
+    match known.bits == 0u8 || known.bits > VALUE_ORDER_ANY || predicate.bits > VALUE_ORDER_ANY {
         true -> ORDER_DECISION_NONE,
         _ -> {
             let common: u8 = known.bits & predicate.bits;
@@ -2773,7 +2780,7 @@ public machine selected_value_ranges_lookup(
     ranges: @SelectedValueRanges,
     vid: u64
 ) -> OptValueRange {
-    match ranges.ok && vid > 0u64 {
+    match ranges.ok && ranges.count <= SEL_VR_MAX_ENTRIES && vid > 0u64 {
         true -> find_val(ranges, vid, 0u64),
         _ -> OptValueRange {
                 some: false,

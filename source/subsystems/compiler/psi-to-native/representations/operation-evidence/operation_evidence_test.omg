@@ -498,4 +498,37 @@ public machine test_parameter_orders_extraction_dedup_lookup_and_sealed_integrit
     bufs.proved.rows[1] = |vr|::MachineRangesRow { machine_id: 2u64, ranges: bufs.m_ranges_a };
     let unsort_m: |vr|::TransportIntegrityCheck = |vr|::verify_proved_ranges_transport_integrity(@bufs.proved, @sealed[..], 3u64);
     require_true(unsort_m.status == |vr|::TRANSPORT_INTEGRITY_UNSORTED_ORDER);
+
+    // Invalid shift carrier_bits (0 and >64) fail closed instead of silently skipping shift.
+    let small_val: |vr|::ValueRange = |vr|::ValueRange {
+        min: |vr|::i128_from_u64(4u64),
+        max: |vr|::i128_from_u64(8u64)
+    };
+    let shift_64: |vr|::ValueRange = |vr|::ValueRange {
+        min: |vr|::i128_from_u64(64u64),
+        max: |vr|::i128_from_u64(64u64)
+    };
+    require_true(!|vr|::value_range_shift_right(small_val, shift_64, 128u8, false).some);
+    require_true(!|vr|::value_range_shift_right(small_val, small_val, 0u8, false).some);
+    let shl_over: |vr|::ValueRange = |vr|::value_range_shift_left_checked(small_val, shift_64, full_u64, 128u8);
+    require_true(|vr|::value_range_eq(shl_over, full_u64));
+
+    // Bitwise OR upper bound never under-approximates values above u64::MAX.
+    let big_max: |vr|::I128 = |vr|::I128 { hi: 1i64, lo: 0u64 };
+    let big_carrier: |vr|::ValueRange = |vr|::ValueRange { min: |vr|::i128_from_u64(0u64), max: big_max };
+    let big_or: |vr|::ValueRange = |vr|::value_range_bitwise_or(big_carrier, big_carrier, big_carrier);
+    require_true(|vr|::i128_eq(big_or.max, big_max));
+
+    // Out-of-range ValueOrder bitsets fail closed to ORDER_DECISION_NONE.
+    require_true(|vr|::value_order_decides(|vr|::ValueOrder { bits: 8u8 }, |vr|::value_order_less()) == |vr|::ORDER_DECISION_NONE);
+    require_true(|vr|::value_order_decides(|vr|::value_order_less(), |vr|::ValueOrder { bits: 8u8 }) == |vr|::ORDER_DECISION_NONE);
+
+    // Corrupted SelectedValueRanges.count > SEL_VR_MAX_ENTRIES fails closed on lookup.
+    mutable sel_vr: |vr|::SelectedValueRanges;
+    |vr|::selected_value_ranges_clear(@mutable sel_vr);
+    sel_vr.ok = true;
+    |vr|::selected_value_ranges_set(@mutable sel_vr, 1u64, small_val);
+    require_true(|vr|::selected_value_ranges_lookup(@sel_vr, 1u64).some);
+    sel_vr.count = |vr|::SEL_VR_MAX_ENTRIES + 1u64;
+    require_true(!|vr|::selected_value_ranges_lookup(@sel_vr, 1u64).some);
 }
