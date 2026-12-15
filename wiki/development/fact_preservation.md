@@ -145,6 +145,18 @@ A separate temporary entry swept `word = index >> 8` and `salt = index & 255` fo
 
 [Heat grid](../../samples/programs/collections/heat_grid/main.omg) passes a bounded maximum between nested machines. It also passes a mutable grid. That structural argument keeps the program outside the scalar-only join. It returned 45 and the entire image was byte-identical.
 
+### A change in the audit totals
+
+The [duplicate additions](../../source-rust/subsystems/compiler/tests/fixtures/fact_transport/tier3/duplicate_exact_defs/main.omg) call the helper once with 3,000 and 23. The old x86-64 helper calculated the sums and difference with three LEAs and a return (16 bytes). The new one returns 5,023 with a move and a return (6 bytes). Both executables returned success and passed the three validators. The independent baseline audit counted 29 preserved and 17 provenance records. With the arithmetic gone, three exact tokens remain only as provenance. The 46 inputs still balance. This is why a falling preserved count requires checking both the recorded dispositions and the actual code.
+
+### Compilation cost
+
+Six fresh Linux x86-64 pairs alternated the first compiler on CPUs 1 and 2 after the test suites finished. Median selection cost went from 14.41 to 14.51 ms and optimization from 17.61 to 15.96 ms. Combined stage medians went from 32.22 to 30.26 ms. The paired median difference was −1.86 ms with the baseline first and −3.49 ms with the patch first. Process medians were 2.45 and 2.37 seconds. The candidate was faster in four of six pairs. The first pair took over 3.8 seconds for both builds. Treat the timing difference as inconclusive. No application runtime speedup was measured.
+
+### What to check next
+
+In a separate probe insert a private `forward(value, salt)` between `mix` and `byte_merge`. Give it only the precondition on salt. On Linux x86-64 the shifted intersection returned. The direct join reads one snapshot, so a bound established at `forward` cannot yet reach the next entry. Check the identity of the forwarded word. Include a second caller passing 256, an argument swap and a cycle with no independent bound.
+
 ## Live fact accounting
 
 A comparison of two endpoints can miss a fact that disappears during a rewrite and returns before allocation. With `--validator FactTransportAccounting`, the Rust compiler retains the actual selection output and the plans after SIMD normalization, addressing, structural rewrites and selected optimization. It checks the accepted site, proof identity, contract clause and scope through allocation and the physical program read back from the encoder. The audit also checks exact operations at each distinct selected plan. A shared arithmetic result needs matching typed SSA definitions and both original proofs. A read immediately after record construction can use the scalar initializer of the same field. A block parameter can use the value supplied by its unique incoming edge. The verifier checks a folded immediate against the literal from the original operation.
@@ -154,15 +166,16 @@ These counts come from the Linux x86-64 [fact transport tests](../../source-rust
 | Workload | Preserved | Translated | Retained as provenance | Unresolved | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | `combined_boundaries` | 38 | 0 | 42 | 0 | 80 |
-| `duplicate_exact_defs` | 29 | 0 | 17 | 0 | 46 |
+| `duplicate_exact_defs` | 26 | 0 | 20 | 0 | 46 |
 | `generics_heavy` | 240 | 36 | 437 | 0 | 713 |
 | `fact_probes` | 66 | 0 | 31 | 0 | 97 |
 | `range_sweep` | 112 | 0 | 84 | 0 | 196 |
 | `segmented_packet_checksum` | 57 | 1 | 28 | 0 | 86 |
 | `returned_range` | 33 | 0 | 21 | 0 | 54 |
-| **Total** | **575** | **37** | **660** | **0** | **1,272** |
+| `private_range` | 45 | 0 | 35 | 0 | 80 |
+| **Total** | **617** | **37** | **698** | **0** | **1,352** |
 
-The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These seven workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
+The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These eight workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library

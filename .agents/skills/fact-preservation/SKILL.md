@@ -44,6 +44,7 @@ When the checker and the final instruction disagree, find the first differing pa
 | --- | --- | --- |
 | The endpoints agree | Make the relevant function reachable. Inspect the original selected plan, each normalization, structural rewrites, optimization, allocation, register homes and the encoder's input. Delete a fact at just one intermediate step and restore it later. The audit must fail. | `cross_stage_accounting_rejects_transient_losses_even_when_allocation_restores_the_fact` |
 | Two exact operations share a register | Match both typed SSA definitions, operators and operands. Keep each accepted proof identity separately. Change a type or reuse one proof twice. | `mut_2_duplicate_exact_defs` |
+| Fewer exact facts are classified as preserved | Compare the old and new reports on the same base. Check whether a folded instruction left its exact token as provenance. Compare the actual emitted arithmetic with the independent result. Remove a proof identity and make sure the audit still rejects the loss. | `tier4_native_fact_transport_closure_gate`, `mut_2_duplicate_exact_defs` |
 | A field read looks like an old value after a call | Distinguish the captured SSA value from a fresh load. Verify place, field, type and the absence of intervening effects before capture. Try using the initializer for the load after the write. | `mut_3_mutating_write_and_call` |
 | A loop increment uses a different register and a literal | Check the incoming edge and typed binding. Resolve simultaneous arguments once. At joins check every predecessor. Match the literal to the source operation and change the increment in the control. | `tier4_native_fact_transport_packet_checksum_loop`, `a_forwarded_cursor_must_use_the_same_argument_and_increment` |
 | A graph helper succeeds but the default optimizer keeps an extension | Check whether the pass receives the selected table on this function. Compare an untouched function with one whose definitions, register IDs or block IDs can change. | `selected_value_ranges_seed_aegraph_and_without_selected_drops_them`, `baseline_graph_uses_selected_ranges_only_when_the_word_fits` |
@@ -55,6 +56,7 @@ Use [the live compiler tests](../../../source-rust/subsystems/compiler/tests/fac
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
+timeout 1200 mbx test --locked -p compiler --test fact_transport tier4_corpus_and_telemetry::tier4_native_fact_transport_closure_gate -- --exact --nocapture </dev/null
 timeout 1200 mbx test --locked -p compiler --test fact_transport tier4_native_fact_transport_packet_checksum_loop -- --nocapture </dev/null
 timeout 1200 mbx test --locked -p published-object-verification --lib a_forwarded_cursor_must_use_the_same_argument_and_increment </dev/null
 timeout 1200 mbx test --locked -p selected-instructions-to-selected-instructions --lib selected_value_ranges_seed_aegraph_and_without_selected_drops_them </dev/null
