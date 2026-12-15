@@ -579,7 +579,7 @@ public machine consume_and_verify_designated_operands(
                             true -> midpoint,
                             false -> {
                                 transition site_pair_is_less(row.machine_id, row.operation_id, machine_id, operation_id) {
-                                    true -> find_operand_slot(operands, machine_id, operation_id, midpoint +% 1u64, high, remaining_steps - 1u64),
+                                    true -> find_operand_slot(operands, machine_id, operation_id, midpoint + 1u64, high, remaining_steps - 1u64),
                                     false -> find_operand_slot(operands, machine_id, operation_id, low, midpoint, remaining_steps - 1u64)
                                 }
                             }

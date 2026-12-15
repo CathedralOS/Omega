@@ -38,12 +38,14 @@ public const REFUSAL_UNPLANNED_BOUNDARY: u32 = 16u32;
 public const REFUSAL_NUMERIC_SUPPORT_FAILED: u32 = 32u32;
 public const REFUSAL_MISSING_BOUNDARY_SYMBOL: u32 = 64u32;
 public const REFUSAL_NATIVE_IDENTITY_ERROR: u32 = 128u32;
+public const REFUSAL_CAPACITY_EXCEEDED: u32 = 256u32;
 
 // Reached native binding outcomes.
 public const NATIVE_BINDING_OK: u8 = 0u8;
 public const NATIVE_BINDING_ERR_DUPLICATE_OCCURRENCE: u8 = 1u8;
 public const NATIVE_BINDING_ERR_IDENTITY_MISMATCH: u8 = 2u8;
 public const NATIVE_BINDING_ERR_MATERIALIZATION_FAILED: u8 = 3u8;
+public const NATIVE_BINDING_ERR_CAPACITY_EXCEEDED: u8 = 4u8;
 
 // Package review binding inventory outcomes.
 public const REVIEW_BINDINGS_OK: u8 = 0u8;
@@ -51,6 +53,7 @@ public const REVIEW_BINDINGS_ERR_DUPLICATE_DECLARATION: u8 = 1u8;
 public const REVIEW_BINDINGS_ERR_MATERIALIZATION_FAILED: u8 = 2u8;
 public const REVIEW_BINDINGS_ERR_MISSING_APPLICATION: u8 = 3u8;
 public const REVIEW_BINDINGS_ERR_MISSING_GENERIC_DECLARATION: u8 = 4u8;
+public const REVIEW_BINDINGS_ERR_CAPACITY_EXCEEDED: u8 = 5u8;
 
 public data ProviderSupplyCandidate [copy] {
     authority: u8;
@@ -716,9 +719,18 @@ public machine prepare_target_supply(
         family_coordinates: @[|validation|::SymbolIdentity],
         supplies_buffer: @mutable [ProviderSupplyCandidate]
     ) -> CollectSuppliesOutcome {
-        let after_build: u64 = collect_build(requirement, target_id, build_rows, family_coordinates, 0u64, supplies_buffer, 0u64);
-        let after_defaults: u64 = collect_defaults(requirement, target_id, default_rows, family_coordinates, 0u64, supplies_buffer, after_build);
-        collect_native(requirement, target_id, native_rows, 0u64, supplies_buffer, after_defaults, false)
+        let after_build: CollectSuppliesOutcome = collect_build(requirement, target_id, build_rows, family_coordinates, 0u64, supplies_buffer, 0u64, false);
+        let after_defaults: CollectSuppliesOutcome = collect_defaults(
+            requirement,
+            target_id,
+            default_rows,
+            family_coordinates,
+            0u64,
+            supplies_buffer,
+            after_build.supply_count,
+            after_build.overflowed
+        );
+        collect_native(requirement, target_id, native_rows, 0u64, supplies_buffer, after_defaults.supply_count, false, after_defaults.overflowed)
     }
     machine collect_build(
         requirement: |validation|::ReachedBoundaryRequirement,
@@ -727,13 +739,18 @@ public machine prepare_target_supply(
         family_coordinates: @[|validation|::SymbolIdentity],
         selection_index: u64,
         supplies_buffer: @mutable [ProviderSupplyCandidate],
-        written_count: u64
-    ) -> u64
+        written_count: u64,
+        overflowed: bool
+    ) -> CollectSuppliesOutcome
         requires selection_index <= build_rows.length
         terminates by build_rows.length - selection_index
     {
-        transition selection_index >= build_rows.length || written_count >= supplies_buffer.length {
-            true -> written_count,
+        transition selection_index >= build_rows.length {
+            true -> CollectSuppliesOutcome {
+                    supply_count: written_count,
+                    had_native_error: false,
+                    overflowed: overflowed
+                },
             false -> {
                 let selection: |validation|::ProviderSelectionRow = build_rows[selection_index];
                 let matches: bool = |validation|::selection_applies_to_target(selection.target_id, target_id) && |validation|::names_requirement(
@@ -741,16 +758,50 @@ public machine prepare_target_supply(
                     family_coordinates,
                     requirement
                 );
-                transition matches {
-                    true -> {
-                        supplies_buffer[written_count] = ProviderSupplyCandidate {
-                            authority: AUTHORITY_BUILD,
-                            selection_kind: SUPPLY_KIND_CHECKED,
-                            source_index: saturate_u64_to_u32(selection_index)
-                        };
-                        collect_build(requirement, target_id, build_rows, family_coordinates, selection_index + 1u64, supplies_buffer, written_count +% 1u64)
-                    },
-                    false -> collect_build(requirement, target_id, build_rows, family_coordinates, selection_index + 1u64, supplies_buffer, written_count)
+                transition !matches {
+                    true ->
+                        collect_build(
+                            requirement,
+                            target_id,
+                            build_rows,
+                            family_coordinates,
+                            selection_index + 1u64,
+                            supplies_buffer,
+                            written_count,
+                            overflowed
+                        ),
+                    false -> {
+                        transition written_count >= supplies_buffer.length {
+                            true ->
+                                collect_build(
+                                    requirement,
+                                    target_id,
+                                    build_rows,
+                                    family_coordinates,
+                                    selection_index + 1u64,
+                                    supplies_buffer,
+                                    written_count,
+                                    true
+                                ),
+                            false -> {
+                                supplies_buffer[written_count] = ProviderSupplyCandidate {
+                                    authority: AUTHORITY_BUILD,
+                                    selection_kind: SUPPLY_KIND_CHECKED,
+                                    source_index: saturate_u64_to_u32(selection_index)
+                                };
+                                collect_build(
+                                    requirement,
+                                    target_id,
+                                    build_rows,
+                                    family_coordinates,
+                                    selection_index + 1u64,
+                                    supplies_buffer,
+                                    written_count + 1u64,
+                                    overflowed
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -762,13 +813,18 @@ public machine prepare_target_supply(
         family_coordinates: @[|validation|::SymbolIdentity],
         default_index: u64,
         supplies_buffer: @mutable [ProviderSupplyCandidate],
-        written_count: u64
-    ) -> u64
+        written_count: u64,
+        overflowed: bool
+    ) -> CollectSuppliesOutcome
         requires default_index <= default_rows.length
         terminates by default_rows.length - default_index
     {
-        transition default_index >= default_rows.length || written_count >= supplies_buffer.length {
-            true -> written_count,
+        transition default_index >= default_rows.length {
+            true -> CollectSuppliesOutcome {
+                    supply_count: written_count,
+                    had_native_error: false,
+                    overflowed: overflowed
+                },
             false -> {
                 let row: TargetDefaultSelectionRow = default_rows[default_index];
                 let group_ok: bool = row.group_target_id == |validation|::ANY_TARGET || row.group_target_id == target_id;
@@ -777,16 +833,50 @@ public machine prepare_target_supply(
                     family_coordinates,
                     requirement
                 );
-                transition matches {
-                    true -> {
-                        supplies_buffer[written_count] = ProviderSupplyCandidate {
-                            authority: AUTHORITY_TARGET_DEFAULT,
-                            selection_kind: SUPPLY_KIND_CHECKED,
-                            source_index: saturate_u64_to_u32(default_index)
-                        };
-                        collect_defaults(requirement, target_id, default_rows, family_coordinates, default_index + 1u64, supplies_buffer, written_count +% 1u64)
-                    },
-                    false -> collect_defaults(requirement, target_id, default_rows, family_coordinates, default_index + 1u64, supplies_buffer, written_count)
+                transition !matches {
+                    true ->
+                        collect_defaults(
+                            requirement,
+                            target_id,
+                            default_rows,
+                            family_coordinates,
+                            default_index + 1u64,
+                            supplies_buffer,
+                            written_count,
+                            overflowed
+                        ),
+                    false -> {
+                        transition written_count >= supplies_buffer.length {
+                            true ->
+                                collect_defaults(
+                                    requirement,
+                                    target_id,
+                                    default_rows,
+                                    family_coordinates,
+                                    default_index + 1u64,
+                                    supplies_buffer,
+                                    written_count,
+                                    true
+                                ),
+                            false -> {
+                                supplies_buffer[written_count] = ProviderSupplyCandidate {
+                                    authority: AUTHORITY_TARGET_DEFAULT,
+                                    selection_kind: SUPPLY_KIND_CHECKED,
+                                    source_index: saturate_u64_to_u32(default_index)
+                                };
+                                collect_defaults(
+                                    requirement,
+                                    target_id,
+                                    default_rows,
+                                    family_coordinates,
+                                    default_index + 1u64,
+                                    supplies_buffer,
+                                    written_count + 1u64,
+                                    overflowed
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -798,41 +888,75 @@ public machine prepare_target_supply(
         binding_index: u64,
         supplies_buffer: @mutable [ProviderSupplyCandidate],
         written_count: u64,
-        had_error: bool
+        had_error: bool,
+        overflowed: bool
     ) -> CollectSuppliesOutcome
         requires binding_index <= native_rows.length
         terminates by native_rows.length - binding_index
     {
         transition binding_index >= native_rows.length {
-            true -> CollectSuppliesOutcome { supply_count: written_count, had_native_error: had_error },
+            true -> CollectSuppliesOutcome {
+                    supply_count: written_count,
+                    had_native_error: had_error,
+                    overflowed: overflowed
+                },
             false -> {
                 let binding: NativeBindingRow = native_rows[binding_index];
                 let slot_match: bool = binding.target_id == target_id && |validation|::symbol_equals(binding.slot_symbol, requirement.slot_symbol);
                 transition !slot_match {
-                    true -> collect_native(requirement, target_id, native_rows, binding_index + 1u64, supplies_buffer, written_count, had_error),
+                    true -> collect_native(requirement, target_id, native_rows, binding_index + 1u64, supplies_buffer, written_count, had_error, overflowed),
                     false -> {
                         let req_match: bool = binding.matches_any_slot_requirement || |validation|::symbol_equals(
                             binding.requirement_symbol,
                             requirement.requirement_symbol
                         );
                         transition !req_match {
-                            true -> collect_native(requirement, target_id, native_rows, binding_index + 1u64, supplies_buffer, written_count, had_error),
+                            true ->
+                                collect_native(requirement, target_id, native_rows, binding_index + 1u64, supplies_buffer, written_count, had_error, overflowed),
                             false -> {
                                 transition !binding.materialization_ok {
-                                    true -> collect_native(requirement, target_id, native_rows, binding_index + 1u64, supplies_buffer, written_count, true),
+                                    true ->
+                                        collect_native(
+                                            requirement,
+                                            target_id,
+                                            native_rows,
+                                            binding_index + 1u64,
+                                            supplies_buffer,
+                                            written_count,
+                                            true,
+                                            overflowed
+                                        ),
                                     false -> {
-                                        let next_written: u64 = match written_count < supplies_buffer.length {
-                                            true -> {
+                                        transition written_count >= supplies_buffer.length {
+                                            true ->
+                                                collect_native(
+                                                    requirement,
+                                                    target_id,
+                                                    native_rows,
+                                                    binding_index + 1u64,
+                                                    supplies_buffer,
+                                                    written_count,
+                                                    had_error,
+                                                    true
+                                                ),
+                                            false -> {
                                                 supplies_buffer[written_count] = ProviderSupplyCandidate {
                                                     authority: AUTHORITY_NATIVE_BINDING,
                                                     selection_kind: SUPPLY_KIND_NATIVE,
                                                     source_index: saturate_u64_to_u32(binding_index)
                                                 };
-                                                written_count +% 1u64
-                                            },
-                                            false -> written_count
-                                        };
-                                        collect_native(requirement, target_id, native_rows, binding_index + 1u64, supplies_buffer, next_written, had_error)
+                                                collect_native(
+                                                    requirement,
+                                                    target_id,
+                                                    native_rows,
+                                                    binding_index + 1u64,
+                                                    supplies_buffer,
+                                                    written_count + 1u64,
+                                                    had_error,
+                                                    overflowed
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1039,7 +1163,7 @@ public machine prepare_target_supply(
                                     },
                                     false -> queue_tail
                                 };
-                                let next_numeric_count: u64 = match numeric_count < out_demanded_numeric.length {
+                                match numeric_count < out_demanded_numeric.length {
                                     true -> {
                                         out_demanded_numeric[numeric_count] = DemandedNumericRow {
                                             boundary_id: boundary_id,
@@ -1047,15 +1171,20 @@ public machine prepare_target_supply(
                                             machine_symbol: check.checked_machine_symbol,
                                             realization_machine_id: realization
                                         };
-                                        numeric_count +% 1u64
+                                        BoundaryDecisionState {
+                                            queue_tail: next_tail,
+                                            requirement_count: requirement_count,
+                                            numeric_count: numeric_count + 1u64,
+                                            refusal_mask: refusal_mask
+                                        }
                                     },
-                                    false -> numeric_count
-                                };
-                                BoundaryDecisionState {
-                                    queue_tail: next_tail,
-                                    requirement_count: requirement_count,
-                                    numeric_count: next_numeric_count,
-                                    refusal_mask: refusal_mask
+                                    false ->
+                                        BoundaryDecisionState {
+                                            queue_tail: next_tail,
+                                            requirement_count: requirement_count,
+                                            numeric_count: numeric_count,
+                                            refusal_mask: refusal_mask | REFUSAL_CAPACITY_EXCEEDED
+                                        }
                                 }
                             }
                         }
@@ -1142,58 +1271,74 @@ public machine prepare_target_supply(
                                     refusal_mask: refusal_with_native | REFUSAL_UNPLANNED_BOUNDARY
                                 },
                             false -> {
-                                let chosen: ChooseSupplyResult = choose_supply(scratch_supplies, collected.supply_count);
-                                let chosen_candidate: ProviderSupplyCandidate = match chosen.status == CHOOSE_UNIQUE && (chosen.winner_index as u64) < scratch_supplies.length {
-                                    true -> scratch_supplies[chosen.winner_index as u64],
-                                    false -> ProviderSupplyCandidate {
-                                            authority: 0u8,
-                                            selection_kind: 0u8,
-                                            source_index: |validation|::NO_INDEX
-                                        }
-                                };
-                                let realization: u32 = resolve_checked_realization(
-                                    chosen,
-                                    chosen_candidate,
-                                    boundary_id,
-                                    requirement,
-                                    build_selections,
-                                    default_selections,
-                                    judged_providers,
-                                    provider_candidates
-                                );
-                                let next_tail: u64 = match realization != |validation|::NO_INDEX {
-                                    true -> {
-                                        match boundary_slot < scratch_resolved_machine_by_boundary.length {
+                                transition collected.overflowed {
+                                    true ->
+                                        BoundaryDecisionState {
+                                            queue_tail: queue_tail,
+                                            requirement_count: requirement_count,
+                                            numeric_count: numeric_count,
+                                            refusal_mask: refusal_with_native | REFUSAL_CAPACITY_EXCEEDED
+                                        },
+                                    false -> {
+                                        let chosen: ChooseSupplyResult = choose_supply(scratch_supplies, collected.supply_count);
+                                        let chosen_candidate: ProviderSupplyCandidate = match chosen.status == CHOOSE_UNIQUE && (chosen.winner_index as u64) < scratch_supplies.length {
+                                            true -> scratch_supplies[chosen.winner_index as u64],
+                                            false -> ProviderSupplyCandidate {
+                                                    authority: 0u8,
+                                                    selection_kind: 0u8,
+                                                    source_index: |validation|::NO_INDEX
+                                                }
+                                        };
+                                        let realization: u32 = resolve_checked_realization(
+                                            chosen,
+                                            chosen_candidate,
+                                            boundary_id,
+                                            requirement,
+                                            build_selections,
+                                            default_selections,
+                                            judged_providers,
+                                            provider_candidates
+                                        );
+                                        let next_tail: u64 = match realization != |validation|::NO_INDEX {
                                             true -> {
-                                                scratch_resolved_machine_by_boundary[boundary_slot] = realization;
+                                                match boundary_slot < scratch_resolved_machine_by_boundary.length {
+                                                    true -> {
+                                                        scratch_resolved_machine_by_boundary[boundary_slot] = realization;
+                                                    },
+                                                    false -> {}
+                                                };
+                                                enqueue_machine_if_unvisited(realization, scratch_visited_machines, scratch_machine_queue, queue_tail)
                                             },
-                                            false -> {}
+                                            false -> queue_tail
                                         };
-                                        enqueue_machine_if_unvisited(realization, scratch_visited_machines, scratch_machine_queue, queue_tail)
-                                    },
-                                    false -> queue_tail
-                                };
-                                let next_req_count: u64 = match requirement_count < out_demanded_requirements.length {
-                                    true -> {
-                                        out_demanded_requirements[requirement_count] = DemandedRequirementRow {
-                                            boundary_id: boundary_id,
-                                            requirement_index: requirement_index,
-                                            supply_count: saturate_u64_to_u32(collected.supply_count),
-                                            choose_status: chosen.status,
-                                            chosen_authority: chosen_candidate.authority,
-                                            chosen_kind: chosen_candidate.selection_kind,
-                                            chosen_source_index: chosen_candidate.source_index,
-                                            realization_machine_id: realization
-                                        };
-                                        requirement_count +% 1u64
-                                    },
-                                    false -> requirement_count
-                                };
-                                BoundaryDecisionState {
-                                    queue_tail: next_tail,
-                                    requirement_count: next_req_count,
-                                    numeric_count: numeric_count,
-                                    refusal_mask: refusal_with_native
+                                        match requirement_count < out_demanded_requirements.length {
+                                            true -> {
+                                                out_demanded_requirements[requirement_count] = DemandedRequirementRow {
+                                                    boundary_id: boundary_id,
+                                                    requirement_index: requirement_index,
+                                                    supply_count: saturate_u64_to_u32(collected.supply_count),
+                                                    choose_status: chosen.status,
+                                                    chosen_authority: chosen_candidate.authority,
+                                                    chosen_kind: chosen_candidate.selection_kind,
+                                                    chosen_source_index: chosen_candidate.source_index,
+                                                    realization_machine_id: realization
+                                                };
+                                                BoundaryDecisionState {
+                                                    queue_tail: next_tail,
+                                                    requirement_count: requirement_count + 1u64,
+                                                    numeric_count: numeric_count,
+                                                    refusal_mask: refusal_with_native
+                                                }
+                                            },
+                                            false ->
+                                                BoundaryDecisionState {
+                                                    queue_tail: next_tail,
+                                                    requirement_count: requirement_count,
+                                                    numeric_count: numeric_count,
+                                                    refusal_mask: refusal_with_native | REFUSAL_CAPACITY_EXCEEDED
+                                                }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1427,13 +1572,19 @@ public machine prepare_target_supply(
         terminates by remaining_steps
     {
         transition remaining_steps == 0u32 {
-            true ->
+            true -> {
+                let has_pending_work: bool = queue_head < queue_tail || (!explicit_processed && purpose == PURPOSE_PRODUCT && explicit_boundary_count > 0u64);
+                let final_refusal: u32 = match has_pending_work {
+                    true -> refusal_mask | REFUSAL_CAPACITY_EXCEEDED,
+                    false -> refusal_mask
+                };
                 PrepareSupplySummary {
-                    refusal_mask: refusal_mask,
+                    refusal_mask: final_refusal,
                     demanded_requirement_count: requirement_count,
                     demanded_numeric_count: numeric_count,
                     round_count: rounds_completed
-                },
+                }
+            },
             false -> {
                 transition queue_head < queue_tail && queue_head < scratch_machine_queue.length {
                     true -> {
@@ -1640,6 +1791,7 @@ public machine prepare_target_supply(
 data CollectSuppliesOutcome [copy] {
     supply_count: u64;
     had_native_error: bool;
+    overflowed: bool;
 }
 
 data BoundaryDecisionState [copy] {
@@ -1843,42 +1995,59 @@ public machine collect_reached_native_bindings(
                                                     seen_symbols,
                                                     seen_count,
                                                     out_buffer,
-                                                    written_count +% 1u64
+                                                    written_count + 1u64
                                                 )
                                             },
                                             false -> {
-                                                let next_seen_count: u64 = match seen_count < seen_symbols.length {
+                                                transition seen_count >= seen_symbols.length {
                                                     true -> {
-                                                        seen_symbols[seen_count] = source_symbol;
-                                                        seen_count +% 1u64
+                                                        out_buffer[written_count] = ReachedNativeBindingRow {
+                                                            boundary_id: boundary_id,
+                                                            binding_index: binding_index,
+                                                            status: NATIVE_BINDING_ERR_CAPACITY_EXCEEDED
+                                                        };
+                                                        walk_reached(
+                                                            binding,
+                                                            binding_index,
+                                                            reached_ids,
+                                                            source_symbols,
+                                                            callable_identities,
+                                                            reached_index + 1u64,
+                                                            seen_symbols,
+                                                            seen_count,
+                                                            out_buffer,
+                                                            written_count + 1u64
+                                                        )
                                                     },
-                                                    false -> seen_count
-                                                };
-                                                let callable_id: u32 = match boundary_slot < callable_identities.length {
-                                                    true -> callable_identities[boundary_slot],
-                                                    false -> 0u32
-                                                };
-                                                let row_status: u8 = match callable_id != 0u32 && callable_id == binding.materialized_identity_id {
-                                                    true -> NATIVE_BINDING_OK,
-                                                    false -> NATIVE_BINDING_ERR_IDENTITY_MISMATCH
-                                                };
-                                                out_buffer[written_count] = ReachedNativeBindingRow {
-                                                    boundary_id: boundary_id,
-                                                    binding_index: binding_index,
-                                                    status: row_status
-                                                };
-                                                walk_reached(
-                                                    binding,
-                                                    binding_index,
-                                                    reached_ids,
-                                                    source_symbols,
-                                                    callable_identities,
-                                                    reached_index + 1u64,
-                                                    seen_symbols,
-                                                    next_seen_count,
-                                                    out_buffer,
-                                                    written_count +% 1u64
-                                                )
+                                                    false -> {
+                                                        seen_symbols[seen_count] = source_symbol;
+                                                        let callable_id: u32 = match boundary_slot < callable_identities.length {
+                                                            true -> callable_identities[boundary_slot],
+                                                            false -> 0u32
+                                                        };
+                                                        let row_status: u8 = match callable_id != 0u32 && callable_id == binding.materialized_identity_id {
+                                                            true -> NATIVE_BINDING_OK,
+                                                            false -> NATIVE_BINDING_ERR_IDENTITY_MISMATCH
+                                                        };
+                                                        out_buffer[written_count] = ReachedNativeBindingRow {
+                                                            boundary_id: boundary_id,
+                                                            binding_index: binding_index,
+                                                            status: row_status
+                                                        };
+                                                        walk_reached(
+                                                            binding,
+                                                            binding_index,
+                                                            reached_ids,
+                                                            source_symbols,
+                                                            callable_identities,
+                                                            reached_index + 1u64,
+                                                            seen_symbols,
+                                                            seen_count + 1u64,
+                                                            out_buffer,
+                                                            written_count + 1u64
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -2171,28 +2340,31 @@ public machine collect_package_review_bindings(
                                                             entry_count: written_count
                                                         },
                                                     false -> {
-                                                        let next_written: u64 = match written_count < out_buffer.length {
-                                                            true -> {
+                                                        transition written_count >= out_buffer.length {
+                                                            true ->
+                                                                PackageReviewBindingsResult {
+                                                                    status: REVIEW_BINDINGS_ERR_CAPACITY_EXCEEDED,
+                                                                    entry_count: written_count
+                                                                },
+                                                            false -> {
                                                                 out_buffer[written_count] = PackageReviewBindingEntry {
                                                                     boundary_id: requirement.boundary_id,
                                                                     binding_index: binding_index,
                                                                     is_unused_generic_import: false
                                                                 };
-                                                                written_count +% 1u64
-                                                            },
-                                                            false -> written_count
-                                                        };
-                                                        scan_slot_applications(
-                                                            binding,
-                                                            binding_index,
-                                                            generic_import,
-                                                            requirements,
-                                                            sorted_indices,
-                                                            count,
-                                                            cursor_index + 1u64,
-                                                            out_buffer,
-                                                            next_written
-                                                        )
+                                                                scan_slot_applications(
+                                                                    binding,
+                                                                    binding_index,
+                                                                    generic_import,
+                                                                    requirements,
+                                                                    sorted_indices,
+                                                                    count,
+                                                                    cursor_index + 1u64,
+                                                                    out_buffer,
+                                                                    written_count + 1u64
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -2279,27 +2451,30 @@ public machine collect_package_review_bindings(
                                                                     entry_count: written_count
                                                                 },
                                                             false -> {
-                                                                let next_written: u64 = match written_count < out_buffer.length {
-                                                                    true -> {
+                                                                transition written_count >= out_buffer.length {
+                                                                    true ->
+                                                                        PackageReviewBindingsResult {
+                                                                            status: REVIEW_BINDINGS_ERR_CAPACITY_EXCEEDED,
+                                                                            entry_count: written_count
+                                                                        },
+                                                                    false -> {
                                                                         out_buffer[written_count] = PackageReviewBindingEntry {
                                                                             boundary_id: 0u32,
                                                                             binding_index: saturate_u64_to_u32(binding_index),
                                                                             is_unused_generic_import: true
                                                                         };
-                                                                        written_count +% 1u64
-                                                                    },
-                                                                    false -> written_count
-                                                                };
-                                                                walk_review_supplies(
-                                                                    target_id,
-                                                                    bindings,
-                                                                    requirements,
-                                                                    sorted_indices,
-                                                                    count,
-                                                                    binding_index + 1u64,
-                                                                    out_buffer,
-                                                                    next_written
-                                                                )
+                                                                        walk_review_supplies(
+                                                                            target_id,
+                                                                            bindings,
+                                                                            requirements,
+                                                                            sorted_indices,
+                                                                            count,
+                                                                            binding_index + 1u64,
+                                                                            out_buffer,
+                                                                            written_count + 1u64
+                                                                        )
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
