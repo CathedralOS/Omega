@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -122,4 +121,42 @@ machine test_dense_table_direct_and_fallback_lookup_and_claim_merge()
     let content_claims: [u64; 8] = [20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(entry_claims, 0u64, content_claims, 0u64) == 0u64);
     assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(entry_claims, 2u64, content_claims, 2u64) == 3u64);
+}
+
+machine test_machine_and_scalar_lowering_fail_closed_guards()
+    satisfies AdmitMachineAndScalarLoweringTests::run
+    crashes? Trap
+{
+    // 1. Unknown overflow_policy or operator_kind fails closed even when has_obligation is false.
+    assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(true, 99u8, |machine_and_scalar_lowering|::ARITH_ADD, false));
+    assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(true, |machine_and_scalar_lowering|::OVERFLOW_WRAPPING, 99u8, false));
+
+    // 2. Unknown return-kind tags fail closed instead of matching each other or unit.
+    assert_true(|machine_and_scalar_lowering|::check_return_terminator_kind(99u8, |machine_and_scalar_lowering|::MACHINE_RESULT_UNIT) == |machine_and_scalar_lowering|::TERMINATOR_RETURN_MISMATCH);
+    assert_true(|machine_and_scalar_lowering|::check_return_terminator_kind(99u8, 99u8) == |machine_and_scalar_lowering|::TERMINATOR_RETURN_MISMATCH);
+    // Positive twin: structural machine with unit return terminator remains permitted.
+    assert_true(|machine_and_scalar_lowering|::check_return_terminator_kind(
+        |machine_and_scalar_lowering|::MACHINE_RESULT_STRUCTURAL,
+        |machine_and_scalar_lowering|::MACHINE_RESULT_UNIT
+    ) == |machine_and_scalar_lowering|::TERMINATOR_OK);
+
+    // 3. Unsorted or duplicate dense ID table fails closed to ENTRY_NOT_FOUND.
+    let empty_entry: |machine_and_scalar_lowering|::DenseIdEntry = |machine_and_scalar_lowering|::DenseIdEntry { identifier: 0u64, payload: 0u64 };
+    let unsorted_entries: [|machine_and_scalar_lowering|::DenseIdEntry; 8] = [
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 1u64, payload: 10u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 3u64, payload: 30u64 },
+        |machine_and_scalar_lowering|::DenseIdEntry { identifier: 2u64, payload: 20u64 },
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    assert_true(!|machine_and_scalar_lowering|::is_strictly_sorted_dense_table(unsorted_entries, 3u64));
+    assert_true(|machine_and_scalar_lowering|::lookup_dense_id_table(unsorted_entries, 3u64, 1u64) == |machine_and_scalar_lowering|::ENTRY_NOT_FOUND);
+
+    // 4. Duplicate claims within entry_claims or content_claims are deduplicated accurately.
+    let dup_entry: [u64; 8] = [10u64, 10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let dup_content: [u64; 8] = [30u64, 30u64, 10u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|machine_and_scalar_lowering|::merged_completion_claim_count(dup_entry, 3u64, dup_content, 3u64) == 3u64);
 }

@@ -331,14 +331,48 @@ public machine direct_leaf_key_cmp(
     }
 }
 
-// O(log N) binary search over a sorted `DirectLeafKey` slice.
+machine direct_leaf_keys_strictly_sorted(
+    keys: @[DirectLeafKey],
+    count: u64
+) -> bool
+    requires count <= keys.length
+{
+    match count <= 1u64 {
+        true -> true,
+        false -> step(keys, count, 1u64)
+    }
+
+    machine step(
+        keys: @[DirectLeafKey],
+        count: u64,
+        idx: u64
+    ) -> bool
+        requires count <= keys.length && idx >= 1u64 && idx <= count
+        terminates by (count - idx) -> |nat|::Nat::Descending
+    {
+        transition idx < count {
+            false -> true,
+            true ->
+                match direct_leaf_key_cmp(keys[idx - 1u64], keys[idx]) < 0i8 {
+                    true -> step(keys, count, idx + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+// O(log N) binary search over a strictly sorted `DirectLeafKey` slice.
 public machine contains_sorted_direct_leaf_key(
     keys: @[DirectLeafKey],
     count: u64,
     needle: DirectLeafKey
 ) -> bool {
     match count <= keys.length {
-        true -> bsearch(keys, needle, 0u64, count),
+        true ->
+            match direct_leaf_keys_strictly_sorted(keys, count) {
+                true -> bsearch(keys, needle, 0u64, count),
+                false -> false
+            },
         false -> false
     }
 
@@ -381,6 +415,7 @@ public machine contains_sorted_direct_leaf_key(
 
 // Inserts `needle` into a flat sorted `DirectLeafKey` buffer if absent (returns true iff newly inserted),
 // mirroring `known_direct_leaf_keys` in `plan_realization.rs` with an O(1) tail-push fast path.
+// Fails closed without mutation if `keys[0..*count]` is not strictly sorted.
 public machine insert_sorted_direct_leaf_key(
     keys: @mutable [DirectLeafKey],
     count: @mutable u64,
@@ -390,50 +425,54 @@ public machine insert_sorted_direct_leaf_key(
     match n > keys.length {
         true -> false,
         false ->
-            match n == 0u64 {
+            match direct_leaf_keys_strictly_sorted(@keys[..], n) {
+                false -> false,
                 true ->
-                    match keys.length > 0u64 {
-                        true -> {
-                            keys[0u64] = needle;
-                            $count = 1u64;
-                            true
-                        },
-                        false -> false
-                    },
-                false -> {
-                    let last_ord: i8 = direct_leaf_key_cmp(keys[n - 1u64], needle);
-                    match last_ord < 0i8 {
+                    match n == 0u64 {
                         true ->
-                            match n < keys.length {
+                            match keys.length > 0u64 {
                                 true -> {
-                                    keys[n] = needle;
-                                    $count = n + 1u64;
+                                    keys[0u64] = needle;
+                                    $count = 1u64;
                                     true
                                 },
                                 false -> false
                             },
                         false -> {
-                            let pos: u64 = lower_bound(@keys[..], needle, 0u64, n);
-                            let exists: bool = match pos < n {
-                                true -> direct_leaf_key_cmp(keys[pos], needle) == 0i8,
-                                false -> false
-                            };
-                            match exists {
-                                true -> false,
-                                false ->
-                                    match n < keys.length && pos <= n {
+                            let last_ord: i8 = direct_leaf_key_cmp(keys[n - 1u64], needle);
+                            match last_ord < 0i8 {
+                                true ->
+                                    match n < keys.length {
                                         true -> {
-                                            shift_right(keys, n, pos);
-                                            keys[pos] = needle;
+                                            keys[n] = needle;
                                             $count = n + 1u64;
                                             true
                                         },
                                         false -> false
+                                    },
+                                false -> {
+                                    let pos: u64 = lower_bound(@keys[..], needle, 0u64, n);
+                                    let exists: bool = match pos < n {
+                                        true -> direct_leaf_key_cmp(keys[pos], needle) == 0i8,
+                                        false -> false
+                                    };
+                                    match exists {
+                                        true -> false,
+                                        false ->
+                                            match n < keys.length && pos <= n {
+                                                true -> {
+                                                    shift_right(keys, n, pos);
+                                                    keys[pos] = needle;
+                                                    $count = n + 1u64;
+                                                    true
+                                                },
+                                                false -> false
+                                            }
                                     }
+                                }
                             }
                         }
                     }
-                }
             }
     }
 
@@ -478,8 +517,7 @@ public machine insert_sorted_direct_leaf_key(
         terminates by (slot_index - stop) -> |nat|::Nat::Descending
     {
         transition slot_index > stop {
-            false -> {
-            },
+            false -> {},
             true -> {
                 keys[slot_index] = keys[slot_index - 1u64];
                 shift_right(keys, slot_index - 1u64, stop)
@@ -488,9 +526,39 @@ public machine insert_sorted_direct_leaf_key(
     }
 }
 
+machine commitment_index_valid(
+    rows: @[CallingApplicationRow],
+    entries: @[CommitmentPositionEntry],
+    n: u64,
+    idx: u64
+) -> bool
+    requires n <= rows.length && n <= entries.length && idx <= n
+    terminates by (n - idx) -> |nat|::Nat::Descending
+{
+    transition idx < n {
+        false -> true,
+        true -> {
+            let entry: CommitmentPositionEntry = entries[idx];
+            let order_ok: bool = match idx == 0u64 {
+                true -> true,
+                false -> entries[idx - 1u64].commitment_hash <= entry.commitment_hash
+            };
+            let ref_ok: bool = match entry.position < n {
+                true -> rows[entry.position].commitment_hash == entry.commitment_hash,
+                false -> false
+            };
+            match order_ok && ref_ok {
+                true -> commitment_index_valid(rows, entries, n, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 // Flat sorted commitment-bucket deduplication mirroring `calling_positions_by_commitment`
-// in `published_application.rs`: finds the partition point for `incoming.commitment_hash`,
-// checks equal-commitment entries for exact row equality, and appends + inserts if new.
+// in `published_application.rs`: validates index order and row back-references, finds the
+// partition point for `incoming.commitment_hash`, checks equal-commitment entries for exact
+// row equality, and appends + inserts if new.
 public machine admit_calling_application_by_commitment(
     rows: @mutable [CallingApplicationRow],
     row_count: @mutable u64,
@@ -500,24 +568,28 @@ public machine admit_calling_application_by_commitment(
     let n: u64 = $row_count;
     match n > rows.length || n > index.length {
         true -> false,
-        false -> {
-            let first: u64 = partition_point_commitment(@index[..], incoming.commitment_hash, 0u64, n);
-            let exists: bool = bucket_contains(@rows[..], @index[..], n, incoming, first);
-            match exists {
-                true -> false,
-                false ->
-                    match n < rows.length && n < index.length && first <= n {
-                        true -> {
-                            shift_index_right(index, n, first);
-                            rows[n] = incoming;
-                            index[first] = CommitmentPositionEntry { commitment_hash: incoming.commitment_hash, position: n };
-                            $row_count = n + 1u64;
-                            true
-                        },
-                        false -> false
+        false ->
+            match commitment_index_valid(@rows[..], @index[..], n, 0u64) {
+                false -> false,
+                true -> {
+                    let first: u64 = partition_point_commitment(@index[..], incoming.commitment_hash, 0u64, n);
+                    let exists: bool = bucket_contains(@rows[..], @index[..], n, incoming, first);
+                    match exists {
+                        true -> false,
+                        false ->
+                            match n < rows.length && n < index.length && first <= n {
+                                true -> {
+                                    shift_index_right(index, n, first);
+                                    rows[n] = incoming;
+                                    index[first] = CommitmentPositionEntry { commitment_hash: incoming.commitment_hash, position: n };
+                                    $row_count = n + 1u64;
+                                    true
+                                },
+                                false -> false
+                            }
                     }
+                }
             }
-        }
     }
 
     machine partition_point_commitment(
@@ -596,8 +668,7 @@ public machine admit_calling_application_by_commitment(
         terminates by (slot_index - stop) -> |nat|::Nat::Descending
     {
         transition slot_index > stop {
-            false -> {
-            },
+            false -> {},
             true -> {
                 entries[slot_index] = entries[slot_index - 1u64];
                 shift_index_right(entries, slot_index - 1u64, stop)
