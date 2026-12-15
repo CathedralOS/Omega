@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[3]
 CLI_PACKAGES = (
     ('omega', 'source/application', 0),
     ('application_source_to_native', 'source/application/source_to_native', 0),
-    ('build_manifest_extraction', 'source/application/build_manifest_extraction', 0),
+    ('build_entry', 'source/application/build_entry', 0),
     ('omega_source', 'source/subsystems/source', 0),
     ('compiler_foundation', 'source/subsystems/compiler/foundation', 0),
     ('compiler_build', 'source/subsystems/compiler/build', 0),
@@ -1346,7 +1346,7 @@ CLI_PACKAGES = (
 )
 CLI_DEPENDENCIES = {
     'omega': ('backend_target', 'build_input_trees', 'build_inputs_declarations_and_library',
-        'application_source_to_native', 'build_manifest_extraction', 'compiler_build_manifest_planner', 'product_publication',
+        'application_source_to_native', 'build_entry', 'compiler_build_manifest_planner', 'product_publication',
         'psi_tokens', 'syntax_trees_text',
         'psi_declaration_encoding', 'psi_wire_structural_field_wire', 'psi_wire_structural_type_wire',
         'build_planning', 'cli_argument_policies', 'cli_subcommand_arguments', 'compiler_build_inputs_anonymous_owner', 'compiler_foundation',
@@ -1364,10 +1364,9 @@ CLI_DEPENDENCIES = {
         'build_inputs_package_selection_and_generated', 'compiler_driver_entry_targets_and_contracts',
         'psi_verify', 'wire',
     ),
-    'build_manifest_extraction': (
+    'build_entry': (
         'backend_target', 'build_inputs_declarations_and_library', 'compiler_build_manifest_planner',
-        'compiler_foundation', 'syntax_trees_display_and_root_bindings', 'syntax_trees_text',
-        'compiler_build_inputs_anonymous_owner',
+        'compiler_build_inputs_anonymous_owner', 'syntax_trees_text',
     ),
     'compiler_build_manifest_planner': (
         'backend_target', 'build_input_trees', 'build_inputs', 'build_inputs_declarations_and_library',
