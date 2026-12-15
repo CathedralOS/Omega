@@ -1,6 +1,7 @@
 // Stage 02 root dispatch shared by a single parsed file and the independent
 // pages of one module. See resolve.rs index_declarations and finish_resolution.
 use {source_admission}/custody.omg;
+use source-syntax/foundation_import.omg as foundation;
 use source-syntax/parse_source_batch.omg as batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
@@ -331,7 +332,7 @@ public machine resolve_imported_with_entry(
         _ -> {
             resolved.has_file_selection = true;
             entry_binding.module_scope = |rside|::ROOT_SYMBOL;
-            allocate_scopes(additional, root_count, imports, bindings, resolved, 0);
+            allocate_scopes(bytes, additional, root_count, imports, bindings, resolved, 0);
             let configured: ModuleResult = register(entry, entry_id, roots, bytes, additional, imports, bindings, resolved, 0);
             transition configured in ModuleResult::Complete {
                 false -> configured,
@@ -347,6 +348,7 @@ public machine resolve_imported_with_entry(
     }
 
     machine allocate_scopes(
+        bytes: @[u8],
         pages: @[|batch|::ParsedSource],
         roots: u64,
         imports: @[|selected|::SourceImportBinding],
@@ -367,7 +369,13 @@ public machine resolve_imported_with_entry(
                     _ -> |rside|::SYMBOL_NONE
                 };
                 bindings[index] = ResolvedPage { module_scope: owner, .. };
-                allocate_scopes(pages, roots, imports, bindings, resolved, index + 1)
+                match owner > |rside|::ROOT_SYMBOL && (owner as u64) <= |rside|::MAX_SYMBOLS {
+                    true -> {
+                        resolved.module_is_foundation[(owner - 1) as u64] = |foundation|::is_foundation(bytes, pages[index].file);
+                    },
+                    false -> {}
+                };
+                allocate_scopes(bytes, pages, roots, imports, bindings, resolved, index + 1)
             }
         }
     }
