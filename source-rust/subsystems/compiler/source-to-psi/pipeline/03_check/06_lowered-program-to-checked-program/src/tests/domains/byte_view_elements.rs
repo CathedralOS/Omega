@@ -513,6 +513,44 @@ machine use(left: u8, right: u8) {}
 }
 
 #[test]
+fn shared_subslices_keep_the_backing_across_representation_changes() {
+    for program in [
+        r#"
+        data Pair [copy] { low: u16; high: u16; }
+        machine build_entry(words: @[u32]) requires words.length == 2u64 {
+            let pairs: @[Pair] = words as @[Pair];
+            let tail: @[Pair] = @pairs[1u64..2u64];
+            consume(tail[0u64].high);
+        }
+        machine consume(value: u16) {}
+        "#,
+        r#"
+        machine build_entry(words: @[u32]) requires words.length == 2u64 {
+            let halves: @[u16] = words as @[u16];
+            let bytes: @[u8] = halves as @[u8];
+            let alias: @[u8] = bytes;
+            let tail: @[u8] = @alias[4u64..8u64];
+            let end: @[u8] = @tail[3u64..4u64];
+            consume(end[0u64]);
+        }
+        machine consume(value: u8) {}
+        "#,
+        r#"
+        machine build_entry() {
+            let words: [u32; 2] = [1u32, 2u32];
+            let selected: @[u32] = @words[1u64..2u64];
+            let halves: @[u16] = selected as @[u16];
+            let tail: @[u16] = @halves[1u64..2u64];
+            consume(tail[0u64]);
+        }
+        machine consume(value: u16) {}
+        "#,
+    ] {
+        assert_eq!(verdict(program), "accepted", "{program}");
+    }
+}
+
+#[test]
 fn a_subslice_keeps_the_selected_bytes_and_exact_extent() {
     let program = r#"
         machine next(path: @[u8]) -> u8 requires path.length > 1 {
