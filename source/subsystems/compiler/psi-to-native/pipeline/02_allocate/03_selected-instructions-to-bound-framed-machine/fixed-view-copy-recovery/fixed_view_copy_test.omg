@@ -492,3 +492,55 @@ public machine test_block_closing_home_table_rehash_and_clear()
     let reused: |fvc|::ClosingHomeLookup = |fvc|::block_closing_home_table_get(@homes, 7u32);
     require_ok(reused.found && reused.allocation_domain == 42u32 && reused.view_id == 3u16);
 }
+
+machine fill_slots_nonzero_loop(
+    table: @mutable |fvc|::BlockClosingHomeTable,
+    idx: u64
+)
+    requires idx <= |fvc|::CLOSING_HOME_SLOT_COUNT
+    terminates by |fvc|::CLOSING_HOME_SLOT_COUNT - idx
+{
+    transition idx < |fvc|::CLOSING_HOME_SLOT_COUNT {
+        true -> {
+            table.slots[idx] = 60u16;
+            fill_slots_nonzero_loop(table, idx + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine test_fail_closed_sorted_indices_and_closing_home_table_bounds()
+    satisfies FixedViewCopyRecoveryTests::run
+    crashes? Trap
+{
+    // 1. Out-of-bounds index in ordered_indices fails closed returning 0u64 instead of emitting partial copies.
+    let one_boundary: [|fvc|::AuthenticatedBoundary; 1] = [|fvc|::AuthenticatedBoundary { virtual_register: 1u32, source_segment: 0u32, source_domain: 10u32, from_view: 1u16, dest_segment: 2u32, dest_domain: 11u32, block_id: 3u32, to_view: 2u16, has_incoming: false, connector_source: 0u32, connector_terminator: 0u32, site_instruction: 10u32, site_operand: 0u16 }];
+    let bad_indices: [u64; 2] = [0u64, 99u64];
+    let good_indices: [u64; 1] = [0u64];
+    let zero_summary: |fvc|::CopyEmissionSummary = |fvc|::CopyEmissionSummary {
+        member_count: 0u64,
+        has_shared_exit: false,
+        exit_source_block: 0u32,
+        exit_terminator: 0u32
+    };
+    mutable out_bad: [|fvc|::CopyEmissionSummary; 2] = [zero_summary, zero_summary];
+    require_ok(|fvc|::plan_copy_emissions_from_sorted_indices(@one_boundary[..], @bad_indices[..], @mutable out_bad[..]) == 0u64);
+    require_ok(out_bad[0u64].member_count == 0u64);
+    require_ok(|fvc|::plan_copy_emissions_from_sorted_indices(@one_boundary[..], @good_indices[..], @mutable out_bad[..]) == 1u64);
+
+    // 2. Stale slot pointing to entry_index >= entry_count is ignored by lookup, and failed placement leaves entry_count unchanged.
+    mutable saturated: |fvc|::BlockClosingHomeTable = |fvc|::block_closing_home_table_empty();
+    saturated.use_slots = true;
+    saturated.entries[59u64] = |fvc|::ClosingHomeEntry { block_id: 777u32, allocation_domain: 5u32, view_id: 2u16 };
+    fill_slots_nonzero_loop(@mutable saturated, 0u64);
+    require_ok(!|fvc|::block_closing_home_table_get(@saturated, 777u32).found);
+    require_ok(!|fvc|::block_closing_home_table_upsert(@mutable saturated, 888u32, 9u32, 1u16));
+    require_ok(saturated.entry_count == 0u64);
+
+    // 3. Rehash from inline to open-addressed clears pre-existing stale slots before inserting entries.
+    mutable dirty_inline: |fvc|::BlockClosingHomeTable = |fvc|::block_closing_home_table_empty();
+    fill_slots_nonzero_loop(@mutable dirty_inline, 0u64);
+    fill_closing_homes_loop(@mutable dirty_inline, 0u64, 20u64);
+    require_ok(dirty_inline.use_slots && dirty_inline.entry_count == 20u64);
+    verify_closing_homes_loop(@dirty_inline, 0u64, 20u64);
+}
