@@ -3352,7 +3352,10 @@ machine drain_worklist(
                                             true -> push_work(stack, WORK_EXPR, value.callee, scope_symbol, resolved),
                                             false -> {
                                                 resolved.expr_syms[slot] = choice.symbol;
-                                                resolved.public_calls[slot] = choice.public_only;
+                                                resolved.call_routes[slot] = match choice.public_only {
+                                                    true -> |rside|::CALL_PUBLIC_ONLY,
+                                                    false -> |rside|::CALL_ORDINARY
+                                                };
                                             }
                                         };
                                     }

@@ -62,6 +62,14 @@ public const NS_DOMAIN: u32 = 4u32;
 public const NS_MATHEMATICAL: u32 = 8u32;
 
 // Fail-closed refusal kinds.
+// Indexed by the frozen call expression. A root selection retains the
+// authored paths on that page. Only the builder and an optional description
+// are expressions of the running Build.
+public const CALL_ORDINARY: u8 = 0;
+public const CALL_PUBLIC_ONLY: u8 = 1;
+public const CALL_ROOT_PATH: u8 = 2;
+public const CALL_ROOT_DESCRIPTION: u8 = 3;
+
 public const REFUSAL_NONE: u8 = 0u8;
 public const REFUSAL_DUPLICATE_DECLARATION: u8 = 1u8;
 public const REFUSAL_UNDECLARED_TYPE: u8 = 2u8;
@@ -79,6 +87,7 @@ public const REFUSAL_INVALID_CONSTRUCTOR_APPLICATION: u8 = 13u8;
 public const REFUSAL_DATA_OWNED_MACHINE: u8 = 14u8;
 public const REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH: u8 = 15u8;
 public const REFUSAL_INVALID_DOMAIN_ACCESS_POLICY: u8 = 16u8;
+public const REFUSAL_INVALID_ROOT_BINDING: u8 = 17u8;
 
 public data NamePool {
     bytes: [u8; MAX_NAME_BYTES];
@@ -155,7 +164,7 @@ public data ResolvedSyntaxSideTable {
     expr_syms: [u32; MAX_EXPR_SYMS];
     // The callee group includes private declarations. Restrict the
     // candidates on calls crossing a package instance boundary.
-    public_calls: [bool; MAX_EXPR_SYMS];
+    call_routes: [u8; MAX_EXPR_SYMS];
     // A single subject expression can serve several membership facts.
     fact_syms: [u32; |machines|::CONTRACT_ROW_CAPACITY];
     refusal: ResolveRefusal;
@@ -748,8 +757,8 @@ public machine init_side_table(
     clear_syms(@mutable resolved.static_syms[..], 0u64);
     clear_syms(@mutable resolved.type_syms[..], 0u64);
     clear_syms(@mutable resolved.expr_syms[..], 0u64);
-    mutable no_restrictions: [bool; MAX_EXPR_SYMS];
-    resolved.public_calls = no_restrictions;
+    mutable routes: [u8; MAX_EXPR_SYMS];
+    resolved.call_routes = routes;
     clear_syms(@mutable resolved.fact_syms[..], 0u64);
 
     let root_name: u32 = intern_name(@mutable resolved.names, "<root>");
