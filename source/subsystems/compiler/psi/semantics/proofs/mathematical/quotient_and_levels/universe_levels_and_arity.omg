@@ -181,11 +181,11 @@ machine walk_level_arity_step(
             let node_idx: u32 = stack[next_sp];
             let idx64: u64 = node_idx as u64;
             match idx64 >= nodes.length || node_idx >= 60u32 {
-                true -> arity,
+                true -> 4294967295u32,
                 false -> {
                     let w: u64 = dag_weight(node_idx);
                     match w <= stack_weight {
-                        false -> arity,
+                        false -> 4294967295u32,
                         true -> {
                             let rem_w: u64 = stack_weight - w;
                             let node: LevelNode = nodes[idx64];
@@ -202,10 +202,10 @@ machine walk_level_arity_step(
                                                     stack[next_sp] = node.left;
                                                     walk_level_arity_step(nodes, stack, next_sp + 1u64, arity, stack_weight - diff)
                                                 },
-                                                false -> arity
+                                                false -> 4294967295u32
                                             }
                                         },
-                                        false -> walk_level_arity_step(nodes, stack, next_sp, arity, rem_w)
+                                        false -> 4294967295u32
                                     },
                                 3u8 ->
                                     match node.left < node_idx && node.right < node_idx && next_sp + 1u64 < stack.length {
@@ -218,12 +218,12 @@ machine walk_level_arity_step(
                                                     stack[next_sp + 1u64] = node.left;
                                                     walk_level_arity_step(nodes, stack, next_sp + 2u64, arity, stack_weight - diff)
                                                 },
-                                                false -> arity
+                                                false -> 4294967295u32
                                             }
                                         },
-                                        false -> walk_level_arity_step(nodes, stack, next_sp, arity, rem_w)
+                                        false -> 4294967295u32
                                     },
-                                _ -> walk_level_arity_step(nodes, stack, next_sp, arity, rem_w)
+                                _ -> 4294967295u32
                             }
                         }
                     }
@@ -237,8 +237,8 @@ public machine level_parameter_arity(
     nodes: @[LevelNode],
     root: u32
 ) -> u32 {
-    match root >= 60u32 {
-        true -> 0u32,
+    match root >= 60u32 || (root as u64) >= nodes.length {
+        true -> 4294967295u32,
         false -> {
             mutable stack: [u32; 32] = [
                 0u32,
@@ -568,34 +568,33 @@ public machine levels_equal(
     left_buf: @mutable [NormalLevelEntry],
     right_buf: @mutable [NormalLevelEntry]
 ) -> bool {
-    match left_root == right_root {
-        true -> (left_root as u64) < nodes.length,
+    let peeled: PeelResult = peel_successors(nodes, left_root, right_root);
+    let l64: u64 = peeled.left as u64;
+    let r64: u64 = peeled.right as u64;
+    match l64 >= nodes.length || r64 >= nodes.length {
+        true -> false,
         false -> {
-            let peeled: PeelResult = peel_successors(nodes, left_root, right_root);
-            let l64: u64 = peeled.left as u64;
-            let r64: u64 = peeled.right as u64;
-            match l64 >= nodes.length || r64 >= nodes.length {
-                true -> false,
-                false ->
-                    match peeled.left == peeled.right {
+            let ln: LevelNode = nodes[l64];
+            let rn: LevelNode = nodes[r64];
+            match peeled.left == peeled.right {
+                true ->
+                    match ln.tag <= 1u8 {
                         true -> true,
+                        false -> normal_form_level(nodes, peeled.left, left_buf).ok
+                    },
+                false ->
+                    match ln.tag <= 1u8 && rn.tag <= 1u8 {
+                        true -> ln.tag == rn.tag && ln.value == rn.value,
                         false -> {
-                            let ln: LevelNode = nodes[l64];
-                            let rn: LevelNode = nodes[r64];
-                            match ln.tag <= 1u8 && rn.tag <= 1u8 {
-                                true -> ln.tag == rn.tag && ln.value == rn.value,
-                                false -> {
-                                    let nl: NormalLevel = normal_form_level(nodes, peeled.left, left_buf);
-                                    let nr: NormalLevel = normal_form_level(nodes, peeled.right, right_buf);
-                                    match nl.ok && nr.ok && nl.constant == nr.constant && nl.param_count == nr.param_count {
-                                        true ->
-                                            match nl.param_count <= left_buf.length && nr.param_count <= right_buf.length {
-                                                true -> entries_equal(left_buf, right_buf, nl.param_count, 0u64),
-                                                false -> false
-                                            },
+                            let nl: NormalLevel = normal_form_level(nodes, peeled.left, left_buf);
+                            let nr: NormalLevel = normal_form_level(nodes, peeled.right, right_buf);
+                            match nl.ok && nr.ok && nl.constant == nr.constant && nl.param_count == nr.param_count {
+                                true ->
+                                    match nl.param_count <= left_buf.length && nr.param_count <= right_buf.length {
+                                        true -> entries_equal(left_buf, right_buf, nl.param_count, 0u64),
                                         false -> false
-                                    }
-                                }
+                                    },
+                                false -> false
                             }
                         }
                     }
@@ -646,51 +645,50 @@ public machine level_leq(
     left_buf: @mutable [NormalLevelEntry],
     right_buf: @mutable [NormalLevelEntry]
 ) -> bool {
-    match left_root == right_root {
-        true -> (left_root as u64) < nodes.length,
+    let peeled: PeelResult = peel_successors(nodes, left_root, right_root);
+    let l64: u64 = peeled.left as u64;
+    let r64: u64 = peeled.right as u64;
+    match l64 >= nodes.length || r64 >= nodes.length {
+        true -> false,
         false -> {
-            let peeled: PeelResult = peel_successors(nodes, left_root, right_root);
-            let l64: u64 = peeled.left as u64;
-            let r64: u64 = peeled.right as u64;
-            match l64 >= nodes.length || r64 >= nodes.length {
-                true -> false,
-                false ->
-                    match peeled.left == peeled.right {
+            let ln: LevelNode = nodes[l64];
+            let rn: LevelNode = nodes[r64];
+            match peeled.left == peeled.right {
+                true ->
+                    match ln.tag <= 1u8 {
                         true -> true,
-                        false -> {
-                            let ln: LevelNode = nodes[l64];
-                            let rn: LevelNode = nodes[r64];
-                            match ln.tag == 0u8 && ln.value == 0u32 {
-                                true -> true,
+                        false -> normal_form_level(nodes, peeled.left, left_buf).ok
+                    },
+                false ->
+                    match ln.tag == 0u8 && ln.value == 0u32 && rn.tag <= 1u8 {
+                        true -> true,
+                        false ->
+                            match ln.tag == 0u8 && rn.tag == 0u8 {
+                                true -> ln.value <= rn.value,
                                 false ->
-                                    match ln.tag == 0u8 && rn.tag == 0u8 {
-                                        true -> ln.value <= rn.value,
-                                        false ->
-                                            match ln.tag == 1u8 && rn.tag == 1u8 {
-                                                true -> ln.value == rn.value,
-                                                false -> {
-                                                    let nl: NormalLevel = normal_form_level(nodes, peeled.left, left_buf);
-                                                    let nr: NormalLevel = normal_form_level(nodes, peeled.right, right_buf);
-                                                    match nl.ok && nr.ok {
-                                                        true -> {
-                                                            let lfloor: u64 = max_u64(nl.constant, nl.max_param_offset);
-                                                            let rfloor: u64 = max_u64(nr.constant, nr.max_param_offset);
-                                                            match lfloor > rfloor {
-                                                                true -> false,
-                                                                false ->
-                                                                    match nl.param_count <= left_buf.length && nr.param_count <= right_buf.length {
-                                                                        true -> check_param_leq(left_buf, nl.param_count, 0u64, right_buf, nr.param_count, 0u64),
-                                                                        false -> false
-                                                                    }
+                                    match ln.tag == 1u8 && rn.tag == 1u8 {
+                                        true -> ln.value == rn.value,
+                                        false -> {
+                                            let nl: NormalLevel = normal_form_level(nodes, peeled.left, left_buf);
+                                            let nr: NormalLevel = normal_form_level(nodes, peeled.right, right_buf);
+                                            match nl.ok && nr.ok {
+                                                true -> {
+                                                    let lfloor: u64 = max_u64(nl.constant, nl.max_param_offset);
+                                                    let rfloor: u64 = max_u64(nr.constant, nr.max_param_offset);
+                                                    match lfloor > rfloor {
+                                                        true -> false,
+                                                        false ->
+                                                            match nl.param_count <= left_buf.length && nr.param_count <= right_buf.length {
+                                                                true -> check_param_leq(left_buf, nl.param_count, 0u64, right_buf, nr.param_count, 0u64),
+                                                                false -> false
                                                             }
-                                                        },
-                                                        false -> false
                                                     }
-                                                }
+                                                },
+                                                false -> false
                                             }
+                                        }
                                     }
                             }
-                        }
                     }
             }
         }

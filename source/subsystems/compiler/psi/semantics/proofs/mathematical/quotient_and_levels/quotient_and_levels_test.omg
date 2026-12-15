@@ -130,6 +130,22 @@ public machine test_universe_levels_and_parameter_arity()
     let oob_child_terms: [|ula|::TermArityNode; 1] = [|ula|::TermArityNode { has_level_params: true, own_arity: 1u32, first_child: 1u64, child_count: 5u64 }];
     let zero_root: [u32; 1] = [0u32];
     require_true(!|ula|::universe_parameter_arity_checked(@oob_child_terms[..], @children[..], @zero_root[..], @mutable seen[..], @mutable stack[..]).ok);
+
+    // Negative twin: malformed level nodes fail closed across arity, equality, and ordering.
+    // 0: Constant(0), 1: unknown tag 9, 2: Maximum with non-DAG self-child
+    let bad_levels: [|ula|::LevelNode; 3] = [
+        |ula|::LevelNode { tag: 0u8, value: 0u32, left: 0u32, right: 0u32 },
+        |ula|::LevelNode { tag: 9u8, value: 0u32, left: 0u32, right: 0u32 },
+        |ula|::LevelNode { tag: 3u8, value: 0u32, left: 2u32, right: 0u32 }
+    ];
+    require_true(|ula|::level_parameter_arity(@bad_levels[..], 1u32) == 4294967295u32);
+    require_true(|ula|::level_parameter_arity(@bad_levels[..], 2u32) == 4294967295u32);
+    require_true(|ula|::level_parameter_arity(@bad_levels[..], 99u32) == 4294967295u32);
+    require_true(!|ula|::levels_equal(@bad_levels[..], 1u32, 1u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(!|ula|::levels_equal(@bad_levels[..], 2u32, 2u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(!|ula|::level_leq(@bad_levels[..], 0u32, 1u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(!|ula|::level_leq(@bad_levels[..], 0u32, 2u32, @mutable lbuf[..], @mutable rbuf[..]));
+    require_true(!|ula|::level_leq(@bad_levels[..], 2u32, 2u32, @mutable lbuf[..], @mutable rbuf[..]));
 }
 
 public machine test_quotient_family_laws_and_effective()

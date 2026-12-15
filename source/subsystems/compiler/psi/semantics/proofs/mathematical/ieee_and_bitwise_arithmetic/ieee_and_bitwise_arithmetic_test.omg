@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -52,6 +51,14 @@ public machine test_ieee_meaning_projection_and_order_laws()
     require_true(|imo|::ieee_eq(pinf, pinf));
     require_true(|imo|::ieee_le(pinf, pinf));
     require_true(!|imo|::ieee_lt(pinf, pinf));
+
+    // Negative twin: unknown order-key tags (> 3) fail closed in ord_eq, ord_lt, and ord_le.
+    let bad_ord: |imo|::IeeeOrderVal = |imo|::IeeeOrderVal { tag: 99u8, payload: 0i64 };
+    let ord_ninf: |imo|::IeeeOrderVal = |imo|::IeeeOrderVal { tag: 1u8, payload: 0i64 };
+    require_true(!|imo|::ord_eq(bad_ord, bad_ord));
+    require_true(!|imo|::ord_lt(ord_ninf, bad_ord));
+    require_true(!|imo|::ord_le(ord_ninf, bad_ord));
+    require_true(!|imo|::ord_le(bad_ord, bad_ord));
 }
 
 public machine test_twos_complement_bitwise_clamp_and_pow2()
