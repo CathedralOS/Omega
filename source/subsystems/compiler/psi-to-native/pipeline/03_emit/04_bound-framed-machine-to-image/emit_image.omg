@@ -617,34 +617,15 @@ public machine emit_bound_framed_image(
         requires padded_text_bytes > 0u64 && padded_text_bytes <= MAX_EMIT_TEXT_BYTES
     {
         let scope_valid: bool = |artifact_emission|::is_valid_evidence_scope_tag(request.evidence_scope_tag);
-        let empty_targets: [u64; 16] = [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
-        ];
+        let empty_targets: [u64; 0] = [];
         let coverage_status: u8 = |artifact_emission|::validate_boundary_application_coverage(
             true,
             true,
             request.evidence_scope_tag,
             true,
             true,
-            @empty_targets,
-            0u64,
-            @empty_targets,
-            0u64
+            @empty_targets[..],
+            @empty_targets[..]
         );
         let homes_status: u32 = validate_incoming_homes_loop(incoming_homes, 0u64);
         match !scope_valid || coverage_status != |artifact_emission|::ERR_OK || homes_status != |structural_validation|::STATUS_OK {
