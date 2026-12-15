@@ -53,6 +53,7 @@ data LowerWorkItem [copy] {
 }
 
 data LowerWorkStack {
+    machine_result: u32;
     items: [LowerWorkItem; WORKLIST_CAP];
     len: u64;
 }
@@ -293,6 +294,118 @@ machine extract_boolean_pattern(
                 }
             }
         }
+    }
+}
+
+// A terminal boolean dispatch captures one subject. Its arms exit the
+// machine directly, unlike a match expression whose values join.
+data BooleanExit [copy] {
+    selector: u8;
+    target: |rel|::PageHandle;
+}
+
+machine dispatch_exit(
+    tables: @|trees|::SyntaxTreeTables,
+    arm: |flow|::DispatchArm,
+    generation: u32
+) -> BooleanExit {
+    let patterns: |rel|::PageHandleSpan = arm.patterns;
+    let p: u64 = patterns.start.arena_index as u64;
+    let t: u64 = arm.target.arena_index as u64;
+    let invalid: BooleanExit = BooleanExit { .. };
+    transition {
+        !(arm.guard in |flow|::TransitionGuardNode::Always) || patterns.count != 1 || patterns.start.generation != generation || arm.target.generation != generation ->
+            invalid,
+        p == 0 || p > tables.statements.dispatches.used.patterns as u64 || p > tables.statements.dispatches.patterns.length -> invalid,
+        t == 0 || t > tables.statements.target_count as u64 || t > tables.statements.targets.length -> invalid,
+        _ -> {
+            let selector: u8 = match tables.statements.dispatches.patterns[p - 1].pattern {
+                |exprs|::MatchPattern::Value { value } ->
+                    match value.generation == generation && value.arena_index as u64 <= tables.expressions.count {
+                        true -> extract_boolean_pattern(tables, value),
+                        false -> 0u8
+                    },
+                _ -> 0u8
+            };
+            match tables.statements.targets[t - 1] {
+                // An empty block is a terminal unit exit with no expression handle.
+                |flow|::TransitionTargetNode::Terminal -> BooleanExit { selector: selector, .. },
+                |flow|::TransitionTargetNode::Value { expression } -> {
+                    let index: u64 = expression.arena_index as u64;
+                    match expression.generation == generation && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length {
+                        true -> BooleanExit { selector: selector, target: expression },
+                        false -> invalid
+                    }
+                },
+                _ -> invalid
+            }
+        }
+    }
+}
+
+machine expand_boolean_dispatch(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    stack: @mutable LowerWorkStack,
+    program: @mutable |lpir|::LoweredProgram
+) -> bool {
+    let page: @|flow|::DispatchPage = @tables.statements.dispatches;
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        stack.len != 0 || index == 0 || index > page.used.count as u64 || index > page.items.length -> false,
+        _ -> {
+            let dispatch: |flow|::TableDispatch = page.items[index - 1];
+            let s: u64 = dispatch.subjects.start.arena_index as u64;
+            let a: u64 = dispatch.arms.start.arena_index as u64;
+            let generation: u32 = handle.generation;
+            transition {
+                dispatch.subjects.count != 1 || dispatch.arms.count != 2 || dispatch.subjects.start.generation != generation || dispatch.arms.start.generation != generation ->
+                    false,
+                s == 0 || s > page.used.subjects as u64 || s > page.subjects.length -> false,
+                a == 0 || a >= page.used.arms as u64 || a >= page.arms.length -> false,
+                _ -> {
+                    // The dispatch page stores expression handles, not indices into match captures.
+                    let subject: |rel|::PageHandle = page.subjects[s - 1];
+                    let first: BooleanExit = dispatch_exit(tables, page.arms[a - 1], generation);
+                    let second: BooleanExit = dispatch_exit(tables, page.arms[a], generation);
+                    transition {
+                        subject.arena_index == 0 || subject.arena_index as u64 > tables.expressions.count || subject.generation != generation || get_expr_type(typed, subject) != |tside|::TYPE_BOOL ->
+                            false,
+                        first.selector == 0 || second.selector == 0 || first.selector == second.selector -> false,
+                        stack.machine_result != |tside|::TYPE_UNIT && (first.target.arena_index == 0 || second.target.arena_index == 0) -> false,
+                        _ -> {
+                            let when_true: |rel|::PageHandle = match first.selector == 2 {
+                                true -> first.target,
+                                false -> second.target
+                            };
+                            let when_false: |rel|::PageHandle = match first.selector == 2 {
+                                true -> second.target,
+                                false -> first.target
+                            };
+                            let yes: u32 = |lpir|::append_block(program);
+                            let no: u32 = |lpir|::append_block(program);
+                            schedule_exit(when_false, no, stack, program);
+                            schedule_exit(when_true, yes, stack, program);
+                            push_work_ext(stack, WORK_MATCH_BRANCH, subject, |rel|::PageHandle { .. }, yes, no, program);
+                            push_work(stack, WORK_EXPR_EXPAND, subject, 0, program);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine schedule_exit(
+        target: |rel|::PageHandle,
+        block: u32,
+        stack: @mutable LowerWorkStack,
+        program: @mutable |lpir|::LoweredProgram
+    ) {
+        push_work_ext(stack, WORK_RETURN_EXPR, target, |rel|::PageHandle { .. }, 0, 0, program);
+        push_work(stack, WORK_EXPR_EXPAND, target, 0, program);
+        push_work_ext(stack, WORK_SWITCH_BLOCK, |rel|::PageHandle { .. }, |rel|::PageHandle { .. }, block, 0, program);
     }
 }
 
@@ -1474,6 +1587,12 @@ machine drain_lower_worklist(
                                                 |flow|::StatementNode::Call { value } -> push_work(stack, WORK_EXPR_EXPAND, value.expression, 0u32, program),
                                                 |flow|::StatementNode::Expression { expression } ->
                                                     push_work(stack, WORK_EXPR_EXPAND, expression, 0u32, program),
+                                                |flow|::StatementNode::Dispatch { handle } -> {
+                                                    match expand_boolean_dispatch(tables, typed, handle, stack, program) {
+                                                        false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, 0, 0, 0),
+                                                        true -> {}
+                                                    };
+                                                },
                                                 |flow|::StatementNode::Transition { value } -> {
                                                     let header_status: u64 = |s5_trans|::validate_transition_header(
                                                         value.continuation.arena_index != 0u32,
@@ -1547,8 +1666,11 @@ machine drain_lower_worklist(
                             block_id
                         },
                         work.kind == WORK_RETURN_EXPR -> {
-                            let val_id: u32 = get_expr_val(val_map, work.handle);
-                            |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_RETURN, val_id, 0u32, 0u32, 0u32);
+                            // A block-valued arm may already have terminated in a crash.
+                            match block_id > 0 && block_id as u64 <= program.blocks.length && program.blocks[(block_id - 1) as u64].terminator_kind == |lpir|::TERM_CRASH {
+                                true -> {},
+                                false -> |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_RETURN, get_expr_val(val_map, work.handle), 0, 0, 0)
+                            };
                             block_id
                         },
                         work.kind == WORK_SWITCH_BLOCK -> {
@@ -1666,8 +1788,15 @@ machine drain_lower_worklist(
                                             match stmt {
                                                 |flow|::StatementNode::Transition { value } -> {
                                                     match value.exit {
-                                                        |flow|::TransitionExit::Crash { .. } ->
-                                                            |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_CRASH, 0u32, 0u32, 0u32, 0u32),
+                                                        |flow|::TransitionExit::Crash { cause } -> {
+                                                            // Stage 01 assigns Trap = 1, Abort = 2. Stage 07 consumes the same tags.
+                                                            let t: u64 = value.target.arena_index as u64;
+                                                            match (cause == 1 || cause == 2) && t > 0 && t <= tables.statements.target_count as u64
+                                                                    && t <= tables.statements.targets.length && tables.statements.targets[t - 1] in |flow|::TransitionTargetNode::Terminal {
+                                                                true -> |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_CRASH, cause, 0, 0, 0),
+                                                                false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_TRANSITION, 0, 0, 0)
+                                                            };
+                                                        },
                                                         _ -> {
                                                             match value.target.arena_index != 0u32 {
                                                                 true -> {
@@ -1818,6 +1947,7 @@ machine lower_single_machine(
                     zero_expr_values(@mutable val_map, 0u64);
                     mutable stack: LowerWorkStack;
                     stack.len = 0u64;
+                    stack.machine_result = ret_ty;
 
                     // If the final statement is an expression statement, emit TERM_RETURN for it.
                     let stmts: |rel|::PageHandleSpan = declaration.statements;

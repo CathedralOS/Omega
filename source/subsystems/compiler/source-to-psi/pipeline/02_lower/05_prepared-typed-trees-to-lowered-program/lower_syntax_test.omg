@@ -707,3 +707,127 @@ public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
     require_ok(!|lowerer|::is_ok(@prog_match) && prog_match.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
     require_ok(field_name != 0u32);
 }
+
+public machine test_lower_terminal_boolean_dispatch()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
+    let sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 4);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let fn_type: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_UNIT);
+    set_sym_type(@mutable typed, sym, fn_type);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, sym, 0, false) != |pside|::SPEC_NONE);
+
+    // transition true { false -> { crash Abort; }, true -> {} }
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: false };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Block {
+        value: |exprs|::TableBlockExpression { statements: make_span(0, 1), .. }
+    };
+    // The subject expression slot deliberately differs from its capture slot.
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Boolean { value: true };
+    tables.expressions.count = 4;
+    tables.expressions.subjects[0] = |exprs|::MatchSubjectCapture {
+        purpose: |exprs|::SubjectCapturePurpose::Transition,
+        subject: make_handle(3)
+    };
+    tables.expressions.subject_count = 1;
+    typed.expr_types[3] = |tside|::TYPE_BOOL;
+    typed.expr_types[2] = |tside|::TYPE_UNIT;
+    tables.statements.targets[0] = |flow|::TransitionTargetNode::Terminal;
+    tables.statements.targets[1] = |flow|::TransitionTargetNode::Value { expression: make_handle(2) };
+    tables.statements.targets[2] = |flow|::TransitionTargetNode::Terminal;
+    tables.statements.target_count = 3;
+    tables.statements.statements[0] = |flow|::StatementNode::Transition {
+        value: |flow|::TableTransition {
+            target: make_handle(0),
+            guard: |flow|::TransitionGuardNode::Always,
+            exit: |flow|::TransitionExit::Crash { cause: 2 },
+            ..
+        }
+    };
+    tables.statements.block_statements[0] = make_handle(0);
+    tables.statements.block_count = 1;
+    tables.statements.statements[1] = |flow|::StatementNode::Dispatch { handle: make_handle(0) };
+    tables.statements.count = 2;
+    tables.statements.handles[0] = make_handle(1);
+    tables.statements.handle_count = 1;
+    tables.statements.dispatches.subjects[0] = make_handle(3);
+    tables.statements.dispatches.patterns[0] = |flow|::DispatchPattern {
+        pattern: |exprs|::MatchPattern::Value { value: make_handle(0) },
+        ..
+    };
+    tables.statements.dispatches.patterns[1] = |flow|::DispatchPattern {
+        pattern: |exprs|::MatchPattern::Value { value: make_handle(1) },
+        ..
+    };
+    tables.statements.dispatches.arms[0] = |flow|::DispatchArm {
+        patterns: make_span(0, 1),
+        guard: |flow|::TransitionGuardNode::Always,
+        target: make_handle(1),
+        ..
+    };
+    tables.statements.dispatches.arms[1] = |flow|::DispatchArm {
+        patterns: make_span(1, 1),
+        guard: |flow|::TransitionGuardNode::Always,
+        target: make_handle(2),
+        ..
+    };
+    tables.statements.dispatches.items[0] = |flow|::TableDispatch { subjects: make_span(0, 1), arms: make_span(0, 2), .. };
+    tables.statements.dispatches.used = |flow|::DispatchCheckpoint { count: 1, subjects: 1, arms: 2, patterns: 2, .. };
+
+    let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+    mutable params: |machines|::ParameterPage;
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, declaration, sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+    require_ok(program.block_count == 3 && program.inst_count == 1 && program.insts[0].op == |lpir|::OP_CONST_BOOL);
+    require_ok(program.blocks[0].terminator_kind == |lpir|::TERM_BRANCH && program.blocks[0].term_val_a == 1);
+    require_ok(program.blocks[0].term_target_true == 2 && program.blocks[0].term_target_false == 3);
+    require_ok(program.blocks[1].terminator_kind == |lpir|::TERM_RETURN && program.blocks[1].term_val_a == |lpir|::VALUE_NONE);
+    require_ok(program.blocks[2].terminator_kind == |lpir|::TERM_CRASH && program.blocks[2].term_val_a == 2);
+
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: true };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, declaration, sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Boolean { value: false };
+
+    tables.statements.dispatches.items[0].arms.count = 1;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, declaration, sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+    tables.statements.dispatches.items[0].arms.count = 2;
+
+    let scalar_result: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 0, |tside|::TYPE_U64);
+    set_sym_type(@mutable typed, sym, scalar_result);
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, declaration, sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+    set_sym_type(@mutable typed, sym, fn_type);
+
+    tables.statements.dispatches.arms[0].guard = |flow|::TransitionGuardNode::When { condition: make_handle(0) };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, declaration, sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+
+    // A plain terminal crash also carries the cause through Stage 05.
+    tables.statements.handles[0] = make_handle(0);
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, declaration, sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.block_count == 1 && program.blocks[0].terminator_kind == |lpir|::TERM_CRASH && program.blocks[0].term_val_a == 2);
+
+    tables.statements.targets[0] = |flow|::TransitionTargetNode::Value { expression: make_handle(3) };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("main", @tables, @resolved, @typed, @prepared, @params, declaration, sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_INVALID_TRANSITION);
+}
