@@ -539,6 +539,25 @@ machine sorted_views_strictly_ascending_loop(
     }
 }
 
+machine domain_row_register_seen_earlier(
+    domain_rows: @[FrontierDomainRow],
+    register_id: u32,
+    limit: u64,
+    idx: u64
+) -> bool
+    requires limit <= domain_rows.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        true ->
+            match domain_rows[idx].register_id == register_id {
+                true -> true,
+                false -> domain_row_register_seen_earlier(domain_rows, register_id, limit, idx + 1u64)
+            },
+        false -> false
+    }
+}
+
 machine validate_domain_rows_loop(
     domain_rows: @[FrontierDomainRow],
     sorted_views: @[u32],
@@ -552,7 +571,8 @@ machine validate_domain_rows_loop(
             let row: FrontierDomainRow = domain_rows[row_index];
             let vstart: u64 = row.views_start as u64;
             let vlen: u64 = row.views_len as u64;
-            let span_ok: bool = vlen <= FRONTIER_MAX_PEERS && !row.has_entry_transitions && vstart <= sorted_views.length && vlen <= sorted_views.length - vstart;
+            let dup_reg: bool = domain_row_register_seen_earlier(domain_rows, row.register_id, row_index, 0u64);
+            let span_ok: bool = !dup_reg && vlen <= FRONTIER_MAX_PEERS && !row.has_entry_transitions && vstart <= sorted_views.length && vlen <= sorted_views.length - vstart;
             match !span_ok {
                 true -> false,
                 _ -> {
@@ -702,7 +722,7 @@ machine build_adjacency_loop(
             let edge: FrontierEdge = edges[edge_index];
             let left_pos: u64 = find_peer_position(peers, peer_count, edge.lower, 0u64);
             let right_pos: u64 = find_peer_position(peers, peer_count, edge.higher, 0u64);
-            match left_pos < peer_count && right_pos < peer_count && left_pos < 64u64 && right_pos < 64u64 {
+            match left_pos < peer_count && right_pos < peer_count && left_pos != right_pos && left_pos < 64u64 && right_pos < 64u64 {
                 true -> {
                     adjacency[left_pos] = adjacency[left_pos] | (1u64 << right_pos);
                     adjacency[right_pos] = adjacency[right_pos] | (1u64 << left_pos);
@@ -1046,16 +1066,7 @@ machine eligible_mask(
 
 public machine empty_certificate(
 ) -> ShortageCertificate {
-    mutable cert: ShortageCertificate;
-    cert.valid = false;
-    cert.capacity = 0u64;
-    cert.member_count = 0u64;
-    cert.obstruction_count = 0u64;
-    cert.rematerialize_count = 0u64;
-    zero_u32_array(@mutable cert.members[..], 0u64);
-    zero_u32_array(@mutable cert.obstruction[..], 0u64);
-    zero_u32_array(@mutable cert.rematerialize[..], 0u64);
-    cert
+    zero_value::<ShortageCertificate>()
 }
 
 // Mirrors `frontier.rs::certify` 1:1.
