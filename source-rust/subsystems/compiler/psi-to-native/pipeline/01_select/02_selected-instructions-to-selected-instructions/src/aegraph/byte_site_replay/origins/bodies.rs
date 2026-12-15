@@ -1,6 +1,7 @@
 //! Independently check the liveness conditions for dropping internal bodies.
 //! A body that is not needed as a call target can still have unproved
 //! inlined copies. This check gives no credit for those copies.
+mod branches;
 mod structural;
 use super::{Contract, Function, occurrences, positive};
 
@@ -181,15 +182,15 @@ impl Unselected {
 
 // The path count describes static call sites before simplification. A path
 // may become unreachable. Neither omission nor replication proves its result.
-pub(super) fn inventory(
+pub(super) fn inventory<'input>(
     input: &[Function],
     output: &[Function],
-    before: &[Contract],
+    before: &'input [Contract],
     after: &[Contract],
     paths: &[u64],
     source: &super::super::retained::Source,
     sealed: &super::super::sealed::Audit,
-) -> Vec<(u64, u64, u64)> {
+) -> Vec<(u64, &'input str, u64, u64)> {
     use semantic_vocabulary::{CallableInvocationSite, InvocationSite, MachineId};
     use terminal_psi::execution::callable_reach::CallableInvocationTarget;
     let (module, fingerprint) = source.decode();
@@ -309,6 +310,7 @@ pub(super) fn inventory(
             }
         }
     }
+    // Keep the original site identity when checking a removed branch.
     let mut deficits = Vec::new();
     for (caller, site, count) in unmatched {
         if count > 0 {
@@ -317,7 +319,7 @@ pub(super) fn inventory(
                 .find(|call| call.origin.site == site)
                 .unwrap();
             if let Some(leaf) = direct(call) {
-                deficits.push((caller, leaf, count));
+                deficits.push((caller, site, leaf, count));
             }
             eprintln!(
                 "DAG unmatched call serial={serial} caller={caller} site={site} occurrences={count}"
@@ -339,19 +341,30 @@ pub(super) fn expansions(
     input: &[Function],
     output: &[Function],
     before: &[Contract],
-    deficits: &[(u64, u64, u64)],
+    deficits: &[(u64, &str, u64, u64)],
     audit: &super::super::bindings::expansions::Audit,
+    module: &terminal_psi::TerminalModule,
 ) {
     let stage = (input[0].serial, output[0].serial);
     let original = |machine| occurrences(before, stage.0, machine);
     let mut compared = 0;
+    let mut unreachable = 0;
+    let machine = |id| {
+        module
+            .machine(semantic_vocabulary::MachineId::new(id).unwrap())
+            .unwrap()
+    };
+    let operation_id = |name: &str| {
+        name.strip_prefix("Operation(OperationId(")
+            .and_then(|value| value.strip_suffix("))"))
+            .map(positive)
+    };
     let mut total = 0;
-    for &(caller, leaf, count) in deficits {
+    for &(caller, site, leaf, count) in deficits {
         total += count;
         // Require a single retained destination and one level of removed
         // callers. Deeper paths cannot be identified from an outer tag.
         if index(output, caller).is_some()
-            || !original(leaf).is_empty()
             || original(caller)
                 .iter()
                 .filter(|call| direct(call).is_none_or(|target| index(output, target).is_some()))
@@ -368,29 +381,42 @@ pub(super) fn expansions(
                 .filter(|call| direct(call) == Some(caller))
             {
                 incoming += 1;
-                let site = call
-                    .origin
-                    .site
-                    .strip_prefix("Operation(OperationId(")
-                    .and_then(|value| value.strip_suffix("))"));
-                if let Some(site) = site
+                if let Some(operation) = operation_id(&call.origin.site)
                     && index(output, body.machine).is_some()
                 {
-                    roots.push((body.machine, positive(site)));
+                    roots.push((body.machine, operation, call));
                 }
             }
         }
         if incoming != count || roots.len() as u64 != count {
             continue;
         }
-        for (machine, operation) in roots {
-            audit.check(stage, machine, operation, leaf);
-            compared += 1;
+        for (root, operation, call) in roots {
+            if let Some(inner) = operation_id(site)
+                && let Some(literal) = branches::excluded(
+                    machine(root),
+                    operation,
+                    machine(caller),
+                    inner,
+                    leaf,
+                    call.arguments.as_deref().unwrap(),
+                )
+            {
+                audit.check_literal(stage, root, &literal);
+                unreachable += 1;
+                eprintln!(
+                    "DAG unreachable nested call root={root} operation={operation} helper={caller} inner={inner} target={leaf} slot={} value={}",
+                    literal.slot, literal.value
+                );
+            } else if original(leaf).is_empty() {
+                audit.check(stage, root, operation, leaf);
+                compared += 1;
+            }
         }
     }
     eprintln!(
-        "DAG nested structure compared={compared} unclassified={}",
-        total - compared
+        "DAG nested structure compared={compared} unreachable={unreachable} unclassified={}",
+        total - compared - unreachable
     );
 }
 
