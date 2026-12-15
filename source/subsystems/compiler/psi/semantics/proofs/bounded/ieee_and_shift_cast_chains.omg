@@ -275,7 +275,7 @@ public machine check_shift_chain_steps(
                 match has_prev && prev_ax >= st.definition_axiom {
                     true -> CHAIN_ERR_UNORDERED_AXIOMS,
                     _ ->
-                        match st.value_carrier != value_carrier || st.operand_val != current {
+                        match st.direction > SHIFT_RIGHT || st.value_carrier != value_carrier || st.operand_val != current {
                             true -> CHAIN_ERR_MISMATCH,
                             _ ->
                                 match st.count >= width {

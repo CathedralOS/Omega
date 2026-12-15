@@ -91,10 +91,10 @@ public machine decide_bitwise_relation(
     left_slot: u8,
     right_slot: u8
 ) -> u8 {
-    match width < 1u16 || width > 64u16 || num_atoms > 8u8 || tape.length == 0u64 || tape.length > 64u64 {
+    match rel > REL_LE || width < 1u16 || width > 64u16 || num_atoms > 8u8 || tape.length == 0u64 || tape.length > 64u64 {
         true -> KERNEL_DECIDE_LIMIT,
         _ ->
-            match (left_slot as u64) >= tape.length || (right_slot as u64) >= tape.length {
+            match (left_slot as u64) >= tape.length || (right_slot as u64) >= tape.length || !tape_valid(tape, num_atoms, 0u64) {
                 true -> KERNEL_DECIDE_LIMIT,
                 _ -> {
                     let mask: u64 = width_mask_u64(width);
@@ -105,6 +105,35 @@ public machine decide_bitwise_relation(
                     eval_rows(rel, mask, bias, tape, left_slot as u64, right_slot as u64, @mutable values[..], 0u64, rows, 0u64, mask)
                 }
             }
+    }
+
+    machine tape_valid(
+        tape: @[BitwiseOp],
+        num_atoms: u8,
+        i: u64
+    ) -> bool
+        requires i <= tape.length
+        terminates by tape.length - i
+    {
+        transition i < tape.length {
+            true -> {
+                let op: BitwiseOp = tape[i];
+                let ok: bool = match op.kind {
+                    0u8 -> op.a < num_atoms,
+                    1u8 -> true,
+                    2u8 -> (op.a as u64) < i,
+                    3u8 -> (op.a as u64) < i && (op.b as u64) < i,
+                    4u8 -> (op.a as u64) < i && (op.b as u64) < i,
+                    5u8 -> (op.a as u64) < i && (op.b as u64) < i,
+                    _ -> false
+                };
+                match ok {
+                    true -> tape_valid(tape, num_atoms, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
     }
 
     machine zero_u64(
@@ -119,8 +148,7 @@ public machine decide_bitwise_relation(
                 buf[i] = 0u64;
                 zero_u64(buf, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -193,8 +221,7 @@ public machine decide_bitwise_relation(
                 values[i] = val;
                 eval_tape(tape, mask, row, values, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -272,34 +299,91 @@ public machine decide_additive_dfa(
             match terms.length == 0u64 || terms.length > 64u64 || cmps.length == 0u64 || cmps.length > 10u64 {
                 true -> KERNEL_DECIDE_LIMIT,
                 _ -> {
-                    let init_state: u16 = compute_initial_state(cmps, 0u64, 0u16);
-                    let rows: u64 = 1u64 << (num_atoms as u32);
-                    mutable cur_states: [u16; 1024];
-                    mutable next_states: [u16; 1024];
-                    mutable seen_bits: [u64; 16];
-                    mutable vals: [bool; 64];
-                    zero_u16(@mutable cur_states[..], 0u64);
-                    zero_u16(@mutable next_states[..], 0u64);
-                    zero_u64(@mutable seen_bits[..], 0u64);
-                    zero_bool(@mutable vals[..], 0u64);
-                    cur_states[0] = init_state;
-                    run_positions(
-                        width,
-                        signed,
-                        rows,
-                        terms,
-                        cmps,
-                        required_mask,
-                        goal_bit,
-                        @mutable cur_states[..],
-                        1u64,
-                        @mutable next_states[..],
-                        @mutable seen_bits[..],
-                        @mutable vals[..],
-                        0u16
-                    )
+                    let state_mask: u16 = ((1u32 << (state_bits as u32)) - 1u32) as u16;
+                    let masks_ok: bool = (required_mask & state_mask) == required_mask && goal_bit != 0u16 && (goal_bit & state_mask) == goal_bit;
+                    match !masks_ok || !terms_valid(terms, num_atoms, state_mask, 0u64) || !cmps_valid(cmps, terms.length, state_mask, 0u64) {
+                        true -> KERNEL_DECIDE_LIMIT,
+                        _ -> {
+                            let init_state: u16 = compute_initial_state(cmps, 0u64, 0u16);
+                            let rows: u64 = 1u64 << (num_atoms as u32);
+                            mutable cur_states: [u16; 1024];
+                            mutable next_states: [u16; 1024];
+                            mutable seen_bits: [u64; 16];
+                            mutable vals: [bool; 64];
+                            zero_u16(@mutable cur_states[..], 0u64);
+                            zero_u16(@mutable next_states[..], 0u64);
+                            zero_u64(@mutable seen_bits[..], 0u64);
+                            zero_bool(@mutable vals[..], 0u64);
+                            cur_states[0] = init_state;
+                            run_positions(
+                                width,
+                                signed,
+                                rows,
+                                terms,
+                                cmps,
+                                required_mask,
+                                goal_bit,
+                                @mutable cur_states[..],
+                                1u64,
+                                @mutable next_states[..],
+                                @mutable seen_bits[..],
+                                @mutable vals[..],
+                                0u16
+                            )
+                        }
+                    }
                 }
             }
+    }
+
+    machine terms_valid(
+        terms: @[AdditiveOp],
+        num_atoms: u8,
+        state_mask: u16,
+        i: u64
+    ) -> bool
+        requires i <= terms.length
+        terminates by terms.length - i
+    {
+        transition i < terms.length {
+            true -> {
+                let op: AdditiveOp = terms[i];
+                let ok: bool = match op.kind {
+                    0u8 -> op.a < num_atoms,
+                    1u8 -> true,
+                    2u8 -> (op.a as u64) < i && (op.b as u64) < i && op.carry_bit != 0u16 && (op.carry_bit & state_mask) == op.carry_bit,
+                    3u8 -> (op.a as u64) < i && (op.b as u64) < i && op.carry_bit != 0u16 && (op.carry_bit & state_mask) == op.carry_bit,
+                    _ -> false
+                };
+                match ok {
+                    true -> terms_valid(terms, num_atoms, state_mask, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine cmps_valid(
+        cmps: @[AdditiveCmp],
+        terms_len: u64,
+        state_mask: u16,
+        i: u64
+    ) -> bool
+        requires i <= cmps.length
+        terminates by cmps.length - i
+    {
+        transition i < cmps.length {
+            true -> {
+                let c: AdditiveCmp = cmps[i];
+                let ok: bool = c.rel <= REL_LE && (c.left as u64) < terms_len && (c.right as u64) < terms_len && c.state_bit != 0u16 && (c.state_bit & state_mask) == c.state_bit;
+                match ok {
+                    true -> cmps_valid(cmps, terms_len, state_mask, i + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
     }
 
     machine zero_u16(
@@ -314,8 +398,7 @@ public machine decide_additive_dfa(
                 buf[i] = 0u16;
                 zero_u16(buf, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -331,8 +414,7 @@ public machine decide_additive_dfa(
                 buf[i] = 0u64;
                 zero_u64(buf, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -348,8 +430,7 @@ public machine decide_additive_dfa(
                 buf[i] = false;
                 zero_bool(buf, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -581,8 +662,7 @@ public machine decide_additive_dfa(
                 seen_bits[w] = 0u64;
                 copy_and_clear(src, dst, seen_bits, len, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 

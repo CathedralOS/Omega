@@ -410,7 +410,7 @@ public machine walk_affine_endpoint_steps(
                                         };
                                         walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, next_m, rev, ev)
                                     },
-                                    _ -> {
+                                    11u8 -> {
                                         let next_m: i64 = match cur_lower {
                                             true -> mapped,
                                             _ ->
@@ -420,7 +420,13 @@ public machine walk_affine_endpoint_steps(
                                                 }
                                         };
                                         walk(signed, cmin, cmax, strict, root_is_lower, steps, i + 1u64, next_m, rev, ev)
-                                    }
+                                    },
+                                    _ -> ChainMapResult {
+                                            status: AFF_ERR_INVALID_RANGE,
+                                            mapped: 0i64,
+                                            reverses_order: rev,
+                                            wrapping_evidence_count: ev
+                                        }
                                 }
                         }
                 }
