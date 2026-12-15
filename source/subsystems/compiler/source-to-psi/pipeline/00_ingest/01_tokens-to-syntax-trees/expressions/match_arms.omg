@@ -308,7 +308,12 @@ public machine publish(
 ) -> |rel|::PageHandleSpan {
     let end: u64 = table.pending_arms;
     let used: u64 = table.arm_count as u64;
-    transition base < end && end - base <= 4294967295u64 - used && |arm_publication|::publish(@mutable table.arms[..], used, end, base) {
+    transition base < end && end - base <= 4294967295u64 - used && |arm_publication|::publish::<|values|::TableMatchArm>(
+            @mutable table.arms[..],
+            used,
+            end,
+            base
+        ) {
         false -> |rel|::PageHandleSpan { .. },
         true -> {
             let rows: |rel|::PageHandleSpan = |values|::appended_span(table.arm_count, generation, end - base);

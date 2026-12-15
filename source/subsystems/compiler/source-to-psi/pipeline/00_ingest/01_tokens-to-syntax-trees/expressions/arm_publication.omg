@@ -9,7 +9,8 @@ public machine publish<Arm [copy]>(
     transition base < pending && pending <= page.length && published <= page.length - pending {
         false -> false,
         true -> {
-            place(@mutable page[published..page.length - base], pending - base);
+            let end: u64 = page.length - base;
+            place::<Arm>(page, published, end, pending - base);
             true
         }
     }
@@ -17,26 +18,28 @@ public machine publish<Arm [copy]>(
 
 machine place<Arm [copy]>(
     slots: @mutable [Arm],
+    first: u64,
+    end: u64,
     remaining: u64
 )
     terminates by remaining
 {
-    transition remaining > 0 && slots.length > 1 {
+    transition remaining > 0 && first < end && end <= slots.length && end - first > 1 {
         false -> {},
         true -> {
-            let last: u64 = slots.length - 1;
+            let last: u64 = end - 1;
             // When the gap closes, both ends are live. Swap them so the
             // last arm survives the write of the first. A middle row stays put.
-            transition remaining == slots.length && remaining > 1 {
+            transition remaining == end - first && remaining > 1 {
                 true -> {
-                    let saved: Arm = slots[0];
-                    slots[0] = slots[last];
+                    let saved: Arm = slots[first];
+                    slots[first] = slots[last];
                     slots[last] = saved;
-                    place(@mutable slots[1..last], remaining - 2)
+                    place::<Arm>(slots, first + 1, last, remaining - 2)
                 },
                 false -> {
-                    slots[0] = slots[last];
-                    place(@mutable slots[1..last], remaining - 1)
+                    slots[first] = slots[last];
+                    place::<Arm>(slots, first + 1, last, remaining - 1)
                 }
             }
         }
