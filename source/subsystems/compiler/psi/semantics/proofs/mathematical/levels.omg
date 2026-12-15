@@ -634,7 +634,7 @@ public machine level_leq(
             match ln.tag == LEVEL_CONSTANT && rn.tag == LEVEL_CONSTANT {
                 true -> ln.payload <= rn.payload,
                 _ ->
-                    match ln.tag == LEVEL_CONSTANT && ln.payload == 0u32 {
+                    match ln.tag == LEVEL_CONSTANT && ln.payload == 0u32 && rn.tag == LEVEL_PARAMETER {
                         true -> true,
                         _ ->
                             match ln.tag == LEVEL_PARAMETER && rn.tag == LEVEL_PARAMETER {
@@ -704,7 +704,7 @@ public machine sorts_equal(
     left: Sort,
     right: Sort
 ) -> bool {
-    left.kind == right.kind && levels_equal(nodes, len, left.level, right.level)
+    (left.kind == SORT_TYPE || left.kind == SORT_STRICT) && left.kind == right.kind && levels_equal(nodes, len, left.level, right.level)
 }
 
 // Iterative worklist instantiation matching Rust `map_parameters` 1:1.

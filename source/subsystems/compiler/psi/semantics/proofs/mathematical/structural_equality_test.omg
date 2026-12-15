@@ -273,10 +273,6 @@ public machine test_dummy_and_oob_fail_closed(
     let r_d0: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], 0u32, |tw|::term_node_dummy());
     let r_d1: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], r_d0.next_len, |tw|::term_node_dummy());
 
-    assert_check(!|seq|::seq_structurally_equal(@bufs.terms[..], r_d1.next_len, @bufs.levels[..], 0u32, r_d0.handle, r_d0.handle, @mutable bufs.scratch));
-    assert_check(!|seq|::seq_structurally_equal_dag(@bufs.terms[..], r_d1.next_len, @bufs.levels[..], 0u32, r_d0.handle, r_d1.handle, @mutable bufs.scratch));
-    assert_check(!|seq|::seq_structurally_equal(@bufs.terms[..], r_d1.next_len, @bufs.levels[..], 0u32, 99u32, 99u32, @mutable bufs.scratch));
-
     // Unknown term tags (> TERM_CONSTANT) and invalid TERM_SORT payloads (> 1) must fail closed.
     let bad_tag: |tw|::TermNode = |tw|::TermNode {
         tag: |tw|::TERM_CONSTANT + 1u8,
@@ -294,6 +290,100 @@ public machine test_dummy_and_oob_fail_closed(
         c2: 0u32,
         c3: 0u32
     };
+    let r_bad_tag: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], r_d1.next_len, bad_tag);
+    let r_bad_sort: |tw|::TermOpResult = push_term(@mutable bufs.terms[..], r_bad_tag.next_len, bad_sort);
+    let r_pair_dummy_a: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_bad_sort.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: r_d0.handle,
+            c1: r_d0.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_pair_dummy_b: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_pair_dummy_a.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: r_d0.handle,
+            c1: r_d0.handle,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_pair_oob_a: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_pair_dummy_b.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: 99u32,
+            c1: 99u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let r_pair_oob_b: |tw|::TermOpResult = push_term(
+        @mutable bufs.terms[..],
+        r_pair_oob_a.next_len,
+        |tw|::TermNode {
+            tag: |tw|::TERM_PAIR,
+            payload: 0u32,
+            c0: 99u32,
+            c1: 99u32,
+            c2: 0u32,
+            c3: 0u32
+        }
+    );
+    let total_len: u32 = r_pair_oob_b.next_len;
+
+    assert_check(!|seq|::seq_structurally_equal(@bufs.terms[..], total_len, @bufs.levels[..], 0u32, r_d0.handle, r_d0.handle, @mutable bufs.scratch));
+    assert_check(!|seq|::seq_structurally_equal_dag(@bufs.terms[..], total_len, @bufs.levels[..], 0u32, r_d0.handle, r_d0.handle, @mutable bufs.scratch));
+    assert_check(!|seq|::seq_structurally_equal_dag(@bufs.terms[..], total_len, @bufs.levels[..], 0u32, r_d0.handle, r_d1.handle, @mutable bufs.scratch));
+    assert_check(!|seq|::seq_structurally_equal(@bufs.terms[..], total_len, @bufs.levels[..], 0u32, 99u32, 99u32, @mutable bufs.scratch));
+    assert_check(!|seq|::seq_structurally_equal_dag(@bufs.terms[..], total_len, @bufs.levels[..], 0u32, 99u32, 99u32, @mutable bufs.scratch));
+    assert_check(!|seq|::seq_structurally_equal_dag(
+        @bufs.terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        r_bad_tag.handle,
+        r_bad_tag.handle,
+        @mutable bufs.scratch
+    ));
+    assert_check(!|seq|::seq_structurally_equal_dag(
+        @bufs.terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        r_bad_sort.handle,
+        r_bad_sort.handle,
+        @mutable bufs.scratch
+    ));
+    assert_check(!|seq|::seq_structurally_equal_dag(
+        @bufs.terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        r_pair_dummy_a.handle,
+        r_pair_dummy_b.handle,
+        @mutable bufs.scratch
+    ));
+    assert_check(!|seq|::seq_structurally_equal_dag(
+        @bufs.terms[..],
+        total_len,
+        @bufs.levels[..],
+        0u32,
+        r_pair_oob_a.handle,
+        r_pair_oob_b.handle,
+        @mutable bufs.scratch
+    ));
+
     assert_check(!|seq|::seq_payloads_equal(@bufs.levels[..], 0u32, bad_tag, bad_tag, 0u32, 0u32));
     assert_check(!|seq|::seq_payloads_equal(@bufs.levels[..], 0u32, bad_sort, bad_sort, 0u32, 0u32));
 }
