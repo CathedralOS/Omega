@@ -189,6 +189,14 @@ public machine private_entry_ram_identity_pair(
     }
 }
 
+machine is_power_of_two_u64(
+    v: u64
+) -> bool
+    reaches none
+{
+    v > 0u64 && (v & (v - 1u64)) == 0u64
+}
+
 public machine admit_extent(
     byte_count: u64,
     contents_len: u64,
@@ -202,7 +210,8 @@ public machine admit_extent(
     transition !base_admits_zero {
         true -> ExtentAdmissionResult { status: STATUS_NONZERO_BASE_CONGRUENCE, admission: empty },
         _ -> {
-            let valid_extent: bool = byte_count > 0u64 && byte_count <= MAX_ENTRY_RAM_BYTES && contents_len == byte_count;
+            let valid_extent: bool = byte_count > 0u64 && byte_count <= MAX_ENTRY_RAM_BYTES && contents_len == byte_count && is_power_of_two_u64(schema_alignment)
+                && is_power_of_two_u64(base_modulus);
             transition valid_extent {
                 false -> ExtentAdmissionResult { status: STATUS_INVALID_EXTENT, admission: empty },
                 true ->
@@ -263,8 +272,7 @@ public machine write_observation_header(
                 out[idx] = b;
                 write_magic(magic, out, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -283,8 +291,7 @@ public machine write_observation_header(
                 out[40u64 + idx] = spec.placement_commitment[idx];
                 write_commitments(spec, out, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -312,20 +319,16 @@ machine write_le_u32(
                                 true -> {
                                     out[p3] = ((value >> 24u32) & 255u32) as u8;
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                         },
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 },
-                _ -> {
-                }
+                _ -> {}
             }
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -385,49 +388,88 @@ public machine decode_private_entry_observations(
 {
     transition out.length < specs.length {
         true -> DecodeObservationsResult { status: STATUS_OUTPUT_BUFFER_TOO_SMALL, count: 0u64 },
-        _ -> decode_loop(specs, bytes, out, 0u64, 0u64)
+        _ -> {
+            let status: u8 = validate_loop(specs, bytes, 0u64, 0u64);
+            transition status == STATUS_OK {
+                false -> DecodeObservationsResult { status: status, count: 0u64 },
+                true -> {
+                    fill_loop(specs, bytes, out, 0u64, 0u64);
+                    DecodeObservationsResult { status: STATUS_OK, count: specs.length }
+                }
+            }
+        }
     }
 
-    machine decode_loop(
+    machine validate_loop(
         specs: @[ObservationHeaderSpec],
         bytes: @[u8],
-        out: @mutable [ObservationSlice],
         idx: u64,
         offset: u64
-    ) -> DecodeObservationsResult
-        requires idx <= specs.length, out.length >= specs.length, offset <= bytes.length
+    ) -> u8
+        requires idx <= specs.length, offset <= bytes.length
         reaches none
         terminates by specs.length - idx
     {
         transition idx < specs.length {
             false -> {
                 transition offset != bytes.length {
-                    true -> DecodeObservationsResult { status: STATUS_EXTRA_OBSERVATION_ROW, count: 0u64 },
-                    _ -> DecodeObservationsResult { status: STATUS_OK, count: specs.length }
+                    true -> STATUS_EXTRA_OBSERVATION_ROW,
+                    _ -> STATUS_OK
                 }
             },
             true -> {
                 let spec: ObservationHeaderSpec = specs[idx];
                 transition observation_header_matches(spec, bytes, offset) {
-                    false -> DecodeObservationsResult { status: STATUS_HEADER_MISMATCH, count: 0u64 },
+                    false -> STATUS_HEADER_MISMATCH,
                     true -> {
                         let rem_for_hdr: u64 = bytes.length - offset;
                         transition OBSERVATION_HEADER_LEN <= rem_for_hdr {
-                            false -> DecodeObservationsResult { status: STATUS_HEADER_MISMATCH, count: 0u64 },
+                            false -> STATUS_HEADER_MISMATCH,
                             true -> {
                                 let header_end: u64 = offset + OBSERVATION_HEADER_LEN;
                                 let payload_len: u64 = spec.contents_len as u64;
                                 transition payload_len <= bytes.length - header_end && payload_len <= U64_MAX - header_end {
-                                    false -> DecodeObservationsResult { status: STATUS_BACKING_INCOMPLETE, count: 0u64 },
-                                    true -> {
-                                        out[idx] = ObservationSlice {
-                                            position: spec.position,
-                                            contents_start: header_end,
-                                            contents_len: payload_len
-                                        };
-                                        decode_loop(specs, bytes, out, idx + 1u64, header_end + payload_len)
-                                    }
+                                    false -> STATUS_BACKING_INCOMPLETE,
+                                    true -> validate_loop(specs, bytes, idx + 1u64, header_end + payload_len)
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_loop(
+        specs: @[ObservationHeaderSpec],
+        bytes: @[u8],
+        out: @mutable [ObservationSlice],
+        idx: u64,
+        offset: u64
+    )
+        requires idx <= specs.length, out.length >= specs.length, offset <= bytes.length
+        reaches none
+        terminates by specs.length - idx
+    {
+        transition idx < specs.length {
+            false -> {},
+            true -> {
+                let spec: ObservationHeaderSpec = specs[idx];
+                let rem_for_hdr: u64 = bytes.length - offset;
+                transition OBSERVATION_HEADER_LEN <= rem_for_hdr {
+                    false -> {},
+                    true -> {
+                        let header_end: u64 = offset + OBSERVATION_HEADER_LEN;
+                        let payload_len: u64 = spec.contents_len as u64;
+                        transition payload_len <= bytes.length - header_end && payload_len <= U64_MAX - header_end {
+                            false -> {},
+                            true -> {
+                                out[idx] = ObservationSlice {
+                                    position: spec.position,
+                                    contents_start: header_end,
+                                    contents_len: payload_len
+                                };
+                                fill_loop(specs, bytes, out, idx + 1u64, header_end + payload_len)
                             }
                         }
                     }
@@ -486,7 +528,7 @@ machine validate_record_fields_body(
         true -> {
             zero_words(occupied_words, needed_words, 0u64);
             let changing_sorted: bool = u64_slice_is_sorted(changing_field_ids);
-            let field_status: u8 = decode_all_fields(fields, changing_field_ids, changing_sorted, contents, occupied_words, decoded_out, 0u64);
+            let field_status: u8 = validate_all_fields(fields, changing_field_ids, changing_sorted, contents, occupied_words, 0u64);
             transition field_status == STATUS_OK {
                 false -> DecodeRecordResult { status: field_status, decoded_count: 0u64 },
                 true -> {
@@ -498,7 +540,10 @@ machine validate_record_fields_body(
                                         status: STATUS_CHANGING_REQUIREMENT_FIELD,
                                         decoded_count: 0u64
                                     },
-                                false -> DecodeRecordResult { status: STATUS_OK, decoded_count: fields.length }
+                                false -> {
+                                    fill_decoded_fields(fields, contents, decoded_out, 0u64);
+                                    DecodeRecordResult { status: STATUS_OK, decoded_count: fields.length }
+                                }
                             }
                         }
                     }
@@ -521,21 +566,19 @@ machine validate_record_fields_body(
                 words[idx] = 0u64;
                 zero_words(words, limit, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
-    machine decode_all_fields(
+    machine validate_all_fields(
         fields: @[EntryFieldSpec],
         changing_field_ids: @[u64],
         changing_sorted: bool,
         contents: @[u8],
         occupied_words: @mutable [u64],
-        decoded_out: @mutable [DecodedScalarField],
         idx: u64
     ) -> u8
-        requires idx <= fields.length, decoded_out.length >= fields.length
+        requires idx <= fields.length
         reaches none
         terminates by fields.length - idx
     {
@@ -545,11 +588,38 @@ machine validate_record_fields_body(
                 let res: SingleFieldResult = decode_single_field(fields[idx], changing_field_ids, changing_sorted, contents, occupied_words);
                 transition res.status == STATUS_OK {
                     false -> res.status,
-                    true -> {
-                        decoded_out[idx] = res.decoded;
-                        decode_all_fields(fields, changing_field_ids, changing_sorted, contents, occupied_words, decoded_out, idx + 1u64)
-                    }
+                    true -> validate_all_fields(fields, changing_field_ids, changing_sorted, contents, occupied_words, idx + 1u64)
                 }
+            }
+        }
+    }
+
+    machine fill_decoded_fields(
+        fields: @[EntryFieldSpec],
+        contents: @[u8],
+        decoded_out: @mutable [DecodedScalarField],
+        idx: u64
+    )
+        requires idx <= fields.length, decoded_out.length >= fields.length
+        reaches none
+        terminates by fields.length - idx
+    {
+        transition idx < fields.length {
+            false -> {},
+            true -> {
+                let f: EntryFieldSpec = fields[idx];
+                let empty: DecodedScalarField = DecodedScalarField {
+                    field_id: f.field_id,
+                    byte_offset: f.byte_offset,
+                    byte_width: f.byte_width,
+                    bool_value: false,
+                    lo: 0u64,
+                    hi: 0u64,
+                    is_signed: false
+                };
+                let res: SingleFieldResult = decode_scalar_value(f, contents, empty);
+                decoded_out[idx] = res.decoded;
+                fill_decoded_fields(fields, contents, decoded_out, idx + 1u64)
             }
         }
     }
@@ -643,25 +713,33 @@ machine decode_bool_value(
 ) -> SingleFieldResult
     reaches none
 {
-    transition field.byte_width == 1u64 && field.byte_offset < contents.length {
-        false -> SingleFieldResult { status: STATUS_NON_CANONICAL_BOOLEAN, decoded: empty },
-        true -> {
-            let b: u8 = contents[field.byte_offset];
-            transition b == 0u8 || b == 1u8 {
+    transition field.has_signed_bounds || field.has_unsigned_bounds {
+        true -> SingleFieldResult {
+                status: STATUS_INITIALIZER_VIOLATES_DECLARATION,
+                decoded: empty
+            },
+        false -> {
+            transition field.byte_width == 1u64 && field.byte_offset < contents.length {
                 false -> SingleFieldResult { status: STATUS_NON_CANONICAL_BOOLEAN, decoded: empty },
-                true ->
-                    SingleFieldResult {
-                        status: STATUS_OK,
-                        decoded: DecodedScalarField {
-                            field_id: field.field_id,
-                            byte_offset: field.byte_offset,
-                            byte_width: 1u64,
-                            bool_value: b == 1u8,
-                            lo: b as u64,
-                            hi: 0u64,
-                            is_signed: false
-                        }
+                true -> {
+                    let b: u8 = contents[field.byte_offset];
+                    transition b == 0u8 || b == 1u8 {
+                        false -> SingleFieldResult { status: STATUS_NON_CANONICAL_BOOLEAN, decoded: empty },
+                        true ->
+                            SingleFieldResult {
+                                status: STATUS_OK,
+                                decoded: DecodedScalarField {
+                                    field_id: field.field_id,
+                                    byte_offset: field.byte_offset,
+                                    byte_width: 1u64,
+                                    bool_value: b == 1u8,
+                                    lo: b as u64,
+                                    hi: 0u64,
+                                    is_signed: false
+                                }
+                            }
                     }
+                }
             }
         }
     }
@@ -809,19 +887,29 @@ machine check_integer_bounds(
 {
     transition is_signed {
         true -> {
-            transition field.has_signed_bounds {
-                false -> true,
-                true -> {
-                    let signed_val: i64 = bits_to_i64(lo);
-                    let valid_hi: bool = (signed_val >= 0i64 && hi == 0u64) || (signed_val < 0i64 && hi == U64_MAX);
-                    valid_hi && signed_val >= field.min_signed && signed_val <= field.max_signed
+            transition field.has_unsigned_bounds {
+                true -> false,
+                false -> {
+                    transition field.has_signed_bounds {
+                        false -> true,
+                        true -> {
+                            let signed_val: i64 = bits_to_i64(lo);
+                            let valid_hi: bool = (signed_val >= 0i64 && hi == 0u64) || (signed_val < 0i64 && hi == U64_MAX);
+                            valid_hi && signed_val >= field.min_signed && signed_val <= field.max_signed
+                        }
+                    }
                 }
             }
         },
         false -> {
-            transition field.has_unsigned_bounds {
-                false -> true,
-                true -> (hi == 0u64 && lo >= field.min_unsigned && lo <= field.max_unsigned)
+            transition field.has_signed_bounds {
+                true -> false,
+                false -> {
+                    transition field.has_unsigned_bounds {
+                        false -> true,
+                        true -> (hi == 0u64 && lo >= field.min_unsigned && lo <= field.max_unsigned)
+                    }
+                }
             }
         }
     }
@@ -857,7 +945,7 @@ machine range_has_occupied_bit(
                         let word_idx: u64 = byte_pos / 64u64;
                         let bit_idx: u64 = byte_pos % 64u64;
                         transition word_idx < words.length {
-                            false -> scan(words, start, width, idx + 1u64),
+                            false -> true,
                             true -> {
                                 let mask: u64 = 1u64 << bit_idx;
                                 transition (words[word_idx] & mask) != 0u64 {
@@ -897,8 +985,7 @@ machine mark_range_occupied(
                 mark_one(words, start, idx);
                 mark(words, start, width, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -920,12 +1007,10 @@ machine mark_range_occupied(
                         let mask: u64 = 1u64 << bit_idx;
                         words[word_idx] = words[word_idx] | mask;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -936,7 +1021,10 @@ public machine padding_is_canonical_zero(
 ) -> bool
     reaches none
 {
-    scan_padding(contents, occupied_words, 0u64)
+    transition occupied_words.length >= bitset_word_count(contents.length) {
+        false -> false,
+        true -> scan_padding(contents, occupied_words, 0u64)
+    }
 
     machine scan_padding(
         contents: @[u8],
