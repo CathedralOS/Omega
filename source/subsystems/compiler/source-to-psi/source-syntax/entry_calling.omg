@@ -27,7 +27,7 @@ public machine valid_for(
     }
 }
 
-machine text(
+public machine text(
     source: @[u8],
     id: |ids|::Identifier
 ) -> @[u8] {
@@ -120,7 +120,7 @@ machine provider(
     }
 }
 
-machine qualified(
+public machine qualified(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     reference: |rel|::PageHandle,

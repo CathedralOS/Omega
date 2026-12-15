@@ -6,6 +6,8 @@ use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as se
 use {compiler_source_to_psi}/source-syntax/entry_candidates.omg as frontend;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
 use {wire}/record_views.omg as views;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/source-syntax/entry_vocabulary.omg as vocabulary;
 use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
 
 public machine select_installed_entry(
@@ -38,25 +40,41 @@ public machine project_installed_entry(
     bytes: @[u8],
     generation: u32,
     workspace: @mutable |frontend|::Workspace,
-    surface: @mutable |projection|::LocalSurface
-) -> |projection|::Result
+    surface: @mutable |projection|::LocalSurface,
+    calling_page: @mutable |syntax|::ParsedText
+) -> |vocabulary|::Binding
     crashes? Trap
 {
+    |vocabulary|::clear(surface, calling_page);
     let profile: |driver|::SourceTargetProfile = installed_profile(slot, sources, bytes);
     transition profile.has_entry_contract && sources.byte_count <= bytes.length && sources.file_count <= sources.files.length {
-        true ->
-            |projection|::project_owned_entry(
-                profile,
-                |targets|::entry_slot_boundary_schema(slot),
-                @bytes[..sources.byte_count],
-                @sources.files[..sources.file_count],
-                generation,
-                workspace,
-                surface
-            ),
-        false -> {
-            |projection|::clear(surface);
-            |projection|::Result::Refused
+        false -> |vocabulary|::Binding::Refused,
+        true -> {
+            let file: |driver|::EntryContractSourceFile = |seed|::installed_calling_file(sources, bytes, profile.entry_contract);
+            let input: @[u8] = @bytes[..sources.byte_count];
+            transition file.is_selected {
+                false -> |vocabulary|::Binding::Refused,
+                true -> {
+                    let local: |projection|::Result = |projection|::project_owned_entry(
+                        profile,
+                        |targets|::entry_slot_boundary_schema(slot),
+                        input,
+                        @sources.files[..sources.file_count],
+                        generation,
+                        workspace,
+                        surface
+                    );
+                    let binding: |vocabulary|::Binding = match local {
+                        |projection|::Result::NeedsImports -> |vocabulary|::bind(file, input, generation, surface, calling_page),
+                        _ -> |vocabulary|::Binding::Refused
+                    };
+                    match binding in |vocabulary|::Binding::Refused {
+                        true -> |vocabulary|::clear(surface, calling_page),
+                        false -> {}
+                    };
+                    binding
+                }
+            }
         }
     }
 }
