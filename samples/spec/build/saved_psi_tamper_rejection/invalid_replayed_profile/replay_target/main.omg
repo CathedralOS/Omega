@@ -1,0 +1,39 @@
+public machine main()
+    crashes? Trap
+    crashes? Abort
+{
+    let computed: i32 = checked_step(6i32);
+    transition computed == 8i32 {
+        true -> ok(),
+        false -> fail_abort()
+    }
+    machine ok() {
+    }
+    machine fail_abort()
+        crashes Abort
+    {
+        crash Abort;
+    }
+}
+
+machine checked_step(
+    value: i32
+) -> i32
+    crashes? Trap
+{
+    transition value == 0i32 {
+        true -> fail_trap(),
+        false -> increment(value)
+    }
+    machine fail_trap(
+    ) -> i32
+        crashes Trap
+    {
+        crash Trap;
+    }
+    machine increment(
+        input_value: i32
+    ) -> i32 {
+        input_value +% 2i32
+    }
+}

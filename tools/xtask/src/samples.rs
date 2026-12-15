@@ -91,6 +91,22 @@ impl IncompleteExpectation {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum SavedPsiInspectionMode {
+    VerifyProfile,
+    TamperArtifact,
+    TamperProfile,
+    ReplayProfile,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavedPsiInspection {
+    mode: SavedPsiInspectionMode,
+    replay_entry: Option<PathBuf>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SampleProject {
     pub directory: PathBuf,
@@ -102,6 +118,7 @@ pub struct SampleProject {
     psi_work_budget: Option<std::num::NonZeroU64>,
     pub source_inputs: Vec<String>, // The same explicit caller inventory for preparation and execution.
     pub cli_args: Vec<String>,
+    saved_psi_inspection: Option<SavedPsiInspection>,
     pub(crate) output_files: file_outputs::Declarations,
     pub rejection: Vec<String>,
     pub rejection_any: Vec<String>,
@@ -349,6 +366,8 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         }
     };
     let cli_args = parse_cli_args(meta.get("cli_args"), &role, &meta_path)?;
+    let saved_psi_inspection =
+        parse_saved_psi_inspection(meta.get("saved_psi_inspection"), &role, &meta_path)?;
 
     let native_rejection =
         optional_text(&directory.join(NATIVE_REJECTION_FILE))?.map(|text| fragment_lines(&text));
@@ -363,6 +382,7 @@ pub fn project_at(directory: &Path, repo: &Path) -> Result<SampleProject, String
         psi_work_budget,
         source_inputs,
         cli_args,
+        saved_psi_inspection,
         output_files: file_outputs::declarations(meta.get("output_files"), &meta_path)?,
         rejection,
         rejection_any,
@@ -918,6 +938,297 @@ fn parse_cli_args(
     Ok(tokens)
 }
 
+fn parse_saved_psi_inspection(
+    value: Option<&serde_json::Value>,
+    role: &str,
+    meta_path: &Path,
+) -> Result<Option<SavedPsiInspection>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let inspection: SavedPsiInspection = serde_json::from_value(value.clone())
+        .map_err(|error| format!("{}: saved_psi_inspection: {error}", meta_path.display()))?;
+    match inspection.mode {
+        SavedPsiInspectionMode::VerifyProfile => {
+            if matches!(role, "intended-invalid" | "expected-incomplete") {
+                return Err(format!(
+                    "{}: saved_psi_inspection mode verify-profile cannot use role `{role}`",
+                    meta_path.display()
+                ));
+            }
+            if inspection.replay_entry.is_some() {
+                return Err(format!(
+                    "{}: saved_psi_inspection replay_entry is only valid for mode replay-profile",
+                    meta_path.display()
+                ));
+            }
+        }
+        SavedPsiInspectionMode::TamperArtifact | SavedPsiInspectionMode::TamperProfile => {
+            if role != "intended-invalid" {
+                return Err(format!(
+                    "{}: saved_psi_inspection tamper/replay modes require role intended-invalid (got `{role}`)",
+                    meta_path.display()
+                ));
+            }
+            if inspection.replay_entry.is_some() {
+                return Err(format!(
+                    "{}: saved_psi_inspection replay_entry is only valid for mode replay-profile",
+                    meta_path.display()
+                ));
+            }
+        }
+        SavedPsiInspectionMode::ReplayProfile => {
+            if role != "intended-invalid" {
+                return Err(format!(
+                    "{}: saved_psi_inspection tamper/replay modes require role intended-invalid (got `{role}`)",
+                    meta_path.display()
+                ));
+            }
+            let Some(replay_entry) = &inspection.replay_entry else {
+                return Err(format!(
+                    "{}: saved_psi_inspection mode replay-profile requires a sample-relative replay_entry",
+                    meta_path.display()
+                ));
+            };
+            if replay_entry.as_os_str().is_empty()
+                || !replay_entry
+                    .components()
+                    .all(|component| matches!(component, std::path::Component::Normal(_)))
+            {
+                return Err(format!(
+                    "{}: saved_psi_inspection mode replay-profile requires a sample-relative replay_entry",
+                    meta_path.display()
+                ));
+            }
+        }
+    }
+    Ok(Some(inspection))
+}
+
+fn mutate_saved_psi_artifact_bytes(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if bytes.is_empty() {
+        return Err("saved Psi artifact is empty".to_owned());
+    }
+    let mut mutated = bytes.to_vec();
+    let target_index = mutated.len() / 2;
+    mutated[target_index] ^= 0xff;
+    Ok(mutated)
+}
+
+fn mutate_observation_profile_bytes(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    if bytes.is_empty() {
+        return Err("observation profile is empty".to_owned());
+    }
+    let mut mutated = bytes.to_vec();
+    let last_index = mutated.len() - 1;
+    mutated[last_index] ^= 0xff;
+    Ok(mutated)
+}
+
+fn emit_saved_psi_artifact(
+    cli: SampleCompiler<'_>,
+    project: &SampleProject,
+    entry: &Path,
+    source_inputs: &[String],
+    target: &str,
+    inspection_evidence: &Path,
+    step_name: &str,
+    artifact_name: &str,
+) -> Result<PathBuf, String> {
+    let scratch = inspection_evidence.join(format!("{step_name}-cwd"));
+    fs::create_dir_all(&scratch).map_err(|error| format!("{}: {error}", scratch.display()))?;
+    let artifact = inspection_evidence.join(artifact_name);
+    let mut compiler = cli.command();
+    compiler
+        .args(["build", "--target", target, "--emit-psi"])
+        .arg(&artifact);
+    with_cli_args(&mut compiler, &project.cli_args, CliCommand::Build);
+    with_source_inputs(&mut compiler, source_inputs);
+    compiler
+        .arg(entry)
+        .current_dir(&scratch)
+        .stdin(Stdio::null());
+    let output = execution::output(&mut compiler, inspection_evidence, step_name)?;
+    if !output.status.success() {
+        return Err(format!(
+            "saved Psi publication ({step_name}) {}: {}",
+            output.status,
+            captured_text(&output)
+        ));
+    }
+    if !artifact.is_file() {
+        return Err(format!(
+            "saved Psi publication ({step_name}) did not produce {artifact_name}"
+        ));
+    }
+    Ok(artifact)
+}
+
+fn run_psi_profile_inspect(
+    cli: SampleCompiler<'_>,
+    inspection_evidence: &Path,
+    artifact: &Path,
+    action_flag: &str,
+    profile: &Path,
+    step_name: &str,
+) -> Result<std::process::Output, String> {
+    let mut command = cli.command();
+    command
+        .args(["psi", "inspect", "--artifact"])
+        .arg(artifact)
+        .arg(action_flag)
+        .arg(profile)
+        .current_dir(inspection_evidence)
+        .stdin(Stdio::null());
+    execution::output(&mut command, inspection_evidence, step_name)
+}
+
+fn verify_saved_psi_inspection(
+    cli: SampleCompiler<'_>,
+    project: &SampleProject,
+    product_entry: &Path,
+    target: &str,
+    evidence: &Path,
+    inspection: &SavedPsiInspection,
+) -> Result<Option<hosted::Verdict>, String> {
+    let inspection_evidence = evidence.join("saved-psi-inspection");
+    fs::create_dir_all(&inspection_evidence)
+        .map_err(|error| format!("{}: {error}", inspection_evidence.display()))?;
+    let artifact = emit_saved_psi_artifact(
+        cli,
+        project,
+        product_entry,
+        &project.source_inputs,
+        target,
+        &inspection_evidence,
+        "emit-psi",
+        "program.psi",
+    )?;
+    let profile = inspection_evidence.join("observer.bin");
+    let emitted = run_psi_profile_inspect(
+        cli,
+        &inspection_evidence,
+        &artifact,
+        "--emit-observation-profile",
+        &profile,
+        "emit-observation-profile",
+    )?;
+    if !emitted.status.success() {
+        return Err(format!(
+            "emit observation profile {}: {}",
+            emitted.status,
+            captured_text(&emitted)
+        ));
+    }
+    if !profile.is_file() {
+        return Err("emit observation profile did not produce observer.bin".to_owned());
+    }
+    let emitted_stdout = String::from_utf8_lossy(&emitted.stdout);
+    if !emitted_stdout.contains("psi program_fingerprint=") {
+        return Err(format!(
+            "emit observation profile missing program_fingerprint: {}",
+            emitted_stdout.trim()
+        ));
+    }
+    let verified = run_psi_profile_inspect(
+        cli,
+        &inspection_evidence,
+        &artifact,
+        "--verify-observation-profile",
+        &profile,
+        "verify-observation-profile",
+    )?;
+    if !verified.status.success() {
+        return Err(format!(
+            "verify untouched observation profile {}: {}",
+            verified.status,
+            captured_text(&verified)
+        ));
+    }
+    let verified_stdout = String::from_utf8_lossy(&verified.stdout);
+    if !verified_stdout.contains("psi program_fingerprint=") {
+        return Err(format!(
+            "verify untouched observation profile missing program_fingerprint: {}",
+            verified_stdout.trim()
+        ));
+    }
+    match inspection.mode {
+        SavedPsiInspectionMode::VerifyProfile => Ok(None),
+        SavedPsiInspectionMode::TamperArtifact => {
+            let artifact_bytes =
+                fs::read(&artifact).map_err(|error| format!("{}: {error}", artifact.display()))?;
+            let tampered_bytes = mutate_saved_psi_artifact_bytes(&artifact_bytes)?;
+            let tampered_artifact = inspection_evidence.join("tampered.psi");
+            fs::write(&tampered_artifact, tampered_bytes)
+                .map_err(|error| format!("{}: {error}", tampered_artifact.display()))?;
+            let rejected = run_psi_profile_inspect(
+                cli,
+                &inspection_evidence,
+                &tampered_artifact,
+                "--verify-observation-profile",
+                &profile,
+                "verify-tampered-artifact",
+            )?;
+            let diagnostics = String::from_utf8_lossy(&rejected.stderr);
+            judge_rejection(project, rejected.status.code(), &diagnostics)?;
+            Ok(Some(hosted::Verdict::status("rejected")))
+        }
+        SavedPsiInspectionMode::TamperProfile => {
+            let profile_bytes =
+                fs::read(&profile).map_err(|error| format!("{}: {error}", profile.display()))?;
+            let tampered_bytes = mutate_observation_profile_bytes(&profile_bytes)?;
+            let tampered_profile = inspection_evidence.join("tampered-observer.bin");
+            fs::write(&tampered_profile, tampered_bytes)
+                .map_err(|error| format!("{}: {error}", tampered_profile.display()))?;
+            let rejected = run_psi_profile_inspect(
+                cli,
+                &inspection_evidence,
+                &artifact,
+                "--verify-observation-profile",
+                &tampered_profile,
+                "verify-tampered-profile",
+            )?;
+            let diagnostics = String::from_utf8_lossy(&rejected.stderr);
+            judge_rejection(project, rejected.status.code(), &diagnostics)?;
+            Ok(Some(hosted::Verdict::status("rejected")))
+        }
+        SavedPsiInspectionMode::ReplayProfile => {
+            let replay_relative = inspection
+                .replay_entry
+                .as_ref()
+                .ok_or_else(|| "missing replay_entry for replay-profile".to_owned())?;
+            let replay_entry = project.directory.join(replay_relative);
+            let replay_directory = replay_entry.parent().unwrap_or(project.directory.as_path());
+            let replay_inputs = if replay_directory == project.directory {
+                project.source_inputs.clone()
+            } else {
+                project_source_inputs(replay_directory)?
+            };
+            let replay_artifact = emit_saved_psi_artifact(
+                cli,
+                project,
+                &replay_entry,
+                &replay_inputs,
+                target,
+                &inspection_evidence,
+                "emit-replay-psi",
+                "replay.psi",
+            )?;
+            let rejected = run_psi_profile_inspect(
+                cli,
+                &inspection_evidence,
+                &replay_artifact,
+                "--verify-observation-profile",
+                &profile,
+                "verify-replayed-profile",
+            )?;
+            let diagnostics = String::from_utf8_lossy(&rejected.stderr);
+            judge_rejection(project, rejected.status.code(), &diagnostics)?;
+            Ok(Some(hosted::Verdict::status("rejected")))
+        }
+    }
+}
+
 fn has_check_only_arg(args: &[String]) -> bool {
     let mut argument_index = 0;
     while argument_index < args.len() {
@@ -1457,6 +1768,32 @@ fn verify_one(
     let Some(entry) = &project.entry else {
         return Err("missing unambiguous entry".to_owned());
     };
+    if let Some(inspection) = &project.saved_psi_inspection {
+        if inspection.mode != SavedPsiInspectionMode::VerifyProfile {
+            expectations_usable(project)?;
+        }
+        let targets = bound_targets(&project.directory)?;
+        if !targets.is_empty() && !targets.contains(target) {
+            return Ok(hosted::Verdict::status("not-host-runnable"));
+        }
+        if mode != GateMode::SourceOnly && project.package_workflow == PackageWorkflow::Locked {
+            settle_review(
+                cli,
+                &project.directory,
+                target,
+                evidence,
+                &project.source_inputs,
+                &project.cli_args,
+            )?;
+        }
+        let build = project.directory.join("build.omg");
+        let product_entry = if build.is_file() { &build } else { entry };
+        if let Some(verdict) =
+            verify_saved_psi_inspection(cli, project, product_entry, target, evidence, inspection)?
+        {
+            return Ok(verdict);
+        }
+    }
     if project.role == "intended-invalid" || project.expects_incomplete() {
         if !project.expects_incomplete() {
             expectations_usable(project)?;
@@ -1489,7 +1826,10 @@ fn verify_one(
         return Ok(hosted::Verdict::status("not-host-runnable"));
     }
 
-    if mode != GateMode::SourceOnly && project.package_workflow == PackageWorkflow::Locked {
+    if project.saved_psi_inspection.is_none()
+        && mode != GateMode::SourceOnly
+        && project.package_workflow == PackageWorkflow::Locked
+    {
         settle_review(
             cli,
             &project.directory,
@@ -2029,6 +2369,9 @@ impl SampleGateCache {
         // Older gates ignored the source position even when the manifest contained it.
         if proj.rejection_at.is_some() {
             hasher.update(b"rejection-at-v1\0");
+        }
+        if proj.saved_psi_inspection.is_some() {
+            hasher.update(b"saved-psi-inspection-v1\0");
         }
         if let Some(fixture) = fixture {
             hasher.update(fixture.host_digest.as_bytes());
@@ -3833,6 +4176,306 @@ esac
         );
         fs::remove_dir_all(directory).unwrap();
     }
+
+    #[test]
+    fn saved_psi_inspection_manifest_validates_modes_roles_and_replay_paths() {
+        let directory = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        fs::write(directory.join("main.omg"), "public machine main() {}\n").unwrap();
+        let meta = directory.join("sample.json");
+
+        assert!(
+            project_at(&directory, &directory)
+                .unwrap()
+                .saved_psi_inspection
+                .is_none()
+        );
+
+        fs::write(
+            &meta,
+            r#"{"role":"program","saved_psi_inspection":{"mode":"verify-profile"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            project_at(&directory, &directory)
+                .unwrap()
+                .saved_psi_inspection,
+            Some(SavedPsiInspection {
+                mode: SavedPsiInspectionMode::VerifyProfile,
+                replay_entry: None,
+            })
+        );
+
+        for (json, expected_mode, expected_replay) in [
+            (
+                r#"{"role":"intended-invalid","saved_psi_inspection":{"mode":"tamper-artifact"}}"#,
+                SavedPsiInspectionMode::TamperArtifact,
+                None,
+            ),
+            (
+                r#"{"role":"intended-invalid","saved_psi_inspection":{"mode":"tamper-profile"}}"#,
+                SavedPsiInspectionMode::TamperProfile,
+                None,
+            ),
+            (
+                r#"{"role":"intended-invalid","saved_psi_inspection":{"mode":"replay-profile","replay_entry":"replay_build.omg"}}"#,
+                SavedPsiInspectionMode::ReplayProfile,
+                Some(PathBuf::from("replay_build.omg")),
+            ),
+        ] {
+            fs::write(&meta, json).unwrap();
+            assert_eq!(
+                project_at(&directory, &directory)
+                    .unwrap()
+                    .saved_psi_inspection,
+                Some(SavedPsiInspection {
+                    mode: expected_mode,
+                    replay_entry: expected_replay,
+                })
+            );
+        }
+
+        for (json, fragment) in [
+            (
+                r#"{"role":"intended-invalid","saved_psi_inspection":{"mode":"verify-profile"}}"#,
+                "cannot use role",
+            ),
+            (
+                r#"{"role":"program","saved_psi_inspection":{"mode":"verify-profile","replay_entry":"replay_build.omg"}}"#,
+                "only valid for mode replay-profile",
+            ),
+            (
+                r#"{"role":"program","saved_psi_inspection":{"mode":"tamper-artifact"}}"#,
+                "require role intended-invalid",
+            ),
+            (
+                r#"{"role":"check-only","saved_psi_inspection":{"mode":"tamper-profile"}}"#,
+                "require role intended-invalid",
+            ),
+            (
+                r#"{"role":"intended-invalid","saved_psi_inspection":{"mode":"tamper-profile","replay_entry":"replay_build.omg"}}"#,
+                "only valid for mode replay-profile",
+            ),
+            (
+                r#"{"role":"intended-invalid","saved_psi_inspection":{"mode":"replay-profile"}}"#,
+                "sample-relative replay_entry",
+            ),
+            (
+                r#"{"role":"intended-invalid","saved_psi_inspection":{"mode":"replay-profile","replay_entry":"../escape.omg"}}"#,
+                "sample-relative replay_entry",
+            ),
+            (
+                r#"{"role":"intended-invalid","saved_psi_inspection":{"mode":"replay-profile","replay_entry":""}}"#,
+                "sample-relative replay_entry",
+            ),
+            (
+                r#"{"role":"intended-invalid","saved_psi_inspection":{"mode":"unknown-mode"}}"#,
+                "saved_psi_inspection",
+            ),
+            (
+                r#"{"role":"program","saved_psi_inspection":{"mode":"verify-profile","extra":true}}"#,
+                "saved_psi_inspection",
+            ),
+        ] {
+            fs::write(&meta, json).unwrap();
+            let error = project_at(&directory, &directory).unwrap_err();
+            assert!(error.contains(fragment), "{json} -> {error}");
+        }
+
+        // Byte mutation helpers flip deterministic payload bytes and reject empty inputs.
+        assert!(mutate_saved_psi_artifact_bytes(&[]).is_err());
+        assert!(mutate_observation_profile_bytes(&[]).is_err());
+        assert_eq!(
+            mutate_saved_psi_artifact_bytes(&[0x10, 0x20, 0x30, 0x40]).unwrap(),
+            vec![0x10, 0x20, 0xcf, 0x40]
+        );
+        assert_eq!(
+            mutate_observation_profile_bytes(&[0x10, 0x20, 0x30]).unwrap(),
+            vec![0x10, 0x20, 0xcf]
+        );
+
+        // Cache key changes when saved_psi_inspection is enabled.
+        fs::write(
+            &meta,
+            r#"{"role":"program","saved_psi_inspection":{"mode":"verify-profile"}}"#,
+        )
+        .unwrap();
+        let with_inspection = project_at(&directory, &directory).unwrap();
+        let mut without_inspection = with_inspection.clone();
+        without_inspection.saved_psi_inspection = None;
+        let cache = SampleGateCache {
+            dir: directory.clone(),
+            base_digest: "compiler-and-library".to_owned(),
+        };
+        assert_ne!(
+            cache.key_for(&with_inspection, None).unwrap(),
+            cache.key_for(&without_inspection, None).unwrap()
+        );
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_psi_inspection_verifies_untouched_baseline_and_rejects_tamper_and_replay() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let cli = directory.join("compiler");
+        let library = directory.join("library");
+        fs::create_dir(&library).unwrap();
+        fs::write(
+            &cli,
+            r#"#!/bin/sh
+if [ "$1" = build ] && [ "$2" = --target ] && [ "$4" = --emit-psi ]; then
+  artifact="$5"
+  entry=""
+  for argument do
+    entry="$argument"
+  done
+  case "$entry" in
+    *replay_build.omg) printf 'PSITERM-REPLAY-PAYLOAD' > "$artifact";;
+    *) printf 'PSITERM-MAIN-PAYLOAD' > "$artifact";;
+  esac
+  exit 0
+fi
+if [ "$1" = psi ] && [ "$2" = inspect ] && [ "$3" = --artifact ]; then
+  artifact="$4"
+  action="$5"
+  profile="$6"
+  payload="$(cat "$artifact")"
+  if [ "$payload" != 'PSITERM-MAIN-PAYLOAD' ] && [ "$payload" != 'PSITERM-REPLAY-PAYLOAD' ]; then
+    echo 'cannot inspect Psi artifact: corrupted payload' >&2
+    exit 1
+  fi
+  if [ "$action" = --emit-observation-profile ]; then
+    printf 'PROFILE:%s' "$payload" > "$profile"
+    echo 'psi program_fingerprint=00112233'
+    exit 0
+  fi
+  if [ "$action" = --verify-observation-profile ]; then
+    supplied="$(cat "$profile")"
+    if [ "$supplied" = "PROFILE:$payload" ]; then
+      echo 'psi program_fingerprint=00112233'
+      exit 0
+    fi
+    case "$supplied" in
+      PROFILE:PSITERM-*)
+        echo 'cannot inspect Psi observation profile: observation profile differs from the canonical module observer (ModuleCommitment)' >&2
+        ;;
+      *)
+        echo 'cannot inspect Psi observation profile: observation profile wire error' >&2
+        ;;
+    esac
+    exit 1
+  fi
+fi
+if [ "$1" = --check ]; then
+  exit 0
+fi
+echo "unexpected invocation: $*" >&2
+exit 99
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let compiler = SampleCompiler {
+            peer: None,
+            fixture: None,
+            path: &cli,
+            library: &library,
+            workers: None,
+        };
+
+        let make_case = |name: &str, json: &str, with_replay: bool| {
+            let case_dir = directory.join(name);
+            fs::create_dir(&case_dir).unwrap();
+            fs::write(case_dir.join("main.omg"), "public machine main() {}\n").unwrap();
+            fs::write(
+                case_dir.join("build.omg"),
+                format!(
+                    "machine build(plan: @mutable BuildPlan) {{ Build::bind(plan, {}::ProgramEntry, main); }}\n",
+                    host_target()
+                ),
+            )
+            .unwrap();
+            if with_replay {
+                fs::write(case_dir.join("replay_build.omg"), "machine build() {}\n").unwrap();
+            }
+            fs::write(case_dir.join("sample.json"), json).unwrap();
+            project_at(&case_dir, &directory).unwrap()
+        };
+
+        let valid = make_case(
+            "valid",
+            r#"{"role":"check-only","package_workflow":"staged","saved_psi_inspection":{"mode":"verify-profile"}}"#,
+            false,
+        );
+        assert_eq!(
+            verify_sample_in_mode(
+                compiler,
+                &valid,
+                host_target(),
+                &directory.join("ev-valid"),
+                GateMode::CheckOnly,
+            )
+            .unwrap(),
+            "checked"
+        );
+
+        let tamper_artifact = make_case(
+            "invalid_tampered_artifact",
+            r#"{"role":"intended-invalid","package_workflow":"staged","saved_psi_inspection":{"mode":"tamper-artifact"},"rejection_contains":["cannot inspect Psi artifact"]}"#,
+            false,
+        );
+        assert_eq!(
+            verify_sample(
+                &cli,
+                &library,
+                &tamper_artifact,
+                host_target(),
+                &directory.join("ev-artifact"),
+            )
+            .unwrap(),
+            "rejected"
+        );
+
+        let tamper_profile = make_case(
+            "invalid_tampered_profile",
+            r#"{"role":"intended-invalid","package_workflow":"staged","saved_psi_inspection":{"mode":"tamper-profile"},"rejection_contains":["cannot inspect Psi observation profile"]}"#,
+            false,
+        );
+        assert_eq!(
+            verify_sample(
+                &cli,
+                &library,
+                &tamper_profile,
+                host_target(),
+                &directory.join("ev-profile"),
+            )
+            .unwrap(),
+            "rejected"
+        );
+
+        let replay_profile = make_case(
+            "invalid_replayed_profile",
+            r#"{"role":"intended-invalid","package_workflow":"staged","saved_psi_inspection":{"mode":"replay-profile","replay_entry":"replay_build.omg"},"rejection_contains":["cannot inspect Psi observation profile","ModuleCommitment"]}"#,
+            true,
+        );
+        assert_eq!(
+            verify_sample(
+                &cli,
+                &library,
+                &replay_profile,
+                host_target(),
+                &directory.join("ev-replay"),
+            )
+            .unwrap(),
+            "rejected"
+        );
+
+        fs::remove_dir_all(directory).unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -3856,6 +4499,7 @@ mod result_file_tests {
             psi_work_budget: None,
             source_inputs: Vec::new(),
             cli_args: Vec::new(),
+            saved_psi_inspection: None,
             output_files: Default::default(),
             rejection: Vec::new(),
             rejection_any: Vec::new(),
