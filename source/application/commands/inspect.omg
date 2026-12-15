@@ -6,6 +6,7 @@
 // All large buffers live in OS virtual memory (`VirtualMemoryHost`) so the command
 // runs cleanly under Linux's default 8 MiB stack limit (`ulimit -s 8192`).
 
+use saved_program/input.omg as saved;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
@@ -50,14 +51,6 @@ public data InspectScratch {
     report_buf: [u8; 8388608];
 }
 
-data FileReadOutcome [copy] {
-    case Ok(length: u64);
-    case InvalidPath;
-    case OpenFailed;
-    case ReadFailed;
-    case ExceedsLimit;
-}
-
 data FileCreateOutcome [copy] {
     case Ok;
     case InvalidPath;
@@ -77,82 +70,6 @@ machine chunk_len(
     transition rem > cap {
         true -> cap,
         false -> rem
-    }
-}
-
-machine read_all_bounded(
-    file: |fs|::File,
-    buf: @mutable [u8],
-    limit: u64,
-    pos: u64
-) -> FileReadOutcome
-    reaches |fsauth|::FilesystemContentRead
-    blocks?
-    terminates?
-    requires limit <= buf.length, pos <= limit
-{
-    transition pos == limit {
-        true -> {
-            mutable probe: [u8; 1];
-            match blocks? |fs|::Filesystem::read(file, @mutable probe[..], 1u64) {
-                |fs|::IoResult::Ok { count } ->
-                    match count == 0u64 {
-                        true -> FileReadOutcome::Ok { length: pos },
-                        false -> FileReadOutcome::ExceedsLimit
-                    },
-                |fs|::IoResult::Error { kind as _ } -> FileReadOutcome::ReadFailed
-            }
-        },
-        false -> {
-            let remaining: u64 = limit - pos;
-            let step: u64 = chunk_len(remaining, 65536u64);
-            match blocks? |fs|::Filesystem::read(file, @mutable buf[pos..pos + step], step) {
-                |fs|::IoResult::Ok { count } -> {
-                    transition {
-                        count == 0u64 -> FileReadOutcome::Ok { length: pos },
-                        count <= step && count <= remaining -> blocks? read_all_bounded(file, buf, limit, pos + count),
-                        _ -> FileReadOutcome::ReadFailed
-                    }
-                },
-                |fs|::IoResult::Error { kind as _ } -> FileReadOutcome::ReadFailed
-            }
-        }
-    }
-}
-
-machine open_and_read_artifact(
-    path: @[u8],
-    buf: @mutable [u8],
-    limit: u64
-) -> FileReadOutcome
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    requires |bytes|::no_nul(path), limit <= buf.length
-{
-    match blocks? |fs|::Filesystem::open(path as + |fshost|::Path) {
-        |fs|::OpenResult::Error { kind as _ } -> FileReadOutcome::OpenFailed,
-        |fs|::OpenResult::Ok { file } -> {
-            let result: FileReadOutcome = blocks? read_all_bounded(file, buf, limit, 0u64);
-            _ = blocks? |fs|::Filesystem::close(file);
-            result
-        }
-    }
-}
-
-machine read_artifact_file(
-    path: @[u8],
-    buf: @mutable [u8],
-    limit: u64
-) -> FileReadOutcome
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    requires limit <= buf.length
-{
-    transition |bytes|::no_nul(path) {
-        false -> FileReadOutcome::InvalidPath,
-        true -> blocks? open_and_read_artifact(path, buf, limit)
     }
 }
 
@@ -249,14 +166,15 @@ machine handle_profile_action(
     sem_start: u64,
     sem_len: u64,
     summary: @|mi|::ModuleSummary,
-    effective_limit: u64,
+    has_max_bytes: bool,
+    max_bytes: u64,
     profile: ProfileRequest,
     scratch: @mutable InspectScratch
 ) -> bool
-    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires sem_start <= MAX_ARTIFACT_INPUT_BYTES, sem_len <= MAX_ARTIFACT_INPUT_BYTES - sem_start, effective_limit <= REPORT_BUF_BYTES
+    requires sem_start <= MAX_ARTIFACT_INPUT_BYTES, sem_len <= MAX_ARTIFACT_INPUT_BYTES - sem_start
 {
     match profile {
         ProfileRequest::None -> true,
@@ -330,24 +248,15 @@ machine handle_profile_action(
                         },
                         true -> {
                             // Read the supplied profile into `report_buf` before report formatting reuses it.
-                            match blocks? read_artifact_file(@path_buf[0u64..length], @mutable scratch.report_buf[..], effective_limit) {
-                                FileReadOutcome::InvalidPath -> {
-                                    |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: profile path contains a NUL byte");
+                            match blocks? |saved|::read_artifact(@path_buf[0u64..length], @mutable scratch.report_buf[..], has_max_bytes, max_bytes) {
+                                |saved|::Result::Failed { reason } -> {
+                                    |err|::ErrorConsole::write("cannot inspect Psi observation profile: cannot read ");
+                                    |err|::ErrorConsole::write(@path_buf[0u64..length]);
+                                    |err|::ErrorConsole::write(": ");
+                                    |saved|::report(reason);
                                     false
                                 },
-                                FileReadOutcome::OpenFailed -> {
-                                    |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: could not open profile file");
-                                    false
-                                },
-                                FileReadOutcome::ReadFailed -> {
-                                    |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: could not read profile file");
-                                    false
-                                },
-                                FileReadOutcome::ExceedsLimit -> {
-                                    |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: profile file exceeds byte limit");
-                                    false
-                                },
-                                FileReadOutcome::Ok { length as prof_len } -> {
+                                |saved|::Result::Ok { length as prof_len } -> {
                                     transition prof_len <= REPORT_BUF_BYTES {
                                         false -> {
                                             |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: profile file exceeds buffer capacity");
@@ -417,33 +326,17 @@ machine inspect_in_scratch(
     profile: ProfileRequest,
     scratch: @mutable InspectScratch
 ) -> bool
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
-    let effective_limit: u64 = match has_max_bytes && max_bytes < MAX_ARTIFACT_INPUT_BYTES {
-        true -> max_bytes,
-        false -> MAX_ARTIFACT_INPUT_BYTES
-    };
-    let read_res: FileReadOutcome = blocks? read_artifact_file(path, @mutable scratch.artifact_bytes[..], effective_limit);
-    match read_res {
-        FileReadOutcome::InvalidPath -> {
-            |err|::ErrorConsole::write_line("cannot read Psi artifact: path contains a NUL byte");
+    match blocks? |saved|::read_artifact(path, @mutable scratch.artifact_bytes[..], has_max_bytes, max_bytes) {
+        |saved|::Result::Failed { reason } -> {
+            |err|::ErrorConsole::write("cannot read Psi artifact: ");
+            |saved|::report(reason);
             false
         },
-        FileReadOutcome::OpenFailed -> {
-            |err|::ErrorConsole::write_line("cannot read Psi artifact: could not open file");
-            false
-        },
-        FileReadOutcome::ReadFailed -> {
-            |err|::ErrorConsole::write_line("cannot read Psi artifact: could not read file");
-            false
-        },
-        FileReadOutcome::ExceedsLimit -> {
-            |err|::ErrorConsole::write_line("cannot read Psi artifact: input exceeds byte limit");
-            false
-        },
-        FileReadOutcome::Ok { length } -> {
+        |saved|::Result::Ok { length } -> {
             transition length <= MAX_ARTIFACT_INPUT_BYTES {
                 false -> {
                     |err|::ErrorConsole::write_line("cannot read Psi artifact: input exceeds buffer capacity");
@@ -478,7 +371,15 @@ machine inspect_in_scratch(
                                     false
                                 },
                                 true -> {
-                                    let profile_ok: bool = blocks? handle_profile_action(sem_start, sem_len, @summary, effective_limit, profile, scratch);
+                                    let profile_ok: bool = blocks? handle_profile_action(
+                                        sem_start,
+                                        sem_len,
+                                        @summary,
+                                        has_max_bytes,
+                                        max_bytes,
+                                        profile,
+                                        scratch
+                                    );
                                     transition profile_ok {
                                         false -> false,
                                         true -> {
@@ -523,7 +424,7 @@ machine inspect_in_scratch_slots(
     profile: ProfileRequest,
     slots: @mutable [InspectScratch]
 ) -> bool
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
@@ -542,7 +443,7 @@ public machine run_artifact(
     max_bytes: u64,
     profile: ProfileRequest
 )
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap

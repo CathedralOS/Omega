@@ -7,9 +7,9 @@
 // `--psi-work-budget` (default 10,000,000) so it runs cleanly under Linux's
 // default 8 MiB stack limit (`ulimit -s 8192`).
 
+use saved_program/input.omg as saved;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
-use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg;
@@ -24,8 +24,6 @@ use {psi_artifact_wire}/module_catalog.omg as catalog;
 use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_publication_records}/published_entry.omg as publication;
 use {system}/arguments.omg as argv;
-use {system}/filesystem.omg as fs;
-use {system}/filesystem_host.omg as fshost;
 use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vmem;
 use commands/inspection_error.omg;
@@ -48,103 +46,6 @@ public data RunScratch {
     tables: |catalog|::ModuleCatalogTables;
     dec_scratch: [u8; 1048576];
     vm: |vmst|::InterpreterState;
-}
-
-data ReadOutcome [copy] {
-    case Ok(length: u64);
-    case InvalidPath;
-    case OpenFailed;
-    case ReadFailed;
-    case ExceedsLimit;
-}
-
-machine chunk_len(
-    rem: u64,
-    cap: u64
-) -> u64
-    requires rem > 0u64, cap > 0u64
-    ensures result > 0u64, result <= rem, result <= cap
-{
-    transition rem > cap {
-        true -> cap,
-        false -> rem
-    }
-}
-
-machine read_all_bounded(
-    file: |fs|::File,
-    buf: @mutable [u8],
-    limit: u64,
-    pos: u64
-) -> ReadOutcome
-    reaches |fsauth|::FilesystemContentRead
-    blocks?
-    terminates?
-    requires limit <= buf.length, pos <= limit
-{
-    transition pos == limit {
-        true -> {
-            mutable probe: [u8; 1];
-            match blocks? |fs|::Filesystem::read(file, @mutable probe[..], 1u64) {
-                |fs|::IoResult::Ok { count } ->
-                    match count == 0u64 {
-                        true -> ReadOutcome::Ok { length: pos },
-                        false -> ReadOutcome::ExceedsLimit
-                    },
-                |fs|::IoResult::Error { kind as _ } -> ReadOutcome::ReadFailed
-            }
-        },
-        false -> {
-            let remaining: u64 = limit - pos;
-            let step: u64 = chunk_len(remaining, 65536u64);
-            match blocks? |fs|::Filesystem::read(file, @mutable buf[pos..pos + step], step) {
-                |fs|::IoResult::Ok { count } -> {
-                    transition {
-                        count == 0u64 -> ReadOutcome::Ok { length: pos },
-                        count <= step && count <= remaining -> blocks? read_all_bounded(file, buf, limit, pos + count),
-                        _ -> ReadOutcome::ReadFailed
-                    }
-                },
-                |fs|::IoResult::Error { kind as _ } -> ReadOutcome::ReadFailed
-            }
-        }
-    }
-}
-
-machine open_and_read(
-    path: @[u8],
-    buf: @mutable [u8],
-    limit: u64
-) -> ReadOutcome
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    requires |bytes|::no_nul(path), limit <= buf.length
-{
-    match blocks? |fs|::Filesystem::open(path as + |fshost|::Path) {
-        |fs|::OpenResult::Error { kind as _ } -> ReadOutcome::OpenFailed,
-        |fs|::OpenResult::Ok { file } -> {
-            let result: ReadOutcome = blocks? read_all_bounded(file, buf, limit, 0u64);
-            _ = blocks? |fs|::Filesystem::close(file);
-            result
-        }
-    }
-}
-
-machine read_file_bounded(
-    path: @[u8],
-    buf: @mutable [u8],
-    limit: u64
-) -> ReadOutcome
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    requires limit <= buf.length
-{
-    transition |bytes|::no_nul(path) {
-        false -> ReadOutcome::InvalidPath,
-        true -> blocks? open_and_read(path, buf, limit)
-    }
 }
 
 machine execution_result(
@@ -260,37 +161,20 @@ machine run_in_scratch(
     target_arg_index: u64,
     scratch: @mutable RunScratch
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
-    let effective_limit: u64 = match has_max_bytes && max_bytes < MAX_RUN_ARTIFACT_BYTES {
-        true -> max_bytes,
-        false -> MAX_RUN_ARTIFACT_BYTES
-    };
-    let read_res: ReadOutcome = blocks? read_file_bounded(path, @mutable scratch.artifact_bytes[..], effective_limit);
-    match read_res {
-        ReadOutcome::InvalidPath -> {
+    match blocks? |saved|::read_artifact(path, @mutable scratch.artifact_bytes[..], has_max_bytes, max_bytes) {
+        |saved|::Result::Failed { reason } -> {
             |err|::ErrorConsole::write_line("compilation failed");
-            |err|::ErrorConsole::write_line("  error: cannot read Psi artifact: path contains a NUL byte");
+            |err|::ErrorConsole::write("  error: cannot read Psi artifact ");
+            |err|::ErrorConsole::write(path);
+            |err|::ErrorConsole::write(": ");
+            |saved|::report(reason);
             200i32
         },
-        ReadOutcome::OpenFailed -> {
-            |err|::ErrorConsole::write_line("compilation failed");
-            |err|::ErrorConsole::write_line("  error: cannot read Psi artifact: could not open file");
-            200i32
-        },
-        ReadOutcome::ReadFailed -> {
-            |err|::ErrorConsole::write_line("compilation failed");
-            |err|::ErrorConsole::write_line("  error: cannot read Psi artifact: could not read file");
-            200i32
-        },
-        ReadOutcome::ExceedsLimit -> {
-            |err|::ErrorConsole::write_line("compilation failed");
-            |err|::ErrorConsole::write_line("  error: saved Psi exceeds the host input limit");
-            200i32
-        },
-        ReadOutcome::Ok { length } -> {
+        |saved|::Result::Ok { length } -> {
             transition length <= MAX_RUN_ARTIFACT_BYTES {
                 false -> {
                     |err|::ErrorConsole::write_line("compilation failed");
@@ -395,7 +279,7 @@ machine run_in_scratch_slots(
     target_arg_index: u64,
     slots: @mutable [RunScratch]
 ) -> i32
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
@@ -429,7 +313,7 @@ public machine run_artifact(
     trusted_arg_index: u64,
     target_arg_index: u64
 )
-    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
