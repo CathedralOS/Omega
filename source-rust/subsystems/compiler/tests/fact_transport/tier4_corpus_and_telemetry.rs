@@ -4,9 +4,10 @@
 //! and Rust vs Omega self-host differential transport parity.
 
 use crate::harness::{
-    FactTransportReportRow, FactTransportTelemetryRow, compile_project_to_psi_and_native,
-    compile_project_to_psi_only, emit_retained_native_body_for_audit, fixtures_root,
-    flip_bit_in_psioevd, is_strict_mode, read_proc_self_vm_hwm_kib, repo_root, truncate_psioevd,
+    FactTransportReportRow, FactTransportTelemetryRow, ProjectBuildBundle, RetainedNativeAuditBody,
+    compile_project_to_psi_and_native, compile_project_to_psi_only,
+    emit_retained_native_body_for_audit, fixtures_root, flip_bit_in_psioevd, is_strict_mode,
+    machine_has_name, read_proc_self_vm_hwm_kib, repo_root, run_psi_artifact, truncate_psioevd,
     try_compile_project_to_psi_and_native,
 };
 use compiler::stage_validators::{StageValidationResult, StageValidator, StageValidatorRequest};
@@ -291,7 +292,68 @@ fn tier4_native_fact_transport_closure_gate_range_sweep() {
     verify_live_workload("range_sweep", &fact_probe_manifest("range_sweep"));
 }
 
-fn verify_live_workload(workload_name: &str, manifest: &std::path::Path) {
+#[test]
+fn tier4_native_fact_transport_returned_range() {
+    let (bundle, retained) =
+        verify_live_workload("returned_range", &fact_probe_manifest("returned_range"));
+    let arm = emit_retained_native_body_for_audit(
+        bundle.psi.clone(),
+        TargetProfile::LinuxArm64,
+        &OptimizationSelections::default(),
+    );
+    // On Arm64 the shift is already part of the AND. An x64-only
+    // comparison would miss loss of the range on that combined operation.
+    for body in [&retained, &arm] {
+        assert_return_range_reduces_work(&bundle, body);
+    }
+
+    let (exit, stdout, stderr) =
+        run_psi_artifact(&bundle.psi, false).expect("execute the two return bounds in Psi");
+    assert_eq!(exit, 0);
+    assert!(stdout.is_empty() && stderr.is_empty());
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    assert_eq!(
+        crate::harness::run_native_executable(&bundle.native_bytes),
+        (exit, stdout, stderr)
+    );
+}
+
+fn assert_return_range_reduces_work(
+    bundle: &ProjectBuildBundle,
+    retained: &RetainedNativeAuditBody,
+) {
+    let module = bundle.psi.semantic_module();
+    let root = retained.archive.root().expect("retained return-range body");
+    let work = |name: &str| {
+        let machine = module
+            .machines
+            .iter()
+            .find(|candidate| machine_has_name(module, candidate, name))
+            .unwrap_or_else(|| panic!("missing caller {name}"));
+        root.selection
+            .optimized
+            .function(machine.id)
+            .unwrap_or_else(|| panic!("missing optimized caller {name}"))
+            .blocks
+            .iter()
+            .map(|block| block.instructions.len())
+            .sum::<usize>()
+    };
+    // The wider callee can set bit eight. Only the first caller can
+    // discard the intersection. Compare the twins without fixing a layout.
+    let bounded = work("mix");
+    let wider = work("control");
+    assert!(
+        bounded < wider,
+        "expected less work after the byte return on {:?}, mix={bounded}, control={wider}",
+        root.selection.optimized.target
+    );
+}
+
+fn verify_live_workload(
+    workload_name: &str,
+    manifest: &std::path::Path,
+) -> (ProjectBuildBundle, RetainedNativeAuditBody) {
     let (psi_artifact, _) = compile_project_to_psi_only(manifest);
     let retained_body = emit_retained_native_body_for_audit(
         psi_artifact,
@@ -357,6 +419,7 @@ fn verify_live_workload(workload_name: &str, manifest: &std::path::Path) {
         live_report.is_clean(true),
         "incomplete accounting on `{workload_name}`: {live_report:?}"
     );
+    (bundle, retained_body)
 }
 
 // A seal fingerprint commits to its machine, obligation, proposition, ordered

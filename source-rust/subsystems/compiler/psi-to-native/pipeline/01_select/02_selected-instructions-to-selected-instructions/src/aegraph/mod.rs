@@ -2284,21 +2284,17 @@ fn optimize_pure_region(
             }
             _ => return None,
         };
-        // A narrow entry fact can first become valid at the conversion
-        // inside this region. Never attach it to the unconverted input.
-        if matches!(
-            inst.kind,
-            SelectedInstructionKind::ZeroExtendU8
-                | SelectedInstructionKind::ZeroExtendU16
-                | SelectedInstructionKind::ZeroExtendU32
-                | SelectedInstructionKind::SignExtendI8
-                | SelectedInstructionKind::SignExtendI16
-                | SelectedInstructionKind::SignExtendI32
-        ) && let Some(range) = entry_ranges[dst.0 as usize]
+        // A single-definition word can first acquire a bound inside this
+        // region. Refine its result class even when a bit-for-bit copy reuses
+        // an existing class. Extensions have their own class, so their bounds
+        // never transfer back to an unnormalized input. Packed facts bound lanes.
+        let dst_idx = dst.0 as usize;
+        if !is_vec128[dst_idx]
+            && let Some(range) = entry_ranges[dst_idx]
         {
             eg.refine_value_range(class, range);
         }
-        vreg_to_class[dst.0 as usize] = Some(class);
+        vreg_to_class[dst_idx] = Some(class);
     }
 
     let caps = emit_rows.rewrite_caps(&scratch.region_live_units, known_flags);

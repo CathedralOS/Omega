@@ -3169,13 +3169,20 @@ pub(crate) fn normalize_baseline_addressing(
                 renumber_function(function);
                 any_changed = true;
             }
+            // A register interval is usable until the first pass that can
+            // renumber its definition. The decision is local to this function.
+            let graph_ranges = if changed || if_converted {
+                proved_value_ranges.and_then(crate::aegraph::EntryRanges::without_selected)
+            } else {
+                proved_value_ranges
+            };
             let strength_reduced = (!explicit_graph
                 && crate::aegraph::optimize_function_aegraph(
                     function,
                     environment,
                     &keys,
                     gpr64_class,
-                    proved_value_ranges.and_then(crate::aegraph::EntryRanges::without_selected),
+                    graph_ranges,
                 ))
                 | strength_reduce::strength_reduce_constant_multiplies(
                     function,
