@@ -867,7 +867,7 @@ public machine test_remaining_arguments_positional_fast_path_and_fallback()
     satisfies Stage04SpecializationApplicationsTests::run
     crashes? Trap
 {
-    let orig: [|application_dispatch|::OriginalBinderSpec; 3] = [
+    let original: [|application_dispatch|::OriginalBinderSpec; 3] = [
         |application_dispatch|::OriginalBinderSpec { symbol: 10u32, kind: 1u8, bounds_hash: 100u64 },
         |application_dispatch|::OriginalBinderSpec { symbol: 20u32, kind: 1u8, bounds_hash: 200u64 },
         |application_dispatch|::OriginalBinderSpec { symbol: 30u32, kind: 2u8, bounds_hash: 300u64 }
@@ -877,52 +877,101 @@ public machine test_remaining_arguments_positional_fast_path_and_fallback()
         |application_dispatch|::CopiedBinderSpec { generated_from: 20u32, kind: 1u8, bounds_hash: 200u64 },
         |application_dispatch|::CopiedBinderSpec { generated_from: 30u32, kind: 2u8, bounds_hash: 300u64 }
     ];
-    mutable pos_out: [u32; 4];
+    mutable positions: [u32; 4];
 
-    let r_fast: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
-        @orig[..],
+    let aligned: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
+        @original[..],
         @enclosing[..],
         @copied_aligned[..],
         3u64,
-        @mutable pos_out[..]
+        @mutable positions[..]
     );
-    assert_equal_u32(r_fast.status as u32, |application_dispatch|::TRIM_OK as u32);
-    assert_equal_bool(r_fast.used_positional_fast_path, true);
-    assert_equal_u64(r_fast.enclosing_count, 1u64);
-    assert_equal_u64(r_fast.remaining_count, 2u64);
-    assert_equal_u32(pos_out[0u64], 1u32);
-    assert_equal_u32(pos_out[1u64], 2u32);
+    assert_equal_u32(aligned.status as u32, |application_dispatch|::TRIM_OK as u32);
+    assert_equal_bool(aligned.used_positional_fast_path, true);
+    assert_equal_u64(aligned.enclosing_count, 1u64);
+    assert_equal_u64(aligned.remaining_count, 2u64);
+    assert_equal_u32(positions[0u64], 1u32);
+    assert_equal_u32(positions[1u64], 2u32);
 
     // Permuted copied binders fall back cleanly and record exact original indices.
     let copied_swapped: [|application_dispatch|::CopiedBinderSpec; 2] = [
         |application_dispatch|::CopiedBinderSpec { generated_from: 30u32, kind: 2u8, bounds_hash: 300u64 },
         |application_dispatch|::CopiedBinderSpec { generated_from: 20u32, kind: 1u8, bounds_hash: 200u64 }
     ];
-    let r_fb: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
-        @orig[..],
+    let reordered: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
+        @original[..],
         @enclosing[..],
         @copied_swapped[..],
         3u64,
-        @mutable pos_out[..]
+        @mutable positions[..]
     );
-    assert_equal_u32(r_fb.status as u32, |application_dispatch|::TRIM_OK as u32);
-    assert_equal_bool(r_fb.used_positional_fast_path, false);
-    assert_equal_u32(pos_out[0u64], 2u32);
-    assert_equal_u32(pos_out[1u64], 1u32);
+    assert_equal_u32(reordered.status as u32, |application_dispatch|::TRIM_OK as u32);
+    assert_equal_bool(reordered.used_positional_fast_path, false);
+    assert_equal_u32(positions[0u64], 2u32);
+    assert_equal_u32(positions[1u64], 1u32);
 
     // Changed binder kind is rejected immediately.
-    let copied_bad: [|application_dispatch|::CopiedBinderSpec; 2] = [
+    let changed_binders: [|application_dispatch|::CopiedBinderSpec; 2] = [
         |application_dispatch|::CopiedBinderSpec { generated_from: 20u32, kind: 9u8, bounds_hash: 200u64 },
         |application_dispatch|::CopiedBinderSpec { generated_from: 30u32, kind: 2u8, bounds_hash: 300u64 }
     ];
-    let r_bad: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
-        @orig[..],
+    let changed_kind: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
+        @original[..],
         @enclosing[..],
-        @copied_bad[..],
+        @changed_binders[..],
         3u64,
-        @mutable pos_out[..]
+        @mutable positions[..]
     );
-    assert_equal_u32(r_bad.status as u32, |application_dispatch|::TRIM_ERR_BINDER_PROPERTY as u32);
+    assert_equal_u32(changed_kind.status as u32, |application_dispatch|::TRIM_ERR_BINDER_PROPERTY as u32);
+}
+
+public machine test_remaining_arguments_require_valid_distinct_binders()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+{
+    let original: [|application_dispatch|::OriginalBinderSpec; 3] = [
+        |application_dispatch|::OriginalBinderSpec { symbol: 30, .. },
+        |application_dispatch|::OriginalBinderSpec { symbol: 10, .. },
+        |application_dispatch|::OriginalBinderSpec { symbol: 20, .. }
+    ];
+    let enclosing: [u32; 1] = [10];
+    let copied: [|application_dispatch|::CopiedBinderSpec; 2] = [
+        |application_dispatch|::CopiedBinderSpec { generated_from: 20, .. },
+        |application_dispatch|::CopiedBinderSpec { generated_from: 30, .. }
+    ];
+    mutable positions: [u32; 2];
+    let reordered: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
+        @original[..],
+        @enclosing[..],
+        @copied[..],
+        3,
+        @mutable positions[..]
+    );
+    assert_equal_u32(reordered.status as u32, |application_dispatch|::TRIM_OK as u32);
+    assert_equal_u32(positions[0], 2);
+    assert_equal_u32(positions[1], 0);
+
+    let repeated: [|application_dispatch|::OriginalBinderSpec; 3] = [original[0], original[1], original[0]];
+    let duplicate: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
+        @repeated[..],
+        @enclosing[..],
+        @copied[..],
+        3,
+        @mutable positions[..]
+    );
+    assert_equal_u32(duplicate.status as u32, |application_dispatch|::TRIM_ERR_REPEATED_BINDER as u32);
+
+    let missing: [|application_dispatch|::OriginalBinderSpec; 2] = [original[1], |application_dispatch|::OriginalBinderSpec { .. }];
+    let absent: [|application_dispatch|::CopiedBinderSpec; 1] = [|application_dispatch|::CopiedBinderSpec { .. }];
+    let invalid: |application_dispatch|::RemainingTrimResult = |application_dispatch|::plan_remaining_arguments_trim(
+        @missing[..],
+        @enclosing[..],
+        @absent[..],
+        2,
+        @mutable positions[..]
+    );
+    assert_equal_u32(invalid.status as u32, |application_dispatch|::TRIM_ERR_MISSING_BINDER as u32);
+    assert_equal_u64(invalid.remaining_count, 0);
 }
 
 // 12. Borrowed-key application index probe resolves hash collisions and distinguishes requirements/args.

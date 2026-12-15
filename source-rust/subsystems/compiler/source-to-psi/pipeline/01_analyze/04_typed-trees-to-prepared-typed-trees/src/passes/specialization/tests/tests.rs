@@ -1490,6 +1490,100 @@ fn an_independent_child_type_keeps_its_captured_prefix_and_own_application() {
 }
 
 #[test]
+fn nested_arguments_require_distinct_source_binders_and_a_live_receipt() {
+    let Source {
+        mut program,
+        nested,
+        relay,
+        byte,
+        boolean,
+        ..
+    } = source_with_child_telescope("relay", true, true);
+    let nested = nested.unwrap();
+    prepare(&mut program).unwrap();
+    let receipt = program
+        .machine_specializations
+        .iter()
+        .find(|receipt| receipt.template == nested.machine)
+        .unwrap();
+    let child = receipt.instance;
+    let enclosing = program
+        .expression_table
+        .static_machine_application_arguments(receipt.binding_application)[0]
+        .clone();
+    let independent = if enclosing.symbol == byte {
+        argument(boolean, "bool")
+    } else {
+        argument(byte, "u8")
+    };
+    let arguments = [enclosing, independent];
+    let original = program
+        .machine_by_symbol(nested.machine)
+        .unwrap()
+        .type_parameters;
+    let captured = original.start();
+    let own = original.handles().next_back().unwrap();
+    let enclosing_symbol = program.data_type_parameters.get(captured).symbol;
+    let copied = program.machine_callable_parameters(program.machine_by_symbol(child).unwrap());
+    let trim = |program: &mut TypedTrees| {
+        super::application::remaining_arguments(program, child, &copied, &arguments)
+    };
+    assert_eq!(trim(&mut program).unwrap(), arguments[1..]);
+
+    // Keep the captured declaration intact while moving it behind the child's
+    // own binder in the source tuple. Its argument moves with it.
+    let captured_parameters = program
+        .machine_by_symbol(relay.machine)
+        .unwrap()
+        .type_parameters;
+    program.machine_specializations.edit(|receipts| {
+        receipts
+            .iter_mut()
+            .find(|receipt| receipt.instance == child)
+            .unwrap()
+            .template_parameters = captured_parameters;
+    });
+    program
+        .data_type_parameters
+        .mutate_handle(captured, |parameter| parameter.symbol = nested.parameter);
+    program
+        .data_type_parameters
+        .mutate_handle(own, |parameter| parameter.symbol = enclosing_symbol);
+    let reordered = [arguments[1].clone(), arguments[0].clone()];
+    assert_eq!(
+        super::application::remaining_arguments(&mut program, child, &copied, &reordered).unwrap(),
+        arguments[1..]
+    );
+    assert!(trim(&mut program).is_err());
+    program
+        .data_type_parameters
+        .mutate_handle(captured, |parameter| parameter.symbol = enclosing_symbol);
+    for invalid in [enclosing_symbol, SymbolHandle::invalid()] {
+        program
+            .data_type_parameters
+            .mutate_handle(own, |parameter| parameter.symbol = invalid);
+        assert!(trim(&mut program).is_err());
+    }
+    let mut ungenerated = copied.clone();
+    ungenerated[0].symbol = nested.parameter;
+    assert!(
+        super::application::remaining_arguments(&mut program, child, &ungenerated, &arguments)
+            .is_err()
+    );
+    program
+        .data_type_parameters
+        .mutate_handle(own, |parameter| parameter.symbol = nested.parameter);
+    program.machine_specializations.edit(|receipts| {
+        receipts
+            .iter_mut()
+            .find(|receipt| receipt.instance == child)
+            .unwrap()
+            .binding_application = Default::default();
+    });
+    assert!(trim(&mut program).is_err());
+}
+
+#[test]
 fn an_unserved_child_telescope_leaves_the_whole_specialization_unwritten() {
     let Source {
         mut program,
