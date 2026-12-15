@@ -205,3 +205,54 @@ public machine test_attribution_site_lookup_hint_and_wrap()
     let h_miss: |ic|::SiteLookupResult = |ic|::lookup_attribution_site_with_hint(@raw_sites[..], @sorted_entries[..], 0u64, 99u64);
     assert_true(!h_miss.found);
 }
+
+public machine test_fail_closed_unsorted_tables()
+    satisfies InternalCallsTests::run
+    crashes? Trap
+{
+    let unsorted_entries: [|ic|::InstructionSpanEntry; 2] = [
+        |ic|::InstructionSpanEntry {
+            instruction_id: 20u64,
+            row_index: 1u64,
+            code_offset: 36u64,
+            byte_count: 4u64
+        },
+        |ic|::InstructionSpanEntry {
+            instruction_id: 10u64,
+            row_index: 0u64,
+            code_offset: 32u64,
+            byte_count: 4u64
+        }
+    ];
+    let bad_lookup: |ic|::LookupResult = |ic|::lookup_unique_instruction(@unsorted_entries[..], 10u64);
+    assert_true(bad_lookup.status == |ic|::ERR_UNSORTED);
+
+    let extent_ids: [u64; 1] = [10u64];
+    let transfer_ids: [u64; 1] = [10u64];
+    mutable ext_buf: [|ic|::ByteSpan; 1] = [|ic|::ByteSpan { offset: 99u64, size: 7u64 }];
+    mutable tr_buf: [|ic|::TransferRow; 1] = [|ic|::TransferRow { row_index: 0u64, offset: 0u64, size: 0u64 }];
+    let bad_ext: |ic|::ExtentResult = |ic|::compute_copy_argument_extent(
+        @unsorted_entries[..],
+        @extent_ids[..],
+        @transfer_ids[..],
+        @mutable ext_buf[..],
+        @mutable tr_buf[..]
+    );
+    assert_true(bad_ext.status == |ic|::ERR_UNSORTED);
+    assert_true(ext_buf[0u64].offset == 99u64 && ext_buf[0u64].size == 7u64);
+
+    // Unsorted attribution site table fails closed even on hint hit and by row_index tiebreak.
+    let raw_sites: [u64; 2] = [10u64, 20u64];
+    let unsorted_sites_by_id: [|ic|::SiteRowEntry; 2] = [
+        |ic|::SiteRowEntry { site_id: 20u64, row_index: 1u64 },
+        |ic|::SiteRowEntry { site_id: 10u64, row_index: 0u64 }
+    ];
+    let unsorted_sites_by_row: [|ic|::SiteRowEntry; 2] = [
+        |ic|::SiteRowEntry { site_id: 30u64, row_index: 4u64 },
+        |ic|::SiteRowEntry { site_id: 30u64, row_index: 2u64 }
+    ];
+    let bad_site_1: |ic|::SiteLookupResult = |ic|::lookup_attribution_site_with_hint(@raw_sites[..], @unsorted_sites_by_id[..], 0u64, 10u64);
+    assert_true(!bad_site_1.found);
+    let bad_site_2: |ic|::SiteLookupResult = |ic|::lookup_attribution_site_with_hint(@raw_sites[..], @unsorted_sites_by_row[..], 0u64, 30u64);
+    assert_true(!bad_site_2.found);
+}
