@@ -122,94 +122,19 @@ pub(crate) mod callable_signature {
                 .type_reference_count()
                 > first_type_reference
         {
-            bind_invocation_lifetimes(
-                &mut lowerer.typed_trees,
-                &typed_signature,
-                first_type_reference,
-            )?;
+            // Nested callable contracts bind their own invocation lifetimes.
+            // Captured slots keep their enclosing declaration and ordinal.
+            lowerer
+                .typed_trees
+                .type_reference_table
+                .bind_operand_lifetimes_from(
+                    first_type_reference,
+                    typed_signature.symbol,
+                    &typed_signature.lifetime_parameters,
+                );
         }
 
         Ok(typed_signature)
-    }
-
-    /// A nested structural callable (runtime callable contract, static machine
-    /// parameter contract, or proof parameter contract) has its own invocation
-    /// lifetime binders while its enclosing declaration stays recorded as the
-    /// `operand_lifetime_owner`. Outer captured lifetimes resolve in that
-    /// enclosing declaration; an invocation binder shadows it only in the slots
-    /// where it was written.
-    fn bind_invocation_lifetimes(
-        program: &mut typed::TypedTrees,
-        signature: &typed::signature::StateSignature,
-        first_reference: usize,
-    ) -> Result<(), Diagnostic> {
-        use diagnostics::TypingRefusalKind;
-        use typed::type_identity::LifetimeParameterIdentity;
-        use typed::types::TypeReferenceNode;
-
-        if signature.lifetime_parameters.is_empty() {
-            return Ok(());
-        }
-        let table = &mut program.type_reference_table;
-        let bound = table
-            .type_reference_rows_from(first_reference)
-            .filter_map(|(reference, node)| {
-                let tags = match node {
-                    TypeReferenceNode::Reference {
-                        lifetime: Some(tag),
-                        ..
-                    } => std::slice::from_ref(tag),
-                    TypeReferenceNode::Generic {
-                        lifetime_arguments, ..
-                    } => lifetime_arguments.as_slice(),
-                    _ => return None,
-                };
-                if tags.is_empty() {
-                    return None;
-                }
-                let retained = table.operand_lifetimes(reference);
-                let mut regions: Option<Vec<LifetimeParameterIdentity>> = None;
-                for (slot, tag) in tags.iter().enumerate() {
-                    let original = retained.get(slot).copied().unwrap_or_default();
-                    let bound_slot = if !original.declaration.is_valid()
-                        && let Some(ordinal) = signature
-                            .lifetime_parameters
-                            .iter()
-                            .position(|own| own == tag)
-                    {
-                        Some(LifetimeParameterIdentity {
-                            declaration: signature.symbol,
-                            ordinal,
-                        })
-                    } else {
-                        None
-                    };
-                    match (&mut regions, bound_slot) {
-                        (None, Some(identity)) => {
-                            let mut filled = Vec::with_capacity(tags.len());
-                            for prev in 0..slot {
-                                filled.push(retained.get(prev).copied().unwrap_or_default());
-                            }
-                            filled.push(identity);
-                            regions = Some(filled);
-                        }
-                        (Some(filled), Some(identity)) => filled.push(identity),
-                        (Some(filled), None) => filled.push(original),
-                        (None, None) => {}
-                    }
-                }
-                regions.map(|regions| (reference, regions))
-            })
-            .collect::<Vec<_>>();
-        for (reference, regions) in bound {
-            table
-                .retain_operand_lifetimes(reference, regions)
-                .map_err(|reason| {
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
-                })?;
-        }
-        Ok(())
     }
 }
 pub(crate) mod evidence {

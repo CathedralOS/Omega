@@ -6,6 +6,7 @@ use symbols::SymbolHandle;
 
 use crate::source_state::name::Identifier;
 use crate::source_state::remapped;
+use crate::source_state::type_identity::LifetimeParameterIdentity;
 
 pub(crate) mod copies;
 
@@ -17,6 +18,8 @@ pub(crate) mod alias_tests;
 pub(crate) mod display;
 #[cfg(test)]
 pub(crate) mod extent_custody_tests;
+#[cfg(test)]
+mod operand_lifetime_tests;
 pub(crate) mod substitution;
 
 pub type TypeReferenceHandle = Handle<TypeReferenceNode>;
@@ -166,9 +169,8 @@ pub struct TypeReferenceTable {
     array_extent_arguments: SparseHandleMap<TypeReferenceHandle>,
     integer_family_arguments: SparseHandleMap<IntegerFamilyOrigin>,
     operand_lifetime_owners: SparseHandleMap<SymbolHandle>,
-    operand_lifetime_spans:
-        SparseHandleMap<HandleSpan<crate::source_state::type_identity::LifetimeParameterIdentity>>,
-    operand_lifetimes: Arena<crate::source_state::type_identity::LifetimeParameterIdentity>,
+    operand_lifetime_spans: SparseHandleMap<HandleSpan<LifetimeParameterIdentity>>,
+    operand_lifetimes: Arena<LifetimeParameterIdentity>,
     operand_origins: SparseHandleMap<TypeOperandOrigin>,
     named_rows: NamedRowIndex,
     arithmetic_rows: ArithmeticRowIndex,
@@ -646,7 +648,7 @@ impl TypeReferenceTable {
     pub fn operand_lifetimes(
         &self,
         reference: TypeReferenceHandle,
-    ) -> &[crate::source_state::type_identity::LifetimeParameterIdentity] {
+    ) -> &[LifetimeParameterIdentity] {
         if !self.contains_type_reference(reference) {
             return &[];
         }
@@ -659,29 +661,78 @@ impl TypeReferenceTable {
         self.operand_lifetimes.span_or_empty(span)
     }
 
+    /// Bind unclaimed slots in newly lowered type occurrences. Fresh occurrences
+    /// can share a span with an earlier reference, so append a replacement only
+    /// when the first slot binds. Never rewrite a captured region in place.
+    pub fn bind_operand_lifetimes_from(
+        &mut self,
+        first_reference: usize,
+        declaration: SymbolHandle,
+        parameters: &[Identifier],
+    ) {
+        if !declaration.is_valid() || parameters.is_empty() {
+            return;
+        }
+        for (reference, node) in self.type_references.iter_from(first_reference) {
+            let tags = node.lifetime_tags();
+            if tags.is_empty() {
+                continue;
+            }
+            let retained = self
+                .operand_lifetime_spans
+                .get(reference)
+                .copied()
+                .unwrap_or_default();
+            let retained_identity = |arena: &Arena<LifetimeParameterIdentity>, slot: usize| {
+                arena
+                    .span_or_empty(retained)
+                    .get(slot)
+                    .copied()
+                    .unwrap_or_default()
+            };
+            let mut replacement = HandleSpan::empty();
+            for (slot, tag) in tags.iter().enumerate() {
+                let mut identity = retained_identity(&self.operand_lifetimes, slot);
+                if !identity.declaration.is_valid()
+                    && let Some(ordinal) = parameters.iter().position(|parameter| parameter == tag)
+                {
+                    if replacement.is_empty() {
+                        self.operand_lifetimes.reserve(tags.len());
+                        for earlier_slot in 0..slot {
+                            let original = retained_identity(&self.operand_lifetimes, earlier_slot);
+                            self.operand_lifetimes
+                                .append_to_span(&mut replacement, original);
+                        }
+                    }
+                    identity = LifetimeParameterIdentity {
+                        declaration,
+                        ordinal,
+                    };
+                } else if replacement.is_empty() {
+                    continue;
+                }
+                self.operand_lifetimes
+                    .append_to_span(&mut replacement, identity);
+            }
+            if !replacement.is_empty() {
+                self.operand_lifetime_spans.insert(reference, replacement);
+            }
+        }
+    }
+
     pub fn has_resolved_operand_lifetimes(&self, reference: TypeReferenceHandle) -> bool {
         let lifetimes = self.operand_lifetimes(reference);
         if lifetimes.is_empty() {
             return false;
         }
-        let expected = match self.type_reference(reference) {
-            TypeReferenceNode::Generic {
-                lifetime_arguments, ..
-            } => lifetime_arguments.len(),
-            TypeReferenceNode::Reference {
-                lifetime: Some(_), ..
-            } => 1,
-            _ => 0,
-        };
+        let expected = self.type_reference(reference).lifetime_tags().len();
         lifetimes.len() == expected && lifetimes.iter().all(|region| region.declaration.is_valid())
     }
 
     pub fn retain_operand_lifetimes(
         &mut self,
         reference: TypeReferenceHandle,
-        lifetimes: impl IntoIterator<
-            Item = crate::source_state::type_identity::LifetimeParameterIdentity,
-        >,
+        lifetimes: impl IntoIterator<Item = LifetimeParameterIdentity>,
     ) -> Result<(), &'static str> {
         if !self.contains_type_reference(reference) {
             return Err("resolved regions have no registered type row");
@@ -692,15 +743,7 @@ impl TypeReferenceTable {
             return Ok(());
         }
         let lifetimes = lifetimes.collect::<Vec<_>>();
-        let expected = match self.type_reference(reference) {
-            TypeReferenceNode::Generic {
-                lifetime_arguments, ..
-            } => lifetime_arguments.len(),
-            TypeReferenceNode::Reference {
-                lifetime: Some(_), ..
-            } => 1,
-            _ => 0,
-        };
+        let expected = self.type_reference(reference).lifetime_tags().len();
         if lifetimes.len() != expected {
             return Err("resolved regions do not match the complete type lifetime roster");
         }
@@ -1557,6 +1600,16 @@ impl fmt::Display for FixedArrayLength {
 }
 
 impl TypeReferenceNode {
+    fn lifetime_tags(&self) -> &[Identifier] {
+        match self {
+            Self::Reference { lifetime, .. } => lifetime.as_slice(),
+            Self::Generic {
+                lifetime_arguments, ..
+            } => lifetime_arguments,
+            _ => &[],
+        }
+    }
+
     pub(crate) fn integer_literal(
         &self,
         expressions: &crate::source_state::expression::ExpressionTable,
