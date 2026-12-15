@@ -61,6 +61,7 @@ const WORK_STMT: u8 = 1u8;
 const WORK_EXPR_EXPAND: u8 = 2u8;
 const WORK_EXPR_FINISH: u8 = 3u8;
 const WORK_DISPATCH_ARM: u8 = 4u8;
+const WORK_RANK_INPUT: u8 = 5u8;
 
 data PrepWorkItem [copy] {
     kind: u8;
@@ -2287,6 +2288,64 @@ machine push_patterns(
     }
 }
 
+// Only anonymous numeric trees need folding. Do not schedule runtime
+// calls or treat a typed ranking operation as a constant initializer.
+// Reuse the ordinary expression finisher so the result travels with
+// the same prepared page as the machine body.
+machine expand_rank_input(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    stack: @mutable PrepWorkStack,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        handle.generation != tables.text.sources[0].generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0),
+        _ -> {
+            let anonymous: bool = typed.expr_types[index - 1] == |tside|::TYPE_UNTYPED_INT;
+            match tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Range { expression } -> {
+                    push_work(stack, WORK_RANK_INPUT, expression.end, false, prepared);
+                    push_work(stack, WORK_RANK_INPUT, expression.start, false, prepared);
+                },
+                |exprs|::ExpressionNode::Binary { expression } -> {
+                    match anonymous {
+                        true -> {
+                            let arithmetic: bool = match expression.operator {
+                                |exprs|::BinaryOperator::Add -> true,
+                                |exprs|::BinaryOperator::Subtract -> true,
+                                |exprs|::BinaryOperator::Multiply -> true,
+                                |exprs|::BinaryOperator::Divide -> true,
+                                _ -> false
+                            };
+                            match arithmetic && expression.policy == |numeric|::ARITH_EXACT {
+                                true -> push_work(stack, WORK_EXPR_FINISH, handle, true, prepared),
+                                false -> {
+                                    let span: |rel|::SyntaxSpan = tables.expressions.spans[index - 1].span;
+                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span.start, span.end, 0);
+                                }
+                            };
+                        },
+                        false -> {}
+                    };
+                    push_work(stack, WORK_RANK_INPUT, expression.right, false, prepared);
+                    push_work(stack, WORK_RANK_INPUT, expression.left, false, prepared);
+                },
+                |exprs|::ExpressionNode::Integer { .. } ->
+                    match anonymous {
+                        true -> push_work(stack, WORK_EXPR_FINISH, handle, true, prepared),
+                        false -> {}
+                    },
+                |exprs|::ExpressionNode::Cast { expression } -> push_work(stack, WORK_RANK_INPUT, expression.value, false, prepared),
+                |exprs|::ExpressionNode::Unary { expression } -> push_work(stack, WORK_RANK_INPUT, expression.operand, false, prepared),
+                _ -> {}
+            };
+        }
+    }
+}
+
 machine drain_prep_worklist(
     caller: u32,
     tables: @|trees|::SyntaxTreeTables,
@@ -2398,6 +2457,7 @@ machine drain_prep_worklist(
                                 }
                             };
                         },
+                        work.kind == WORK_RANK_INPUT -> expand_rank_input(tables, typed, work.handle, stack, prepared),
                         work.kind == WORK_EXPR_FINISH -> finish_prep_expr(caller, tables, resolved, typed, work, indexed_predicate, prepared),
                         work.kind == WORK_DISPATCH_ARM -> expand_dispatch_arm(tables, work, stack, prepared),
                         work.kind == WORK_STMT -> {
@@ -3510,8 +3570,49 @@ public machine prepare_machine_body(
         prep_preconditions(tables, resolved, typed, clauses, declaration.clauses, 0, prepared);
         mutable stack: PrepWorkStack;
         stack.length = 0u64;
+        // One root at a time keeps the whole worklist available for
+        // each computation and for the subsequent body.
+        match declaration.ranking_subjects.count != 0 {
+            true -> {
+                prep_rank_list(tables, resolved, typed, declaration.ranking_subjects, 0, @mutable stack, prepared);
+                prep_rank_list(tables, resolved, typed, declaration.ranking_view_arguments, 0, @mutable stack, prepared);
+                push_work(@mutable stack, WORK_RANK_INPUT, declaration.ranking_range, false, prepared);
+                drain_prep_worklist(caller, tables, resolved, typed, false, @mutable stack, prepared, WORKLIST_FUEL);
+            },
+            false -> {}
+        };
         push_stmt_handles_rev(@tables.statements.handles[..], declaration.statements, @mutable stack, prepared);
         drain_prep_worklist(caller, tables, resolved, typed, false, @mutable stack, prepared, WORKLIST_FUEL);
+    }
+
+    machine prep_rank_list(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        span: |rel|::PageHandleSpan,
+        offset: u32,
+        stack: @mutable PrepWorkStack,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires offset <= span.count
+        terminates by span.count - offset
+    {
+        let at: u64 = (span.start.arena_index as u64) + (offset as u64);
+        transition {
+            offset >= span.count || !|pside|::is_ok(prepared) -> {},
+            span.start.generation == tables.text.sources[0].generation && at > 0 && at - 1 < (tables.expressions.handle_count as u64) && at - 1 < tables.expressions.expression_handles.length -> {
+                let handle: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
+                match handle.arena_index != 0 {
+                    true -> {
+                        push_work(stack, WORK_RANK_INPUT, handle, false, prepared);
+                        drain_prep_worklist(0, tables, resolved, typed, false, stack, prepared, WORKLIST_FUEL);
+                    },
+                    false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+                };
+                prep_rank_list(tables, resolved, typed, span, offset + 1, stack, prepared)
+            },
+            _ -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+        }
     }
 
     machine drain_nested_bodies(
