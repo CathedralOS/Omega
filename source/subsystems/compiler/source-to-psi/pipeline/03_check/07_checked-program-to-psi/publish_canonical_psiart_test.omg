@@ -1390,10 +1390,10 @@ public machine test_record_parameters_publish_child_storage_once(
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
     build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
-    let inner: u32 = insert(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Inner");
-    let code: u32 = insert(@mutable resolved, |resolved_table|::KIND_FIELD, inner, "code");
-    let outer: u32 = insert(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Outer");
-    let payload: u32 = insert(@mutable resolved, |resolved_table|::KIND_FIELD, outer, "payload");
+    let inner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Inner");
+    let code: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, inner, "code");
+    let outer: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Outer");
+    let payload: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, outer, "payload");
     let child: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, inner, 0, 0);
     let parent: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, outer, 0, 0);
     let borrow: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, parent, |typed_table|::REF_ACCESS_MUTABLE, 0);
@@ -1468,14 +1468,60 @@ public machine test_record_parameters_publish_child_storage_once(
     program.fields[1].symbol = code;
     program.records[(inner - 1) as u64] = |lowered_ir|::SourceRecord::Absent;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
 
-    machine insert(
-        table: @mutable |resolved_table|::ResolvedSyntaxSideTable,
-        kind: u8,
-        owner: u32,
-        text: @[u8]
-    ) -> u32 {
-        let name: u32 = |resolved_table|::intern_name(@mutable table.names, text);
-        |resolved_table|::insert_symbol_raw(table, kind, owner, name, true, 0, 0, text.length)
-    }
+machine declare_symbol(
+    table: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    kind: u8,
+    owner: u32,
+    text: @[u8]
+) -> u32 {
+    let name: u32 = |resolved_table|::intern_name(@mutable table.names, text);
+    |resolved_table|::insert_symbol_raw(table, kind, owner, name, true, 0, 0, text.length)
+}
+
+public machine test_sum_parameters_publish_case_payload_partitions(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Choice");
+    let empty: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, owner, "Empty");
+    let full: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, owner, "Full");
+    let payload: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, full, "value");
+    let ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, owner, 0, 0);
+    require_ok(owner > 0 && (owner as u64) <= program.records.length);
+    require_ok(empty > 0 && (empty as u64) <= typed.variant_owner.length && full > 0 && (full as u64) <= typed.variant_owner.length);
+    require_ok(payload > 0 && (payload as u64) <= typed.sym_types.length);
+    typed.variant_owner[(empty - 1) as u64] = owner;
+    typed.variant_owner[(full - 1) as u64] = owner;
+    typed.variant_arity[(full - 1) as u64] = 1;
+    typed.sym_types[(empty - 1) as u64] = ty;
+    typed.sym_types[(full - 1) as u64] = ty;
+    typed.sym_types[(payload - 1) as u64] = |typed_table|::TYPE_U64;
+    program.records[(owner - 1) as u64] = |lowered_ir|::SourceRecord::Cases { first: 0, count: 2 };
+    program.cases[0] = |lowered_ir|::SourceCase { symbol: empty, .. };
+    program.cases[1] = |lowered_ir|::SourceCase { symbol: full, count: 1, .. };
+    program.case_count = 2;
+    program.fields[0] = |lowered_ir|::SourceField { symbol: payload, type_id: |typed_table|::TYPE_U64, .. };
+    program.field_count = 1;
+    _ = |lowered_ir|::append_local(@mutable program, 100, ty, true, false);
+    program.machines[0].local_count = 1;
+    program.machines[0].param_count = 1;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_type_count == 1 && bufs.workspace.input.structural_case_count == 2);
+    require_ok(bufs.workspace.input.structural_types[0].case_count == 2 && bufs.workspace.input.structural_types[0].field_count == 0);
+    require_ok(bufs.workspace.input.structural_cases[0].field_count == 0 && bufs.workspace.input.structural_cases[1].field_count == 1);
+    require_ok(bufs.workspace.input.structural_field_count == 1 && bufs.workspace.input.structural_fields[0].name_len == 5);
+    program.cases[1].first = 1;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }

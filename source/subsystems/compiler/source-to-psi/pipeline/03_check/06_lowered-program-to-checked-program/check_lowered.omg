@@ -1224,9 +1224,17 @@ machine valid_record_projection(
             let owner: u32 = |tside|::type_data_a(@typed.pool, ty);
             transition kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE {
                 false -> true,
-                true ->
-                    match |lpir|::record_for(program, owner) {
-                        |lpir|::SourceRecord::Absent -> true,
+                true -> {
+                    let payload: bool = inst.op == |lpir|::OP_FIELD_READ && inst.imm_u64 != 0;
+                    let schema: |lpir|::SourceRecord = match {
+                        !payload -> |lpir|::record_for(program, owner),
+                        inst.imm_u64 <= |tside|::MAX_TYPED_SYMBOLS && |tside|::case_matches_subject(typed, inst.imm_u64 as u32, ty) ->
+                            |lpir|::payload_for(program, owner, inst.imm_u64 as u32),
+                        _ -> |lpir|::SourceRecord::Absent
+                    };
+                    match schema {
+                        |lpir|::SourceRecord::Absent -> !payload,
+                        |lpir|::SourceRecord::Cases { .. } -> false,
                         |lpir|::SourceRecord::Fields { first, count } -> {
                             let position: u64 = match inst.op == |lpir|::OP_FIELD_READ {
                                 true -> inst.arg_b as u64,
@@ -1247,6 +1255,7 @@ machine valid_record_projection(
                             }
                         }
                     }
+                }
             }
         }
     }
@@ -1275,12 +1284,24 @@ machine valid_case_init(
     let count: u64 = inst.arg_b as u64;
     let limit: u64 = program.arg_count as u64;
     transition {
-        variant == 0 || variant > |tside|::MAX_TYPED_SYMBOLS || count > |tside|::MAX_TYPED_SYMBOLS - variant -> false,
+        variant == 0 || variant > |tside|::MAX_TYPED_SYMBOLS -> false,
         limit > |lpir|::MAX_LOWERED_ARGS || base > |lpir|::MAX_LOWERED_ARGS || count > |lpir|::MAX_LOWERED_ARGS - base || base + count > limit -> false,
         !|tside|::is_variant(typed, variant as u32) || inst.arg_b != typed.variant_arity[variant - 1] -> false,
         !|tside|::case_matches_subject(typed, variant as u32, inst.type_id) -> false,
         inst.type_id != typed.sym_types[variant - 1] && !|tside|::valid_data_application(typed, inst.type_id) -> false,
-        _ -> arguments_match(program, typed, base, ArgumentTypes::Payload { receiver: inst.type_id, variant: variant }, count, 0)
+        _ ->
+            match |lpir|::payload_for(program, typed.variant_owner[variant - 1], variant as u32) {
+                |lpir|::SourceRecord::Fields { first, count as arity } ->
+                    arity == inst.arg_b && arguments_match(
+                        program,
+                        typed,
+                        base,
+                        ArgumentTypes::Payload { receiver: inst.type_id, first: first as u64 },
+                        count,
+                        0
+                    ),
+                _ -> false
+            }
     }
 }
 
@@ -1375,7 +1396,7 @@ machine valid_boundary_call(
 // sequence of types. Dominance is checked separately by check_arg_list.
 data ArgumentTypes [copy] {
     case Call(first: u64);
-    case Payload(receiver: u32, variant: u64);
+    case Payload(receiver: u32, first: u64);
 }
 
 machine arguments_match(
@@ -1409,13 +1430,17 @@ machine arguments_match(
                             let at: u64 = first +| offset;
                             at < typed.pool.args.length && |tside|::accepts_call_argument(@typed.pool, typed.pool.args[at], actual)
                         },
-                        ArgumentTypes::Payload { receiver, variant } -> {
-                            let field: u64 = variant +| offset +| 1;
-                            field <= typed.sym_types.length && |tside|::types_compatible(
-                                @typed.pool,
-                                |tside|::applied_field_type(typed, receiver, field as u32),
-                                actual
-                            )
+                        ArgumentTypes::Payload { receiver, first } -> {
+                            let at: u64 = first +| offset;
+                            transition at < program.fields.length && at < program.field_count {
+                                false -> false,
+                                true -> {
+                                    let field: |lpir|::SourceField = program.fields[at];
+                                    let field_id: u64 = field.symbol as u64;
+                                    field_id > 0 && field_id <= typed.sym_types.length && field.type_id != |tside|::TYPE_NONE && typed.sym_types[field_id - 1] == field.type_id
+                                        && |tside|::types_compatible(@typed.pool, |tside|::applied_field_type(typed, receiver, field.symbol), actual)
+                                }
+                            }
                         }
                     };
                     transition accepted {

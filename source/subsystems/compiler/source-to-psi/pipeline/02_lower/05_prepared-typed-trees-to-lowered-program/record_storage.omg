@@ -1,6 +1,5 @@
-// Correspondence between a checked record declaration and its storage
-// fields. Opaque data, sums and selected representations are not plain
-// records even when their direct field count happens to be zero.
+// Retain declaration order for records and sums while the syntax page
+// is available. Each case starts its own sequence of field positions.
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/syntax_trees.omg as trees;
@@ -103,43 +102,39 @@ public machine lower(
     let id: u64 = owner as u64;
     let start: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
-    let first: u64 = program.field_count;
     transition {
-        definition.supply_mode != |semantics|::SUPPLY_CHECKED_SHAPE || definition.quotient.carrier.arena_index != 0 || definition.cleanup_selection.arena_index != 0 || definition.retired.count != 0 -> {},
         id == 0 || id > program.records.length || !(|ir|::record_for(program, owner) in |ir|::SourceRecord::Absent) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
         count != 0 && (start == 0 || definition.members.start.generation != tables.text.sources[0].generation) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
-        first > program.fields.length || count > program.fields.length - first -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
         _ -> {
             let base: u64 = start -| 1;
             transition {
                 base > tables.data_member_count || count > tables.data_member_count - base || base > tables.data_members.length || count > tables.data_members.length - base ->
                     |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
-                _ -> {
-                    let shape: Members = fields(tables, resolved, typed, prepared, owner, base, 0, count, @mutable program.fields[first..first + count]);
-                    match {
-                        shape in Members::Variant -> {},
-                        shape in Members::Invalid || |prep|::get_sym_field_count(prepared, owner) != definition.members.count ->
-                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
-                        _ -> {
-                            program.records[id - 1] = |ir|::SourceRecord::Fields { first: first as u32, count: definition.members.count };
-                            program.field_count = first + count;
+                count > 0 && base < tables.data_members.length && tables.data_members[base] in |decl|::DataMember::Variant -> {
+                    let begin: u64 = program.case_count;
+                    transition begin <= program.cases.length && count <= program.cases.length - begin {
+                        false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
+                        true -> {
+                            cases(tables, resolved, typed, prepared, owner, base, 0, count, program);
+                            match |ir|::is_ok(program) {
+                                true -> {
+                                    program.records[id - 1] = |ir|::SourceRecord::Cases { first: begin as u32, count: definition.members.count };
+                                },
+                                false -> {}
+                            };
                         }
-                    };
-                }
+                    }
+                },
+                definition.supply_mode != |semantics|::SUPPLY_CHECKED_SHAPE || definition.quotient.carrier.arena_index != 0 || definition.cleanup_selection.arena_index != 0 || definition.retired.count != 0 -> {},
+                _ -> append_fields(tables, resolved, typed, prepared, owner, false, base, count, program)
             }
         }
     }
 }
 
-data Members [copy] {
-    case Complete;
-    case Variant;
-    case Invalid;
-}
-
-machine fields(
+machine cases(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -148,35 +143,155 @@ machine fields(
     base: u64,
     offset: u64,
     count: u64,
-    output: @mutable [|ir|::SourceField]
-) -> Members
-    requires offset <= count && count == output.length && base <= tables.data_members.length && count <= tables.data_members.length - base
+    program: @mutable |ir|::LoweredProgram
+)
+    requires offset <= count && base <= tables.data_members.length && count <= tables.data_members.length - base
     terminates by count - offset
 {
-    transition offset < count {
-        false -> Members::Complete,
-        true -> {
+    let slot: u64 = program.case_count;
+    transition {
+        offset == count || !|ir|::is_ok(program) -> {},
+        slot >= program.cases.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
+        _ -> {
             let member: |decl|::DataMember = tables.data_members[base + offset];
             transition member {
-                |decl|::DataMember::Variant { .. } -> Members::Variant,
-                |decl|::DataMember::Field { value } -> {
-                    let symbol: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, (base + offset) as u32, |symbols|::KIND_FIELD);
-                    let index: u64 = symbol as u64;
+                |decl|::DataMember::Field { .. } -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                |decl|::DataMember::Variant { identity, payload, retired,.. } -> {
+                    let symbol: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, (base + offset) as u32, |symbols|::KIND_VARIANT);
+                    let start: u64 = payload.start.arena_index as u64;
+                    let first: u64 = program.field_count;
+                    let end: u64 = (start -| 1) +| (payload.count as u64);
                     transition {
-                        index == 0 || index > typed.sym_types.length || (|prep|::get_sym_field_offset(prepared, symbol) as u64) != offset -> Members::Invalid,
+                        symbol == 0 || first > program.fields.length || (payload.count > 0 && (start == 0 || payload.start.generation != tables.text.sources[0].generation || end > tables.payload_field_count || end > tables.payload_fields.length)) ->
+                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
                         _ -> {
-                            output[offset] = |ir|::SourceField {
-                                symbol: symbol,
-                                type_id: typed.sym_types[index - 1],
-                                erased: value.is_erased,
-                                explicit_identity: value.identity.some,
-                                identity: value.identity.value
-                            };
-                            fields(tables, resolved, typed, prepared, owner, base, offset + 1, count, output)
+                            append_fields(tables, resolved, typed, prepared, symbol, true, start -| 1, payload.count as u64, program);
+                            transition |ir|::is_ok(program) {
+                                false -> {},
+                                true -> {
+                                    program.cases[slot] = |ir|::SourceCase {
+                                        symbol: symbol,
+                                        first: first as u32,
+                                        count: payload.count,
+                                        explicit_identity: identity.some,
+                                        identity: identity.value,
+                                        has_retired: retired.count != 0
+                                    };
+                                    program.case_count = slot + 1;
+                                    cases(tables, resolved, typed, prepared, owner, base, offset + 1, count, program)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+machine append_fields(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prep|::PreparedSyntaxSideTable,
+    owner: u32,
+    payload: bool,
+    base: u64,
+    count: u64,
+    program: @mutable |ir|::LoweredProgram
+) {
+    let first: u64 = program.field_count;
+    let id: u64 = owner as u64;
+    transition {
+        first > program.fields.length || count > program.fields.length - first -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
+        id == 0 || id > program.records.length || (|prep|::get_sym_field_count(prepared, owner) as u64) != count ->
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+        _ -> {
+            let valid: bool = fields(tables, resolved, typed, prepared, owner, payload, base, 0, @mutable program.fields[first..first + count]);
+            transition valid {
+                false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                true -> {
+                    match !payload {
+                        true -> {
+                            program.records[id - 1] = |ir|::SourceRecord::Fields { first: first as u32, count: count as u32 };
+                        },
+                        false -> {}
+                    };
+                    program.field_count = first + count;
+                }
+            }
+        }
+    }
+}
+
+machine fields(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    prepared: @|prep|::PreparedSyntaxSideTable,
+    owner: u32,
+    payload: bool,
+    base: u64,
+    offset: u64,
+    output: @mutable [|ir|::SourceField]
+) -> bool
+    requires offset <= output.length
+    terminates by output.length - offset
+{
+    let at: u64 = base +| offset;
+    transition {
+        offset == output.length -> true,
+        at > 4294967295u64 -> false,
+        _ -> {
+            let symbol: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, at as u32, |symbols|::KIND_FIELD);
+            let index: u64 = symbol as u64;
+            transition {
+                index == 0 || index > typed.sym_types.length || (|prep|::get_sym_field_offset(prepared, symbol) as u64) != offset -> false,
+                _ -> {
+                    let row: |ir|::SourceField = field_at(tables, payload, at, symbol, typed.sym_types[index - 1]);
+                    transition row.symbol != 0 {
+                        false -> false,
+                        true -> {
+                            output[offset] = row;
+                            fields(tables, resolved, typed, prepared, owner, payload, base, offset + 1, output)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine field_at(
+    tables: @|trees|::SyntaxTreeTables,
+    payload: bool,
+    at: u64,
+    symbol: u32,
+    type_id: u32
+) -> |ir|::SourceField {
+    transition {
+        payload && at < tables.payload_fields.length -> field(tables.payload_fields[at], symbol, type_id),
+        !payload && at < tables.data_members.length -> {
+            let member: |decl|::DataMember = tables.data_members[at];
+            transition member {
+                |decl|::DataMember::Field { value } -> field(value, symbol, type_id),
+                |decl|::DataMember::Variant { .. } -> |ir|::SourceField { .. }
+            }
+        },
+        _ -> |ir|::SourceField { .. }
+    }
+}
+
+machine field(
+    value: |decl|::DataField,
+    symbol: u32,
+    type_id: u32
+) -> |ir|::SourceField {
+    |ir|::SourceField {
+        symbol: symbol,
+        type_id: type_id,
+        erased: value.is_erased,
+        explicit_identity: value.identity.some,
+        identity: value.identity.value
     }
 }
