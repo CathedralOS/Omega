@@ -1012,6 +1012,23 @@ impl<'p> Converter<'p, '_> {
                             self.signature.arena.apply_arguments(callable, &operands),
                         ));
                     }
+                    AppliedHead::Definition(symbol) => {
+                        if !machines.is_empty() {
+                            return Err(reject_signature(
+                                id,
+                                "mathematical prefix with machine arguments",
+                            ));
+                        }
+                        let definition = self.named_definition(id, symbol)?;
+                        let function = self.constant(definition);
+                        let mut operands = Vec::with_capacity(arguments.len());
+                        for argument in arguments {
+                            operands.push(self.expression(id, argument, scope)?.term);
+                        }
+                        return Ok(plain(
+                            self.signature.arena.apply_arguments(function, &operands),
+                        ));
+                    }
                     AppliedHead::Machine(callee) => callee,
                 };
                 let own = scope

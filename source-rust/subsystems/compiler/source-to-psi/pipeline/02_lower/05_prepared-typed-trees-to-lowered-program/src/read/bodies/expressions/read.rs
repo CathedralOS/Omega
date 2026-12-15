@@ -584,6 +584,30 @@ impl<'t> Program<'t> {
                 );
             }
             ExpressionNode::Call(call) => {
+                if let Some(prefix) = self.mathematical_prefix(id, call, expected, source)? {
+                    let mut arguments = Vec::with_capacity(prefix.len());
+                    for (actual, domain) in prefix {
+                        let argument = self.expression(id, slots, actual, Some(domain))?;
+                        if argument.result != Some(domain) {
+                            return Err(reject(
+                                id,
+                                argument.source,
+                                "mathematical prefix argument has the wrong type",
+                            ));
+                        }
+                        arguments.push(argument);
+                    }
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Applied {
+                            head: crate::body::AppliedHead::Definition(call.target_symbol),
+                            machines: Vec::new(),
+                            arguments,
+                        },
+                        result: expected,
+                        source,
+                    });
+                }
                 if let Some(exact_shift) =
                     self.core_policy_plain_left_shift(id, slots, call, source)?
                 {
