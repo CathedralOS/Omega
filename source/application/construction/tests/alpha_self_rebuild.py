@@ -1454,6 +1454,28 @@ machine read(value: @mutable Cell) -> u8 { value.x }
                 assert run_alpha_native(result.stdout) == (42, b"")
 
 
+def verify_call_storage(native: Path, rebuilt: Path) -> None:
+    """Check the final graph link and both bytes of a pending destination."""
+    for calls, status in ((5120, 0), (5121, 252)):
+        source = b"machine noop() {} machine main()->u8{ " + b"noop();" * calls + b"42 }"
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+        check_resolution(native, rebuilt, packet, status, 42 if not status else None, f"{calls} calls")
+
+    # The final parameter of the last declaration has a zero low byte.
+    # Losing its high byte would drop the type check on the nested call.
+    padding = "".join(f"machine unused{i}() {{}}\n" for i in range(1021))
+    params = ", ".join(f"a{i}: u8" for i in range(48))
+    args = "1, " * 47 + "source()"
+    for result, status in (("u8 { 42 }", 0), ("bool { true }", 249)):
+        source = (
+            f"machine source() -> {result}\n{padding}"
+            f"machine main() -> u8 {{ last({args}) }}\n"
+            f"machine last({params}) -> u8 {{ a47 }}"
+        )
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(native, rebuilt, packet, status, 42 if not status else None, result)
+
+
 def verify_field_limits(native: Path, rebuilt: Path) -> None:
     """Keep field offsets and owners distinct at the end of the shared table."""
     for count in (129, 256, 257):
@@ -1534,7 +1556,7 @@ def verify_stream_limit(native: Path, rebuilt: Path) -> None:
 def verify_source_limits(native: Path, rebuilt: Path, build: bytes) -> None:
     """Reach both source limits together, then exceed each independently."""
     unit_limit = 192 * 1024
-    retained_limit = 320 * 1024
+    retained_limit = 344 * 1024
     helper = b"public machine helper() -> u8 { 1 }\n"
     main = b"public machine main() -> u8 { 42 }\n"
 
@@ -1670,6 +1692,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
         verify_file_constants(binary, g2_exe)
         verify_byte_guarantees(binary, g2_exe)
         verify_machine_limits(binary, g2_exe)
+        verify_call_storage(binary, g2_exe)
         verify_field_limits(binary, g2_exe)
         verify_constant_limits(binary, g2_exe)
         verify_shared_offsets(binary, g2_exe)
@@ -1685,7 +1708,7 @@ def verify_full_multi_unit_self_compilation(binary: Path) -> None:
     from independent import construct as construct_mod  # noqa: E402
 
     prod_pkt, _ = construct_mod.compiler_input(with_build_sources=True)
-    assert struct.unpack_from("<I", prod_pkt, 32)[0] > 320 * 1024
+    assert struct.unpack_from("<I", prod_pkt, 32)[0] > 344 * 1024
     p1 = subprocess.run([str(binary)], input=prod_pkt, capture_output=True)
     assert p1.returncode == 0 and len(p1.stdout) > 0 and p1.stderr == b"", (
         f"ProductGen1 failed: exit={p1.returncode}, out={len(p1.stdout)}B"
