@@ -311,6 +311,58 @@ public machine test_address_is_a_distinct_unsigned_carrier()
     }
 }
 
+public machine test_exact_address_arithmetic_selects_address_and_count_carriers()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect("machine add(base: address, count: u64) -> address { base + count }", true, @mutable workspace);
+    expect("machine reverse(base: address, count: u64) -> address { count + base }", true, @mutable workspace);
+    expect("machine offset(base: address, count: u64) -> address { base - count }", true, @mutable workspace);
+    expect("machine distance(a: address, b: address) -> u64 { a - b }", true, @mutable workspace);
+    expect("machine advance(base: address) -> address { base + 32 }", true, @mutable workspace);
+    check(workspace.typed.expr_types[0] == |types|::TYPE_ADDRESS && workspace.typed.expr_types[1] == |types|::TYPE_U64);
+    expect("machine distance(base: address) -> u64 { 2048 - base }", true, @mutable workspace);
+    check(workspace.typed.expr_types[0] == |types|::TYPE_ADDRESS && workspace.typed.expr_types[2] == |types|::TYPE_U64);
+    expect(
+        "data Block { base: address; length: u64; } machine end(block: Block) -> address { let { base, length } = block; base + length }",
+        true,
+        @mutable workspace
+    );
+    expect("machine add(a: address, b: address) -> address { a + b }", false, @mutable workspace);
+    expect("machine sub(base: address, count: u64) -> address { count - base }", false, @mutable workspace);
+    expect("machine add(base: address, count: u32) -> address { base + count }", false, @mutable workspace);
+    expect("machine offset(base: address) -> address { base - 2i64 }", false, @mutable workspace);
+    expect("machine add(base: address, count: u64) -> address { base +% count }", false, @mutable workspace);
+    expect("machine shift(base: address) -> address { base << 2u64 }", false, @mutable workspace);
+    expect("machine bits(a: address, b: address) -> address { a | b }", false, @mutable workspace);
+    expect("machine mul(base: address, count: u64) -> address { base * count }", false, @mutable workspace);
+    expect("machine distance(a: address, b: address) -> address { a - b }", false, @mutable workspace);
+    expect("domain u64::Qualified; machine add(base: address, count: u64 in Qualified) -> address { base + count }", false, @mutable workspace);
+    expect(
+        "domain u64::Qualified; data Block { base: address; length: u64 in Qualified; } machine end(block: Block) -> address { let { base, length } = block; base + length }",
+        false,
+        @mutable workspace
+    );
+
+    machine expect(
+        source: @[u8],
+        valid: bool,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition valid {
+            true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> {
+                check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+                check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+            }
+        }
+    }
+}
+
 public machine test_primitive_binders_and_callable_arguments_are_independent()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
