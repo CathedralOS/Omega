@@ -57,64 +57,74 @@ machine path_prefix_step(
     }
 }
 
+machine segs_kinds_valid_step(
+    segs: @[ClaimPathSeg],
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end
+    requires end <= segs.length
+    terminates by end - idx
+{
+    transition idx == end {
+        true -> true,
+        false -> {
+            transition segs[idx].kind <= SEG_INDEX {
+                false -> false,
+                true -> segs_kinds_valid_step(segs, idx + 1u64, end)
+            }
+        }
+    }
+}
+
+machine claim_path_valid(
+    segs: @[ClaimPathSeg],
+    p: ClaimPathRange
+) -> bool {
+    transition p.start <= segs.length {
+        false -> false,
+        true -> {
+            transition p.len <= segs.length - p.start {
+                false -> false,
+                true -> segs_kinds_valid_step(segs, p.start, p.start + p.len)
+            }
+        }
+    }
+}
+
 public machine claim_paths_equal(
     segs: @[ClaimPathSeg],
     a: ClaimPathRange,
     b: ClaimPathRange
 ) -> bool {
-    transition a.len != b.len {
+    transition a.len != b.len || !claim_path_valid(segs, a) || !claim_path_valid(segs, b) {
         true -> false,
         false -> {
-            transition a.start <= segs.length {
+            transition a.start <= segs.length && b.start <= segs.length && a.len <= segs.length - a.start && a.len <= segs.length - b.start {
                 false -> false,
-                true -> {
-                    transition b.start <= segs.length {
-                        false -> false,
-                        true -> {
-                            transition a.len <= segs.length - a.start {
-                                false -> false,
-                                true -> {
-                                    transition a.len <= segs.length - b.start {
-                                        false -> false,
-                                        true -> path_prefix_step(segs, a.start, b.start, 0u64, a.len)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                true -> path_prefix_step(segs, a.start, b.start, 0u64, a.len)
             }
         }
     }
 }
 
 // Mirrors `left.starts_with(right) || right.starts_with(left)` in
-// `structural_claim_paths_may_overlap`.
+// `structural_claim_paths_may_overlap`. Fails closed (`true`) on OOB/invalid paths.
 public machine claim_paths_may_overlap(
     segs: @[ClaimPathSeg],
     left: ClaimPathRange,
     right: ClaimPathRange
 ) -> bool {
-    let min_len: u64 = match left.len <= right.len {
-        true -> left.len,
-        false -> right.len
-    };
-    transition left.start <= segs.length {
-        false -> false,
-        true -> {
-            transition right.start <= segs.length {
-                false -> false,
-                true -> {
-                    transition min_len <= segs.length - left.start {
-                        false -> false,
-                        true -> {
-                            transition min_len <= segs.length - right.start {
-                                false -> false,
-                                true -> path_prefix_step(segs, left.start, right.start, 0u64, min_len)
-                            }
-                        }
-                    }
-                }
+    transition !claim_path_valid(segs, left) || !claim_path_valid(segs, right) {
+        true -> true,
+        false -> {
+            let min_len: u64 = match left.len <= right.len {
+                true -> left.len,
+                false -> right.len
+            };
+            transition left.start <= segs.length && right.start <= segs.length && min_len <= segs.length - left.start && min_len <= segs.length - right.start {
+                false -> true,
+                true -> path_prefix_step(segs, left.start, right.start, 0u64, min_len)
             }
         }
     }
@@ -436,6 +446,27 @@ machine check_returns_step(
     }
 }
 
+machine catalogue_all_paths_valid_step(
+    cat: @[ClaimPathRange],
+    idx: u64,
+    len: u64,
+    segs: @[ClaimPathSeg]
+) -> bool
+    requires idx <= len
+    requires len <= cat.length
+    terminates by len - idx
+{
+    transition idx == len {
+        true -> true,
+        false -> {
+            transition claim_path_valid(segs, cat[idx]) {
+                false -> false,
+                true -> catalogue_all_paths_valid_step(cat, idx + 1u64, len, segs)
+            }
+        }
+    }
+}
+
 // Mirrors `result_claim_paths_match_returns(catalogue, returns)`.
 public machine result_claim_paths_match_returns(
     cat: @[ClaimPathRange],
@@ -448,7 +479,7 @@ public machine result_claim_paths_match_returns(
     requires cat_len <= cat.length
     requires ret_ranges_len <= ret_ranges.length
 {
-    transition catalogue_has_dups_step(cat, 0u64, cat_len, segs) {
+    transition !catalogue_all_paths_valid_step(cat, 0u64, cat_len, segs) || catalogue_has_dups_step(cat, 0u64, cat_len, segs) {
         true -> false,
         false -> {
             let uncond_expected: u64 = count_unconditional_step(cat, 0u64, cat_len, segs, 0u64);

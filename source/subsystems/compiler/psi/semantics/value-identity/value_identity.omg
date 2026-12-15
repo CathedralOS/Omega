@@ -307,45 +307,52 @@ public machine check_value_identity(
     match site_kind == SITE_CLEANUP {
         true -> ID_CLEANUP_UNSERVED,
         _ ->
-            match seed_kind == SEED_RESULT && establishment == observation {
-                true -> ID_RESULT_NOT_COMPLETED,
+            match site_kind > SITE_CLEANUP || seed_kind > SEED_RESULT {
+                true -> ID_SEED_NOT_PRECEDING,
                 _ ->
-                    match steps.length == 0u64 || steps.length > MAX_POSITIONS || edges.length > MAX_EDGES || entry >= steps.length || establishment >= steps.length
-                            || observation >= steps.length || seed_loc >= loc_types.length || observed_loc >= loc_types.length {
-                        true -> ID_SEED_NOT_PRECEDING,
+                    match seed_kind == SEED_RESULT && establishment == observation {
+                        true -> ID_RESULT_NOT_COMPLETED,
                         _ ->
-                            match (relevant_node_mask & bit_u64(establishment)) == 0u64 || (relevant_node_mask & bit_u64(entry)) == 0u64 {
+                            match steps.length == 0u64 || steps.length > MAX_POSITIONS || edges.length > MAX_EDGES || loc_types.length > 64u64
+                                    || entry >= steps.length || establishment >= steps.length || observation >= steps.length || seed_loc >= loc_types.length
+                                    || observed_loc >= loc_types.length || (seed_kind == SEED_PARAMETER && establishment != entry) {
                                 true -> ID_SEED_NOT_PRECEDING,
                                 _ ->
-                                    match require_acyclic_relevant(steps.length, entry, relevant_node_mask, edges, relevant_edge_mask) != ACYCLIC_OK {
-                                        true -> ID_CYCLIC_OR_UNAVAILABLE,
+                                    match (relevant_node_mask & bit_u64(establishment)) == 0u64 || (relevant_node_mask & bit_u64(entry)) == 0u64
+                                            || (relevant_node_mask & bit_u64(observation)) == 0u64 {
+                                        true -> ID_SEED_NOT_PRECEDING,
                                         _ ->
-                                            match loc_types[seed_loc] != loc_types[observed_loc] {
-                                                true -> ID_TYPE_MISMATCH,
-                                                _ -> {
-                                                    let step_err: u8 = validate_steps(steps, loc_types, relevant_node_mask, observation, 0u64);
-                                                    match step_err != ID_OK {
-                                                        true -> step_err,
+                                            match require_acyclic_relevant(steps.length, entry, relevant_node_mask, edges, relevant_edge_mask) != ACYCLIC_OK {
+                                                true -> ID_CYCLIC_OR_UNAVAILABLE,
+                                                _ ->
+                                                    match loc_types[seed_loc] != loc_types[observed_loc] {
+                                                        true -> ID_TYPE_MISMATCH,
                                                         _ -> {
-                                                            let edge_err: u8 = validate_edge_bindings(edges, loc_types, relevant_edge_mask, 0u64);
-                                                            match edge_err != ID_OK {
-                                                                true -> edge_err,
-                                                                _ ->
-                                                                    propagate_identity(
-                                                                        seed_kind,
-                                                                        establishment,
-                                                                        observation,
-                                                                        seed_loc,
-                                                                        observed_loc,
-                                                                        steps,
-                                                                        relevant_node_mask,
-                                                                        edges,
-                                                                        relevant_edge_mask
-                                                                    )
+                                                            let step_err: u8 = validate_steps(steps, loc_types, relevant_node_mask, observation, 0u64);
+                                                            match step_err != ID_OK {
+                                                                true -> step_err,
+                                                                _ -> {
+                                                                    let edge_err: u8 = validate_edge_bindings(edges, loc_types, relevant_edge_mask, 0u64);
+                                                                    match edge_err != ID_OK {
+                                                                        true -> edge_err,
+                                                                        _ ->
+                                                                            propagate_identity(
+                                                                                seed_kind,
+                                                                                entry,
+                                                                                establishment,
+                                                                                observation,
+                                                                                seed_loc,
+                                                                                observed_loc,
+                                                                                steps,
+                                                                                relevant_node_mask,
+                                                                                edges,
+                                                                                relevant_edge_mask
+                                                                            )
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }
-                                                }
                                             }
                                     }
                             }
@@ -370,7 +377,7 @@ public machine check_value_identity(
                     true -> validate_steps(steps, loc_types, relevant_node_mask, observation, idx + 1u64),
                     _ -> {
                         let s: PositionStep = steps[idx];
-                        match s.unresolved_write {
+                        match s.unresolved_write || s.op_kind > OP_STORE_STRUCTURAL_FIELD {
                             true -> ID_UNRESOLVED_WRITE,
                             _ ->
                                 match is_identity_operation(s.op_kind) && s.has_derivation {
@@ -526,6 +533,7 @@ public machine check_value_identity(
 
     machine propagate_identity(
         seed_kind: u8,
+        entry: u64,
         establishment: u64,
         observation: u64,
         seed_loc: u64,
@@ -536,6 +544,7 @@ public machine check_value_identity(
         relevant_edge_mask: u64
     ) -> u8
         requires steps.length <= MAX_POSITIONS
+        requires entry < steps.length
         requires establishment < steps.length
         requires observation < steps.length
     {
@@ -557,12 +566,13 @@ public machine check_value_identity(
             0u64,
             0u64
         ];
+        // Always start propagation at `entry` so paths bypassing `establishment` propagate 0 and fail the meet.
         let seed_init_mask: u64 = match seed_kind == SEED_PARAMETER {
             true -> {
-                before_masks[establishment] = bit_u64(seed_loc);
-                bit_u64(establishment)
+                before_masks[entry] = bit_u64(seed_loc);
+                bit_u64(entry)
             },
-            _ -> bit_u64(establishment)
+            _ -> bit_u64(entry)
         };
         let final_init: u64 = relax_rounds(
             seed_kind,

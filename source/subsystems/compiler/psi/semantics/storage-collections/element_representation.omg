@@ -152,35 +152,60 @@ public machine leaf_bit_intervals(
                             },
                         false -> {
                             transition (!leaf.wraps_zero) {
-                                true -> BitIntervals {
-                                        valid: true,
-                                        count: 1u8,
-                                        lo0: leaf.low_u64 & mask,
-                                        hi0: leaf.high_u64 & mask,
-                                        lo1: 0u64,
-                                        hi1: 0u64
-                                    },
-                                false -> {
-                                    let pos_hi: u64 = leaf.high_u64 & mask;
-                                    let neg_lo: u64 = leaf.neg_low_u64 & mask;
-                                    // Merge adjacent/overlapping intervals [0..pos_hi] and [neg_lo..mask]
-                                    transition (neg_lo == 0u64 || pos_hi >= neg_lo - 1u64) {
+                                true -> {
+                                    transition (leaf.low_u64 > mask || leaf.high_u64 > mask || leaf.low_u64 > leaf.high_u64) {
                                         true -> BitIntervals {
-                                                valid: true,
-                                                count: 1u8,
+                                                valid: false,
+                                                count: 0u8,
                                                 lo0: 0u64,
-                                                hi0: mask,
+                                                hi0: 0u64,
                                                 lo1: 0u64,
                                                 hi1: 0u64
                                             },
                                         false -> BitIntervals {
                                                 valid: true,
-                                                count: 2u8,
-                                                lo0: 0u64,
-                                                hi0: pos_hi,
-                                                lo1: neg_lo,
-                                                hi1: mask
+                                                count: 1u8,
+                                                lo0: leaf.low_u64,
+                                                hi0: leaf.high_u64,
+                                                lo1: 0u64,
+                                                hi1: 0u64
                                             }
+                                    }
+                                },
+                                false -> {
+                                    let sign_max: u64 = mask >> 1u64;
+                                    transition (leaf.scalar_kind != SCALAR_SIGNED_INT || leaf.high_u64 > sign_max || leaf.neg_low_u64 > mask || leaf.neg_low_u64 <= sign_max) {
+                                        true -> BitIntervals {
+                                                valid: false,
+                                                count: 0u8,
+                                                lo0: 0u64,
+                                                hi0: 0u64,
+                                                lo1: 0u64,
+                                                hi1: 0u64
+                                            },
+                                        false -> {
+                                            let pos_hi: u64 = leaf.high_u64;
+                                            let neg_lo: u64 = leaf.neg_low_u64;
+                                            // Merge adjacent/overlapping intervals [0..pos_hi] and [neg_lo..mask]
+                                            transition (pos_hi >= neg_lo - 1u64) {
+                                                true -> BitIntervals {
+                                                        valid: true,
+                                                        count: 1u8,
+                                                        lo0: 0u64,
+                                                        hi0: mask,
+                                                        lo1: 0u64,
+                                                        hi1: 0u64
+                                                    },
+                                                false -> BitIntervals {
+                                                        valid: true,
+                                                        count: 2u8,
+                                                        lo0: 0u64,
+                                                        hi0: pos_hi,
+                                                        lo1: neg_lo,
+                                                        hi1: mask
+                                                    }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -202,13 +227,19 @@ machine range_covered_by(
     cov0 || cov1
 }
 
+machine intervals_well_formed(
+    iv: BitIntervals
+) -> bool {
+    iv.valid && (iv.count == 1u8 || iv.count == 2u8) && iv.lo0 <= iv.hi0 && (iv.count < 2u8 || iv.lo1 <= iv.hi1)
+}
+
 public machine intervals_subset(
     source: BitIntervals,
     target: BitIntervals
 ) -> bool {
-    let ok0: bool = source.count < 1u8 || range_covered_by(source.lo0, source.hi0, target);
+    let ok0: bool = range_covered_by(source.lo0, source.hi0, target);
     let ok1: bool = source.count < 2u8 || range_covered_by(source.lo1, source.hi1, target);
-    source.valid && target.valid && ok0 && ok1
+    intervals_well_formed(source) && intervals_well_formed(target) && ok0 && ok1
 }
 
 public machine intervals_equal(
