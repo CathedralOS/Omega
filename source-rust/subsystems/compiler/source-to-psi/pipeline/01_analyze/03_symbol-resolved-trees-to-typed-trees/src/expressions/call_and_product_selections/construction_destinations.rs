@@ -4,7 +4,7 @@ use crate::source_state::deferred_refusals::DeferredRequest;
 use crate::source_state::expression::{ExpressionHandle, ExpressionNode, StaticMachineArgument};
 use crate::source_state::mathematical::{MathematicalDefinition, MathematicalType};
 use crate::source_state::operator::unconstrained_type_reference;
-use crate::source_state::statement::{StatementNode, TransitionTargetNode};
+use crate::source_state::statement::{StatementHandle, StatementNode, TransitionTargetNode};
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use crate::tables::{expression_table, expression_table_mut};
 use crate::types::typing_queries::selected_construction_field_type;
@@ -17,8 +17,52 @@ struct ConstructionCall {
     /// and the binder's declaring owner. Its formals are the bound's.
     receiver: Option<(SymbolHandle, SymbolHandle)>,
     runtime_contract: Option<crate::source_state::callable_values::RuntimeCallableContractHandle>,
-    static_arguments: Vec<StaticMachineArgument>,
-    arguments: Vec<ExpressionHandle>,
+    site: ConstructionCallSite,
+}
+
+// The call rows and their argument spans stay live through local type inference.
+#[derive(Clone, Copy)]
+enum ConstructionCallSite {
+    Expression(ExpressionHandle),
+    Statement(StatementHandle),
+    Transition(arena::HandleSpan<ExpressionHandle>),
+}
+
+impl ConstructionCallSite {
+    fn arguments(self, program: &TypedTrees) -> (&[StaticMachineArgument], &[ExpressionHandle]) {
+        let expressions = &program.expression_table;
+        let statements = &program.statement_table;
+        let (application, written, arguments) = match self {
+            Self::Expression(handle) => {
+                let ExpressionNode::Call(call) = expressions.expression(handle) else {
+                    unreachable!("queued call expression")
+                };
+                (
+                    call.authored_machine_application,
+                    &*call.machine_arguments,
+                    expressions.expression_handles(call.arguments),
+                )
+            }
+            Self::Statement(handle) => {
+                let StatementNode::Call(call) = statements.statement(handle) else {
+                    unreachable!("queued call statement")
+                };
+                (
+                    call.authored_machine_application,
+                    &*call.machine_arguments,
+                    statements.expression_handles(call.arguments),
+                )
+            }
+            Self::Transition(span) => return (&[], statements.expression_handles(span)),
+        };
+        if application.is_valid() {
+            let retained = expressions.static_machine_application_arguments(application);
+            if retained.len() >= written.len() {
+                return (retained, arguments);
+            }
+        }
+        (written, arguments)
+    }
 }
 
 #[cfg(test)]
@@ -81,13 +125,13 @@ pub(crate) fn prepare_in_cohort(
             }
             ExpressionNode::Call(call) => {
                 result_calls.push(handle);
-                let arguments = program.expression_table.expression_handles(call.arguments);
                 if call.target_symbol.is_valid()
                     && program.symbols.get(call.target_symbol).kind
                         == symbols::SymbolKind::MathematicalDefinition
                     && let Some(definition) =
                         program.mathematical_definition_by_symbol(call.target_symbol)
                 {
+                    let arguments = program.expression_table.expression_handles(call.arguments);
                     let formals = program.mathematical_parameters(definition.parameters);
                     // An empty span records a checked call with no usable substitutions.
                     let mut call_bindings = None;
@@ -141,25 +185,13 @@ pub(crate) fn prepare_in_cohort(
                     }
                     continue;
                 }
-                let static_arguments = if call.authored_machine_application.is_valid() {
-                    let retained = program
-                        .expression_table
-                        .static_machine_application_arguments(call.authored_machine_application);
-                    if retained.len() >= call.machine_arguments.len() {
-                        retained
-                    } else {
-                        &call.machine_arguments
-                    }
-                } else {
-                    &call.machine_arguments
-                };
+
                 collect_call_destinations(
                     program,
                     call.target_symbol,
                     call.receiver,
                     call.runtime_call.map(|binding| binding.contract),
-                    static_arguments,
-                    arguments,
+                    ConstructionCallSite::Expression(handle),
                     &mut calls,
                 );
             }
@@ -233,27 +265,12 @@ pub(crate) fn prepare_in_cohort(
                         }
                     }
                     StatementNode::Call(call) => {
-                        let static_arguments = if call.authored_machine_application.is_valid() {
-                            let retained = program
-                                .expression_table
-                                .static_machine_application_arguments(
-                                    call.authored_machine_application,
-                                );
-                            if retained.len() >= call.machine_arguments.len() {
-                                retained
-                            } else {
-                                &call.machine_arguments
-                            }
-                        } else {
-                            &call.machine_arguments
-                        };
                         collect_call_destinations(
                             program,
                             call.target_symbol,
                             ExpressionHandle::invalid(),
                             call.runtime_call.map(|binding| binding.contract),
-                            static_arguments,
-                            program.statement_table.expression_handles(call.arguments),
+                            ConstructionCallSite::Statement(statement),
                             &mut calls,
                         );
                     }
@@ -278,8 +295,7 @@ pub(crate) fn prepare_in_cohort(
                                         path.symbol,
                                         Default::default(),
                                         None,
-                                        &[],
-                                        program.statement_table.expression_handles(*arguments),
+                                        ConstructionCallSite::Transition(*arguments),
                                         &mut calls,
                                     );
                                 }
@@ -327,59 +343,67 @@ pub(crate) fn prepare_in_cohort(
     }
     collect_cohort_const_destinations(program, cohort, &mut destinations)?;
 
+    // Only the current call needs owned operands across type materialization.
+    let mut static_bindings = Vec::new();
+    let mut substitutions = Vec::new();
+    let mut required = Vec::new();
     for call in calls {
+        let (static_arguments, arguments) = call.site.arguments(program);
         if !call.target.is_valid() && call.runtime_contract.is_none() {
-            pending_destinations.extend(call.arguments);
+            pending_destinations.extend_from_slice(arguments);
             continue;
         }
-        let binder_count = if let Some(contract) = call.runtime_contract {
-            program
-                .state_signature_type_parameters(
-                    &program.runtime_callable_contracts.get(contract).signature,
-                )
-                .len()
+        let binders = if let Some(contract) = call.runtime_contract {
+            program.state_signature_type_parameters(
+                &program.runtime_callable_contracts.get(contract).signature,
+            )
         } else {
-            program.declaration_type_parameters(call.target).len()
+            program.declaration_type_parameters(call.target)
         };
-        if binder_count != call.static_arguments.len() {
+        if binders.len() != static_arguments.len() {
             continue;
         }
-        let mut substitutions = Vec::with_capacity(binder_count);
-        if !call.static_arguments.is_empty() {
-            let binders = if let Some(contract) = call.runtime_contract {
-                program
-                    .state_signature_type_parameters(
-                        &program.runtime_callable_contracts.get(contract).signature,
-                    )
-                    .to_vec()
-            } else {
-                program.declaration_type_parameters(call.target).to_vec()
-            };
-            for (binder, argument) in binders.iter().zip(&call.static_arguments) {
-                let actual = program
-                    .static_operand_type_reference(argument)
-                    .map_err(|reason| {
-                        Diagnostic::error(reason)
-                            .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
-                    })?;
+        substitutions.clear();
+        let arguments = if static_arguments.is_empty() {
+            arguments
+        } else {
+            static_bindings.extend(
+                binders
+                    .iter()
+                    .map(binder_destination)
+                    .zip(static_arguments.iter().cloned()),
+            );
+            for ((symbol, receiving_type), argument) in static_bindings.drain(..) {
+                let actual =
+                    program
+                        .static_operand_type_reference(&argument)
+                        .map_err(|reason| {
+                            Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::TypingRefusalKind::TypingStateDefect,
+                            )
+                        })?;
                 land_const_binder_argument(
                     program,
                     call.target,
-                    binder,
+                    receiving_type,
                     actual,
                     &substitutions,
                     &mut destinations,
                 )?;
-                substitutions.push((binder.symbol, actual));
+                substitutions.push((symbol, actual));
             }
-        }
-        if !call
-            .arguments
+            let (_, arguments) = call.site.arguments(program);
+            arguments
+        };
+        let mut requested = arguments
             .iter()
-            .any(|argument| needs_destination(program, *argument))
-        {
+            .copied()
+            .enumerate()
+            .filter(|&(_, argument)| needs_destination(program, argument))
+            .peekable();
+        let Some(&(_, first_argument)) = requested.peek() else {
             continue;
-        }
+        };
         let bound = match call.receiver {
             Some((binder, owner)) => program
                 .static_record_bound_requirement(owner, binder, call.target)
@@ -406,24 +430,16 @@ pub(crate) fn prepare_in_cohort(
             crate::types::typing_queries::call_target_parameters(program, call.target)?
         };
         let Some(parameters) = parameters else {
-            if let Some(argument) = call
-                .arguments
-                .iter()
-                .find(|argument| needs_destination(program, **argument))
-            {
-                deferred.push((*argument, DeferredRequest::CallParameterSelection));
-            }
+            deferred.push((first_argument, DeferredRequest::CallParameterSelection));
             continue;
         };
-        let required: Vec<_> = parameters
-            .iter()
-            .map(|parameter| parameter.type_reference)
-            .collect();
+        required.extend(requested.filter_map(|(position, argument)| {
+            parameters
+                .get(position)
+                .map(|parameter| (argument, parameter.type_reference))
+        }));
         let through_bound = bound.is_some();
-        for (argument, reference) in call.arguments.into_iter().zip(required) {
-            if !needs_destination(program, argument) {
-                continue;
-            }
+        for (argument, reference) in required.drain(..) {
             // The bound's formals already name the binder owner's lifetimes.
             if let (true, Some((_, owner))) = (through_bound, call.receiver) {
                 destinations.push((argument, reference, owner));
@@ -635,15 +651,27 @@ fn type_argument_needs_destination(program: &TypedTrees, argument: TypeReference
         )
 }
 
+fn binder_destination(
+    binder: &crate::source_state::data::TypeParameter,
+) -> (SymbolHandle, TypeReferenceHandle) {
+    use crate::source_state::data::TypeParameterKind;
+    let receiving_type = match binder.kind {
+        TypeParameterKind::Const { type_reference }
+        | TypeParameterKind::Value { type_reference } => type_reference,
+        _ => TypeReferenceHandle::invalid(),
+    };
+    (binder.symbol, receiving_type)
+}
+
 fn land_const_binder_argument(
     program: &mut TypedTrees,
     owner: SymbolHandle,
-    binder: &crate::source_state::data::TypeParameter,
+    type_reference: TypeReferenceHandle,
     actual: TypeReferenceHandle,
     substitutions: &[(SymbolHandle, TypeReferenceHandle)],
     destinations: &mut Vec<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>,
 ) -> Result<(), Diagnostic> {
-    if !actual.is_valid() || !program.type_reference_table.contains_type_reference(actual) {
+    if !type_reference.is_valid() || !program.contains_type_reference(actual) {
         return Ok(());
     }
     let TypeReferenceNode::ConstExpression(expr) =
@@ -652,14 +680,6 @@ fn land_const_binder_argument(
         return Ok(());
     };
     if !needs_destination(program, expr) {
-        return Ok(());
-    }
-    let (crate::source_state::data::TypeParameterKind::Const { type_reference }
-    | crate::source_state::data::TypeParameterKind::Value { type_reference }) = binder.kind
-    else {
-        return Ok(());
-    };
-    if !type_reference.is_valid() {
         return Ok(());
     }
     let receiving = if !substitutions.is_empty() {
@@ -841,39 +861,29 @@ fn collect_cohort_const_destinations(
         arguments.extend(domain_args);
         const_applications.push((owner, arguments));
     }
+    let mut receiving_types = Vec::new();
+    let mut substitutions = Vec::new();
     for (owner, arguments) in const_applications {
-        if arguments.is_empty()
-            || program.declaration_type_parameters(owner).len() != arguments.len()
-        {
+        if arguments.is_empty() {
             continue;
         }
-        let binders = program.declaration_type_parameters(owner).to_vec();
-        collect_const_argument_destinations(program, owner, &binders, &arguments, destinations)?;
-    }
-    Ok(())
-}
-
-fn collect_const_argument_destinations(
-    program: &mut TypedTrees,
-    owner: SymbolHandle,
-    binders: &[crate::source_state::data::TypeParameter],
-    arguments: &[TypeReferenceHandle],
-    destinations: &mut Vec<(ExpressionHandle, TypeReferenceHandle, SymbolHandle)>,
-) -> Result<(), Diagnostic> {
-    if binders.len() != arguments.len() {
-        return Ok(());
-    }
-    let mut substitutions = Vec::with_capacity(binders.len());
-    for (binder, &argument) in binders.iter().zip(arguments) {
-        land_const_binder_argument(
-            program,
-            owner,
-            binder,
-            argument,
-            &substitutions,
-            destinations,
-        )?;
-        substitutions.push((binder.symbol, argument));
+        let binders = program.declaration_type_parameters(owner);
+        if binders.len() != arguments.len() {
+            continue;
+        }
+        receiving_types.extend(binders.iter().map(binder_destination));
+        substitutions.clear();
+        for ((symbol, receiving_type), argument) in receiving_types.drain(..).zip(arguments) {
+            land_const_binder_argument(
+                program,
+                owner,
+                receiving_type,
+                argument,
+                &substitutions,
+                destinations,
+            )?;
+            substitutions.push((symbol, argument));
+        }
     }
     Ok(())
 }
@@ -883,8 +893,7 @@ fn collect_call_destinations(
     target_symbol: SymbolHandle,
     receiver_expression: ExpressionHandle,
     runtime_contract: Option<crate::source_state::callable_values::RuntimeCallableContractHandle>,
-    static_arguments: &[StaticMachineArgument],
-    arguments: &[ExpressionHandle],
+    site: ConstructionCallSite,
     calls: &mut Vec<ConstructionCall>,
 ) {
     // Built-in operations use custom operand rules (e.g. `embed(old(value))`), not formals.
@@ -895,6 +904,7 @@ fn collect_call_destinations(
     {
         return;
     }
+    let (static_arguments, arguments) = site.arguments(program);
     let has_runtime_target = arguments
         .iter()
         .any(|argument| needs_destination(program, *argument));
@@ -923,8 +933,7 @@ fn collect_call_destinations(
         target: target_symbol,
         receiver,
         runtime_contract,
-        static_arguments: static_arguments.to_vec(),
-        arguments: arguments.to_vec(),
+        site,
     });
 }
 
@@ -1539,10 +1548,10 @@ impl<'a> DestinationPreparation<'a> {
             else {
                 unreachable!("array destination belongs to its literal")
             };
-            let element_count = elements_span.count() as usize;
             let mut landed = true;
-            for index in 0..element_count {
-                let element = expression_table(program).expression_handles(elements_span)[index];
+            for index in 0..elements_span.count() {
+                let element =
+                    expression_table(program).expression_handle_at_offset(elements_span, index);
                 landed &= self.land_one(program, element, element_type, lifetime_owner)?;
             }
             return Ok(landed);

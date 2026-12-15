@@ -1,6 +1,35 @@
 use super::*;
 
 #[test]
+fn call_arguments_keep_their_parameter_positions() {
+    let resolved = crate::resolve_fixture(
+        r#"machine accept(enabled: bool, bytes: [u8; 3]) -> bool { enabled }
+           machine sample() -> bool { accept(true, "abc") }"#,
+    );
+    let program = crate::lower_symbol_resolved_trees(&resolved).unwrap();
+    let expressions = &program.expression_table;
+    let arguments = expressions
+        .iter_expressions()
+        .find_map(|(_, expression)| match expression {
+            ExpressionNode::Call(call) if call.target.as_str() == "accept" => {
+                Some(expressions.expression_handles(call.arguments))
+            }
+            _ => None,
+        })
+        .expect("call to accept");
+    assert_eq!(arguments.len(), 2);
+    assert!(
+        !expressions
+            .construction_required_type_reference(arguments[0])
+            .is_valid()
+    );
+    assert!(matches!(
+        expressions.expression(arguments[1]),
+        ExpressionNode::ArrayLiteral(elements) if elements.count() == 3
+    ));
+}
+
+#[test]
 fn mathematical_arguments_keep_the_bindings_of_their_own_call() {
     let resolved = crate::resolve_fixture(
         "data Reading { amount: u32; }
