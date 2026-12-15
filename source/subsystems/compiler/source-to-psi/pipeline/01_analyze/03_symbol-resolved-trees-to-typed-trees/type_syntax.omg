@@ -5,6 +5,7 @@ use mathematical_predicates.omg as predicates;
 use type_declarations.omg;
 use policy_casts.omg;
 use record_casts.omg;
+use builtin_operators.omg as ops;
 use policy_operators.omg;
 use projection_embeddings.omg as projections;
 use {typed_trees_type_system_indices}/substitution.omg;
@@ -29,7 +30,6 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {source_declarations}/declaration_selection.omg as selection;
-use {typed_trees_primitive_operators_and_visibility}/primitive_operators.omg as primitive;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
 use {stage03_constructor_applications}/call_selection.omg as call_select;
@@ -38,14 +38,10 @@ use {stage03_contracts_and_signatures}/signatures_and_lifetimes.omg as sig_life;
 use {domain_casts_and_queries}/typing_queries.omg as dom_queries;
 use {stage03_local_types}/local_types.omg as local_ty;
 use {stage03_lowered_expression_index}/lowered_expression_index.omg as expr_idx;
-use {stage03_selections}/equality_preparation.omg as sel_eq;
 use {stage03_selections}/operator_calls.omg as sel_op;
 use {stage03_selections}/call_results_and_build_selections.omg as selections;
-use {stage03_type_reference_lowering}/alias_and_operand_unification.omg as ref_alias;
 use {stage03_typing_queries}/call_and_field_queries.omg as call_queries;
-use {stage03_typing_queries}/projection_spine_and_fields.omg as tq_proj;
 use {stage03_typing_queries}/result_types.omg as tq_res;
-use {stage03_undeclared_type_names}/undeclared_type_names.omg as undecl;
 use type_calls_and_items.omg as call_item;
 use type_domains_and_patterns.omg as dom_pat;
 use type_packages_and_borrows.omg as pkg_bor;
@@ -182,285 +178,6 @@ machine map_symbol_kind_to_borrow_kind(
         symbol_kind == |rside|::KIND_MACHINE -> |borrow_fac|::SYMBOL_KIND_MACHINE,
         symbol_kind == |rside|::KIND_STATE -> |borrow_fac|::SYMBOL_KIND_STATE,
         _ -> |borrow_fac|::SYMBOL_KIND_OTHER
-    }
-}
-
-// Lowering a constrained type returns its carrier. Check the actual binding
-// before making a new builtin selection, without admitting aliases or an
-// expression whose qualification is unknown from its result type.
-machine plain_integer_operand(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    parameters: @[|machines|::StateParameterNode],
-    operand: |rel|::PageHandle,
-    typed: @|tside|::TypedSyntaxSideTable,
-    address_operation: bool
-) -> bool {
-    let index: u64 = operand.arena_index as u64;
-    transition index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && index <= resolved.expr_syms.length {
-        false -> false,
-        true ->
-            match tables.expressions.nodes[index - 1] {
-                |exprs|::ExpressionNode::Integer { value,.. } -> value.has_landing,
-                |exprs|::ExpressionNode::Name { .. } -> plain_binding(tables, resolved, parameters, resolved.expr_syms[index - 1], typed, address_operation),
-                |exprs|::ExpressionNode::Member { .. } -> address_operation && plain_field(tables, resolved, operand, typed),
-                _ -> false
-            }
-    }
-
-    machine plain_binding(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        parameters: @[|machines|::StateParameterNode],
-        sym: u32,
-        typed: @|tside|::TypedSyntaxSideTable,
-        address_operation: bool
-    ) -> bool {
-        transition sym > 0 && sym <= resolved.symbol_count {
-            false -> false,
-            true -> {
-                let row: u64 = (sym - 1) as u64;
-                transition row < resolved.symbol_decl_index.length && row < resolved.symbol_kind.length {
-                    false -> false,
-                    true -> {
-                        let slot: u64 = resolved.symbol_decl_index[row] as u64;
-                        let kind: u8 = resolved.symbol_kind[row];
-                        transition {
-                            kind == |rside|::KIND_PARAMETER && slot < parameters.length -> plain_type(tables, resolved, parameters[slot].type_reference),
-                            kind == |rside|::KIND_LOCAL && slot < (tables.statements.count as u64) && slot < tables.statements.statements.length ->
-                                match tables.statements.statements[slot] {
-                                    |flow|::StatementNode::LocalData { value } ->
-                                        match address_operation && value.type_reference.arena_index == 0 {
-                                            true -> plain_field(tables, resolved, value.initial_value, typed),
-                                            false -> plain_type(tables, resolved, value.type_reference)
-                                        },
-                                    _ -> false
-                                },
-                            _ -> false
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // A record-pattern let introduces a local initialized by a field read.
-    // Its field slot is meaningful only on the page declaring that record.
-    machine plain_field(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        read: |rel|::PageHandle,
-        typed: @|tside|::TypedSyntaxSideTable
-    ) -> bool {
-        let id: u64 = read.arena_index as u64;
-        transition id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && id <= typed.member_fields.length {
-            false -> false,
-            true -> {
-                tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Member && plain_field_declaration(tables, resolved, typed.member_fields[id - 1])
-            }
-        }
-    }
-
-    machine plain_field_declaration(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        field: u32
-    ) -> bool {
-        transition field > 0 && (field as u64) <= |rside|::MAX_SYMBOLS {
-            false -> false,
-            true -> {
-                let row: u64 = (field - 1) as u64;
-                let owner: u32 = resolved.symbol_parent[row];
-                let slot: u64 = resolved.symbol_decl_index[row] as u64;
-                match {
-                    resolved.symbol_kind[row] != |rside|::KIND_FIELD || !local_record(resolved, owner) -> false,
-                    slot >= tables.data_member_count || slot >= tables.data_members.length -> false,
-                    _ ->
-                        match tables.data_members[slot] {
-                            |decl|::DataMember::Field { value } -> plain_type(tables, resolved, value.type_reference),
-                            _ -> false
-                        }
-                }
-            }
-        }
-    }
-
-    machine local_record(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        owner: u32
-    ) -> bool {
-        transition owner > 0 && (owner as u64) <= |rside|::MAX_SYMBOLS {
-            false -> false,
-            true -> {
-                let slot: u64 = (owner - 1) as u64;
-                resolved.symbol_kind[slot] == |rside|::KIND_DATA && resolved.symbol_parent[slot] == resolved.active_module
-            }
-        }
-    }
-
-    machine plain_type(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        reference: |rel|::PageHandle
-    ) -> bool {
-        let index: u64 = reference.arena_index as u64;
-        index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length
-            && tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Named && |type_declarations|::lookup_symbol_kind(
-            resolved,
-            resolved.type_syms[index - 1]
-        ) == |rside|::KIND_BUILTIN_TYPE
-    }
-}
-
-// read/bodies/expressions/binary.rs uses the address/count signature,
-// including a distinct peer carrier for anonymous literals on either side.
-machine address_arithmetic(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    parameters: @[|machines|::StateParameterNode],
-    expression: |exprs|::TableBinaryExpression,
-    scoped: bool,
-    left: u32,
-    right: u32,
-    start: u64,
-    end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) -> u32 {
-    let op: u8 = match expression.operator {
-        |exprs|::BinaryOperator::Add -> |primitive|::OP_ADD,
-        |exprs|::BinaryOperator::Subtract -> |primitive|::OP_SUB,
-        _ -> 0
-    };
-    let lhs: u8 = primitive_tag(op, left, false);
-    let rhs: u8 = primitive_tag(op, right, true);
-    let result: u8 = |primitive|::builtin_integer_result_carrier(op, lhs, rhs);
-    transition {
-        scoped || expression.policy != |numeric|::ARITH_EXACT || result == |primitive|::PRIM_NONE || !admitted(tables, resolved, parameters, expression.left, left, typed) || !admitted(tables, resolved, parameters, expression.right, right, typed) -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, left, right);
-            |tside|::TYPE_NONE
-        },
-        _ -> {
-            land(expression.left, left, lhs, typed);
-            land(expression.right, right, rhs, typed);
-            match result == |primitive|::PRIM_ADDR {
-                true -> |tside|::TYPE_ADDRESS,
-                false -> |tside|::TYPE_U64
-            }
-        }
-    }
-
-    machine primitive_tag(
-        op: u8,
-        ty: u32,
-        right: bool
-    ) -> u8 {
-        match {
-            ty == |tside|::TYPE_ADDRESS -> |primitive|::PRIM_ADDR,
-            ty == |tside|::TYPE_U64 -> |primitive|::PRIM_U64,
-            ty == |tside|::TYPE_UNTYPED_INT -> |primitive|::integer_peer_operand_carrier(op, |primitive|::PRIM_ADDR, right),
-            _ -> |primitive|::PRIM_NONE
-        }
-    }
-
-    machine admitted(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        parameters: @[|machines|::StateParameterNode],
-        operand: |rel|::PageHandle,
-        ty: u32,
-        typed: @|tside|::TypedSyntaxSideTable
-    ) -> bool {
-        let id: u64 = operand.arena_index as u64;
-        transition {
-            ty != |tside|::TYPE_UNTYPED_INT -> plain_integer_operand(tables, resolved, parameters, operand, typed, true),
-            id == 0 || id > tables.expressions.nodes.length || id > tables.expressions.count || id > typed.expr_types.length -> false,
-            _ ->
-                match tables.expressions.nodes[id - 1] {
-                    |exprs|::ExpressionNode::Integer { value,.. } -> !value.has_landing && !value.negative && !value.is_large,
-                    _ -> false
-                }
-        }
-    }
-
-    machine land(
-        operand: |rel|::PageHandle,
-        ty: u32,
-        selected: u8,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    ) {
-        let id: u64 = operand.arena_index as u64;
-        match ty == |tside|::TYPE_UNTYPED_INT && id > 0 && id <= typed.expr_types.length {
-            true -> {
-                typed.expr_types[id - 1] = match selected == |primitive|::PRIM_ADDR {
-                    true -> |tside|::TYPE_ADDRESS,
-                    false -> |tside|::TYPE_U64
-                };
-            },
-            false -> {}
-        };
-    }
-}
-
-// As in expressions/operator_calls.rs::core_application, comparing two
-// exact fixed integers does not require a common arithmetic carrier. Keep
-// address integers (width zero) and anonymous landing on the ordinary path.
-machine comparison_result(
-    tables: @|trees|::SyntaxTreeTables,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    parameters: @[|machines|::StateParameterNode],
-    left: u32,
-    right: u32,
-    expression: |exprs|::TableBinaryExpression,
-    has_scoped_operator: bool,
-    mathematical: bool,
-    span_start: u64,
-    span_end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) -> u32 {
-    let lhs: u8 = |tside|::type_kind(@typed.pool, left);
-    let rhs: u8 = |tside|::type_kind(@typed.pool, right);
-    let compatible: bool = |tside|::types_compatible(@typed.pool, left, right);
-    let accepted: bool = match {
-        // Ordinary equality must not turn a shared proof type into a runtime carrier.
-        lhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER || rhs == |tside|::TY_KIND_MATHEMATICAL_INTEGER -> mathematical,
-        // Comparisons on a policy domain require its selected operator.
-        lhs == |tside|::TY_KIND_POLICY_INTEGER || rhs == |tside|::TY_KIND_POLICY_INTEGER -> false,
-        !compatible && lhs == |tside|::TY_KIND_INT && rhs == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, left) != 0 && |tside|::type_data_b(@typed.pool, right) != 0 ->
-            |sel_op|::classify_core_binary_meaning(|sel_op|::CoreBinaryInput {
-                policy_is_exact: expression.policy == |numeric|::ARITH_EXACT,
-                has_scoped_operator: has_scoped_operator,
-                both_int_or_anon: true,
-                at_least_one_typed_int: true,
-                both_exact_policy: plain_integer_operand(tables, resolved, parameters, expression.left, typed, false) && plain_integer_operand(
-                    tables,
-                    resolved,
-                    parameters,
-                    expression.right,
-                    typed,
-                    false
-                ),
-                is_comparison: true,
-                ..
-            }) == |sel_op|::CORE_MEANING_BUILTIN,
-        expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual -> {
-            let pair: |sel_eq|::EqualityOperandPairOutcome = |call_item|::classify_equality_pair_canonical(
-                left,
-                right,
-                lhs == |tside|::TY_KIND_DATA,
-                rhs == |tside|::TY_KIND_DATA,
-                false,
-                left == right
-            );
-            compatible && pair.action != |sel_eq|::EQ_OPERAND_PAIR_MISMATCH
-        },
-        _ -> compatible && |tside|::is_numeric_type(@typed.pool, left)
-    };
-    match accepted {
-        true -> |tside|::TYPE_BOOL,
-        false -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left, right);
-            |tside|::TYPE_NONE
-        }
     }
 }
 
@@ -1997,7 +1714,7 @@ machine check_pattern(
                                 policy: |numeric|::ARITH_EXACT,
                                 ..
                             };
-                            _ = comparison_result(
+                            _ = |ops|::comparison(
                                 tables,
                                 resolved,
                                 parameters,
@@ -2977,19 +2694,19 @@ machine finish_expression_type(
                                         }
                                     },
                                 |exprs|::BinaryOperator::Equal ->
-                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
+                                    |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::NotEqual ->
-                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
+                                    |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::Less ->
-                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
+                                    |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::LessOrEqual ->
-                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
+                                    |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::Greater ->
-                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
+                                    |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::GreaterOrEqual ->
-                                    comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
+                                    |ops|::comparison(tables, resolved, parameters, left_ty, right_ty, expression, scoped, math, span_start, span_end, typed),
                                 _ if left_ty == |tside|::TYPE_ADDRESS || right_ty == |tside|::TYPE_ADDRESS ->
-                                    address_arithmetic(tables, resolved, parameters, expression, scoped, left_ty, right_ty, span_start, span_end, typed),
+                                    |ops|::address(tables, resolved, parameters, expression, scoped, left_ty, right_ty, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::ShiftLeft ->
                                     match |tside|::is_int_type(@typed.pool, left_ty) && |tside|::is_int_type(@typed.pool, right_ty) {
                                         true -> left_ty,
@@ -4474,153 +4191,6 @@ public machine type_machine_body(
                     false -> {}
                 };
                 drain_nested_bodies(source, tables, resolved, parameters, clauses, body_stack, typed, fuel - 1u64)
-            }
-        }
-    }
-}
-
-// Validates a spelled type path and nested type-reference nodes fail-closed via
-// canonical `stage03_undeclared_type_names`.
-public machine validate_undeclared_type_path(
-    spelled_path: @[u8],
-    lookup_not_found: bool,
-    type_ref_nodes: @[|undecl|::TypeRefNode],
-    root_index: u64,
-    span_start: u64,
-    span_end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
-    let should_refuse: bool = |undecl|::should_record_undeclared_type_refusal(span_start, span_end, spelled_path, lookup_not_found);
-    transition should_refuse {
-        true -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNDECLARED_TYPE, span_start, span_end, 0u32, 0u32);
-            false
-        },
-        false -> {
-            transition type_ref_nodes.length == 0u64 {
-                true -> true,
-                false -> {
-                    let unresolved: |undecl|::UnresolvedTypeResult = |undecl|::find_unresolved_type_name(type_ref_nodes, root_index);
-                    transition unresolved.found {
-                        true -> {
-                            |tside|::record_refusal(
-                                typed,
-                                |tside|::TYPE_REFUSAL_UNDECLARED_TYPE,
-                                span_start,
-                                span_end,
-                                clamp_u64_to_u32(unresolved.name_id),
-                                0u32
-                            );
-                            false
-                        },
-                        false -> true
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Validates type-alias application arguments and inferred type parameter binding
-// fail-closed via canonical `stage03_type_reference_lowering`.
-public machine validate_type_alias_arguments(
-    expected_type_count: u32,
-    expected_lifetime_count: u32,
-    actual_lifetime_count: u32,
-    argument_rows: @[|ref_alias|::AliasArgumentCheckRow],
-    inferred_slots: @mutable [|ref_alias|::InferredParameterSlot],
-    bind_parameter_symbol: u32,
-    actual_type_handle: u32,
-    actual_type_identity: u64,
-    span_start: u64,
-    span_end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) -> bool {
-    let check_status: u32 = |ref_alias|::validate_type_alias_application_arguments(
-        expected_type_count,
-        expected_lifetime_count,
-        actual_lifetime_count,
-        argument_rows
-    );
-    transition check_status != |ref_alias|::ALIAS_CHECK_VALID {
-        true -> {
-            let refusal_kind: u8 = match check_status == |ref_alias|::ALIAS_CHECK_ARITY_MISMATCH {
-                true -> |tside|::TYPE_REFUSAL_ARITY_MISMATCH,
-                false -> |tside|::TYPE_REFUSAL_TYPE_MISMATCH
-            };
-            |tside|::record_refusal(typed, refusal_kind, span_start, span_end, check_status, expected_type_count);
-            false
-        },
-        false -> {
-            transition inferred_slots.length == 0u64 || bind_parameter_symbol == 0u32 {
-                true -> true,
-                false -> {
-                    let bind_status: u32 = |ref_alias|::bind_inferred_type_argument(
-                        inferred_slots,
-                        bind_parameter_symbol,
-                        actual_type_handle,
-                        actual_type_identity
-                    );
-                    transition bind_status == |ref_alias|::BIND_RESULT_CONFLICTING_TYPE {
-                        true -> {
-                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, bind_parameter_symbol, actual_type_handle);
-                            false
-                        },
-                        false -> true
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Validate projection spine resolution and unique conformance requirement lookup.
-public machine validate_projection_and_conformance_query(
-    projection_exprs: @[|tq_proj|::ProjectionExpressionNode],
-    projection_types: @[|tq_proj|::ProjectionTypeNode],
-    projection_fields: @[|tq_proj|::ProjectionFieldRow],
-    target_expression: u32,
-    check_conformance_req: bool,
-    requirements: @[|tq_res|::TraitRequirementRow],
-    parent_edges: @[|tq_res|::TraitReqParentEdge],
-    root_trait: u32,
-    target_name_hash: u64,
-    span_start: u64,
-    span_end: u64,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) -> u32 {
-    let resolved_projection: u32 = match projection_exprs.length > 0u64 {
-        true -> {
-            mutable spine_stack: [u32; 32];
-            |tq_proj|::resolve_projection_spine_type(projection_exprs, projection_types, projection_fields, target_expression, @mutable spine_stack[..])
-        },
-        false -> 0u32
-    };
-    transition projection_exprs.length > 0u64 && resolved_projection == |tq_proj|::PROJECTION_ABSENT {
-        true -> {
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, span_start, span_end, target_expression, 0u32);
-            0u32
-        },
-        false -> {
-            transition !check_conformance_req {
-                true -> resolved_projection,
-                false -> {
-                    mutable visited_scratch: [u32; 32];
-                    let req_result: |tq_res|::UniqueRequirementResult = |tq_res|::select_unique_conformance_requirement(
-                        requirements,
-                        parent_edges,
-                        root_trait,
-                        target_name_hash,
-                        @mutable visited_scratch[..]
-                    );
-                    transition req_result.found_unique {
-                        true -> req_result.return_type,
-                        false -> {
-                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span_start, span_end, root_trait, 0u32);
-                            0u32
-                        }
-                    }
-                }
             }
         }
     }
