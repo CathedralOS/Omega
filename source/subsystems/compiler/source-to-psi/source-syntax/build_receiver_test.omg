@@ -49,6 +49,7 @@ public machine test_build_receiver_distinguishes_the_loan_from_plan_storage()
     crashes? Trap
 {
     verify("machine build<'a>(b: @'a mutable BuildPlan) {}", true, |admission|::RECEIVER_OK);
+    verify("machine build(b: Borrow) {} data Borrow = @mutable BuildPlan;", true, |admission|::RECEIVER_OK);
     verify("machine build<'a>(b: @mutable BuildPlan<'a>) {}", true, |admission|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN);
 }
 

@@ -5,6 +5,7 @@ use source-syntax/resolve_source_batch.omg as resolve;
 use {stage07_build_custody}/receiver.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/types.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 
 public data Admission [copy] {
@@ -107,25 +108,54 @@ machine admit_machine(
             let index: u64 = |typed|::type_data_a(@info.pool, signature) as u64;
             transition |typed|::type_kind(@info.pool, signature) == |typed|::TY_KIND_MACHINE && |typed|::type_data_b(@info.pool, signature) == 1
                     && index < info.pool.args.length && index < (info.pool.args_count as u64) {
-                true -> validate_parameter(entry, @info.pool, info.pool.args[index], resolved.build_plan),
+                true ->
+                    validate_parameter(
+                        entry,
+                        @info.pool,
+                        info.pool.args[index],
+                        resolved.build_plan,
+                        names_plan(@roots.tables.type_references, parameter, page.generation)
+                    ),
                 false -> |receiver|::source_receiver(entry, @empty[..])
             }
         }
     }
 }
 
-// Stage 03 resolves aliases before the receiver check. An explicit
-// application such as BuildPlan<'a> shares the declaration's symbol but
-// binds its storage at the entry instead of leaving it to the host.
+// Stage 03 interns BuildPlan and BuildPlan<'a> alike. Check the original
+// spelling of the referee before using the resolved symbol for identity.
+// A named alias may also stand for the entire mutable borrow.
+machine names_plan(
+    table: @|types|::TypeReferenceTable,
+    parameter: |machines|::StateParameterNode,
+    generation: u32
+) -> bool {
+    let index: u64 = parameter.type_reference.arena_index as u64;
+    transition {
+        parameter.type_reference.generation != generation || index == 0 || index > table.count || index > table.nodes.length -> false,
+        _ ->
+            match table.nodes[index - 1] {
+                |types|::TypeReferenceNode::Named { .. } -> true,
+                |types|::TypeReferenceNode::Reference { referee,.. } -> {
+                    let target: u64 = referee.arena_index as u64;
+                    referee.generation == generation && target > 0 && target <= table.count && target <= table.nodes.length && table.nodes[target -1] in |types|::TypeReferenceNode::Named
+                },
+                _ -> false
+            }
+    }
+}
+
 machine validate_parameter(
     entry: |receiver|::SourceMachineEntry,
     pool: @|typed|::TypePool,
     ty: u32,
-    plan: u32
+    plan: u32,
+    named: bool
 ) -> |receiver|::SourceReceiverOutcome {
     let mutable_borrow: bool = |typed|::type_kind(pool, ty) == |typed|::TY_KIND_REFERENCE && |typed|::type_data_b(pool, ty) == |typed|::REF_ACCESS_MUTABLE;
     let referee: u32 = |typed|::type_data_a(pool, ty);
-    let named: bool = |typed|::type_kind(pool, referee) == |typed|::TY_KIND_DATA;
+    let kind: u8 = |typed|::type_kind(pool, referee);
+    let nominal: bool = kind == |typed|::TY_KIND_DATA || kind == |typed|::TY_KIND_GENERIC_INSTANCE;
     let symbol: u32 = |typed|::type_data_a(pool, referee);
     let refs: [|receiver|::TypeRefEntry; 2] = [
         |receiver|::TypeRefEntry {
@@ -138,7 +168,7 @@ machine validate_parameter(
             ..
         },
         |receiver|::TypeRefEntry {
-            kind: match named {
+            kind: match named && nominal {
                 true -> |receiver|::TYPE_REF_NAMED,
                 false -> |receiver|::TYPE_REF_OTHER
             },
