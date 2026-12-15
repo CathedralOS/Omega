@@ -297,7 +297,7 @@ machine require_known_services_slice(
                 false ->
                     match has_service(services, service_ids[start], 0u64) {
                         false -> ERR_UNKNOWN_SERVICE,
-                        true -> require_known_services_slice(services, service_ids, start +% 1u64, rem - 1u64)
+                        true -> require_known_services_slice(services, service_ids, start + 1u64, rem - 1u64)
                     }
             }
     }
@@ -325,9 +325,9 @@ machine check_routes_strictly_increasing(
                         true ->
                             match k <= prev_key {
                                 true -> false,
-                                false -> check_routes_strictly_increasing(routes, start +% 1u64, rem - 1u64, true, k)
+                                false -> check_routes_strictly_increasing(routes, start + 1u64, rem - 1u64, true, k)
                             },
-                        false -> check_routes_strictly_increasing(routes, start +% 1u64, rem - 1u64, true, k)
+                        false -> check_routes_strictly_increasing(routes, start + 1u64, rem - 1u64, true, k)
                     }
                 }
             }
@@ -353,7 +353,7 @@ machine check_route_identities(
                         true ->
                             match r.callable_id_present {
                                 false -> false,
-                                true -> check_route_identities(routes, start +% 1u64, rem - 1u64)
+                                true -> check_route_identities(routes, start + 1u64, rem - 1u64)
                             }
                     }
                 }
@@ -491,9 +491,9 @@ machine slice_is_strictly_increasing(
                         true ->
                             match v <= prev {
                                 true -> false,
-                                false -> slice_is_strictly_increasing(items, start +% 1u64, rem - 1u64, true, v)
+                                false -> slice_is_strictly_increasing(items, start + 1u64, rem - 1u64, true, v)
                             },
-                        false -> slice_is_strictly_increasing(items, start +% 1u64, rem - 1u64, true, v)
+                        false -> slice_is_strictly_increasing(items, start + 1u64, rem - 1u64, true, v)
                     }
                 }
             }
@@ -520,7 +520,7 @@ machine slices_equal_u64(
                         false ->
                             match a[a_start] == b[b_start] {
                                 false -> false,
-                                true -> slices_equal_u64(a, a_start +% 1u64, b, b_start +% 1u64, rem - 1u64)
+                                true -> slices_equal_u64(a, a_start + 1u64, b, b_start + 1u64, rem - 1u64)
                             }
                     }
             }
@@ -543,9 +543,39 @@ machine slice_contains_u64(
                 false ->
                     match items[start] == needle {
                         true -> true,
-                        false -> slice_contains_u64(items, start +% 1u64, rem - 1u64, needle)
+                        false -> slice_contains_u64(items, start + 1u64, rem - 1u64, needle)
                     }
             }
+    }
+}
+
+machine sorted_slice_contains_u64(
+    items: @[u64],
+    low: u64,
+    span: u64,
+    needle: u64
+) -> bool
+    requires low <= items.length && span <= items.length - low
+    terminates by span
+{
+    transition span == 0u64 {
+        true -> false,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            transition half <= span_m1 && half < items.length - low {
+                false -> false,
+                true -> {
+                    let mid: u64 = low + half;
+                    let v: u64 = items[mid];
+                    transition {
+                        v == needle -> true,
+                        v < needle -> sorted_slice_contains_u64(items, mid + 1u64, span_m1 - half, needle),
+                        _ -> sorted_slice_contains_u64(items, low, half, needle)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -557,6 +587,7 @@ machine all_in_ceiling(
     ceil_start: u64,
     ceil_count: u64
 ) -> bool
+    requires ceil_start <= ceil.length && ceil_count <= ceil.length - ceil_start
     terminates by rem
 {
     match rem == 0u64 {
@@ -565,9 +596,9 @@ machine all_in_ceiling(
             match src_start >= src.length {
                 true -> false,
                 false ->
-                    match slice_contains_u64(ceil, ceil_start, ceil_count, src[src_start]) {
+                    match sorted_slice_contains_u64(ceil, ceil_start, ceil_count, src[src_start]) {
                         false -> false,
-                        true -> all_in_ceiling(src, src_start +% 1u64, rem - 1u64, ceil, ceil_start, ceil_count)
+                        true -> all_in_ceiling(src, src_start + 1u64, rem - 1u64, ceil, ceil_start, ceil_count)
                     }
             }
     }
@@ -594,12 +625,12 @@ machine all_covered_by_union(
                 false -> {
                     let needle: u64 = ceil[ceil_start];
                     match slice_contains_u64(fixed, fixed_start, fixed_count, needle) {
-                        true -> all_covered_by_union(ceil, ceil_start +% 1u64, rem - 1u64, fixed, fixed_start, fixed_count, upper, upper_start, upper_count),
+                        true -> all_covered_by_union(ceil, ceil_start + 1u64, rem - 1u64, fixed, fixed_start, fixed_count, upper, upper_start, upper_count),
                         false ->
                             match slice_contains_u64(upper, upper_start, upper_count, needle) {
                                 false -> false,
                                 true ->
-                                    all_covered_by_union(ceil, ceil_start +% 1u64, rem - 1u64, fixed, fixed_start, fixed_count, upper, upper_start, upper_count)
+                                    all_covered_by_union(ceil, ceil_start + 1u64, rem - 1u64, fixed, fixed_start, fixed_count, upper, upper_start, upper_count)
                             }
                     }
                 }
@@ -647,15 +678,19 @@ machine reach_union_matches_ceiling_general(
     ceil_count: u64
 ) -> bool {
     // sorted_dedup(fixed U upper) == ceil iff ceil is strictly increasing and set-equal to fixed U upper.
-    match slice_is_strictly_increasing(ceil, ceil_start, ceil_count, false, 0u64) {
+    match ceil_start <= ceil.length && ceil_count <= ceil.length - ceil_start {
         false -> false,
         true ->
-            match all_in_ceiling(fixed, fixed_start, fixed_count, ceil, ceil_start, ceil_count) {
+            match slice_is_strictly_increasing(ceil, ceil_start, ceil_count, false, 0u64) {
                 false -> false,
                 true ->
-                    match all_in_ceiling(upper, upper_start, upper_count, ceil, ceil_start, ceil_count) {
+                    match all_in_ceiling(fixed, fixed_start, fixed_count, ceil, ceil_start, ceil_count) {
                         false -> false,
-                        true -> all_covered_by_union(ceil, ceil_start, ceil_count, fixed, fixed_start, fixed_count, upper, upper_start, upper_count)
+                        true ->
+                            match all_in_ceiling(upper, upper_start, upper_count, ceil, ceil_start, ceil_count) {
+                                false -> false,
+                                true -> all_covered_by_union(ceil, ceil_start, ceil_count, fixed, fixed_start, fixed_count, upper, upper_start, upper_count)
+                            }
                     }
             }
     }
@@ -786,17 +821,15 @@ machine validate_boundary_requires_loop(
                 false -> {
                     let req: BoundaryQualClause = clauses[start];
                     let arg_idx: u64 = req.argument_index as u64;
-                    let span_ok: bool = match boundary.struct_param_start <= params.length {
-                        false -> false,
-                        true -> boundary.struct_param_count <= params.length - boundary.struct_param_start
-                    };
-                    match !span_ok || arg_idx >= boundary.struct_param_count {
-                        true -> ERR_BOUNDARY_REQ_ARG_INDEX,
-                        false -> {
-                            let p_pos: u64 = boundary.struct_param_start +% arg_idx;
-                            match p_pos >= params.length {
-                                true -> ERR_BOUNDARY_REQ_ARG_INDEX,
-                                false -> {
+                    let param_start: u64 = boundary.struct_param_start;
+                    let param_count: u64 = boundary.struct_param_count;
+                    match param_start <= params.length {
+                        false -> ERR_BOUNDARY_REQ_ARG_INDEX,
+                        true -> {
+                            let tail: @[BoundaryParam] = @params[param_start..];
+                            match param_count <= tail.length && arg_idx < param_count {
+                                false -> ERR_BOUNDARY_REQ_ARG_INDEX,
+                                true -> {
                                     let d_lookup: LookupResult = find_domain(domains, req.domain_id, 0u64);
                                     match d_lookup.found {
                                         false -> ERR_BOUNDARY_REQ_DOMAIN,
@@ -816,7 +849,7 @@ machine validate_boundary_requires_loop(
                                                                         domains,
                                                                         params,
                                                                         clauses,
-                                                                        start +% 1u64,
+                                                                        start + 1u64,
                                                                         rem - 1u64
                                                                     )
                                                             }
@@ -851,18 +884,16 @@ machine validate_boundary_normal_quals_loop(
                 false -> {
                     let guar: BoundaryQualClause = clauses[start];
                     let arg_idx: u64 = guar.argument_index as u64;
-                    let span_ok: bool = match boundary.struct_param_start <= params.length {
-                        false -> false,
-                        true -> boundary.struct_param_count <= params.length - boundary.struct_param_start
-                    };
-                    match !span_ok || arg_idx >= boundary.struct_param_count {
-                        true -> ERR_BOUNDARY_GUAR_ARG_INDEX,
-                        false -> {
-                            let p_pos: u64 = boundary.struct_param_start +% arg_idx;
-                            match p_pos >= params.length {
-                                true -> ERR_BOUNDARY_GUAR_ARG_INDEX,
-                                false -> {
-                                    let param: BoundaryParam = params[p_pos];
+                    let param_start: u64 = boundary.struct_param_start;
+                    let param_count: u64 = boundary.struct_param_count;
+                    match param_start <= params.length {
+                        false -> ERR_BOUNDARY_GUAR_ARG_INDEX,
+                        true -> {
+                            let tail: @[BoundaryParam] = @params[param_start..];
+                            match param_count <= tail.length && arg_idx < param_count && arg_idx < tail.length {
+                                false -> ERR_BOUNDARY_GUAR_ARG_INDEX,
+                                true -> {
+                                    let param: BoundaryParam = tail[arg_idx];
                                     let d_lookup: LookupResult = find_domain(domains, guar.domain_id, 0u64);
                                     match d_lookup.found {
                                         false -> ERR_BOUNDARY_GUAR_DOMAIN,
@@ -885,7 +916,7 @@ machine validate_boundary_normal_quals_loop(
                                                                                 domains,
                                                                                 params,
                                                                                 clauses,
-                                                                                start +% 1u64,
+                                                                                start + 1u64,
                                                                                 rem - 1u64
                                                                             )
                                                                     }
@@ -966,66 +997,81 @@ public machine validate_boundary_machine(
     fixed_reaches: @[u64],
     sync_entries: @[u64]
 ) -> u32 {
-    match boundary.owner_id_present {
-        false -> ERR_BOUNDARY_OWNER_IDENTITY,
-        true -> {
-            let attach_kind_ok: bool = match boundary.has_attachment {
-                false -> true,
-                true -> boundary.kind == BOUNDARY_KIND_MACHINE
-            };
-            match attach_kind_ok {
-                false -> ERR_BOUNDARY_INVALID_ATTACHMENT,
-                true -> {
-                    let attach_type_ok: bool = match boundary.has_attachment {
-                        false -> true,
-                        true -> has_structural_type(known_types, boundary.attachment_type)
-                    };
-                    match attach_type_ok {
-                        false -> ERR_BOUNDARY_UNKNOWN_ATTACHMENT,
+    match boundary.kind > BOUNDARY_KIND_OTHER {
+        true -> ERR_BOUNDARY_INVALID_ATTACHMENT,
+        false ->
+            match boundary.role > BOUNDARY_ROLE_CONTRACT_EVIDENCE {
+                true -> ERR_PROVIDER_NON_CALLABLE_ROLE,
+                false ->
+                    match boundary.owner_id_present {
+                        false -> ERR_BOUNDARY_OWNER_IDENTITY,
                         true -> {
-                            let result_type_ok: bool = match boundary.has_structural_result {
+                            let attach_kind_ok: bool = match boundary.has_attachment {
                                 false -> true,
-                                true -> has_structural_type(known_types, boundary.result_structural_type)
+                                true -> boundary.kind == BOUNDARY_KIND_MACHINE
                             };
-                            match result_type_ok {
-                                false -> ERR_BOUNDARY_RESULT_TYPE,
-                                true ->
-                                    match boundary.param_order_valid {
-                                        false -> ERR_BOUNDARY_PARAM_ORDER,
+                            match attach_kind_ok {
+                                false -> ERR_BOUNDARY_INVALID_ATTACHMENT,
+                                true -> {
+                                    let attach_type_ok: bool = match boundary.has_attachment {
+                                        false -> true,
+                                        true -> has_structural_type(known_types, boundary.attachment_type)
+                                    };
+                                    match attach_type_ok {
+                                        false -> ERR_BOUNDARY_UNKNOWN_ATTACHMENT,
                                         true -> {
-                                            let req_code: u32 = validate_boundary_requires_loop(
-                                                boundary,
-                                                domains,
-                                                params,
-                                                req_clauses,
-                                                boundary.req_start,
-                                                boundary.req_count
-                                            );
-                                            match req_code == OK {
-                                                false -> req_code,
-                                                true -> {
-                                                    let norm_code: u32 = validate_boundary_normal_quals_loop(
-                                                        boundary,
-                                                        domains,
-                                                        params,
-                                                        norm_clauses,
-                                                        boundary.norm_start,
-                                                        boundary.norm_count
-                                                    );
-                                                    match norm_code == OK {
-                                                        false -> norm_code,
-                                                        true -> validate_boundary_tail(boundary, services, pub_ceilings, fixed_reaches, sync_entries)
+                                            let result_type_ok: bool = match boundary.has_structural_result {
+                                                false -> true,
+                                                true -> has_structural_type(known_types, boundary.result_structural_type)
+                                            };
+                                            match result_type_ok {
+                                                false -> ERR_BOUNDARY_RESULT_TYPE,
+                                                true ->
+                                                    match boundary.param_order_valid {
+                                                        false -> ERR_BOUNDARY_PARAM_ORDER,
+                                                        true -> {
+                                                            let req_code: u32 = validate_boundary_requires_loop(
+                                                                boundary,
+                                                                domains,
+                                                                params,
+                                                                req_clauses,
+                                                                boundary.req_start,
+                                                                boundary.req_count
+                                                            );
+                                                            match req_code == OK {
+                                                                false -> req_code,
+                                                                true -> {
+                                                                    let norm_code: u32 = validate_boundary_normal_quals_loop(
+                                                                        boundary,
+                                                                        domains,
+                                                                        params,
+                                                                        norm_clauses,
+                                                                        boundary.norm_start,
+                                                                        boundary.norm_count
+                                                                    );
+                                                                    match norm_code == OK {
+                                                                        false -> norm_code,
+                                                                        true ->
+                                                                            validate_boundary_tail(
+                                                                                boundary,
+                                                                                services,
+                                                                                pub_ceilings,
+                                                                                fixed_reaches,
+                                                                                sync_entries
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
                                                     }
-                                                }
                                             }
                                         }
                                     }
+                                }
                             }
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -1056,7 +1102,7 @@ machine struct_params_match(
                                 true ->
                                     match bp.structural_type == mp.structural_type {
                                         false -> false,
-                                        true -> struct_params_match(b_params, b_start +% 1u64, m_params, m_start +% 1u64, rem - 1u64)
+                                        true -> struct_params_match(b_params, b_start + 1u64, m_params, m_start + 1u64, rem - 1u64)
                                     }
                             }
                         }
@@ -1065,7 +1111,7 @@ machine struct_params_match(
     }
 }
 
-machine has_any_non_truth(
+machine all_truth_in_slice(
     props: @[u64],
     start: u64,
     rem: u64
@@ -1073,14 +1119,14 @@ machine has_any_non_truth(
     terminates by rem
 {
     match rem == 0u64 {
-        true -> false,
+        true -> start <= props.length,
         false ->
             match start >= props.length {
                 true -> false,
                 false ->
-                    match props[start] != PROP_TRUTH {
-                        true -> true,
-                        false -> has_any_non_truth(props, start +% 1u64, rem - 1u64)
+                    match props[start] == PROP_TRUTH {
+                        false -> false,
+                        true -> all_truth_in_slice(props, start + 1u64, rem - 1u64)
                     }
             }
     }
@@ -1104,11 +1150,11 @@ machine all_non_truth_contained(
                 false -> {
                     let p: u64 = needles[n_start];
                     match p == PROP_TRUTH {
-                        true -> all_non_truth_contained(needles, n_start +% 1u64, n_rem - 1u64, haystack, h_start, h_count),
+                        true -> all_non_truth_contained(needles, n_start + 1u64, n_rem - 1u64, haystack, h_start, h_count),
                         false ->
                             match slice_contains_u64(haystack, h_start, h_count, p) {
                                 false -> false,
-                                true -> all_non_truth_contained(needles, n_start +% 1u64, n_rem - 1u64, haystack, h_start, h_count)
+                                true -> all_non_truth_contained(needles, n_start + 1u64, n_rem - 1u64, haystack, h_start, h_count)
                             }
                     }
                 }
@@ -1184,7 +1230,7 @@ machine validate_provider_scalar_clauses(
 ) -> u32 {
     // Fast path: empty boundary scalar_requires -> machine may only carry Truth obligations.
     let reqs_ok: bool = match boundary.scalar_req_count == 0u64 {
-        true -> !has_any_non_truth(machine_checked_reqs, machine_decl.checked_req_start, machine_decl.checked_req_count),
+        true -> all_truth_in_slice(machine_checked_reqs, machine_decl.checked_req_start, machine_decl.checked_req_count),
         false ->
             all_non_truth_contained(
                 machine_checked_reqs,
@@ -1231,7 +1277,7 @@ machine all_present_bool(
                 false ->
                     match flags[start] {
                         false -> false,
-                        true -> all_present_bool(flags, start +% 1u64, rem - 1u64)
+                        true -> all_present_bool(flags, start + 1u64, rem - 1u64)
                     }
             }
     }
@@ -1254,7 +1300,7 @@ machine check_sig_param_domains(
                     let d: LookupResult = find_domain(domains, quals[start], 0u64);
                     match d.found {
                         false -> ERR_PROVIDER_SIG_UNKNOWN_DOMAIN,
-                        true -> check_sig_param_domains(domains, quals, start +% 1u64, rem - 1u64)
+                        true -> check_sig_param_domains(domains, quals, start + 1u64, rem - 1u64)
                     }
                 }
             }
@@ -1284,7 +1330,7 @@ machine check_provider_sig_params(
                             let d_code: u32 = check_sig_param_domains(domains, sig_quals, sp.qual_start, sp.qual_count);
                             match d_code == OK {
                                 false -> d_code,
-                                true -> check_provider_sig_params(known_types, domains, sig_params, sig_quals, start +% 1u64, rem - 1u64)
+                                true -> check_provider_sig_params(known_types, domains, sig_params, sig_quals, start + 1u64, rem - 1u64)
                             }
                         }
                     }

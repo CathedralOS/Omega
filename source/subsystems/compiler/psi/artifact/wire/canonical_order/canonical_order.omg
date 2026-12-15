@@ -120,9 +120,9 @@ machine strictly_increasing_u64_loop(
                         true ->
                             match v <= prev {
                                 true -> false,
-                                false -> strictly_increasing_u64_loop(items, start +% 1u64, rem - 1u64, true, v)
+                                false -> strictly_increasing_u64_loop(items, start + 1u64, rem - 1u64, true, v)
                             },
-                        false -> strictly_increasing_u64_loop(items, start +% 1u64, rem - 1u64, true, v)
+                        false -> strictly_increasing_u64_loop(items, start + 1u64, rem - 1u64, true, v)
                     }
                 }
             }
@@ -362,7 +362,7 @@ machine validate_float_proj_loop(
                                 false ->
                                     match sid == next_source_id {
                                         false -> ERR_FLOAT_PROJECTION_DENSE,
-                                        true -> validate_float_proj_loop(rows, idx + 1u64, next_source_id +% 1u64)
+                                        true -> validate_float_proj_loop(rows, idx + 1u64, sid + 1u64)
                                     }
                             }
                         }
@@ -400,9 +400,9 @@ machine obs_strictly_increasing(
                         true ->
                             match k <= prev_key {
                                 true -> false,
-                                false -> obs_strictly_increasing(items, start +% 1u64, rem - 1u64, true, k)
+                                false -> obs_strictly_increasing(items, start + 1u64, rem - 1u64, true, k)
                             },
-                        false -> obs_strictly_increasing(items, start +% 1u64, rem - 1u64, true, k)
+                        false -> obs_strictly_increasing(items, start + 1u64, rem - 1u64, true, k)
                     }
                 }
             }
@@ -425,7 +425,7 @@ machine slice_contains_u64(
                 false ->
                     match items[start] == needle {
                         true -> true,
-                        false -> slice_contains_u64(items, start +% 1u64, rem - 1u64, needle)
+                        false -> slice_contains_u64(items, start + 1u64, rem - 1u64, needle)
                     }
             }
     }
@@ -449,7 +449,7 @@ machine slice_contains_obs(
                     let it: ObsQualItem = items[start];
                     match it.sort_key == key && it.domain_id == domain {
                         true -> true,
-                        false -> slice_contains_obs(items, start +% 1u64, rem - 1u64, key, domain)
+                        false -> slice_contains_obs(items, start + 1u64, rem - 1u64, key, domain)
                     }
                 }
             }
@@ -482,7 +482,7 @@ machine check_obs_subset(
                     };
                     match ok {
                         false -> false,
-                        true -> check_obs_subset(whole, w_start, w_count, proj, p_start, p_count, obs, o_start +% 1u64, o_rem - 1u64)
+                        true -> check_obs_subset(whole, w_start, w_count, proj, p_start, p_count, obs, o_start + 1u64, o_rem - 1u64)
                     }
                 }
             }
@@ -500,16 +500,20 @@ public machine validate_input_observation_order(
     o_start: u64,
     o_count: u64
 ) -> u32 {
-    // Fast path: empty observations.
-    match o_count == 0u64 {
-        true -> OK,
+    match o_start > obs.length {
+        true -> ERR_INPUT_OBSERVATION,
         false ->
-            match obs_strictly_increasing(obs, o_start, o_count, false, 0u64) {
-                false -> ERR_INPUT_OBSERVATION,
-                true ->
-                    match check_obs_subset(whole, w_start, w_count, proj, p_start, p_count, obs, o_start, o_count) {
+            // Fast path: empty observations.
+            match o_count == 0u64 {
+                true -> OK,
+                false ->
+                    match obs_strictly_increasing(obs, o_start, o_count, false, 0u64) {
                         false -> ERR_INPUT_OBSERVATION,
-                        true -> OK
+                        true ->
+                            match check_obs_subset(whole, w_start, w_count, proj, p_start, p_count, obs, o_start, o_count) {
+                                false -> ERR_INPUT_OBSERVATION,
+                                true -> OK
+                            }
                     }
             }
     }

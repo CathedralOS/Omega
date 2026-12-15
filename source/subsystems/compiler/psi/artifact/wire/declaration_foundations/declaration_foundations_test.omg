@@ -394,6 +394,76 @@ public machine test_boundary_and_provider()
         ),
         |df|::ERR_PROVIDER_REQUIRES_BEYOND
     );
+
+    // Negative twin: empty boundary scalar requires must fail closed when machine checked_req_start is out of bounds.
+    mutable m_oob_reqs: |df|::MachineDecl = machines[0u64];
+    m_oob_reqs.checked_req_start = 10u64;
+    m_oob_reqs.checked_req_count = 1u64;
+    assert_eq_u32(
+        |df|::validate_provider_scalar_contract(
+            b_empty,
+            m_oob_reqs,
+            @scalar_params[..],
+            @scalar_params[..],
+            @params[..],
+            @params[..],
+            @empty_u64[..],
+            @m_reqs_ok[..],
+            @empty_u64[..],
+            @empty_u64[..]
+        ),
+        |df|::ERR_PROVIDER_REQUIRES_BEYOND
+    );
+    m_oob_reqs.checked_req_count = 0u64;
+    assert_eq_u32(
+        |df|::validate_provider_scalar_contract(
+            b_empty,
+            m_oob_reqs,
+            @scalar_params[..],
+            @scalar_params[..],
+            @params[..],
+            @params[..],
+            @empty_u64[..],
+            @m_reqs_ok[..],
+            @empty_u64[..],
+            @empty_u64[..]
+        ),
+        |df|::ERR_PROVIDER_REQUIRES_BEYOND
+    );
+
+    // Negative twin: unknown boundary kind and role fail closed in validate_boundary_machine.
+    let b_bad_kind: |df|::BoundaryDecl = make_boundary(8u64, 56u64, 99u8, |df|::BOUNDARY_ROLE_CALLABLE);
+    assert_eq_u32(
+        |df|::validate_boundary_machine(
+            b_bad_kind,
+            @known_types[..],
+            @domains[..],
+            @services[..],
+            @params[..],
+            @reqs[..],
+            @reqs[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            @empty_u64[..]
+        ),
+        |df|::ERR_BOUNDARY_INVALID_ATTACHMENT
+    );
+    let b_bad_role: |df|::BoundaryDecl = make_boundary(9u64, 57u64, |df|::BOUNDARY_KIND_TRAIT, 99u8);
+    assert_eq_u32(
+        |df|::validate_boundary_machine(
+            b_bad_role,
+            @known_types[..],
+            @domains[..],
+            @services[..],
+            @params[..],
+            @reqs[..],
+            @reqs[..],
+            @empty_u64[..],
+            @empty_u64[..],
+            @empty_u64[..]
+        ),
+        |df|::ERR_PROVIDER_NON_CALLABLE_ROLE
+    );
 }
 
 public machine test_service_graph_precedes_root_reach()
