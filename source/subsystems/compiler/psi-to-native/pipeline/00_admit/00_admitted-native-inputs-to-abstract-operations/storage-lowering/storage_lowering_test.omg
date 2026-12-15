@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -62,6 +61,10 @@ machine test_borrowed_window_root_and_store_loan()
     assert_true(|storage_lowering|::admit_window_store_loan(|storage_lowering|::WINDOW_ROOT_OWNED_RESULT, 0u64, false, false));
     assert_true(!|storage_lowering|::admit_window_store_loan(|storage_lowering|::WINDOW_ROOT_OWNED_RESULT, 1u64, false, false));
     assert_true(|storage_lowering|::admit_window_store_loan(|storage_lowering|::WINDOW_ROOT_PARAMETER, 0u64, false, false));
+    // Unknown window root kind and unknown required/place access tags are rejected.
+    assert_true(!|storage_lowering|::admit_window_store_loan(4u8, 0u64, false, false));
+    assert_true(!|storage_lowering|::admit_window_store_loan(4u8, 1u64, true, false));
+    assert_true(|storage_lowering|::admit_borrowed_window_root(owned_entry_place, 4u8) == |storage_lowering|::WINDOW_ROOT_REJECTED);
 }
 
 machine test_scalar_store_destination_opened_contracts_and_readability()
@@ -137,6 +140,41 @@ machine test_scalar_store_destination_opened_contracts_and_readability()
     };
     assert_true(|storage_lowering|::admit_readable_source_access(shared_composite, false, false, |storage_lowering|::ACCESS_SHARED_BORROW));
     assert_true(!|storage_lowering|::admit_readable_source_access(shared_composite, false, true, |storage_lowering|::ACCESS_SHARED_BORROW));
+    // Unknown backing access, unknown place access/multiplicity, and missing unique declaration are rejected.
+    assert_true(!|storage_lowering|::admit_readable_source_access(shared_composite, false, false, 4u8));
+    let missing_decl_place: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER,
+        access: |storage_lowering|::ACCESS_SHARED_BORROW,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: true,
+        has_unique_declaration: false,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(!|storage_lowering|::admit_readable_source_access(missing_decl_place, false, false, |storage_lowering|::ACCESS_SHARED_BORROW));
+    let unknown_access_place: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER,
+        access: 4u8,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: true,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(!|storage_lowering|::admit_readable_source_access(unknown_access_place, false, false, |storage_lowering|::ACCESS_SHARED_BORROW));
+    let unknown_mult_place: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER,
+        access: |storage_lowering|::ACCESS_SHARED_BORROW,
+        multiplicity: 3u8,
+        is_entry_block: true,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(!|storage_lowering|::admit_readable_source_access(unknown_mult_place, false, false, |storage_lowering|::ACCESS_SHARED_BORROW));
 }
 
 machine test_leaf_copy_runtime_selector_and_trivial_affine_establishment()
@@ -181,6 +219,24 @@ machine test_leaf_copy_runtime_selector_and_trivial_affine_establishment()
     };
     assert_true(|storage_lowering|::admit_structural_leaf_copy(write_only_source_copy) == |storage_lowering|::LEAF_COPY_WRITE_ONLY_SOURCE);
 
+    // Unknown source_access tag >= 4 is rejected as unreadable.
+    let unknown_source_copy: |storage_lowering|::StructuralLeafCopyCheck = |storage_lowering|::StructuralLeafCopyCheck {
+        result_multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        result_is_copyable_carrier: true,
+        result_has_establishments: false,
+        result_has_claims: false,
+        result_matches_producer: true,
+        source_access: 4u8,
+        requires_byte_carrier_copy: false,
+        result_is_unrestricted_plain: true,
+        result_has_additional_qualifications: false,
+        all_bit_patterns_valid: true,
+        element_offset: 0u64,
+        carrier_byte_size: 4u64,
+        byte_array_length: 4u64
+    };
+    assert_true(|storage_lowering|::admit_structural_leaf_copy(unknown_source_copy) == |storage_lowering|::LEAF_COPY_WRITE_ONLY_SOURCE);
+
     assert_true(!|storage_lowering|::byte_carrier_fits_at(18446744073709551610u64, 16u64, 18446744073709551615u64));
     assert_true(|storage_lowering|::admit_trivial_affine_local_ordinal(2u64, 2u64, 0u64));
     assert_true(!|storage_lowering|::admit_trivial_affine_local_ordinal(2u64, 2u64, 1u64));
@@ -216,4 +272,28 @@ machine test_atomic_events_dedup_predecessor_csr()
     assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 0u64 && offsets[2u64] == 2u64 && offsets[3u64] == 4u64);
     assert_true(preds[0u64] == 0u32 && preds[1u64] == 2u32);
     assert_true(preds[2u64] == 0u32 && preds[3u64] == 1u32);
+
+    // Ungrouped duplicate edges (0->1, 2->1, 0->1) and out-of-range predecessors (3->1, NO_PREDECESSOR_BLOCK->1)
+    // must still deduplicate accurately and drop invalid predecessor blocks.
+    let ungrouped_edges: [|storage_lowering|::ControlFlowEdge; 5] = [
+        |storage_lowering|::ControlFlowEdge { predecessor_block: 0u32, successor_block: 1u32 },
+        |storage_lowering|::ControlFlowEdge { predecessor_block: 2u32, successor_block: 1u32 },
+        |storage_lowering|::ControlFlowEdge { predecessor_block: 0u32, successor_block: 1u32 },
+        |storage_lowering|::ControlFlowEdge { predecessor_block: 3u32, successor_block: 1u32 },
+        |storage_lowering|::ControlFlowEdge {
+            predecessor_block: |storage_lowering|::NO_PREDECESSOR_BLOCK,
+            successor_block: 1u32
+        }
+    ];
+    let ungrouped_total: u64 = |storage_lowering|::build_dedup_predecessor_csr(
+        3u64,
+        @ungrouped_edges[..],
+        @mutable last_seen[..],
+        @mutable cursors[..],
+        @mutable offsets[..],
+        @mutable preds[..]
+    );
+    assert_true(ungrouped_total == 2u64);
+    assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 0u64 && offsets[2u64] == 2u64 && offsets[3u64] == 2u64);
+    assert_true(preds[0u64] == 0u32 && preds[1u64] == 2u32);
 }

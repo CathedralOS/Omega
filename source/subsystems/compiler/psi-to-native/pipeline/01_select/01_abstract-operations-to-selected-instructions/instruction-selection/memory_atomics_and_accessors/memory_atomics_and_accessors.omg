@@ -22,6 +22,12 @@ public const ACCESSOR_OP_SWAP: u64 = 2u64;
 // Part 1: atomic_form.rs & atomic_access.rs
 // ============================================================================
 
+machine is_valid_atomic_width(
+    width_bytes: u64
+) -> bool {
+    width_bytes == 1u64 || width_bytes == 2u64 || width_bytes == 4u64 || width_bytes == 8u64 || width_bytes == 16u64
+}
+
 public machine validate_atomic_form_admission(
     root_access: u64,
     location_access: u64,
@@ -36,13 +42,14 @@ public machine validate_atomic_form_admission(
     geom_byte_size: u64,
     form_width_bytes: u64
 ) -> bool {
-    let access_ok: bool = root_access == location_access && !(observes_resident && root_access == ACCESS_WRITE_ONLY);
+    let access_ok: bool = root_access <= ACCESS_WRITE_ONLY && root_access == location_access && !(observes_resident && root_access == ACCESS_WRITE_ONLY);
     let result_ok: bool = has_row_result == (observes_resident && !has_single_attempt_custody);
     let outcome_ok: bool = match has_single_attempt_custody {
         false -> !has_outcome,
         true -> has_outcome && outcome_layout_matches
     };
-    let align_ok: bool = geom_byte_size > 0u64 && geom_byte_offset == field_byte_offset && geom_byte_size == form_width_bytes && (geom_byte_offset % geom_byte_size) == 0u64;
+    let align_ok: bool = geom_byte_size > 0u64 && is_valid_atomic_width(geom_byte_size) && geom_byte_offset == field_byte_offset && geom_byte_size == form_width_bytes
+        && (geom_byte_offset % geom_byte_size) == 0u64;
     access_ok && result_ok && outcome_ok && logical_type_matches && align_ok
 }
 
@@ -52,8 +59,9 @@ public machine atomic_form_supported_on_target(
     x86_wide_cas_enabled: bool,
     has_constraint_key: bool
 ) -> bool {
+    let valid_arch: bool = arch == ARCH_AARCH64 || arch == ARCH_X86_64;
     let wide_blocked: bool = width_bytes == 16u64 && arch == ARCH_X86_64 && !x86_wide_cas_enabled;
-    !wide_blocked && has_constraint_key
+    valid_arch && is_valid_atomic_width(width_bytes) && !wide_blocked && has_constraint_key
 }
 
 public data AtomicEmitPlan [copy] {
@@ -114,9 +122,10 @@ public machine validate_accessor_structural_transfer(
     has_displaced: bool,
     displaced_type_matches: bool
 ) -> bool {
-    let returns_old: bool = op_kind != ACCESSOR_OP_WRITE;
+    let valid_op: bool = op_kind <= ACCESSOR_OP_SWAP;
+    let returns_old: bool = op_kind == ACCESSOR_OP_READ || op_kind == ACCESSOR_OP_SWAP;
     let writes: bool = op_kind == ACCESSOR_OP_WRITE || op_kind == ACCESSOR_OP_SWAP;
-    uses_stable_observation && shape_matches && !has_row_result && has_replacement == writes && has_displaced == returns_old && (!has_displaced
+    valid_op && uses_stable_observation && shape_matches && !has_row_result && has_replacement == writes && has_displaced == returns_old && (!has_displaced
         || displaced_type_matches)
 }
 
@@ -138,9 +147,10 @@ public machine plan_accessor_scalar_transfer(
 ) -> AccessorScalarPlan {
     let bytes: u64 = transfer_width_bits / 8u64;
     let width_ok: bool = (bytes == 1u64 || bytes == 2u64 || bytes == 4u64 || bytes == 8u64) && transfer_width_bits == bytes * 8u64;
-    let returns_old: bool = op_kind != ACCESSOR_OP_WRITE;
+    let valid_op: bool = op_kind <= ACCESSOR_OP_SWAP;
+    let returns_old: bool = op_kind == ACCESSOR_OP_READ || op_kind == ACCESSOR_OP_SWAP;
     let writes: bool = op_kind == ACCESSOR_OP_WRITE || op_kind == ACCESSOR_OP_SWAP;
-    let ok: bool = width_ok && has_operand == writes && has_row_result == returns_old && (!has_operand || operand_type_matches) && (!has_row_result
+    let ok: bool = valid_op && width_ok && has_operand == writes && has_row_result == returns_old && (!has_operand || operand_type_matches) && (!has_row_result
         || result_type_matches);
     match ok {
         false -> AccessorScalarPlan {

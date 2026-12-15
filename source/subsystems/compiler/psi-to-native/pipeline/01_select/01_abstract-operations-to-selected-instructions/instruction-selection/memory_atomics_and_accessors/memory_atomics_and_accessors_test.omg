@@ -74,6 +74,39 @@ public machine test_atomic_form_and_emission_planning()
     assert_true(!|maa|::atomic_form_supported_on_target(|maa|::ARCH_X86_64, 16u64, false, true));
     assert_true(|maa|::atomic_form_supported_on_target(|maa|::ARCH_X86_64, 16u64, true, true));
     assert_true(|maa|::atomic_form_supported_on_target(|maa|::ARCH_AARCH64, 16u64, false, true));
+    // Unknown access tag, unsupported atomic width, and unknown target arch are rejected.
+    assert_true(!|maa|::validate_atomic_form_admission(4u64, 4u64, true, false, false, false, true, true, 16u64, 16u64, 8u64, 8u64));
+    assert_true(!|maa|::validate_atomic_form_admission(
+        |maa|::ACCESS_SHARED,
+        |maa|::ACCESS_SHARED,
+        true,
+        false,
+        false,
+        false,
+        true,
+        true,
+        6u64,
+        6u64,
+        3u64,
+        3u64
+    ));
+    assert_true(!|maa|::validate_atomic_form_admission(
+        |maa|::ACCESS_SHARED,
+        |maa|::ACCESS_SHARED,
+        true,
+        false,
+        false,
+        false,
+        true,
+        true,
+        32u64,
+        32u64,
+        32u64,
+        32u64
+    ));
+    assert_true(!|maa|::atomic_form_supported_on_target(2u64, 8u64, true, true));
+    assert_true(!|maa|::atomic_form_supported_on_target(|maa|::ARCH_X86_64, 3u64, true, true));
+    assert_true(!|maa|::atomic_form_supported_on_target(|maa|::ARCH_AARCH64, 32u64, true, true));
 
     // 128-bit CAS emits 7 operands; 64-bit single-attempt CAS emits addr + 2 vals + raw + tag = 5 operands.
     let w128: |maa|::AtomicEmitPlan = |maa|::plan_atomic_emission(16u64, 2u64, true, false, true, true);
@@ -90,10 +123,13 @@ public machine test_accessor_transfers()
     assert_true(|maa|::validate_accessor_structural_transfer(|maa|::ACCESSOR_OP_SWAP, true, true, false, true, true, true));
     assert_true(!|maa|::validate_accessor_structural_transfer(|maa|::ACCESSOR_OP_SWAP, true, true, false, true, false, true));
     assert_true(|maa|::validate_accessor_structural_transfer(|maa|::ACCESSOR_OP_WRITE, true, true, false, true, false, false));
+    // Unknown accessor op_kind >= 3 is rejected instead of falling through to Read.
+    assert_true(!|maa|::validate_accessor_structural_transfer(3u64, true, true, false, false, true, true));
 
     // Scalar accessor: Swap 32-bit emits read then write and clears work between emissions.
     let sw: |maa|::AccessorScalarPlan = |maa|::plan_accessor_scalar_transfer(|maa|::ACCESSOR_OP_SWAP, 32u64, true, true, true, true);
     assert_true(sw.ok && sw.bytes == 4u64 && sw.emits_read && sw.emits_write && sw.clears_work_before_write);
-    // 24-bit width is rejected.
+    // 24-bit width and unknown op_kind >= 3 are rejected.
     assert_true(!|maa|::plan_accessor_scalar_transfer(|maa|::ACCESSOR_OP_READ, 24u64, false, true, true, true).ok);
+    assert_true(!|maa|::plan_accessor_scalar_transfer(3u64, 32u64, false, true, true, true).ok);
 }
