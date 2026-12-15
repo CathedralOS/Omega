@@ -72,8 +72,7 @@ machine clear_buckets(
     terminates by LOC_BUCKET_CAP - idx
 {
     transition (idx < LOC_BUCKET_CAP) {
-        false -> {
-        },
+        false -> {},
         true -> {
             tbl.buckets[idx] = LOC_EMPTY_BUCKET;
             clear_buckets(tbl, idx + 1u64)
@@ -109,35 +108,40 @@ machine populate_buckets_loop(
     tbl: @mutable FlatTransportLocTable,
     idx: u64,
     len: u64
-)
+) -> bool
     requires len <= LOC_MAX_ENTRIES && idx <= len
     reaches none
     terminates by len - idx
 {
     transition (idx < len) {
-        false -> {
-        },
+        false -> true,
         true -> {
             let h: u64 = loc_key_hash(tbl.locs[idx]);
             tbl.hashes[idx] = h;
             let slot: u64 = h & 31u64;
-            _ = probe_insert_bucket(tbl, slot, LOC_BUCKET_CAP, idx);
-            populate_buckets_loop(tbl, idx + 1u64, len)
+            transition (probe_insert_bucket(tbl, slot, LOC_BUCKET_CAP, idx)) {
+                false -> false,
+                true -> populate_buckets_loop(tbl, idx + 1u64, len)
+            }
         }
     }
 }
 
 machine activate_loc_table(
     tbl: @mutable FlatTransportLocTable
-) {
+) -> bool {
     let len: u64 = tbl.len;
     transition (len <= LOC_MAX_ENTRIES) {
-        false -> {
-        },
+        false -> false,
         true -> {
             clear_buckets(tbl, 0u64);
-            populate_buckets_loop(tbl, 0u64, len);
-            tbl.table_active = true;
+            transition (populate_buckets_loop(tbl, 0u64, len)) {
+                false -> false,
+                true -> {
+                    tbl.table_active = true;
+                    true
+                }
+            }
         }
     }
 }
@@ -167,14 +171,14 @@ machine probe_lookup(
             transition (entry == LOC_EMPTY_BUCKET) {
                 true -> BucketProbeResult { found: false, id: 0u64, empty_slot: slot, has_empty: true },
                 false -> {
-                    transition (entry < LOC_MAX_ENTRIES) {
+                    transition (entry < tbl.len && entry < LOC_MAX_ENTRIES) {
+                        false -> BucketProbeResult { found: false, id: 0u64, empty_slot: 0u64, has_empty: false },
                         true -> {
                             transition (tbl.hashes[entry] == h && loc_key_eq(tbl.locs[entry], key)) {
                                 true -> BucketProbeResult { found: true, id: entry, empty_slot: slot, has_empty: false },
                                 false -> probe_lookup(tbl, key, h, (slot + 1u64) & 31u64, steps_left - 1u64)
                             }
-                        },
-                        false -> probe_lookup(tbl, key, h, (slot + 1u64) & 31u64, steps_left - 1u64)
+                        }
                     }
                 }
             }
@@ -224,8 +228,13 @@ public machine loc_table_intern(
                                     tbl.len = new_len;
                                     transition (new_len > LOC_LINEAR_LIMIT) {
                                         true -> {
-                                            activate_loc_table(tbl);
-                                            LocLookupResult { found: true, id: len }
+                                            transition (activate_loc_table(tbl)) {
+                                                true -> LocLookupResult { found: true, id: len },
+                                                false -> {
+                                                    tbl.len = len;
+                                                    LocLookupResult { found: false, id: 0u64 }
+                                                }
+                                            }
                                         },
                                         false -> LocLookupResult { found: true, id: len }
                                     }
@@ -279,6 +288,36 @@ machine pos_lt(
     (ab < bb) || (ab == bb && ao < bo)
 }
 
+machine ov_strictly_sorted(
+    xs: @[OverflowEntry]
+) -> bool {
+    transition (xs.length <= 1u64) {
+        true -> true,
+        false -> scan(xs, 1u64)
+    }
+
+    machine scan(
+        rows: @[OverflowEntry],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        transition (idx < rows.length) {
+            false -> true,
+            true -> {
+                let prev: OverflowEntry = rows[idx - 1u64];
+                let cur: OverflowEntry = rows[idx];
+                transition (pos_lt(prev.block, prev.ordinal, cur.block, cur.ordinal)) {
+                    true -> scan(rows, idx + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
 machine ov_lower_bound(
     xs: @[OverflowEntry],
     lo: u64,
@@ -319,8 +358,7 @@ machine ov_shift_right(
     terminates by cur - pos
 {
     transition (cur > pos) {
-        false -> {
-        },
+        false -> {},
         true -> {
             let prev: u64 = cur - 1u64;
             tbl.entries[cur] = tbl.entries[prev];
@@ -357,19 +395,24 @@ public machine overflow_union_mask(
     transition (len <= 16u64) {
         false -> false,
         true -> {
-            let pos: u64 = ov_lower_bound(tbl.entries[0u64..len], 0u64, len, block, ordinal);
-            transition (pos < len) {
+            transition (ov_strictly_sorted(tbl.entries[0u64..len])) {
+                false -> false,
                 true -> {
-                    let cur: OverflowEntry = tbl.entries[pos];
-                    transition (cur.block == block && cur.ordinal == ordinal) {
+                    let pos: u64 = ov_lower_bound(tbl.entries[0u64..len], 0u64, len, block, ordinal);
+                    transition (pos < len) {
                         true -> {
-                            tbl.entries[pos] = OverflowEntry { block: block, ordinal: ordinal, mask: cur.mask | mask };
-                            true
+                            let cur: OverflowEntry = tbl.entries[pos];
+                            transition (cur.block == block && cur.ordinal == ordinal) {
+                                true -> {
+                                    tbl.entries[pos] = OverflowEntry { block: block, ordinal: ordinal, mask: cur.mask | mask };
+                                    true
+                                },
+                                false -> ov_insert_new_at(tbl, pos, fresh)
+                            }
                         },
                         false -> ov_insert_new_at(tbl, pos, fresh)
                     }
-                },
-                false -> ov_insert_new_at(tbl, pos, fresh)
+                }
             }
         }
     }
@@ -384,16 +427,21 @@ public machine overflow_get_mask(
     transition (len <= 16u64) {
         false -> 0u64,
         true -> {
-            let pos: u64 = ov_lower_bound(tbl.entries[0u64..len], 0u64, len, block, ordinal);
-            transition (pos < len) {
+            transition (ov_strictly_sorted(tbl.entries[0u64..len])) {
+                false -> 0u64,
                 true -> {
-                    let cur: OverflowEntry = tbl.entries[pos];
-                    match (cur.block == block && cur.ordinal == ordinal) {
-                        true -> cur.mask,
+                    let pos: u64 = ov_lower_bound(tbl.entries[0u64..len], 0u64, len, block, ordinal);
+                    transition (pos < len) {
+                        true -> {
+                            let cur: OverflowEntry = tbl.entries[pos];
+                            match (cur.block == block && cur.ordinal == ordinal) {
+                                true -> cur.mask,
+                                false -> 0u64
+                            }
+                        },
                         false -> 0u64
                     }
-                },
-                false -> 0u64
+                }
             }
         }
     }
@@ -425,6 +473,34 @@ machine cap_lt(
 public data FlatResidenceCaptureTable [copy] {
     entries: [ResidenceCaptureKey; 16];
     len: u64;
+}
+
+machine cap_strictly_sorted(
+    xs: @[ResidenceCaptureKey]
+) -> bool {
+    transition (xs.length <= 1u64) {
+        true -> true,
+        false -> scan(xs, 1u64)
+    }
+
+    machine scan(
+        rows: @[ResidenceCaptureKey],
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        transition (idx < rows.length) {
+            false -> true,
+            true -> {
+                transition (cap_lt(rows[idx - 1u64], rows[idx])) {
+                    true -> scan(rows, idx + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
 }
 
 machine cap_lower_bound(
@@ -466,8 +542,7 @@ machine cap_shift_right(
     terminates by cur - pos
 {
     transition (cur > pos) {
-        false -> {
-        },
+        false -> {},
         true -> {
             let prev: u64 = cur - 1u64;
             tbl.entries[cur] = tbl.entries[prev];
@@ -501,15 +576,20 @@ public machine residence_capture_insert(
     transition (len <= 16u64) {
         false -> false,
         true -> {
-            let pos: u64 = cap_lower_bound(tbl.entries[0u64..len], 0u64, len, key);
-            transition (pos < len) {
+            transition (cap_strictly_sorted(tbl.entries[0u64..len])) {
+                false -> false,
                 true -> {
-                    transition (cap_eq(tbl.entries[pos], key)) {
-                        true -> true,
+                    let pos: u64 = cap_lower_bound(tbl.entries[0u64..len], 0u64, len, key);
+                    transition (pos < len) {
+                        true -> {
+                            transition (cap_eq(tbl.entries[pos], key)) {
+                                true -> true,
+                                false -> cap_insert_new_at(tbl, pos, key)
+                            }
+                        },
                         false -> cap_insert_new_at(tbl, pos, key)
                     }
-                },
-                false -> cap_insert_new_at(tbl, pos, key)
+                }
             }
         }
     }
@@ -523,10 +603,15 @@ public machine residence_capture_contains(
     transition (len <= 16u64) {
         false -> false,
         true -> {
-            let pos: u64 = cap_lower_bound(tbl.entries[0u64..len], 0u64, len, key);
-            transition (pos < len) {
-                true -> cap_eq(tbl.entries[pos], key),
-                false -> false
+            transition (cap_strictly_sorted(tbl.entries[0u64..len])) {
+                false -> false,
+                true -> {
+                    let pos: u64 = cap_lower_bound(tbl.entries[0u64..len], 0u64, len, key);
+                    transition (pos < len) {
+                        true -> cap_eq(tbl.entries[pos], key),
+                        false -> false
+                    }
+                }
             }
         }
     }

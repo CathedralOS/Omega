@@ -13,8 +13,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -225,4 +224,64 @@ public machine test_flat_transport_loc_table_overflow_and_captures()
     assert_true(|fio|::residence_capture_contains(caps, c1));
     assert_true(|fio|::residence_capture_contains(caps, c2));
     assert_true(!|fio|::residence_capture_contains(caps, c_miss));
+}
+
+public machine test_fail_closed_tables_tags_and_acyclic_cutoff()
+    satisfies DescriptorLifetimesTransportTests::run
+    crashes? Trap
+{
+    // Unknown StepKind, unknown AccessKind, and cyclic DeadTailCutoffTable fail closed.
+    let bad_step: |lsa|::ContentsStep = |lsa|::ContentsStep { kind: 99u64, payload: 0u64 };
+    assert_true(!|lsa|::contents_step_may_match(bad_step, bad_step));
+    assert_true(!|lsa|::flow_binding_accepts_access(9u64, 9u64));
+    let bad_access_binding: |lsa|::FlowBindingSpec = |lsa|::FlowBindingSpec {
+        source_kind: 1u64,
+        access: 9u64,
+        source_access: 9u64,
+        has_captured_storage: true,
+        captured_is_element: true,
+        captured_descriptor_id: 42u64,
+        parameter_id: 9u64
+    };
+    assert_true(|lsa|::indexed_borrow_source(bad_access_binding) == 0u64);
+
+    let stop_b2_5: |lsa|::DeadTailStop = |lsa|::DeadTailStop { has_stop: true, block: 2u64, stop_ordinal: 5u64 };
+    let no_stop: |lsa|::DeadTailStop = |lsa|::DeadTailStop { has_stop: false, block: 0u64, stop_ordinal: 0u64 };
+    let cyclic_cutoff: |lsa|::DeadTailCutoffTable = |lsa|::DeadTailCutoffTable {
+        acyclic: false,
+        len: 2u64,
+        p0: no_stop,
+        p1: stop_b2_5,
+        p2: no_stop,
+        p3: no_stop
+    };
+    assert_true(!|lsa|::dead_tail_stops_after(cyclic_cutoff, 2u64, 2u64, 5u64));
+
+    // Unsorted FlatOverflowTable and FlatResidenceCaptureTable fail closed without mutating.
+    mutable bad_ov: |fio|::FlatOverflowTable;
+    bad_ov.entries[0u64] = |fio|::OverflowEntry { block: 5u64, ordinal: 0u64, mask: 1u64 };
+    bad_ov.entries[1u64] = |fio|::OverflowEntry { block: 1u64, ordinal: 0u64, mask: 2u64 };
+    bad_ov.len = 2u64;
+    assert_true(|fio|::overflow_get_mask(bad_ov, 5u64, 0u64) == 0u64);
+    assert_true(!|fio|::overflow_union_mask(@mutable bad_ov, 2u64, 0u64, 4u64));
+    assert_true(bad_ov.len == 2u64);
+
+    mutable bad_caps: |fio|::FlatResidenceCaptureTable;
+    let c_hi: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey { position: 5u64, source_id: 1u64, dest_id: 1u64 };
+    let c_lo: |fio|::ResidenceCaptureKey = |fio|::ResidenceCaptureKey { position: 1u64, source_id: 1u64, dest_id: 1u64 };
+    bad_caps.entries[0u64] = c_hi;
+    bad_caps.entries[1u64] = c_lo;
+    bad_caps.len = 2u64;
+    assert_true(!|fio|::residence_capture_contains(bad_caps, c_hi));
+    assert_true(!|fio|::residence_capture_insert(@mutable bad_caps, |fio|::ResidenceCaptureKey { position: 3u64, source_id: 1u64, dest_id: 1u64 }));
+    assert_true(bad_caps.len == 2u64);
+
+    // Corrupt bucket entry >= tbl.len fails closed in probe_lookup.
+    mutable corrupt_tbl: |fio|::FlatTransportLocTable;
+    let k0: |fio|::TransportLocKey = |fio|::TransportLocKey { root: 7u64, field: 1u64 };
+    corrupt_tbl.locs[0u64] = k0;
+    corrupt_tbl.len = 1u64;
+    corrupt_tbl.table_active = true;
+    corrupt_tbl.buckets[0u64] = 5u64;
+    assert_true(!|fio|::loc_table_lookup(@corrupt_tbl, k0).found);
 }

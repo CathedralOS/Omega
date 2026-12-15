@@ -12,8 +12,7 @@ machine expect(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -384,4 +383,94 @@ machine sealed_external_prefilter_and_competing_tail_scan_test()
         false
     );
     expect(res.status == |lp|::SEL_OK_CHECKED && res.chosen_callable == 500u32);
+}
+
+machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
+    satisfies PsiSemanticsLogicalProvidersTests::run
+    crashes? Trap
+{
+    // Unsorted candidate rows fail closed on chosen_candidates_range and requirement_candidates_range.
+    let unsorted_prov: [|lp|::CandidateRow; 2] = [
+        |lp|::CandidateRow {
+            provider: 2u32,
+            owner: 10u32,
+            requirement: 100u32,
+            source_callable: 500u32,
+            source_package: 7u32,
+            boundary_id: 1u32,
+            belongs_to_schema: true
+        },
+        |lp|::CandidateRow {
+            provider: 1u32,
+            owner: 10u32,
+            requirement: 100u32,
+            source_callable: 501u32,
+            source_package: 7u32,
+            boundary_id: 2u32,
+            belongs_to_schema: true
+        }
+    ];
+    let bad_chosen: |lp|::SliceRange = |lp|::chosen_candidates_range(@unsorted_prov[..], 2u32, 10u32);
+    expect(bad_chosen.begin == 0u64 && bad_chosen.end == 0u64);
+
+    let unsorted_req: [|lp|::CandidateRow; 2] = [
+        |lp|::CandidateRow {
+            provider: 1u32,
+            owner: 10u32,
+            requirement: 200u32,
+            source_callable: 500u32,
+            source_package: 7u32,
+            boundary_id: 1u32,
+            belongs_to_schema: true
+        },
+        |lp|::CandidateRow {
+            provider: 1u32,
+            owner: 10u32,
+            requirement: 100u32,
+            source_callable: 501u32,
+            source_package: 7u32,
+            boundary_id: 2u32,
+            belongs_to_schema: true
+        }
+    ];
+    let bad_req: |lp|::SliceRange = |lp|::requirement_candidates_range(@unsorted_req[..], |lp|::SliceRange { begin: 0u64, end: 2u64 }, 200u32);
+    expect(bad_req.begin == 0u64 && bad_req.end == 0u64);
+
+    // Atomic build_formal_places: duplicate formal place leaves caller's out slice untouched.
+    let b_params: [|cons|::ParamSlot; 2] = [
+        |cons|::ParamSlot { place_id: 20u32, type_id: 1u32, position: 0u32 },
+        |cons|::ParamSlot { place_id: 10u32, type_id: 2u32, position: 1u32 }
+    ];
+    let a_params: [|cons|::ParamSlot; 2] = [
+        |cons|::ParamSlot { place_id: 200u32, type_id: 1u32, position: 0u32 },
+        |cons|::ParamSlot { place_id: 100u32, type_id: 2u32, position: 1u32 }
+    ];
+    let refs: [|cons|::RefinementPair; 2] = [
+        |cons|::RefinementPair { boundary_index: 0u32, candidate_index: 0u32 },
+        |cons|::RefinementPair { boundary_index: 1u32, candidate_index: 1u32 }
+    ];
+    let sentinel: |cons|::FormalMapping = |cons|::FormalMapping { formal_place: 777u32, actual_place: 888u32 };
+    mutable out: [|cons|::FormalMapping; 3] = [sentinel, sentinel, sentinel];
+    let dup_res: |cons|::FormalMapResult = |cons|::build_formal_places(
+        @b_params[..],
+        @a_params[..],
+        @refs[..],
+        2u64,
+        10u32,
+        5u32,
+        300u32,
+        5u32,
+        @mutable out[..]
+    );
+    expect(dup_res.status == |cons|::CONS_DUPLICATE_FORMAL_PLACE && dup_res.count == 0u64);
+    expect(out[0u64].formal_place == 777u32 && out[1u64].formal_place == 777u32 && out[2u64].formal_place == 777u32);
+
+    // Unsorted mappings fail closed in match_declared_guarantees.
+    let unsorted_maps: [|cons|::FormalMapping; 2] = [
+        |cons|::FormalMapping { formal_place: 30u32, actual_place: 300u32 },
+        |cons|::FormalMapping { formal_place: 20u32, actual_place: 200u32 }
+    ];
+    let g: [|cons|::ConservationClause; 1] = [|cons|::ConservationClause { left_place: 20u32, right_place: 30u32 }];
+    let e: [|cons|::ConservationClause; 1] = [|cons|::ConservationClause { left_place: 200u32, right_place: 300u32 }];
+    expect(|cons|::match_declared_guarantees(@g[..], 1u64, @unsorted_maps[..], 2u64, @e[..]) == |cons|::CONS_MISSING_ENSURE);
 }
