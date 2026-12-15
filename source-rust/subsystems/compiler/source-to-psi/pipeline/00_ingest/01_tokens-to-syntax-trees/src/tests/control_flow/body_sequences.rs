@@ -201,6 +201,46 @@ fn nested_machine_declarations_and_copies_retain_direct_child_cohorts() {
 }
 
 #[test]
+fn nested_machine_siblings_survive_a_later_child_with_its_own_children() {
+    let source = "machine prepare() { machine begin() {} machine finish() { machine load() {} machine save() {} } } machine publish() { machine send() {} machine confirm() {} } machine leaf() { ready(); }";
+    let trees = crate::tests::parse_source(source);
+    let mut roots = trees.root_items().map(|item| {
+        let Item::Machine(machine) = item else {
+            panic!("expected a machine root");
+        };
+        machine
+    });
+    let children = |machine: &syntax_trees::item::Machine| {
+        machine.nested_machines.handles().map(|handle| {
+            let Item::Machine(child) = trees.items.item(handle) else {
+                panic!("expected a nested machine");
+            };
+            child
+        })
+    };
+    let mut siblings = children(roots.next().unwrap());
+    assert_eq!(siblings.next().unwrap().name.as_str(&trees), "begin");
+    let finish = siblings.next().unwrap();
+    assert_eq!(finish.name.as_str(&trees), "finish");
+    assert!(siblings.next().is_none());
+    assert!(
+        children(finish)
+            .map(|child| child.name.as_str(&trees))
+            .eq(["load", "save"])
+    );
+    assert!(
+        children(roots.next().unwrap())
+            .map(|child| child.name.as_str(&trees))
+            .eq(["send", "confirm"])
+    );
+    let leaf = roots.next().unwrap();
+    assert_eq!(leaf.name.as_str(&trees), "leaf");
+    assert!(!leaf.bodyless && leaf.nested_machines.is_empty());
+    assert!(!leaf.nested_machines.start().is_valid());
+    assert!(roots.next().is_none());
+}
+
+#[test]
 fn nested_machine_layout_rejects_resumed_statements_and_package_exports() {
     for (source, expected) in [
         (

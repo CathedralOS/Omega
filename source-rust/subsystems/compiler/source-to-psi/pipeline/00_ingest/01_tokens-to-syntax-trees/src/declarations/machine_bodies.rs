@@ -2,6 +2,7 @@ use crate::declarations::items::{ParsedDeclaration, parse_item, starts_machine_d
 use crate::statements::sequence::parse_statements;
 use crate::token_input::cursor::{Input, ParseResult};
 use crate::token_input::delimiters::{LEFT_PAREN, RIGHT_PAREN};
+use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::item::{Item, MachineBody};
 use tokens::{KeywordKind, PunctuationKind};
@@ -18,10 +19,37 @@ pub(crate) fn parse_body<'tokens, 'source>(
         ));
     }
     input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
-    let (statements, mut input) = parse_statements(syntax_trees, input, requires_result)?;
-    let mut children = Vec::new();
+    let (statements, input) = parse_statements(syntax_trees, input, requires_result)?;
+    let (nested_machines, input) = if input.at_punctuation(PunctuationKind::RightBrace) {
+        (HandleSpan::empty(), input)
+    } else {
+        parse_children(syntax_trees, input)?
+    };
+    let input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
+    Ok((
+        Some(MachineBody {
+            assembly_target_requirement: Default::default(),
+            statements,
+            nested_machines,
+        }),
+        input,
+    ))
+}
 
-    while !input.at_punctuation(PunctuationKind::RightBrace) {
+fn parse_children<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    mut input: Input<'tokens, 'source>,
+) -> ParseResult<'tokens, 'source, HandleSpan<Item>> {
+    let standalone;
+    let pending = match input.file {
+        Some(file) => &file.pending_machines,
+        None => {
+            standalone = std::cell::RefCell::default();
+            &standalone
+        }
+    };
+    let mut sibling_count = 0;
+    loop {
         if starts_machine_declaration(input) {
             let declaration_start = input;
             let (declaration, rest) = parse_item(syntax_trees, input)?;
@@ -33,8 +61,26 @@ pub(crate) fn parse_body<'tokens, 'source>(
                     "nested machines are lexical declarations and cannot be package-exported",
                 ));
             }
-            children.push(Item::Machine(machine));
             input = rest;
+            // Descendants publish first. Only earlier siblings need to wait
+            // for a later child's body, so a single child needs no buffer.
+            if input.at_punctuation(PunctuationKind::RightBrace) {
+                let mut nested_machines = HandleSpan::empty();
+                if sibling_count != 0 {
+                    let mut siblings = pending.borrow_mut();
+                    let first = siblings.len() - sibling_count;
+                    for sibling in siblings.drain(first..) {
+                        nested_machines.push_contiguous(
+                            syntax_trees.items.append_item(Item::Machine(sibling)),
+                        );
+                    }
+                }
+                nested_machines
+                    .push_contiguous(syntax_trees.items.append_item(Item::Machine(machine)));
+                return Ok((nested_machines, input));
+            }
+            pending.borrow_mut().push(machine);
+            sibling_count += 1;
             continue;
         }
         if starts_state_member(input) {
@@ -43,7 +89,7 @@ pub(crate) fn parse_body<'tokens, 'source>(
                 "nested `state` declarations are retired; declare a nested `machine` with its own signature and contract",
             ));
         }
-        if !children.is_empty() {
+        if sibling_count != 0 {
             return Err(
                 input.error_here("executable statements cannot follow nested machine declarations")
             );
@@ -66,20 +112,6 @@ pub(crate) fn parse_body<'tokens, 'source>(
         }
         return Err(input.expected_one_of_here(&["nested `machine` declaration", "`}`"]));
     }
-
-    input = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
-    let mut nested_machines = arena::HandleSpan::empty();
-    for child in children {
-        nested_machines.push_contiguous(syntax_trees.items.append_item(child));
-    }
-    Ok((
-        Some(MachineBody {
-            assembly_target_requirement: Default::default(),
-            statements,
-            nested_machines,
-        }),
-        input,
-    ))
 }
 
 pub(crate) fn starts_machine_member(input: Input<'_, '_>) -> bool {

@@ -825,6 +825,39 @@ public machine test_nested_machine_direct_children_and_paths()
     };
 }
 
+public machine test_nested_machine_siblings_survive_a_later_child_with_its_own_children()
+    satisfies MachineTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine prepare() { machine begin() {} machine finish() { machine load() {} machine save() {} } } machine publish() { machine send() {} machine confirm() {} } machine leaf() { ready(); }";
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 3 && file.roots.tables.nested_machines.used == 6);
+    match file.roots.items[0] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.nested_machines.start.arena_index == 3 && declaration.nested_machines.count == 2);
+        },
+        _ -> check(false)
+    };
+    check(file.roots.tables.nested_machines.items[2].path.start.arena_index == 2);
+    let finish: |declarations|::Machine = file.roots.tables.nested_machines.items[3];
+    check(finish.path.start.arena_index == 3 && finish.nested_machines.start.arena_index == 1 && finish.nested_machines.count == 2);
+    check(file.roots.tables.nested_machines.items[0].path.start.arena_index == 4 && file.roots.tables.nested_machines.items[1].path.start.arena_index == 5);
+    match file.roots.items[1] {
+        |parser|::Root::Machine { declaration } -> {
+            check(declaration.nested_machines.start.arena_index == 5 && declaration.nested_machines.count == 2);
+        },
+        _ -> check(false)
+    };
+    match file.roots.items[2] {
+        |parser|::Root::Machine { declaration } -> {
+            check(!declaration.bodyless && declaration.statements.count == 1 && declaration.span.span.end == source.length);
+            check(declaration.nested_machines.count == 0 && declaration.nested_machines.start.arena_index == 0 && declaration.nested_machines.start.generation == 0);
+        },
+        _ -> check(false)
+    }
+}
+
 public machine test_nested_machine_contracts_and_statement_boundaries()
     satisfies MachineTests::run
     crashes? Trap
