@@ -292,3 +292,55 @@ machine test_bounded_escaped_diagnostics_and_bracketed_names(
     let expected_ctx: [u8; 19] = "build: missing file";
     require_true(ctx_out.ok && bytes_eq(@bufs.out[..], ctx_out.next_pos, @expected_ctx[..]));
 }
+
+machine test_diagnostics_fail_closed_tags_spans_and_overflow(
+    bufs: @mutable DiagTestBufs
+)
+    satisfies DiagnosticsTests::run
+    crashes? Trap
+{
+    // Out-of-range refusal family/code fails refusal_kind_is_some.
+    require_true(!|rk|::refusal_kind_is_some(|rk|::refusal_kind_new(|rk|::REFUSAL_FAMILY_CLI, 99u16)));
+    require_true(!|rk|::refusal_kind_is_some(|rk|::refusal_kind_new(99u8, 1u16)));
+
+    // Identity write overflow leaves output untouched and returns original write_offset.
+    mutable small_id: [u8; 4] = [0xAAu8, 0xBBu8, 0xCCu8, 0xDDu8];
+    let k_valid: |rk|::RefusalKind = |rk|::refusal_kind_new(|rk|::REFUSAL_FAMILY_LEX, |rk|::REFUSAL_LEX_OUTSIDE_LEXICAL_PROFILE);
+    let id_ovf: |rids|::IdentityCopyResult = |rk|::refusal_kind_write_identity(k_valid, @mutable small_id[..], 1u64);
+    require_true(!id_ovf.ok && id_ovf.next_pos == 1u64 && small_id[1u64] == 0xBBu8 && small_id[2u64] == 0xCCu8);
+
+    // UNC path overflow leaves output untouched instead of writing partial "\\".
+    let p_unc: [u8; 29] = "\\\\?\\UNC\\server\\share\\main.omg";
+    mutable small_unc: [u8; 4] = [0x11u8, 0x22u8, 0x33u8, 0x44u8];
+    let unc_ovf: |txt|::FormatOut = |txt|::write_display_diagnostic_path(@p_unc[..], |st|::span_new(0u64, 29u64), @mutable small_unc[..], 0u64);
+    require_true(!unc_ovf.ok && unc_ovf.next_pos == 0u64 && small_unc[0u64] == 0x11u8 && small_unc[1u64] == 0x22u8);
+
+    // Unknown severity fails closed instead of rendering "note: ".
+    let msg_pool: [u8; 4] = "fail";
+    mutable bad_sev: |diag|::Diagnostic = |diag|::diagnostic_error(|st|::span_new(0u64, 4u64));
+    bad_sev.severity = 9u8;
+    require_true(!|txt|::write_one_diagnostic(@msg_pool[..], @bad_sev, @mutable bufs.out[..], 0u64).ok);
+
+    // Invalid diagnostic.stage fails closed even when build_context is BUILD_CTX_NONE.
+    mutable bad_stage: |diag|::Diagnostic = |diag|::diagnostic_error(|st|::span_new(0u64, 4u64));
+    bad_stage.stage = 99u8;
+    require_true(!|txt|::write_location(@msg_pool[..], @bad_stage, @mutable bufs.out[..], 0u64).ok);
+
+    // Inverted source span fails closed in both unresolved and resolved+build_context rendering.
+    let inv_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(1u64), |st|::span_new(12u64, 7u64));
+    let inv_unres: |diag|::Diagnostic = |diag|::diagnostic_with_source_span(|diag|::diagnostic_error(|st|::span_new(0u64, 4u64)), inv_span);
+    require_true(!|txt|::write_location(@msg_pool[..], @inv_unres, @mutable bufs.out[..], 0u64).ok);
+
+    let loc: |diag|::ResolvedLocation = |diag|::ResolvedLocation {
+        has_package: false,
+        package_span: |st|::span_new(0u64, 0u64),
+        path_span: |st|::span_new(0u64, 4u64),
+        line: 1u32,
+        column: 1u32
+    };
+    let inv_res: |diag|::Diagnostic = |diag|::diagnostic_with_build_context(
+        |diag|::diagnostic_with_resolved_location(inv_unres, loc),
+        |diag|::BUILD_CTX_RUNNING_REGISTERED_TESTS
+    );
+    require_true(!|txt|::write_location(@msg_pool[..], @inv_res, @mutable bufs.out[..], 0u64).ok);
+}

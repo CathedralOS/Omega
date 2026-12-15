@@ -47,7 +47,7 @@ public machine refusal_kind_eq(
 public machine refusal_kind_is_some(
     k: RefusalKind
 ) -> bool {
-    k.family != 0u8 && k.code != 0u16
+    |rids|::is_valid_identity(k.family, k.code)
 }
 
 public const REFUSAL_LEX_OUTSIDE_LEXICAL_PROFILE: u16 = 1u16;
