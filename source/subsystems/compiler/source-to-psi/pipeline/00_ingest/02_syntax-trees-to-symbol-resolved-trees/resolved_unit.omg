@@ -460,18 +460,19 @@ public machine is_builtin_type_name(
         true -> true,
         false ->
             |keywords|::lexeme_equals(name_bytes, "bool") || |keywords|::lexeme_equals(name_bytes, "f32") || |keywords|::lexeme_equals(name_bytes, "f64")
-                || |keywords|::lexeme_equals(name_bytes, "usize") || |keywords|::lexeme_equals(name_bytes, "isize") || |keywords|::lexeme_equals(
+                || |keywords|::lexeme_equals(name_bytes, "address") || |keywords|::lexeme_equals(name_bytes, "char") || |keywords|::lexeme_equals(
                 name_bytes,
-                "char"
-            ) || |keywords|::lexeme_equals(name_bytes, "str") || |keywords|::lexeme_equals(name_bytes, "Unit") || |keywords|::lexeme_equals(name_bytes, "Trap")
-                || |keywords|::lexeme_equals(name_bytes, "Never") || |keywords|::lexeme_equals(name_bytes, "Type") || |keywords|::lexeme_equals(
+                "str"
+            ) || |keywords|::lexeme_equals(name_bytes, "Unit") || |keywords|::lexeme_equals(name_bytes, "Trap") || |keywords|::lexeme_equals(
                 name_bytes,
-                "Build"
-            ) || |keywords|::lexeme_equals(name_bytes, "BuildPlan") || |keywords|::lexeme_equals(name_bytes, "BuildProduct") || |keywords|::lexeme_equals(
+                "Never"
+            ) || |keywords|::lexeme_equals(name_bytes, "Type") || |keywords|::lexeme_equals(name_bytes, "Build") || |keywords|::lexeme_equals(
                 name_bytes,
-                "Source"
-            ) || |keywords|::lexeme_equals(name_bytes, "DependencyRegistration") || |keywords|::lexeme_equals(name_bytes, "DependencyDescription")
-                || |keywords|::lexeme_equals(name_bytes, "BoundaryServiceReference")
+                "BuildPlan"
+            ) || |keywords|::lexeme_equals(name_bytes, "BuildProduct") || |keywords|::lexeme_equals(name_bytes, "Source") || |keywords|::lexeme_equals(
+                name_bytes,
+                "DependencyRegistration"
+            ) || |keywords|::lexeme_equals(name_bytes, "DependencyDescription") || |keywords|::lexeme_equals(name_bytes, "BoundaryServiceReference")
     }
 }
 
