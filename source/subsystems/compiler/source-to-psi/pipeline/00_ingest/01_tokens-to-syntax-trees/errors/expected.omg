@@ -41,6 +41,7 @@ public data MathError [copy] {
 public data DomainError [copy] {
     case Lifetimes;
     case SubjectBinder;
+    case RefinementAlias;
     case EmptyBody;
     case RetiredEstablished;
     case UnknownClassification(name: |spans|::SyntaxSpan);
@@ -1045,6 +1046,8 @@ public machine error_message(
         Reason::Domain { issue } ->
             match issue {
                 DomainError::Lifetimes -> |src|::append_bytes(out, 0, "domain families take a base type and const parameters, not lifetime parameters"),
+                DomainError::RefinementAlias ->
+                    |src|::append_bytes(out, 0, "a domain refinement chain cannot be an alias; write the parent membership in the alias explicitly"),
                 DomainError::SubjectBinder ->
                     |src|::append_bytes(out, 0, "explicit domain subject binders are retired; use `self` in the domain's `requires` predicates"),
                 DomainError::EmptyBody -> |src|::append_bytes(out, 0, "empty domain bodies are retired; end the declaration with `;`"),

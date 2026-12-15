@@ -13,6 +13,7 @@ use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/expressions/values.omg;
 use {stage01_parameters_and_properties}/generic_parameters.omg as generics;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_domain_propositions_and_namespaces}/domain_propositions_and_namespaces.omg as domains;
@@ -63,9 +64,12 @@ public machine parse_domain_definition(
                                     },
                                 !bracket && (slot >= tables.type_references.used || slot >= tables.type_references.names.length) -> Result::Incomplete,
                                 _ -> {
-                                    let carrier: |ids|::Identifier = match !bracket && slot < tables.type_references.names.length {
-                                        true -> {
-                                            let target: |ids|::Identifier = tables.type_references.names[slot];
+                                    let target: |ids|::Identifier = match !bracket && slot < tables.type_references.names.length {
+                                        true -> tables.type_references.names[slot],
+                                        false -> |ids|::ident_missing()
+                                    };
+                                    let carrier: |ids|::Identifier = match bracket {
+                                        false -> {
                                             let parameters: |spans|::PageHandleSpan = binders.type_parameters;
                                             let generic: bool = type_parameter(source, target.source_span.span, @tables.generics, parameters, 0u32);
                                             match |domains|::should_include_domain_target_label(parameters.count as u64, code == |input|::PUNCT_PIPE, generic) {
@@ -73,7 +77,7 @@ public machine parse_domain_definition(
                                                 false -> |ids|::ident_missing()
                                             }
                                         },
-                                        false -> |ids|::ident_missing()
+                                        true -> |ids|::ident_missing()
                                     };
                                     let declaration: |decl|::DomainDefinition = |decl|::DomainDefinition {
                                         generics: binders,
@@ -82,7 +86,7 @@ public machine parse_domain_definition(
                                         is_public: visible,
                                         ..
                                     };
-                                    segment(source, stream, |input|::cursor_advance(stream, rest), generation, declaration, clauses, tables)
+                                    segment(source, stream, |input|::cursor_advance(stream, rest), generation, declaration, target, clauses, tables)
                                 }
                             }
                         }
@@ -124,6 +128,7 @@ machine segment(
     cursor: |input|::ParserCursor,
     generation: u32,
     declaration: |decl|::DomainDefinition,
+    target: |ids|::Identifier,
     clauses: @mutable |machine_decls|::ClausePage,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Result
@@ -136,12 +141,273 @@ machine segment(
                 |refs|::DomainArguments::Incomplete -> Result::Incomplete,
                 |refs|::DomainArguments::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
                 |refs|::DomainArguments::Parsed { arguments, rest as tail } -> {
-                    mutable complete: |decl|::DomainDefinition = declaration;
-                    complete.index_arguments = arguments;
-                    complete.name = exposed_name(source, declaration, member, @mutable tables.type_references);
-                    transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
+                    transition |input|::cursor_code(stream, tail) == |input|::PUNCT_COLON_COLON {
+                        true ->
+                            refinement(
+                                source,
+                                stream,
+                                |input|::cursor_advance(stream, tail),
+                                generation,
+                                declaration,
+                                target,
+                                cursor.pos,
+                                arguments,
+                                clauses,
+                                tables
+                            ),
+                        false -> {
+                            mutable complete: |decl|::DomainDefinition = declaration;
+                            complete.index_arguments = arguments;
+                            complete.name = exposed_name(source, declaration, @tables.expressions.path_members[..0], member, @mutable tables.type_references);
+                            transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
+                                true -> Result::Incomplete,
+                                false -> classification(source, stream, tail, generation, complete, clauses, tables)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Each parent contributes at least one byte and a :: to the exposed name.
+// Indices can contain expression paths of their own. Keep just the parent
+// token positions until all indices have finished writing to the path page.
+const MAX_PARENT_SEGMENTS: u64 = |ids|::IDENT_TEXT_CAP / 3u64;
+
+machine refinement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    target: |ids|::Identifier,
+    first_parent: u64,
+    parent_arguments: |spans|::PageHandleSpan,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    mutable parents: [u32; MAX_PARENT_SEGMENTS];
+    transition first_parent < |tokens|::COMPACT_MAX_TOKENS {
+        false -> Result::Incomplete,
+        true -> {
+            parents[0] = first_parent as u32;
+            next_segment(source, stream, cursor, generation, declaration, target, @mutable parents[..], 1, parent_arguments, clauses, tables)
+        }
+    }
+}
+
+machine next_segment(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    target: |ids|::Identifier,
+    parents: @mutable [u32],
+    count: u64,
+    parent_arguments: |spans|::PageHandleSpan,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    requires count <= parents.length
+    terminates by parents.length - count
+    crashes? Trap
+{
+    transition |input|::take_identifier(stream, cursor, generation) {
+        |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
+        |input|::IdentifierResult::Taken { member, rest } -> {
+            transition |refs|::parse_domain_argument_handles(source, stream, rest, generation, tables) {
+                |refs|::DomainArguments::Incomplete -> Result::Incomplete,
+                |refs|::DomainArguments::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
+                |refs|::DomainArguments::Parsed { arguments, rest as tail } -> {
+                    transition {
+                        |input|::cursor_code(stream, tail) != |input|::PUNCT_COLON_COLON -> {
+                            mutable complete: |decl|::DomainDefinition = declaration;
+                            complete.index_arguments = arguments;
+                            let path: |spans|::PageHandleSpan = parent_path(stream, cursor, generation, target, @parents[..count], @mutable tables.expressions);
+                            finish_refinement(source, stream, tail, generation, complete, member, path, count, parent_arguments, clauses, tables)
+                        },
+                        count >= parents.length || cursor.pos >= |tokens|::COMPACT_MAX_TOKENS -> Result::Incomplete,
+                        _ -> {
+                            parents[count] = cursor.pos as u32;
+                            next_segment(
+                                source,
+                                stream,
+                                |input|::cursor_advance(stream, tail),
+                                generation,
+                                declaration,
+                                target,
+                                parents,
+                                count + 1,
+                                arguments,
+                                clauses,
+                                tables
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish_refinement(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    member: |ids|::Identifier,
+    path: |spans|::PageHandleSpan,
+    ancestor_count: u64,
+    parent_arguments: |spans|::PageHandleSpan,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    let end: u64 = tables.expressions.path_count as u64;
+    transition {
+        path.start.arena_index == 0u32 || end == 0 || ancestor_count == 0 || ancestor_count > end || end > tables.expressions.path_members.length ->
+            Result::Incomplete,
+        _ -> {
+            // The membership includes a named carrier. The exposed name
+            // already handles the carrier separately from the ancestors.
+            mutable complete: |decl|::DomainDefinition = declaration;
+            complete.name = exposed_name(
+                source,
+                declaration,
+                @tables.expressions.path_members[end - ancestor_count..end],
+                member,
+                @mutable tables.type_references
+            );
+            transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
+                true -> Result::Incomplete,
+                false -> {
+                    let site: |spans|::SyntaxSourceSpan = tables.expressions.path_members[end - 1].source_span;
+                    complete.requires_facts = parent_membership(generation, path, parent_arguments, site, clauses, @mutable tables.expressions);
+                    transition complete.requires_facts.count == 0u32 {
                         true -> Result::Incomplete,
-                        false -> classification(source, stream, tail, generation, complete, clauses, tables)
+                        false -> classification(source, stream, cursor, generation, complete, clauses, tables)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parent_path(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    target: |ids|::Identifier,
+    parents: @[u32],
+    table: @mutable |values|::ExpressionTable
+) -> |spans|::PageHandleSpan {
+    let base: u32 = table.path_count;
+    let first: u64 = match target.kind == |ids|::IDENT_KIND_MISSING {
+        true -> base as u64,
+        false -> (base as u64) + 1
+    };
+    transition first <= table.path_members.length && parents.length < table.path_members.length - first {
+        false -> |spans|::PageHandleSpan { .. },
+        true -> {
+            let end: u64 = first + parents.length;
+            transition {
+                end >= table.path_members.length || first > end || end > 4294967295 -> |spans|::PageHandleSpan { .. },
+                _ -> {
+                    match (base as u64) < first && (base as u64) < table.path_members.length {
+                        true -> {
+                            table.path_members[base as u64] = target;
+                        },
+                        false -> {}
+                    };
+                    transition copy_parents(stream, cursor, generation, parents, @mutable table.path_members[first..end], 0) {
+                        false -> |spans|::PageHandleSpan { .. },
+                        true -> {
+                            table.path_count = end as u32;
+                            |facts|::row_span(base, table.path_count, generation)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_parents(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    parents: @[u32],
+    members: @mutable [|ids|::Identifier],
+    index: u64
+) -> bool
+    requires index <= parents.length
+    terminates by parents.length - index
+{
+    transition {
+        index == parents.length -> true,
+        index >= members.length -> false,
+        _ -> {
+            mutable position: |input|::ParserCursor = cursor;
+            position.pos = parents[index] as u64;
+            transition |input|::take_identifier(stream, position, generation) {
+                |input|::IdentifierResult::Refused { .. } -> false,
+                |input|::IdentifierResult::Taken { member,.. } -> {
+                    members[index] = member;
+                    copy_parents(stream, cursor, generation, parents, members, index + 1)
+                }
+            }
+        }
+    }
+}
+
+machine parent_membership(
+    generation: u32,
+    path: |spans|::PageHandleSpan,
+    arguments: |spans|::PageHandleSpan,
+    site: |spans|::SyntaxSourceSpan,
+    clauses: @mutable |machine_decls|::ClausePage,
+    table: @mutable |values|::ExpressionTable
+) -> |spans|::PageHandleSpan {
+    let slot: u64 = clauses.fact_count as u64;
+    let subject: u32 = table.path_count;
+    transition {
+        slot >= clauses.facts.length || slot >= clauses.fact_spans.length || (subject as u64) >= table.path_members.length || subject == 4294967295u32 || slot >= 4294967295 ->
+            |spans|::PageHandleSpan { .. },
+        _ -> {
+            let generated: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan { .. };
+            let name: |ids|::Identifier = |ids|::ident_new_owned(@mutable table.path_text, "self", generated);
+            transition name.kind == |ids|::IDENT_KIND_MISSING {
+                true -> |spans|::PageHandleSpan { .. },
+                false -> {
+                    let members: |spans|::PageHandleSpan = |facts|::row_span(subject, subject + 1u32, generation);
+                    let value: |spans|::PageHandle = |values|::insert(
+                        table,
+                        generation,
+                        generated,
+                        |values|::ExpressionNode::Name { name: name, members: members, .. }
+                    );
+                    transition value.arena_index == 0u32 {
+                        true -> |spans|::PageHandleSpan { .. },
+                        false -> {
+                            table.path_members[subject as u64] = name;
+                            table.path_count = subject + 1u32;
+                            let test: |values|::TableMembershipExpression = |values|::TableMembershipExpression {
+                                value: value,
+                                domain: path,
+                                domain_arguments: arguments
+                            };
+                            clauses.facts[slot] = |machine_decls|::ProofFact::Membership { test: test };
+                            clauses.fact_spans[slot] = site;
+                            clauses.fact_count = (slot + 1) as u32;
+                            |facts|::row_span(slot as u32, clauses.fact_count, generation)
+                        }
                     }
                 }
             }
@@ -152,6 +418,7 @@ machine segment(
 machine exposed_name(
     source: @[u8],
     declaration: |decl|::DomainDefinition,
+    ancestors: @[|ids|::Identifier],
     member: |ids|::Identifier,
     table: @mutable |types|::TypeReferenceTable
 ) -> |ids|::Identifier
@@ -159,12 +426,14 @@ machine exposed_name(
 {
     let carrier: |ids|::Identifier = declaration.carrier;
     let base: u64 = table.generated_names.owned_len;
+    let generic: bool = carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.generics.type_parameters.count > 0u32;
     transition {
-        carrier.kind == |ids|::IDENT_KIND_MISSING && declaration.generics.type_parameters.count > 0u32 -> member,
+        generic && ancestors.length == 0 -> member,
         base >= table.generated_names.owned_bytes.length || table.count > table.nodes.length || table.used > table.names.length -> |ids|::ident_missing(),
         _ -> {
-            let prefix: u64 = match carrier.kind == |ids|::IDENT_KIND_MISSING {
-                true ->
+            let prefix: u64 = match {
+                generic -> 0u64,
+                carrier.kind == |ids|::IDENT_KIND_MISSING ->
                     type_reference_target_label(
                         source,
                         @table.nodes[..table.count],
@@ -173,16 +442,26 @@ machine exposed_name(
                         0,
                         @mutable table.generated_names.owned_bytes[base..]
                     ),
-                false -> append_name(source, carrier, @mutable table.generated_names.owned_bytes[base..], 0)
+                _ -> append_name(source, carrier, @mutable table.generated_names.owned_bytes[base..], 0)
             };
-            transition prefix > 0 && prefix <= table.generated_names.owned_bytes.length - base {
+            transition (generic || prefix > 0) && prefix <= table.generated_names.owned_bytes.length - base {
                 false -> |ids|::ident_missing(),
                 true -> {
-                    mutable path: [|ids|::Identifier; 1];
-                    path[0] = member;
-                    transition |ids|::write_path_fragment(source, @mutable table.generated_names, @path[..], "::", base + prefix) {
+                    let preceding: |ids|::PathWrite = match ancestors.length == 0 {
+                        true -> |ids|::PathWrite::Written { written: base + prefix },
+                        false -> |ids|::write_path_fragment(source, @mutable table.generated_names, ancestors, "::", base + prefix)
+                    };
+                    transition preceding {
                         |ids|::PathWrite::Invalid -> |ids|::ident_missing(),
-                        |ids|::PathWrite::Written { written } -> |ids|::finish_path(@mutable table.generated_names, member.source_span, @path[..], written)
+                        |ids|::PathWrite::Written { written as offset } -> {
+                            mutable path: [|ids|::Identifier; 1];
+                            path[0] = member;
+                            transition |ids|::write_path_fragment(source, @mutable table.generated_names, @path[..], "::", offset) {
+                                |ids|::PathWrite::Invalid -> |ids|::ident_missing(),
+                                |ids|::PathWrite::Written { written } ->
+                                    |ids|::finish_path(@mutable table.generated_names, member.source_span, @path[..], written)
+                            }
+                        }
                     }
                 }
             }
@@ -342,8 +621,6 @@ machine classification(
     let code: u8 = |input|::cursor_code(stream, cursor);
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     transition {
-        // A parent membership must be retained before parsing clauses.
-        code == |input|::PUNCT_COLON_COLON -> Result::Incomplete,
         code == |input|::PUNCT_LEFT_PAREN -> Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::SubjectBinder)
             },
@@ -392,7 +669,12 @@ machine cleanup(
         Selection::Parsed { handle, rest } -> {
             mutable owner: |decl|::DomainDefinition = declaration;
             owner.cleanup_selection = handle;
-            predicate(source, stream, rest, generation, owner, clauses, tables)
+            transition owner.requires_facts.count > 0u32 && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL {
+                true -> Result::Refused {
+                        error: |expected|::domain_error(stream, rest, |expected|::DomainError::RefinementAlias)
+                    },
+                false -> predicate(source, stream, rest, generation, owner, clauses, tables)
+            }
         }
     }
 }
@@ -495,7 +777,10 @@ machine predicate(
         false -> finish(source, stream, cursor, generation, declaration, tables),
         true -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            let first: u32 = clauses.fact_count;
+            let first: u32 = match declaration.requires_facts.count <= clauses.fact_count {
+                true -> clauses.fact_count - declaration.requires_facts.count,
+                false -> clauses.fact_count
+            };
             let result: |facts|::Result = |facts|::parse_domain_facts(source, stream, start, generation, clauses, tables);
             transition |expected|::fact_result(stream, start, result) {
                 |expected|::FactResult::Refused { error } -> Result::Refused { error: error },
