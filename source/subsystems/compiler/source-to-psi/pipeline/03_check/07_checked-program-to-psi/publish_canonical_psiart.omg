@@ -814,6 +814,45 @@ machine emit_field(
     }
 }
 
+// Lowering stores resolved record symbols, while the artifact uses
+// structural type IDs. Declare each local layout before emitting blocks.
+machine declare_zeroed_locals(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    limit: u64,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> u8
+    requires slot <= limit && limit <= |lowered_ir|::MAX_LOWERED_LOCALS
+    terminates by limit - slot
+{
+    transition slot < limit {
+        false -> CANONICAL_PUB_OK,
+        true -> {
+            let local: |lowered_ir|::LoweredLocal = program.locals[slot];
+            let ty: u32 = local.type_id;
+            let needed: bool = !local.is_param && |typed_table|::type_kind(@typed.pool, ty) == |typed_table|::TY_KIND_DATA && |lowered_ir|::can_zero_record(
+                program,
+                |typed_table|::type_data_a(@typed.pool, ty)
+            );
+            let error: u8 = match needed {
+                false -> CANONICAL_PUB_OK,
+                true ->
+                    match |storage|::declare(resolved, typed, program, ty, false, @mutable workspace.storage_types, @mutable workspace.input) {
+                        |storage|::Declaration::Unsupported -> CANONICAL_PUB_UNSUPPORTED_TYPE,
+                        |storage|::Declaration::Full -> CANONICAL_PUB_CAPACITY,
+                        |storage|::Declaration::Ready { .. } -> CANONICAL_PUB_OK
+                    }
+            };
+            transition error == CANONICAL_PUB_OK {
+                false -> error,
+                true -> declare_zeroed_locals(resolved, typed, program, slot + 1, limit, workspace)
+            }
+        }
+    }
+}
+
 // Structural inputs and constructed arrays use places. A local alias
 // can reuse a place only without a move or write.
 machine emit_place(
@@ -833,6 +872,25 @@ machine emit_place(
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     transition {
         inst.op == |lowered_ir|::OP_FIELD_READ || inst.op == |lowered_ir|::OP_FIELD_WRITE -> emit_field(typed, program, slot, state, workspace),
+        inst.op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
+            let ty: u64 = inst.type_id as u64;
+            let owner: u32 = |typed_table|::type_data_a(@typed.pool, inst.type_id);
+            transition ty > 0 && ty <= workspace.storage_types.ids.length && |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_DATA
+                    && |lowered_ir|::can_zero_record(program, owner) && a == 0 && b == 0 && inst.imm_u64 == 0 {
+                false -> invalid,
+                true -> {
+                    let storage: u64 = workspace.storage_types.ids[ty - 1];
+                    let place: u64 = |canonical_publish|::push_zeroed_record(@mutable workspace.input, state.next_op_id, storage);
+                    transition place > 0 {
+                        false -> block_state_error(CANONICAL_PUB_CAPACITY),
+                        true -> {
+                            workspace.value_places[slot] = place;
+                            block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
+                        }
+                    }
+                }
+            }
+        },
         inst.op == |lowered_ir|::OP_ARRAY_INIT -> {
             let element: u32 = fixed_scalar_element(typed, inst.type_id);
             let exact_length: bool = match |typed_table|::array_length(@typed.pool, inst.type_id) {
@@ -895,14 +953,16 @@ machine emit_place(
                 local.type_id != inst.type_id -> invalid,
                 inst.op == |lowered_ir|::OP_PARAM && !local.is_param -> invalid,
                 local.is_param && inst.op == |lowered_ir|::OP_STORE_LOCAL -> invalid,
-                !local.is_param && local.is_mutable -> invalid,
+                !local.is_param && local.is_mutable && |typed_table|::type_kind(@typed.pool, local.type_id) != |typed_table|::TY_KIND_DATA -> invalid,
                 inst.op == |lowered_ir|::OP_STORE_LOCAL -> {
                     transition {
                         b == 0 || b > slot -> invalid,
                         _ -> {
                             let source: u64 = b - 1;
                             let place: u64 = workspace.value_places[source];
-                            transition program.insts[source].type_id == local.type_id && place != 0 && workspace.local_places[a - 1] == 0 {
+                            let record: bool = |typed_table|::type_kind(@typed.pool, local.type_id) == |typed_table|::TY_KIND_DATA;
+                            let fresh: bool = !record || (b == slot && program.insts[source].op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+                            transition fresh && program.insts[source].type_id == local.type_id && place != 0 && workspace.local_places[a - 1] == 0 {
                                 false -> invalid,
                                 true -> {
                                     workspace.local_places[a - 1] = place;
@@ -1140,8 +1200,13 @@ public machine publish_for_entry(
                                     true -> emit_params(resolved, typed, program, param_start, 0, param_count, first_param, first_storage, workspace),
                                     false -> CANONICAL_PUB_CAPACITY
                                 };
+                                let storage_error: u8 = match params_error == CANONICAL_PUB_OK && local_start <= |lowered_ir|::MAX_LOWERED_LOCALS
+                                        && local_count <= |lowered_ir|::MAX_LOWERED_LOCALS - local_start {
+                                    true -> declare_zeroed_locals(resolved, typed, program, local_start, local_start + local_count, workspace),
+                                    false -> params_error
+                                };
                                 transition {
-                                    params_error != CANONICAL_PUB_OK -> params_error,
+                                    storage_error != CANONICAL_PUB_OK -> storage_error,
                                     workspace.input.param_count < first_param || workspace.input.structural_param_count < first_storage || workspace.input.machine_param_order_count < first_order ->
                                         CANONICAL_PUB_INVALID_OPERAND,
                                     _ -> {
@@ -1716,7 +1781,7 @@ public machine publish_for_entry(
                     false -> 0u8
                 };
                 match {
-                    opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_DATA || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
+                    opcode == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || opcode == |lowered_ir|::OP_FIELD_READ || opcode == |lowered_ir|::OP_FIELD_WRITE || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_DATA || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
                         let next: MachineBlockState = emit_place(typed, program, inst_slot, local_start, local_count, state, workspace);
                         transition next.error_code == CANONICAL_PUB_OK {
                             true -> emit_block_ops(typed, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace),
