@@ -120,13 +120,20 @@ machine mark_description(
         !description_member(source, @table.path_text, call.target, api.end - api.start) -> {},
         _ -> {
             let index: u64 = table.expression_handles[slot - 1].arena_index as u64;
-            match index > 0 && index <= table.count && index <= table.nodes.length && index <= table.spans.length && table.nodes[index - 1] in |values|::ExpressionNode::Name {
-                true -> {
-                    let span: |rel|::SyntaxSpan = table.spans[index - 1].span;
-                    |uses|::mark_range(rows, span.start, span.end, |uses|::QualifierUse::Description { api: api });
-                },
-                false -> {}
-            };
+            let offset: u64 = index -| 1;
+            transition {
+                index == 0 || index > table.count -> {},
+                offset >= table.nodes.length || offset >= table.spans.length -> {},
+                _ -> {
+                    match table.nodes[offset] {
+                        |values|::ExpressionNode::Name { .. } -> {
+                            let span: |rel|::SyntaxSpan = table.spans[offset].span;
+                            |uses|::mark_range(rows, span.start, span.end, |uses|::QualifierUse::Description { api: api });
+                        },
+                        _ -> {}
+                    };
+                }
+            }
         }
     }
 }
