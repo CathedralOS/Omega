@@ -1,7 +1,10 @@
 // Shared Stage 03 declaration and body passes for one resolved module.
 // See lowerer/lowerer.rs in symbol-resolved-trees-to-typed-trees.
 use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/foundation_import.omg as installed;
+use {syntax_trees_to_symbol_resolved_trees}/declaration_lookup.omg as declarations;
 use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/types.omg as references;
 use source-syntax/resolve_source_batch.omg as resolve_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
@@ -331,6 +334,67 @@ public machine load_page(
     typed.expr_result_routes = page.expr_result_routes;
 }
 
+// qualification_casts.rs selects the domain on the authored occurrence.
+// The import belongs to this page. Only the selected module can supply it.
+machine select_cast_domains(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    slot: u64
+)
+    requires slot <= typed.membership_domains.length
+    terminates by typed.membership_domains.length - slot
+{
+    transition slot < roots.tables.expressions.count && slot < roots.tables.expressions.nodes.length && slot < typed.membership_domains.length {
+        false -> {},
+        true -> {
+            let node: |values|::ExpressionNode = roots.tables.expressions.nodes[slot];
+            match node {
+                |values|::ExpressionNode::Cast { expression } -> {
+                    let name: |references|::StaticName = expression.semantic_domain.name;
+                    let first: u64 = name.path.start.arena_index as u64;
+                    match name.path.count == 1 && first > 0 && first <= roots.tables.type_references.names.length {
+                        true -> {
+                            let alias: u32 = |declarations|::identifier_name(
+                                source,
+                                @roots.tables.type_references.generated_names,
+                                name.qualifier,
+                                false,
+                                resolved
+                            );
+                            let file: |rside|::FileAlias = |declarations|::imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
+                            let scope: u64 = file.scope as u64;
+                            match alias != 0 && scope > 0 && scope <= typed.numeric_policy_modules.length && typed.numeric_policy_modules[scope - 1] {
+                                true -> {
+                                    let id: u32 = |declarations|::identifier_name(
+                                        source,
+                                        @roots.tables.type_references.generated_names,
+                                        roots.tables.type_references.names[first - 1],
+                                        false,
+                                        resolved
+                                    );
+                                    let symbol: u32 = |rside|::find_child_by_name_and_kind(resolved, file.scope, id, |rside|::KIND_DOMAIN);
+                                    match symbol > 0 && (symbol as u64) <= resolved.symbol_is_public.length && resolved.symbol_is_public[(symbol - 1) as u64] {
+                                        true -> {
+                                            typed.membership_domains[slot] = symbol;
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+            select_cast_domains(source, roots, resolved, typed, slot + 1)
+        }
+    }
+}
+
 machine visit(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -368,6 +432,7 @@ machine visit(
                 },
                 Pass::Bodies -> {
                     load_page(page, typed);
+                    select_cast_domains(source, roots, resolved, typed, 0);
                     type_bodies(source, roots, resolved, @binding.root_syms[..], 0, count, typed);
                 }
             };
@@ -469,6 +534,13 @@ public machine type_with_entry(
                         transition len <= tail.length {
                             false -> ModuleResult::InvalidPage { source_id: id },
                             true -> {
+                                let scope: u64 = bindings[index].module_scope as u64;
+                                match phase in Pass::Signatures && scope != 0 && scope <= typed.numeric_policy_modules.length {
+                                    true -> {
+                                        typed.numeric_policy_modules[scope - 1] = |installed|::is_numeric_policy(bytes, additional[index].file);
+                                    },
+                                    false -> {}
+                                };
                                 let result: ModuleResult = visit(
                                     @tail[..len],
                                     @additional[index].parsed.roots,

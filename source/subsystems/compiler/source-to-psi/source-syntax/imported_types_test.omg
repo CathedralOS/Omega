@@ -1,5 +1,8 @@
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source-syntax/type_source_batch.omg as type_batch;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_resolved_trees_to_typed_trees}/policy_casts.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
@@ -457,7 +460,56 @@ public machine test_lifetime_only_constructors_keep_their_receiving_type()
     );
 }
 
+public machine test_policy_cast_retains_the_selected_domain()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    let text: @[u8] = "use a.omg as src; machine read(x: u64) -> u64 { (x as + |src|::Trapping) as - |src|::Trapping }";
+    let files: [|custody|::SourceFile; 1] = [file(0, 0, text.length)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 1];
+    check(|batch|::parse_selected(@files[..], text, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let tables: @|trees|::SyntaxTreeTables = @pages[0].parsed.roots.tables;
+    check(tables.expressions.count == 3);
+    let add: |values|::ExpressionNode = tables.expressions.nodes[1];
+    let remove: |values|::ExpressionNode = tables.expressions.nodes[2];
+    // Exercise the accounting boundary with a domain selected on both occurrences.
+    typed.membership_domains[1] = 7;
+    typed.membership_domains[2] = 7;
+    let qualified: u32 = match add {
+        |values|::ExpressionNode::Cast { expression } -> |policy_casts|::account(tables, expression, |types|::TYPE_U64, 1, 0, text.length, @mutable typed),
+        _ -> 0
+    };
+    check(|types|::type_kind(@typed.pool, qualified) == |types|::TY_KIND_POLICY_INTEGER);
+    check(|types|::type_data_a(@typed.pool, qualified) == |types|::TYPE_U64 && |types|::type_data_b(@typed.pool, qualified) == 7);
+    match remove {
+        |values|::ExpressionNode::Cast { expression } -> {
+            check(|policy_casts|::account(tables, expression, qualified, 2, 0, text.length, @mutable typed) == |types|::TYPE_U64);
+            typed.membership_domains[2] = 8;
+            check(|policy_casts|::account(tables, expression, qualified, 2, 0, text.length, @mutable typed) == |types|::TYPE_NONE);
+            check(typed.refusal.kind == |types|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_imported_spelling_does_not_grant_policy_authority()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read(x: u64) -> u64 { (x as + |src|::Trapping) as - |src|::Trapping }public data Trapping {}",
+        95,
+        ConstructorResult::NotPolicy
+    );
+}
+
 data ConstructorResult [copy] {
+    case NotPolicy;
     case Lifetime(slot: u64);
     case Missing;
     case InvalidApplication;
@@ -569,6 +621,8 @@ machine constructor_fixture(
                     let index: u64 = |types|::type_data_b(@typed.pool, instance) as u64;
                     check(index < typed.pool.args.length && typed.pool.args[index] == argument);
                 },
+                ConstructorResult::NotPolicy ->
+                    check(result in |type_batch|::ModuleResult::Refused && typed.refusal.kind == |types|::TYPE_REFUSAL_DOMAIN_CONSTRAINT),
                 ConstructorResult::Mismatch -> check(result in |type_batch|::ModuleResult::Refused && typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH),
                 ConstructorResult::Arity -> check(result in |type_batch|::ModuleResult::Refused && typed.refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH),
                 _ -> {
