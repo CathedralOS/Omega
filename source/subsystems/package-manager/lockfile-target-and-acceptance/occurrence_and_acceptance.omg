@@ -31,6 +31,7 @@ public data AcceptanceRow [copy] {
 }
 
 public data AcceptanceProjectSummary [copy] {
+    status: u64;
     row_count: u64;
     runtime_consent_count: u64;
     sort_runs: u64;
@@ -229,22 +230,34 @@ public machine project_acceptance_rows(
     rows: @mutable [AcceptanceRow; 16],
     count: u64
 ) -> AcceptanceProjectSummary {
-    transition (count > 1u64) {
-        true -> {
-            let _: u64 = sort_rows_loop(rows, 1u64, count);
-            let consent: u64 = count_runtime_consent_loop(rows, 0u64, count, 0u64);
-            AcceptanceProjectSummary {
-                row_count: count,
-                runtime_consent_count: consent,
-                sort_runs: 1u64
-            }
-        },
-        false -> {
-            let consent: u64 = count_runtime_consent_loop(rows, 0u64, count, 0u64);
-            AcceptanceProjectSummary {
-                row_count: count,
-                runtime_consent_count: consent,
+    transition (count > 16u64) {
+        true -> AcceptanceProjectSummary {
+                status: ERR_COUNT_LIMIT_EXCEEDED,
+                row_count: 0u64,
+                runtime_consent_count: 0u64,
                 sort_runs: 0u64
+            },
+        false -> {
+            transition (count > 1u64) {
+                true -> {
+                    let _: u64 = sort_rows_loop(rows, 1u64, count);
+                    let consent: u64 = count_runtime_consent_loop(rows, 0u64, count, 0u64);
+                    AcceptanceProjectSummary {
+                        status: LOCK_OK,
+                        row_count: count,
+                        runtime_consent_count: consent,
+                        sort_runs: 1u64
+                    }
+                },
+                false -> {
+                    let consent: u64 = count_runtime_consent_loop(rows, 0u64, count, 0u64);
+                    AcceptanceProjectSummary {
+                        status: LOCK_OK,
+                        row_count: count,
+                        runtime_consent_count: consent,
+                        sort_runs: 0u64
+                    }
+                }
             }
         }
     }
@@ -267,7 +280,7 @@ machine check_native_bindings_loop(
             transition (slot < 16u64) {
                 true -> {
                     let b: NativeBindingRow = bindings[slot];
-                    transition (b.target_name_id != expected_target || b.supplier_package_id != expected_pkg || b.eval_valid == 0u64) {
+                    transition (b.target_name_id != expected_target || b.supplier_package_id != expected_pkg || b.eval_valid != 1u64) {
                         true -> {
                             ERR_OCCURRENCE_COVERAGE
                         },
@@ -299,23 +312,28 @@ public machine validate_policy_occurrence(
     transition (purpose != PURPOSE_PRODUCT && purpose != PURPOSE_BUILD) {
         true -> ERR_OCCURRENCE_COVERAGE,
         false -> {
-            let nb_status: u64 = validate_occ_native_bindings(nb_count, purpose, occ.native_binding_offset, ctx_target, acc_pkg, native_bindings);
-            transition (nb_status != LOCK_OK) {
-                true -> {
-                    nb_status
-                },
+            transition (occ.has_build_exec_profile > 1u64) {
+                true -> ERR_EXECUTION_PROFILE_MISMATCH,
                 false -> {
-                    transition (ctx_target != acc_target) {
+                    let nb_status: u64 = validate_occ_native_bindings(nb_count, purpose, occ.native_binding_offset, ctx_target, acc_pkg, native_bindings);
+                    transition (nb_status != LOCK_OK) {
                         true -> {
-                            ERR_TARGET_MISMATCH
+                            nb_status
                         },
                         false -> {
-                            transition (purpose == PURPOSE_BUILD && (occ.has_build_exec_profile == 0u64 || occ.build_exec_profile_id != acc_target)) {
+                            transition (ctx_target != acc_target) {
                                 true -> {
                                     ERR_TARGET_MISMATCH
                                 },
                                 false -> {
-                                    LOCK_OK
+                                    transition (purpose == PURPOSE_BUILD && (occ.has_build_exec_profile != 1u64 || occ.build_exec_profile_id != acc_target)) {
+                                        true -> {
+                                            ERR_TARGET_MISMATCH
+                                        },
+                                        false -> {
+                                            LOCK_OK
+                                        }
+                                    }
                                 }
                             }
                         }

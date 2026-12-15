@@ -31,8 +31,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -346,6 +345,80 @@ machine test_semantic_binding_role_validation(
     ];
     let duplicate_result: |cr|::SemanticBindingValidationResult = |cr|::validate_semantic_binding_roles_monotonic(@distant_duplicate[..], 3u64);
     require_true(!duplicate_result.is_unique);
+
+    // Interleaved unsorted groups: (1,0,1), (2,0,1), (1,0,2) has 2 distinct (consumer, purpose) groups, not 3.
+    let interleaved_groups: [|cr|::SemanticBindingRoleKey; 3] = [
+        |cr|::SemanticBindingRoleKey {
+            consumer_identifier: 1u64,
+            purpose: |cr|::PURPOSE_PRODUCT,
+            role_identifier: 1u64
+        },
+        |cr|::SemanticBindingRoleKey {
+            consumer_identifier: 2u64,
+            purpose: |cr|::PURPOSE_PRODUCT,
+            role_identifier: 1u64
+        },
+        |cr|::SemanticBindingRoleKey {
+            consumer_identifier: 1u64,
+            purpose: |cr|::PURPOSE_PRODUCT,
+            role_identifier: 2u64
+        }
+    ];
+    let interleaved_res: |cr|::SemanticBindingValidationResult = |cr|::validate_semantic_binding_roles_monotonic(@interleaved_groups[..], 3u64);
+    require_true(interleaved_res.is_unique && !interleaved_res.strictly_ascending && interleaved_res.consumer_group_count == 2u64);
+
+    // Invalid purpose in semantic binding roles fails closed.
+    let bad_purpose_roles: [|cr|::SemanticBindingRoleKey; 1] = [|cr|::SemanticBindingRoleKey { consumer_identifier: 1u64, purpose: 99u8, role_identifier: 1u64 }];
+    require_true(!|cr|::validate_semantic_binding_roles_monotonic(@bad_purpose_roles[..], 1u64).is_unique);
+
+    // Invalid edge purpose and OOB requester_idx fail closed in derive_occurrence_roster.
+    bufs.edges[0] = |cr|::DependencyEdge { requester_idx: 0, selected_idx: 1, purpose: 99u8 };
+    let bad_edge_purpose: |cr|::RosterResult = |cr|::derive_occurrence_roster(2, 0, @bufs.edges[0..1], @mutable bufs.masks[..], @mutable bufs.worklist[..]);
+    require_true(bad_edge_purpose.status == |cr|::ROSTER_ERR_INVALID_PURPOSE);
+
+    bufs.edges[0] = |cr|::DependencyEdge {
+        requester_idx: 99,
+        selected_idx: 0,
+        purpose: |cr|::PURPOSE_PRODUCT
+    };
+    let bad_edge_req: |cr|::RosterResult = |cr|::derive_occurrence_roster(1, 0, @bufs.edges[0..1], @mutable bufs.masks[..], @mutable bufs.worklist[..]);
+    require_true(bad_edge_req.status == |cr|::ROSTER_ERR_UNKNOWN_PACKAGE);
+
+    // Unknown purpose in handoff custody and compiled invariants fails closed.
+    let bad_custody: |cr|::HandoffCustodyCheck = |cr|::HandoffCustodyCheck {
+        resolution_matches: true,
+        bundle_package_id: 7,
+        expected_package_id: 7,
+        bundle_purpose: 99u8,
+        expected_purpose: 99u8,
+        bundle_source_commit: 99,
+        review_handoff_commit: 99,
+        review_source_commit: 100
+    };
+    require_true(!|cr|::verify_dependency_handoff_custody(bad_custody));
+
+    let bad_compiled: |cr|::CompiledOccurrenceCheck = |cr|::CompiledOccurrenceCheck {
+        key_id: 42,
+        subject_root_id: 42,
+        handoff_root_id: 42,
+        purpose: 99u8,
+        source_commit: 555,
+        handoff_commit: 777,
+        bundle_pkg_id: 42,
+        bundle_commit: 777,
+        bundle_target: 1,
+        expected_target: 1,
+        bundle_purpose: 99u8,
+        bundle_exec_profile_present: false,
+        bundle_exec_profile: 0,
+        expected_exec_profile_present: false,
+        expected_exec_profile: 0,
+        has_selection_observation: false,
+        selection_observation_digest: 0,
+        has_observation_summary: false,
+        observation_summary_digest: 0
+    };
+    require_true(!|cr|::verify_compiled_occurrence_invariants(bad_compiled));
 
     bufs.masks[0] = 1;
     require_true(bufs.masks[0] == 1);

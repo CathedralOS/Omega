@@ -64,7 +64,7 @@ machine check_catalog_inputs_loop(
     transition (idx < count && idx < 16u64) {
         true -> {
             let row: CatalogInputRow = inputs[idx];
-            transition (row.has_member == 0u64) {
+            transition (row.has_member != 1u64) {
                 true -> {
                     |oa|::ERR_WORKSPACE_ROOT_INPUT
                 },
@@ -477,7 +477,8 @@ machine check_occ_profiles_and_continue(
     requires pkg_count <= 16u64
     terminates by 2 * (16 - idx)
 {
-    let exec_mismatch: bool = occ.has_build_exec_profile != expected_has_exec || (occ.has_build_exec_profile == 1u64 && occ.build_exec_profile_id != expected_exec_id);
+    let exec_mismatch: bool = occ.has_build_exec_profile > 1u64 || expected_has_exec > 1u64 || occ.has_build_exec_profile != expected_has_exec
+        || (occ.has_build_exec_profile == 1u64 && occ.build_exec_profile_id != expected_exec_id);
     transition (exec_mismatch) {
         true -> {
             LockTargetValidationResult {
@@ -685,7 +686,7 @@ machine validate_targets_loop(
     transition (idx < count && idx < 16u64) {
         true -> {
             let t: LockTargetSummary = targets[idx];
-            transition (t.target_valid == 0u64) {
+            transition (t.target_valid != 1u64) {
                 true -> {
                     PackageLockValidationResult {
                         status: |oa|::ERR_OCCURRENCE_COVERAGE,
@@ -711,27 +712,10 @@ machine validate_targets_loop(
                         false -> {
                             let next_checks: u64 = select_u64(idx > 0u64, bounded_add_u64(same_checks, 1u64), same_checks);
                             let next_lookups: u64 = select_u64(idx == 0u64, t.pkg_count, proj_lookups);
-                            let t_reqs: u64 = select_u64(idx == 0u64, bounded_add_u64(t.dep_request_count, t.authored_request_sum), per_target_reqs);
                             let max_p: u64 = limits.maximum_packages;
                             let max_r: u64 = limits.maximum_dependency_requests;
                             let max_d: u64 = limits.maximum_decisions;
-                            transition (max_p <= 1000000u64 && max_r <= 1000000u64 && max_d <= 1000000u64 && acc_pkgs <= max_p && t.pkg_count <= max_p - acc_pkgs
-                                    && acc_reqs <= max_r && t_reqs <= max_r - acc_reqs && acc_decs <= max_d && t.decision_count <= max_d - acc_decs) {
-                                true -> {
-                                    validate_targets_loop(
-                                        targets,
-                                        idx + 1u64,
-                                        count,
-                                        first_graph_hash,
-                                        t_reqs,
-                                        next_checks,
-                                        next_lookups,
-                                        acc_pkgs + t.pkg_count,
-                                        acc_reqs + t_reqs,
-                                        acc_decs + t.decision_count,
-                                        limits
-                                    )
-                                },
+                            transition (max_p <= 1000000u64 && max_r <= 1000000u64 && max_d <= 1000000u64) {
                                 false -> {
                                     PackageLockValidationResult {
                                         status: |oa|::ERR_COUNT_LIMIT_EXCEEDED,
@@ -740,6 +724,58 @@ machine validate_targets_loop(
                                         total_packages: acc_pkgs,
                                         total_requests: acc_reqs,
                                         total_decisions: acc_decs
+                                    }
+                                },
+                                true -> {
+                                    let reqs_ok: bool = match idx == 0u64 {
+                                        true -> t.dep_request_count <= max_r && t.authored_request_sum <= max_r - t.dep_request_count,
+                                        false -> true
+                                    };
+                                    transition (reqs_ok) {
+                                        false -> {
+                                            PackageLockValidationResult {
+                                                status: |oa|::ERR_COUNT_LIMIT_EXCEEDED,
+                                                same_graph_checks: next_checks,
+                                                projection_lookups: next_lookups,
+                                                total_packages: acc_pkgs,
+                                                total_requests: acc_reqs,
+                                                total_decisions: acc_decs
+                                            }
+                                        },
+                                        true -> {
+                                            let t_reqs: u64 = match idx == 0u64 {
+                                                true -> t.dep_request_count + t.authored_request_sum,
+                                                false -> per_target_reqs
+                                            };
+                                            transition (acc_pkgs <= max_p && t.pkg_count <= max_p - acc_pkgs && acc_reqs <= max_r && t_reqs <= max_r - acc_reqs
+                                                    && acc_decs <= max_d && t.decision_count <= max_d - acc_decs) {
+                                                true -> {
+                                                    validate_targets_loop(
+                                                        targets,
+                                                        idx + 1u64,
+                                                        count,
+                                                        first_graph_hash,
+                                                        t_reqs,
+                                                        next_checks,
+                                                        next_lookups,
+                                                        acc_pkgs + t.pkg_count,
+                                                        acc_reqs + t_reqs,
+                                                        acc_decs + t.decision_count,
+                                                        limits
+                                                    )
+                                                },
+                                                false -> {
+                                                    PackageLockValidationResult {
+                                                        status: |oa|::ERR_COUNT_LIMIT_EXCEEDED,
+                                                        same_graph_checks: next_checks,
+                                                        projection_lookups: next_lookups,
+                                                        total_packages: acc_pkgs,
+                                                        total_requests: acc_reqs,
+                                                        total_decisions: acc_decs
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

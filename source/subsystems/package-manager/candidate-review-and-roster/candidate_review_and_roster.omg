@@ -25,6 +25,7 @@ public const ROSTER_OK: u8 = 0;
 public const ROSTER_ERR_UNKNOWN_PACKAGE: u8 = 1;
 public const ROSTER_ERR_UNREACHABLE: u8 = 2;
 public const ROSTER_ERR_WORKLIST_CAPACITY: u8 = 3;
+public const ROSTER_ERR_INVALID_PURPOSE: u8 = 4;
 
 // Maximum retained canonical policy bytes (`occurrences.rs::MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES`)
 public const MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES: u64 = 67108864;
@@ -152,6 +153,30 @@ data WorklistStep [copy] {
     unpopulated_bits: u64;
 }
 
+machine validate_edges_loop(
+    package_count: u64,
+    edges: @[DependencyEdge],
+    edge_idx: u64
+) -> u8
+    requires edge_idx <= edges.length
+    terminates by edges.length - edge_idx
+{
+    transition edge_idx < edges.length {
+        true -> {
+            let edge: DependencyEdge = edges[edge_idx];
+            match edge.requester_idx >= package_count || edge.selected_idx >= package_count {
+                true -> ROSTER_ERR_UNKNOWN_PACKAGE,
+                false ->
+                    match edge.purpose != PURPOSE_PRODUCT && edge.purpose != PURPOSE_BUILD {
+                        true -> ROSTER_ERR_INVALID_PURPOSE,
+                        false -> validate_edges_loop(package_count, edges, edge_idx + 1)
+                    }
+            }
+        },
+        false -> ROSTER_OK
+    }
+}
+
 machine propagate_edges_for_requester(
     package_count: u64,
     requester_idx: u64,
@@ -174,18 +199,45 @@ machine propagate_edges_for_requester(
                 true -> {
                     transition edge.selected_idx < package_count {
                         true -> {
-                            let contrib: u8 = match edge.purpose == PURPOSE_PRODUCT {
-                                true -> requester_mask,
-                                false -> PURPOSE_BUILD_BIT
-                            };
-                            let cur: u8 = masks[edge.selected_idx];
-                            let next_mask: u8 = cur | contrib;
-                            match next_mask != cur && unpopulated_bits > 0 {
-                                true -> {
-                                    masks[edge.selected_idx] = next_mask;
-                                    transition worklist_len < worklist.length {
+                            match edge.purpose != PURPOSE_PRODUCT && edge.purpose != PURPOSE_BUILD {
+                                true -> WorklistStep {
+                                        status: ROSTER_ERR_INVALID_PURPOSE,
+                                        worklist_len: 0,
+                                        unpopulated_bits: 0
+                                    },
+                                false -> {
+                                    let contrib: u8 = match edge.purpose == PURPOSE_PRODUCT {
+                                        true -> requester_mask,
+                                        false -> PURPOSE_BUILD_BIT
+                                    };
+                                    let cur: u8 = masks[edge.selected_idx];
+                                    let next_mask: u8 = cur | contrib;
+                                    match next_mask != cur && unpopulated_bits > 0 {
                                         true -> {
-                                            worklist[worklist_len] = edge.selected_idx;
+                                            masks[edge.selected_idx] = next_mask;
+                                            transition worklist_len < worklist.length {
+                                                true -> {
+                                                    worklist[worklist_len] = edge.selected_idx;
+                                                    propagate_edges_for_requester(
+                                                        package_count,
+                                                        requester_idx,
+                                                        requester_mask,
+                                                        edges,
+                                                        edge_idx + 1,
+                                                        masks,
+                                                        worklist,
+                                                        worklist_len + 1,
+                                                        unpopulated_bits - 1
+                                                    )
+                                                },
+                                                false -> WorklistStep {
+                                                        status: ROSTER_ERR_WORKLIST_CAPACITY,
+                                                        worklist_len: 0,
+                                                        unpopulated_bits: 0
+                                                    }
+                                            }
+                                        },
+                                        false ->
                                             propagate_edges_for_requester(
                                                 package_count,
                                                 requester_idx,
@@ -194,29 +246,11 @@ machine propagate_edges_for_requester(
                                                 edge_idx + 1,
                                                 masks,
                                                 worklist,
-                                                worklist_len + 1,
-                                                unpopulated_bits - 1
+                                                worklist_len,
+                                                unpopulated_bits
                                             )
-                                        },
-                                        false -> WorklistStep {
-                                                status: ROSTER_ERR_WORKLIST_CAPACITY,
-                                                worklist_len: 0,
-                                                unpopulated_bits: 0
-                                            }
                                     }
-                                },
-                                false ->
-                                    propagate_edges_for_requester(
-                                        package_count,
-                                        requester_idx,
-                                        requester_mask,
-                                        edges,
-                                        edge_idx + 1,
-                                        masks,
-                                        worklist,
-                                        worklist_len,
-                                        unpopulated_bits
-                                    )
+                                }
                             }
                         },
                         false -> WorklistStep {
@@ -279,7 +313,11 @@ machine run_roster_worklist(
                     );
                     match step.status == ROSTER_OK && step.worklist_len + step.unpopulated_bits <= 2000000 && 2 * step.unpopulated_bits + step.worklist_len < 2 * unpopulated_bits + worklist_len {
                         true -> run_roster_worklist(package_count, edges, masks, worklist, step.worklist_len, step.unpopulated_bits),
-                        false -> step.status
+                        false ->
+                            match step.status == ROSTER_OK {
+                                true -> ROSTER_ERR_WORKLIST_CAPACITY,
+                                false -> step.status
+                            }
                     }
                 },
                 false -> ROSTER_ERR_UNKNOWN_PACKAGE
@@ -324,22 +362,28 @@ public machine derive_occurrence_roster(
 {
     transition root_idx < package_count {
         true -> {
-            let _z: u64 = zero_u8_prefix(out_masks, package_count, 0);
-            out_masks[root_idx] = PURPOSE_PRODUCT_BIT;
-            transition edges.length == 0 {
-                true -> validate_and_count_masks(out_masks, package_count, 0, 0),
+            let edge_status: u8 = validate_edges_loop(package_count, edges, 0);
+            match edge_status != ROSTER_OK {
+                true -> RosterResult { status: edge_status, occurrence_count: 0 },
                 false -> {
-                    transition worklist.length >= 1 {
-                        true -> {
-                            worklist[0] = root_idx;
-                            let unpopulated_bits: u64 = package_count * 2 - 1;
-                            let st: u8 = run_roster_worklist(package_count, edges, out_masks, worklist, 1, unpopulated_bits);
-                            match st == ROSTER_OK {
-                                true -> validate_and_count_masks(out_masks, package_count, 0, 0),
-                                false -> RosterResult { status: st, occurrence_count: 0 }
+                    let _z: u64 = zero_u8_prefix(out_masks, package_count, 0);
+                    out_masks[root_idx] = PURPOSE_PRODUCT_BIT;
+                    transition edges.length == 0 {
+                        true -> validate_and_count_masks(out_masks, package_count, 0, 0),
+                        false -> {
+                            transition worklist.length >= 1 {
+                                true -> {
+                                    worklist[0] = root_idx;
+                                    let unpopulated_bits: u64 = package_count * 2 - 1;
+                                    let st: u8 = run_roster_worklist(package_count, edges, out_masks, worklist, 1, unpopulated_bits);
+                                    match st == ROSTER_OK {
+                                        true -> validate_and_count_masks(out_masks, package_count, 0, 0),
+                                        false -> RosterResult { status: st, occurrence_count: 0 }
+                                    }
+                                },
+                                false -> RosterResult { status: ROSTER_ERR_WORKLIST_CAPACITY, occurrence_count: 0 }
                             }
-                        },
-                        false -> RosterResult { status: ROSTER_ERR_WORKLIST_CAPACITY, occurrence_count: 0 }
+                        }
                     }
                 }
             }
@@ -404,17 +448,19 @@ public machine check_build_activation_admitted(
 public machine verify_dependency_handoff_custody(
     c: HandoffCustodyCheck
 ) -> bool {
+    let valid_purpose: bool = c.expected_purpose == PURPOSE_PRODUCT || c.expected_purpose == PURPOSE_BUILD;
     let product_commit_ok: bool = match c.expected_purpose == PURPOSE_PRODUCT {
         true -> c.bundle_source_commit == c.review_source_commit,
         false -> true
     };
-    c.resolution_matches && c.bundle_package_id == c.expected_package_id && c.bundle_purpose == c.expected_purpose && c.bundle_source_commit == c.review_handoff_commit
+    valid_purpose && c.resolution_matches && c.bundle_package_id == c.expected_package_id && c.bundle_purpose == c.expected_purpose && c.bundle_source_commit == c.review_handoff_commit
         && product_commit_ok
 }
 
 public machine verify_compiled_occurrence_invariants(
     c: CompiledOccurrenceCheck
 ) -> bool {
+    let valid_purpose: bool = c.purpose == PURPOSE_PRODUCT || c.purpose == PURPOSE_BUILD;
     let product_commit_ok: bool = match c.purpose == PURPOSE_PRODUCT {
         true -> c.handoff_commit == c.source_commit,
         false -> true
@@ -424,8 +470,8 @@ public machine verify_compiled_occurrence_invariants(
         true -> c.has_observation_summary && c.selection_observation_digest == c.observation_summary_digest,
         false -> true
     };
-    c.subject_root_id == c.key_id && c.handoff_root_id == c.subject_root_id && product_commit_ok && c.bundle_pkg_id == c.subject_root_id && c.bundle_commit == c.handoff_commit
-        && c.bundle_target == c.expected_target && c.bundle_purpose == c.purpose && exec_profile_ok && obs_ok
+    valid_purpose && c.subject_root_id == c.key_id && c.handoff_root_id == c.subject_root_id && product_commit_ok && c.bundle_pkg_id == c.subject_root_id
+        && c.bundle_commit == c.handoff_commit && c.bundle_target == c.expected_target && c.bundle_purpose == c.purpose && exec_profile_ok && obs_ok
 }
 
 // =========================================================================
@@ -533,6 +579,29 @@ machine binding_role_prefix_contains(
     }
 }
 
+machine consumer_group_prefix_contains(
+    entries: @[SemanticBindingRoleKey],
+    prefix_count: u64,
+    consumer_identifier: u64,
+    purpose: u8,
+    probe_index: u64
+) -> bool
+    requires prefix_count <= entries.length
+    requires probe_index <= prefix_count
+    terminates by prefix_count - probe_index
+{
+    transition probe_index < prefix_count {
+        false -> false,
+        true -> {
+            let e: SemanticBindingRoleKey = entries[probe_index];
+            transition e.consumer_identifier == consumer_identifier && e.purpose == purpose {
+                true -> true,
+                false -> consumer_group_prefix_contains(entries, prefix_count, consumer_identifier, purpose, probe_index + 1u64)
+            }
+        }
+    }
+}
+
 machine scan_semantic_binding_roles(
     entries: @[SemanticBindingRoleKey],
     entry_count: u64,
@@ -557,28 +626,26 @@ machine scan_semantic_binding_roles(
         true -> {
             let previous: SemanticBindingRoleKey = entries[entry_index - 1u64];
             let current: SemanticBindingRoleKey = entries[entry_index];
-            let same_consumer_group: bool = previous.consumer_identifier == current.consumer_identifier && previous.purpose == current.purpose;
-            let next_group_count: u64 = match same_consumer_group {
-                true -> group_count,
-                false -> {
-                    group_count + 1u64
-                }
-            };
-            transition strictly_ascending && binding_role_less(previous, current) {
+            transition current.purpose != PURPOSE_PRODUCT && current.purpose != PURPOSE_BUILD {
                 true -> {
-                    scan_semantic_binding_roles(entries, entry_count, entry_index + 1u64, true, next_group_count)
+                    SemanticBindingValidationResult {
+                        is_unique: false,
+                        strictly_ascending: false,
+                        consumer_group_count: 0u64
+                    }
                 },
                 false -> {
-                    transition binding_role_equal(previous, current) {
+                    transition strictly_ascending && binding_role_less(previous, current) {
                         true -> {
-                            SemanticBindingValidationResult {
-                                is_unique: false,
-                                strictly_ascending: false,
-                                consumer_group_count: 0u64
-                            }
+                            let same_consumer_group: bool = previous.consumer_identifier == current.consumer_identifier && previous.purpose == current.purpose;
+                            let next_group_count: u64 = match same_consumer_group {
+                                true -> group_count,
+                                false -> group_count + 1u64
+                            };
+                            scan_semantic_binding_roles(entries, entry_count, entry_index + 1u64, true, next_group_count)
                         },
                         false -> {
-                            transition binding_role_prefix_contains(entries, entry_index, current, 0u64) {
+                            transition binding_role_equal(previous, current) {
                                 true -> {
                                     SemanticBindingValidationResult {
                                         is_unique: false,
@@ -587,7 +654,29 @@ machine scan_semantic_binding_roles(
                                     }
                                 },
                                 false -> {
-                                    scan_semantic_binding_roles(entries, entry_count, entry_index + 1u64, false, next_group_count)
+                                    transition binding_role_prefix_contains(entries, entry_index, current, 0u64) {
+                                        true -> {
+                                            SemanticBindingValidationResult {
+                                                is_unique: false,
+                                                strictly_ascending: false,
+                                                consumer_group_count: 0u64
+                                            }
+                                        },
+                                        false -> {
+                                            let seen_group: bool = consumer_group_prefix_contains(
+                                                entries,
+                                                entry_index,
+                                                current.consumer_identifier,
+                                                current.purpose,
+                                                0u64
+                                            );
+                                            let next_group_count: u64 = match seen_group {
+                                                true -> group_count,
+                                                false -> group_count + 1u64
+                                            };
+                                            scan_semantic_binding_roles(entries, entry_count, entry_index + 1u64, false, next_group_count)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -616,16 +705,28 @@ public machine validate_semantic_binding_roles_monotonic(
             }
         },
         false -> {
-            transition entry_count == 1u64 {
+            let first: SemanticBindingRoleKey = entries[0u64];
+            transition first.purpose != PURPOSE_PRODUCT && first.purpose != PURPOSE_BUILD {
                 true -> {
                     SemanticBindingValidationResult {
-                        is_unique: true,
-                        strictly_ascending: true,
-                        consumer_group_count: 1u64
+                        is_unique: false,
+                        strictly_ascending: false,
+                        consumer_group_count: 0u64
                     }
                 },
                 false -> {
-                    scan_semantic_binding_roles(entries, entry_count, 1u64, true, 1u64)
+                    transition entry_count == 1u64 {
+                        true -> {
+                            SemanticBindingValidationResult {
+                                is_unique: true,
+                                strictly_ascending: true,
+                                consumer_group_count: 1u64
+                            }
+                        },
+                        false -> {
+                            scan_semantic_binding_roles(entries, entry_count, 1u64, true, 1u64)
+                        }
+                    }
                 }
             }
         }
