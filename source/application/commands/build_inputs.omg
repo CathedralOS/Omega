@@ -131,6 +131,48 @@ machine check_members(
     }
 }
 
+// A selected Build import must have the exact captured relative name.
+// Implicit inventories use the same component and exclusion checks.
+public machine admits_import(
+    inventory: @|capture|::Inventory,
+    path: @[u8],
+    start: u64
+) -> bool
+    requires start <= path.length
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+    terminates?
+{
+    transition {
+        inventory.count > inventory.entries.length || inventory.used > inventory.paths.length -> false,
+        inventory.count > 0 && !contains (@inventory.paths[..inventory.used], @inventory.entries[..inventory.count], @path[start..], 0) -> false,
+        _ -> blocks? lookup(path, start, start, start) in Member::File
+    }
+
+    machine contains(
+        pool: @[u8],
+        entries: @[|selection|::CaptureEntry],
+        name: @[u8],
+        slot: u64
+    ) -> bool
+        requires slot <= entries.length
+        terminates by entries.length - slot
+    {
+        transition slot < entries.length {
+            false -> false,
+            true -> {
+                let span: |selection|::PathSpan = entries[slot].path;
+                let end: u64 = span.start +| span.len;
+                transition {
+                    span.start > end || end > pool.length || end - span.start != span.len -> false,
+                    |tokens|::bytes_equal(name, @pool[span.start..end]) -> true,
+                    _ -> contains (pool, entries, name, slot + 1)
+                }
+            }
+        }
+    }
+}
+
 // Walk each prefix with symlink_metadata. A non-directory cannot grant
 // access to any descendants, even when their lexical spelling is canonical.
 machine lookup(
