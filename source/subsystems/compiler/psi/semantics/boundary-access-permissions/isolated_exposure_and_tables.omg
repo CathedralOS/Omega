@@ -70,16 +70,50 @@ machine u64_lower_bound(
     }
 }
 
+machine u64_slice_sorted_loop(
+    xs: @[u64],
+    idx: u64
+) -> bool
+    requires idx >= 1u64 && idx <= xs.length
+    reaches none
+    terminates by xs.length - idx
+{
+    transition idx >= xs.length {
+        true -> true,
+        false ->
+            match xs[idx - 1u64] <= xs[idx] {
+                false -> false,
+                true -> u64_slice_sorted_loop(xs, idx + 1u64)
+            }
+    }
+}
+
+machine u64_slice_sorted(
+    xs: @[u64]
+) -> bool
+    reaches none
+{
+    transition xs.length <= 1u64 {
+        true -> true,
+        false -> u64_slice_sorted_loop(xs, 1u64)
+    }
+}
+
 public machine sorted_u64_contains(
     xs: @[u64],
     target: u64
 ) -> bool
     reaches none
 {
-    let pos: u64 = u64_lower_bound(xs, 0u64, xs.length, target);
-    match pos < xs.length {
-        true -> xs[pos] == target,
-        false -> false
+    match u64_slice_sorted(xs) {
+        false -> false,
+        true -> {
+            let pos: u64 = u64_lower_bound(xs, 0u64, xs.length, target);
+            match pos < xs.length {
+                true -> xs[pos] == target,
+                false -> false
+            }
+        }
     }
 }
 
@@ -498,5 +532,8 @@ public machine filter_private_helpers(
     ensures result <= helper_len
     reaches none
 {
-    filter_helpers_loop(helpers, separately_callable, 0u64, 0u64, helper_len)
+    match u64_slice_sorted(separately_callable) {
+        false -> 0u64,
+        true -> filter_helpers_loop(helpers, separately_callable, 0u64, 0u64, helper_len)
+    }
 }

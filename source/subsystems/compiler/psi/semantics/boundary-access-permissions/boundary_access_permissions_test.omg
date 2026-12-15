@@ -158,11 +158,12 @@ public machine test_closed_boundary_arg_access_and_witness_root()
     let c2: |bar|::ClassifiedBoundaryAccess = |bar|::classify_closed_boundary_arg_access(2u64, 0u64, false);
     assert_true(c2.ok && c2.operation == 2u64 && (!c2.is_borrowed_byte_view));
 
-    // WriteOnlyBorrow => Write (1).
+    // WriteOnlyBorrow => Write (1); unknown formal_access (>= 4) fails closed.
     let c3: |bar|::ClassifiedBoundaryAccess = |bar|::classify_closed_boundary_arg_access(3u64, 1u64, false);
     assert_true(c3.ok && c3.operation == 1u64);
+    assert_true(!|bar|::classify_closed_boundary_arg_access(4u64, 1u64, false).ok);
 
-    // Routed bodies binary search range.
+    // Routed bodies binary search range (and unsorted rows fail closed with empty range).
     mutable routed: [|bar|::RoutedBodyRow; 4];
     routed[0u64] = |bar|::RoutedBodyRow { boundary: 1u64, body: 10u64 };
     routed[1u64] = |bar|::RoutedBodyRow { boundary: 2u64, body: 20u64 };
@@ -170,6 +171,9 @@ public machine test_closed_boundary_arg_access_and_witness_root()
     routed[3u64] = |bar|::RoutedBodyRow { boundary: 5u64, body: 50u64 };
     let r2: |bar|::SliceRange = |bar|::routed_bodies_range(@routed[..], 2u64);
     assert_true(r2.start == 1u64 && r2.end == 3u64);
+    routed[2u64] = |bar|::RoutedBodyRow { boundary: 1u64, body: 21u64 };
+    let r_unsorted: |bar|::SliceRange = |bar|::routed_bodies_range(@routed[..], 2u64);
+    assert_true(r_unsorted.start == 0u64 && r_unsorted.end == 0u64);
 
     // Witness root supply check: moved owned formal with single use at forward call succeeds.
     mutable ops: [|bar|::WitnessOpRow; 2];
@@ -206,6 +210,11 @@ public machine test_policy_requirement_matching_and_entry_routing()
     let m1: |opc|::PolicyPathMatch = |opc|::match_policy_requirement_path(@pref[..], @sel_field[..], false);
     assert_true(m1.status == 1u64 && m1.relative_len == 1u64);
 
+    // Unknown PathSeg kind (> 2) fails closed as NoMatch even when both sides share it.
+    mutable bad_seg: [|opc|::PathSeg; 1];
+    bad_seg[0u64] = |opc|::PathSeg { kind: 9u64, id: 10u64 };
+    assert_true(|opc|::match_policy_requirement_path(@bad_seg[..], @bad_seg[..], false).status == 0u64);
+
     // Referent inside relative suffix returns status 2 (unchecked referent).
     mutable sel_ref: [|opc|::PathSeg; 2];
     sel_ref[0u64] = |opc|::PathSeg { kind: 0u64, id: 10u64 };
@@ -225,11 +234,19 @@ public machine test_policy_requirement_matching_and_entry_routing()
     let b_found: u64 = |opc|::uncalled_routed_boundary_lookup(10u64, false, false, false, false, true, @incoming[..], @routed[..]);
     assert_true(b_found == 77u64);
 
+    // Unsorted incoming callees fail closed (return 0 rather than missing a call).
+    mutable unsorted_u64: [u64; 2];
+    unsorted_u64[0u64] = 15u64;
+    unsorted_u64[1u64] = 5u64;
+    assert_true(|opc|::uncalled_routed_boundary_lookup(10u64, false, false, false, false, true, @unsorted_u64[..], @routed[..]) == 0u64);
+
     mutable priv_helpers: [u64; 1];
     priv_helpers[0u64] = 99u64;
     // Library module (no entry): non-private body with uncalled routed boundary is NOT a direct entry; without one it IS.
     assert_true(!|opc|::is_entry_machine(false, false, false, 10u64, @priv_helpers[..], b_found));
     assert_true(|opc|::is_entry_machine(false, false, false, 10u64, @priv_helpers[..], 0u64));
+    // Unsorted private helpers fail closed (do not promote to entry).
+    assert_true(!|opc|::is_entry_machine(false, false, false, 10u64, @unsorted_u64[..], 0u64));
 }
 
 public machine test_repeated_seeds_cannot_hide_exposure()
@@ -308,4 +325,11 @@ public machine test_isolated_exposure_visit_table_and_private_helpers()
     callable[1u64] = 12u64;
     let rem: u64 = |iet|::filter_private_helpers(@mutable helpers[..], 4u64, @callable[..]);
     assert_true(rem == 2u64 && helpers[0u64] == 2u64 && helpers[1u64] == 8u64);
+
+    // Negative twins: unsorted slices fail closed in sorted_u64_contains and filter_private_helpers.
+    mutable unsorted_call: [u64; 2];
+    unsorted_call[0u64] = 12u64;
+    unsorted_call[1u64] = 5u64;
+    assert_true(!|iet|::sorted_u64_contains(@unsorted_call[..], 12u64));
+    assert_true(|iet|::filter_private_helpers(@mutable helpers[..], 2u64, @unsorted_call[..]) == 0u64);
 }
