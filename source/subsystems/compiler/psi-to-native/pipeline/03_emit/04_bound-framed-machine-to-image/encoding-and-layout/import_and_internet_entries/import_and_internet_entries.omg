@@ -355,8 +355,7 @@ machine aux_push_byte(
     v: u8
 ) {
     match out.status != STATUS_OK {
-        true -> {
-        },
+        true -> {},
         false ->
             match out.len >= 256u64 {
                 true -> {
@@ -383,8 +382,7 @@ machine aux_copy_bytes_loop(
     terminates by remaining
 {
     match remaining == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             aux_push_byte(out, raw[idx]);
             aux_copy_bytes_loop(out, raw, idx + 1u64, remaining - 1u64)
@@ -409,8 +407,7 @@ machine aux_emit_steps_loop(
     terminates by remaining
 {
     match remaining == 0u64 || out.status != STATUS_OK {
-        true -> {
-        },
+        true -> {},
         false -> {
             let s: AuxStep = steps[idx];
             match s.kind {
@@ -438,22 +435,54 @@ machine aux_emit_steps_loop(
                             }
                     },
                 2u8 -> {
-                    let opcode: u8 = match s.condition {
-                        1u8 -> 0x73u8,
-                        2u8 -> 0x75u8,
-                        _ -> 0xebu8
-                    };
-                    aux_push_byte(out, opcode);
-                    let fc: u64 = $fixup_count;
-                    match fc >= 8u64 {
-                        true -> {
-                            out.status = STATUS_OVERFLOW;
+                    match s.condition {
+                        0u8 -> {
+                            aux_push_byte(out, 0xebu8);
+                            let fc: u64 = $fixup_count;
+                            match fc >= 8u64 {
+                                true -> {
+                                    out.status = STATUS_OVERFLOW;
+                                },
+                                false -> {
+                                    fixup_field[fc] = out.len;
+                                    fixup_target[fc] = s.label_or_target;
+                                    $fixup_count = fc + 1u64;
+                                    aux_push_byte(out, 0u8);
+                                }
+                            }
                         },
-                        false -> {
-                            fixup_field[fc] = out.len;
-                            fixup_target[fc] = s.label_or_target;
-                            $fixup_count = fc + 1u64;
-                            aux_push_byte(out, 0u8);
+                        1u8 -> {
+                            aux_push_byte(out, 0x73u8);
+                            let fc: u64 = $fixup_count;
+                            match fc >= 8u64 {
+                                true -> {
+                                    out.status = STATUS_OVERFLOW;
+                                },
+                                false -> {
+                                    fixup_field[fc] = out.len;
+                                    fixup_target[fc] = s.label_or_target;
+                                    $fixup_count = fc + 1u64;
+                                    aux_push_byte(out, 0u8);
+                                }
+                            }
+                        },
+                        2u8 -> {
+                            aux_push_byte(out, 0x75u8);
+                            let fc: u64 = $fixup_count;
+                            match fc >= 8u64 {
+                                true -> {
+                                    out.status = STATUS_OVERFLOW;
+                                },
+                                false -> {
+                                    fixup_field[fc] = out.len;
+                                    fixup_target[fc] = s.label_or_target;
+                                    $fixup_count = fc + 1u64;
+                                    aux_push_byte(out, 0u8);
+                                }
+                            }
+                        },
+                        _ -> {
+                            out.status = STATUS_INVALID_RECIPE;
                         }
                     }
                 },
@@ -481,8 +510,7 @@ machine aux_patch_fixups_loop(
     terminates by remaining
 {
     match remaining == 0u64 || out.status != STATUS_OK {
-        true -> {
-        },
+        true -> {},
         false -> {
             let field: u64 = fixup_field[idx];
             let lbl: u64 = fixup_target[idx];
@@ -492,7 +520,7 @@ machine aux_patch_fixups_loop(
                 },
                 false -> {
                     let target: u64 = label_pos[lbl];
-                    match field >= 256u64 || target > 256u64 {
+                    match out.len > 256u64 || field >= out.len || target > out.len {
                         true -> {
                             out.status = STATUS_BRANCH_OUT_OF_RANGE;
                         },
@@ -558,8 +586,7 @@ public machine encode_windows_internet_steps(
     );
     match out.status == STATUS_OK && fixup_count <= 8u64 {
         true -> aux_patch_fixups_loop(@mutable out, label_set, label_pos, fixup_field, fixup_target, 0u64, fixup_count),
-        false -> {
-        }
+        false -> {}
     };
     out
 }
@@ -590,29 +617,32 @@ public machine patch_hosted_failure_branch(
                     bytes[offset + 3u64] = ((delta >> 24u32) & 0xffu32) as u8;
                     STATUS_OK
                 },
-                false -> {
-                    let is_fwd: bool = target >= offset;
-                    let abs_delta: u64 = match is_fwd {
-                        true -> target -offset,
-                        false -> offset - target
-                    };
-                    match (abs_delta & 3u64) != 0u64 {
-                        true -> STATUS_UNALIGNED_BRANCH,
-                        false -> {
-                            let words_delta: u64 = abs_delta >> 2u64;
-                            let imm26: u32 = match is_fwd {
-                                true -> (words_delta & 0x03ffffffu64) as u32,
-                                false -> ((0x04000000u64 - (words_delta & 0x03ffffffu64)) & 0x03ffffffu64) as u32
-                            };
-                            let branch: u32 = 0x14000000u32 | imm26;
-                            bytes[offset] = (branch & 0xffu32) as u8;
-                            bytes[offset + 1u64] = ((branch >> 8u32) & 0xffu32) as u8;
-                            bytes[offset + 2u64] = ((branch >> 16u32) & 0xffu32) as u8;
-                            bytes[offset + 3u64] = ((branch >> 24u32) & 0xffu32) as u8;
-                            STATUS_OK
-                        }
+                false ->
+                    match arch == ARCH_AARCH64 {
+                        false -> STATUS_INVALID_RECIPE,
+                        true ->
+                            match ((offset | target) & 3u64) != 0u64 {
+                                true -> STATUS_UNALIGNED_BRANCH,
+                                false -> {
+                                    let is_fwd: bool = target >= offset;
+                                    let abs_delta: u64 = match is_fwd {
+                                        true -> target -offset,
+                                        false -> offset - target
+                                    };
+                                    let words_delta: u64 = abs_delta >> 2u64;
+                                    let imm26: u32 = match is_fwd {
+                                        true -> (words_delta & 0x03ffffffu64) as u32,
+                                        false -> ((0x04000000u64 - (words_delta & 0x03ffffffu64)) & 0x03ffffffu64) as u32
+                                    };
+                                    let branch: u32 = 0x14000000u32 | imm26;
+                                    bytes[offset] = (branch & 0xffu32) as u8;
+                                    bytes[offset + 1u64] = ((branch >> 8u32) & 0xffu32) as u8;
+                                    bytes[offset + 2u64] = ((branch >> 16u32) & 0xffu32) as u8;
+                                    bytes[offset + 3u64] = ((branch >> 24u32) & 0xffu32) as u8;
+                                    STATUS_OK
+                                }
+                            }
                     }
-                }
             }
     }
 }

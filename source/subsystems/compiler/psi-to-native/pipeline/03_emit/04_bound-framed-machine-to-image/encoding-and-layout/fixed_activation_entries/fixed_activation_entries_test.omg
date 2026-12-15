@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -87,6 +86,20 @@ public machine test_split_switch_prepare_and_lease_lifecycle()
 
     let arm64: |fae|::SplitSwitchPlan = |fae|::plan_split_switch_frame(|fae|::ARCH_AARCH64, 20u64);
     assert_true(arm64.ok && arm64.frame_bytes == 48u64 && arm64.saved_sp_offset == 32u64 && arm64.saved_lr_offset == 40u64);
+
+    // Unknown arch fails closed instead of falling back to SysV.
+    let bad_arch: |fae|::SplitSwitchPlan = |fae|::plan_split_switch_frame(99u64, 20u64);
+    assert_true(!bad_arch.ok && bad_arch.frame_bytes == 0u64);
+
+    // read_u32_le respects buf.len even if underlying backing bytes are populated.
+    mutable short_buf: |fae|::CodeBuf = |fae|::empty_code_buf();
+    short_buf.bytes[4u64] = 0x78u8;
+    short_buf.bytes[5u64] = 0x56u8;
+    short_buf.bytes[6u64] = 0x34u8;
+    short_buf.bytes[7u64] = 0x12u8;
+    |fae|::push_u32_le(@mutable short_buf, 0xdeadbeefu32);
+    assert_true(|fae|::read_u32_le(short_buf, 0u64) == 0xdeadbeefu32);
+    assert_true(|fae|::read_u32_le(short_buf, 4u64) == 0u32);
 
     // 2. Prepare backing-buffer validation.
     let null_res: |fae|::PrepareCheckResult = |fae|::check_prepare_backing(0u64, 65536u64, 16u64, 4096u64);
