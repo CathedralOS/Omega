@@ -2917,23 +2917,33 @@ public machine push_structural_return(
 
 public machine push_residual(
     input: @mutable CanonicalPublishInput,
-    root: u64,
+    moved: PublishedStructArg,
     ordinal: u64,
     storage: u64
 ) -> bool {
     let at: u64 = input.cleanup_action_count;
     let first: u64 = input.path_seg_count;
+    let prefix: u64 = moved.first_seg as u64;
+    let leaf: u64 = first +| ((moved.seg_count as u64) -| 1);
     transition {
-        root == 0 || storage == 0 || storage > input.structural_type_count || ordinal >= CANONICAL_MAX_STRUCTURAL_FIELDS -> false,
-        at >= input.cleanup_actions.length || first >= input.path_segs.length -> false,
+        moved.place_id == 0 || storage == 0 || storage > input.structural_type_count || ordinal >= CANONICAL_MAX_STRUCTURAL_FIELDS -> false,
+        moved.seg_count == 0 || moved.seg_count > 2 || prefix >= first || prefix >= input.path_segs.length -> false,
+        at >= input.cleanup_actions.length || first >= input.path_segs.length || leaf >= input.path_segs.length -> false,
         _ -> {
-            input.path_segs[first] = PublishedPathSeg { tag: |places|::SEG_FIELD, field_index: ordinal as u32, .. };
-            input.path_seg_count = first + 1;
+            // A residual differs from the moved field only at the leaf.
+            match moved.seg_count == 2 {
+                true -> {
+                    input.path_segs[first] = input.path_segs[prefix];
+                },
+                false -> {}
+            };
+            input.path_segs[leaf] = PublishedPathSeg { tag: |places|::SEG_FIELD, field_index: ordinal as u32, .. };
+            input.path_seg_count = leaf + 1;
             input.cleanup_actions[at] = PublishedCleanupAction {
                 tag: |spwire|::TAG_CLEANUP_DISCARD_RESIDUAL,
-                place_id: root,
+                place_id: moved.place_id,
                 first_seg: first as u32,
-                seg_count: 1,
+                seg_count: moved.seg_count,
                 structural_type: storage,
                 ..
             };
@@ -2956,7 +2966,8 @@ public machine push_projected_move(
     let key: u64 = storage -| 1;
     transition {
         producer == 0 || source == 0 || storage == 0 || key >= input.structural_type_count || key >= input.structural_types.length -> 0,
-        at >= input.struct_args.length || first >= input.path_seg_count || first >= CANONICAL_MAX_PATH_SEGS -> 0,
+        at >= input.struct_args.length || first >= input.path_seg_count || input.path_seg_count > CANONICAL_MAX_PATH_SEGS -> 0,
+        input.path_seg_count -| first > 16 -> 0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[key];
             transition {
@@ -2965,7 +2976,7 @@ public machine push_projected_move(
                     input.struct_args[at] = PublishedStructArg {
                         place_id: source,
                         first_seg: first as u32,
-                        seg_count: 1,
+                        seg_count: (input.path_seg_count -| first) as u32,
                         access: |decl_tags|::ACCESS_OWNED
                     };
                     input.struct_arg_count = at + 1;
