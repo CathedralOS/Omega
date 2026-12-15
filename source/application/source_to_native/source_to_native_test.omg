@@ -198,6 +198,8 @@ public machine test_checked_application_batch_and_entry_refusals(
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let windows: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_WINDOWS_X64);
     require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::check_default_application(@buffers.workspace.frontend, linux));
+    require_ok(|application|::check_default_application(@buffers.workspace.frontend, windows));
     // A scalar publication alone is not a saved application. It lacks the
     // toolchain-owned contract that both saved-program consumers require.
     require_ok(|application|::emit_default_application(
@@ -242,6 +244,7 @@ public machine test_checked_application_batch_and_entry_refusals(
     ) in |application|::Outcome::EmissionFailed);
 
     require_ok(|frontend|::parse_through_check_text("machine main() -> u64 { 1u64 }", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(!|application|::check_default_application(@buffers.workspace.frontend, linux));
     require_ok(|application|::emit_default_application(
         @buffers.workspace.frontend,
         linux,

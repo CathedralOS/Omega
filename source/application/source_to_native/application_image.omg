@@ -6,6 +6,7 @@ use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as backend;
 use {psi_artifact_codec}/closed_module.omg as closed;
 use {backend_target}/target_profile.omg as targets;
 use {psi_verify}/verify.omg;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as publication;
 use {psi_verify}/refusals.omg;
 
 // A portable batch owns a single unpublished product. Compare the complete
@@ -34,6 +35,22 @@ public data Outcome [copy] {
     case Portable(length: u64, manifest: [u8; 32]);
 }
 
+machine admits_slot(
+    checked: @|frontend|::Stage06Workspace,
+    slot: |targets|::EntrySlotInfo
+) -> bool {
+    slot.exists && slot.slot_kind == |targets|::ENTRY_SLOT_KIND_PRIMARY && slot.schema == |targets|::ENTRY_SCHEMA_HOSTED_APP && slot.visible_param_count == 0
+        && !|frontend|::has_free_machine(checked, "build") && |frontend|::has_free_machine(checked, "main")
+}
+
+// No publication workspace, target storage or writer is needed for --check.
+public machine check_default_application(
+    checked: @|frontend|::Stage06Workspace,
+    slot: |targets|::EntrySlotInfo
+) -> bool {
+    admits_slot(checked, slot) && |publication|::select_entry(@checked.resolved, @checked.lowered, "main") != 0
+}
+
 public machine emit_default_application(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo,
@@ -44,9 +61,7 @@ public machine emit_default_application(
     crashes? Trap
 {
     transition {
-        !slot.exists || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0 ->
-            Outcome::UnsupportedEntry,
-        |frontend|::has_free_machine(checked, "build") || !|frontend|::has_free_machine(checked, "main") -> Outcome::UnsupportedEntry,
+        !admits_slot(checked, slot) -> Outcome::UnsupportedEntry,
         _ -> {
             let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
                 "main",

@@ -485,6 +485,46 @@ machine push_symbol_qualified_name(
     }
 }
 
+// The caller supplies a checked program. Check and publication must select
+// the same lowered machine, independently of any codec or output capacity.
+// Zero means refusal. Only an unbound codec request may use the last row.
+public machine select_entry(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    entry_name: @[u8]
+) -> u64 {
+    let count: u64 = program.machine_count as u64;
+    transition count > 0 && count <= program.machines.length && |lowered_ir|::is_ok(program) {
+        false -> 0u64,
+        true -> select(resolved, program, entry_name, 0, count, 0)
+    }
+
+    machine select(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        program: @|lowered_ir|::LoweredProgram,
+        name: @[u8],
+        slot: u64,
+        count: u64,
+        selected: u64
+    ) -> u64
+        requires slot <= count && count <= program.machines.length
+        terminates by count - slot
+    {
+        transition {
+            slot == count && selected == 0 && name.length == 0 -> count,
+            slot == count -> selected,
+            _ -> {
+                let row: |lowered_ir|::LoweredMachine = program.machines[slot];
+                transition {
+                    !matches_entry(name, resolved, row.sym_id) -> select(resolved, program, name, slot + 1, count, selected),
+                    name.length > 0 && (selected != 0 || row.param_count != 0 || row.return_type != |typed_table|::TYPE_UNIT) -> 0u64,
+                    _ -> select(resolved, program, name, slot + 1, count, slot + 1)
+                }
+            }
+        }
+    }
+}
+
 machine matches_entry(
     entry_name: @[u8],
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
@@ -728,27 +768,15 @@ public machine publish_for_entry(
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
                                             reset_value_remap(@mutable workspace.val_remap, @mutable workspace.val_types, 0u64);
                                             reset_local_bindings(@mutable workspace.local_val, @mutable workspace.local_types, 0u64);
-                                            let translate_error: u8 = translate_machines(
-                                                resolved,
-                                                typed,
-                                                program,
-                                                custody,
-                                                entry_name,
-                                                0u64,
-                                                machine_count,
-                                                workspace
-                                            );
+                                            let entry_id: u64 = select_entry(resolved, program, entry_name);
+                                            let translate_error: u8 = match entry_id == 0 {
+                                                true -> CANONICAL_PUB_INVALID_ENTRY,
+                                                false -> translate_machines(resolved, typed, program, custody, 0u64, machine_count, workspace)
+                                            };
                                             transition translate_error != CANONICAL_PUB_OK {
                                                 true -> failed_custody_result(translate_error, 0u64, 0u64),
                                                 false -> {
-                                                    // If no `main` machine was found, default entry to the last machine.
-                                                    let entry_id: u64 = match workspace.input.entry {
-                                                        |semantic_prefix|::CallableEntry::Machine { id } -> id,
-                                                        _ -> {
-                                                            workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: machine_count };
-                                                            machine_count
-                                                        }
-                                                    };
+                                                    workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
                                                     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
                                                         @workspace.input,
                                                         @mutable workspace.scratch,
@@ -813,7 +841,6 @@ public machine publish_for_entry(
         typed: @|typed_table|::TypedSyntaxSideTable,
         program: @|lowered_ir|::LoweredProgram,
         custody: @CanonicalPublicationCustody,
-        entry_name: @[u8],
         machine_slot: u64,
         limit: u64,
         workspace: @mutable CanonicalPsiPublishWorkspace
@@ -822,11 +849,7 @@ public machine publish_for_entry(
         terminates by limit - machine_slot
     {
         transition machine_slot < limit {
-            false ->
-                match entry_name.length != 0 && !(workspace.input.entry in |semantic_prefix|::CallableEntry::Machine) {
-                    true -> CANONICAL_PUB_INVALID_ENTRY,
-                    false -> CANONICAL_PUB_OK
-                },
+            false -> CANONICAL_PUB_OK,
             true -> {
                 let lowered_machine: |lowered_ir|::LoweredMachine = program.machines[machine_slot];
                 let machine_id: u64 = machine_slot + 1u64;
@@ -834,12 +857,9 @@ public machine publish_for_entry(
                 let return_scalar_type: |scalar_body|::ScalarType = scalar_type_for_type_id(typed, lowered_machine.return_type);
                 let return_is_unit: bool = is_unit_scalar(return_scalar_type);
                 let return_is_valid: bool = return_is_unit || is_value_scalar(return_scalar_type);
-                let selected: bool = matches_entry(entry_name, resolved, lowered_machine.sym_id);
                 transition {
                     declared_mask == INVALID_CRASH_MASK -> CANONICAL_PUB_UNSUPPORTED_OP,
                     !return_is_valid -> CANONICAL_PUB_UNSUPPORTED_TYPE,
-                    entry_name.length != 0 && selected && (workspace.input.entry in |semantic_prefix|::CallableEntry::Machine || lowered_machine.param_count != 0 || lowered_machine.return_type != |typed_table|::TYPE_UNIT) ->
-                        CANONICAL_PUB_INVALID_ENTRY,
                     _ -> {
                         let name_start: u64 = push_symbol_qualified_name(resolved, lowered_machine.sym_id, @mutable workspace.input);
                         let name_length: u64 = match workspace.input.name_len >= name_start {
@@ -849,13 +869,6 @@ public machine publish_for_entry(
                         transition name_length == 0u64 {
                             true -> CANONICAL_PUB_CAPACITY,
                             false -> {
-                                match selected {
-                                    true -> {
-                                        workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: machine_id };
-                                    },
-                                    false -> {}
-                                };
-
                                 reset_local_bindings(@mutable workspace.local_val, @mutable workspace.local_types, 0u64);
 
                                 let first_param: u64 = workspace.input.param_count;
@@ -936,16 +949,7 @@ public machine publish_for_entry(
                                                                     ..
                                                                 };
                                                                 workspace.input.machine_count = machine_id;
-                                                                translate_machines(
-                                                                    resolved,
-                                                                    typed,
-                                                                    program,
-                                                                    custody,
-                                                                    entry_name,
-                                                                    machine_slot + 1u64,
-                                                                    limit,
-                                                                    workspace
-                                                                )
+                                                                translate_machines(resolved, typed, program, custody, machine_slot + 1u64, limit, workspace)
                                                             }
                                                         }
                                                     }
