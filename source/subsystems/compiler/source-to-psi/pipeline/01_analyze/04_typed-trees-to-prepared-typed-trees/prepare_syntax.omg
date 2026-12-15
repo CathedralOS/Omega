@@ -265,7 +265,7 @@ machine validate_generic_parameter_binders(
                             0u64
                         },
                         true -> {
-                            let collected_count: u64 = collect_binders(resolved, owner_symbol, base_slot, 0u64, param_count, binder_keys_out, 0u64);
+                            let collected_count: u64 = collect_binders(tables, resolved, owner_symbol, base_slot, 0u64, param_count, binder_keys_out, 0u64);
                             let binders_unique: bool = |copy_val|::normalize_and_validate_unique_binders(@mutable binder_keys_out[..], collected_count);
                             match binders_unique {
                                 false -> {
@@ -282,6 +282,7 @@ machine validate_generic_parameter_binders(
     }
 
     machine collect_binders(
+        tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         owner_symbol: u32,
         base_slot: u64,
@@ -293,8 +294,8 @@ machine validate_generic_parameter_binders(
         requires offset <= param_count
             && param_count <= MAX_TEMPLATE_BINDERS
             && written_count <= offset
-            && base_slot <= 128u64
-            && param_count <= 128u64 - base_slot
+            && base_slot <= tables.generics.types.length
+            && param_count <= tables.generics.types.length - base_slot
         ensures result <= MAX_TEMPLATE_BINDERS
         terminates by param_count - offset
     {
@@ -310,7 +311,7 @@ machine validate_generic_parameter_binders(
                     },
                     false -> written_count
                 };
-                collect_binders(resolved, owner_symbol, base_slot, offset + 1u64, param_count, binder_keys_out, next_written)
+                collect_binders(tables, resolved, owner_symbol, base_slot, offset + 1u64, param_count, binder_keys_out, next_written)
             }
         }
     }
