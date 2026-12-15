@@ -283,7 +283,7 @@ machine max_u32(
 machine collect_copy_uses(
     insts: @[SelectedInstruction],
     operands: @[SelectedOperand],
-    copy_inst_id: u32,
+    copy_inst_index: u64,
     copy_block_index: u32,
     copy_position: u32,
     output_vreg: u32,
@@ -303,12 +303,12 @@ machine collect_copy_uses(
             transition inst.has_local_spill_slot && inst.local_spill_vreg == output_vreg {
                 true -> CollectUsesResult { ok: false, uses_len: uses_len, last_position: last_pos },
                 _ -> {
-                    transition inst.id == copy_inst_id {
+                    transition inst_index == copy_inst_index {
                         true ->
                             collect_copy_uses(
                                 insts,
                                 operands,
-                                copy_inst_id,
+                                copy_inst_index,
                                 copy_block_index,
                                 copy_position,
                                 output_vreg,
@@ -344,7 +344,7 @@ machine collect_copy_uses(
                                             collect_copy_uses(
                                                 insts,
                                                 operands,
-                                                copy_inst_id,
+                                                copy_inst_index,
                                                 copy_block_index,
                                                 copy_position,
                                                 output_vreg,
@@ -657,7 +657,7 @@ machine expand_input_home_class(
     terminates by remaining_passes
 {
     transition remaining_passes == 0u64 {
-        true -> false,
+        true -> true,
         _ -> {
             let b_res: SameHomePassResult = propagate_binding_edges(vregs, bindings, in_home, 0u64, false);
             transition b_res.failed_closed {
@@ -789,7 +789,7 @@ machine intervening_same_home_redefinition(
                                                 vregs,
                                                 successor_bindings,
                                                 @mutable in_home[..],
-                                                vregs.length
+                                                vregs.length + 1u64
                                             );
                                             transition failed {
                                                 true -> true,
@@ -1040,7 +1040,7 @@ machine admit_copy_uses_and_budget(
             let collected: CollectUsesResult = collect_copy_uses(
                 insts,
                 operands,
-                copy_inst.id,
+                copy_idx,
                 copy_inst.block_index,
                 copy_inst.position,
                 output_vreg,

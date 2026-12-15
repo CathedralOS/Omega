@@ -305,6 +305,41 @@ public machine test_copy_removal_admit_apply_and_rejections(
     );
     require_true(rej_budget.status == |cr|::COPY_ERR_WORK_BUDGET_EXCEEDED);
 
+    // Terminator sharing the copy instruction's numeric ID (id=10) must NOT be skipped:
+    // negative twin: cross-block terminator (block 1) using copy output v1 must reject.
+    bufs.copy_insts[3u64].id = 10u32;
+    bufs.copy_insts[3u64].block_index = 1u32;
+    bufs.operands[6u64].virtual_register = 1u32;
+    let rej_term_same_id: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+        @bufs.copy_insts[..],
+        @bufs.operands[0u64..7u64],
+        @bufs.vregs[..],
+        @bufs.spill_slots[..],
+        @bufs.succ_bindings[..],
+        10u32,
+        10u64,
+        100u64,
+        @mutable bufs.uses_out[..]
+    );
+    require_true(rej_term_same_id.status == |cr|::COPY_ERR_UNSUPPORTED_USE);
+
+    // Positive twin: same-block terminator sharing id=10 and using v1 is collected as a 2nd use.
+    bufs.copy_insts[3u64].block_index = 0u32;
+    let ok_term_same_id: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+        @bufs.copy_insts[..],
+        @bufs.operands[0u64..7u64],
+        @bufs.vregs[..],
+        @bufs.spill_slots[..],
+        @bufs.succ_bindings[..],
+        10u32,
+        10u64,
+        100u64,
+        @mutable bufs.uses_out[..]
+    );
+    require_true(ok_term_same_id.status == |cr|::COPY_OK && ok_term_same_id.uses_len == 2u64);
+    bufs.copy_insts[3u64].id = 13u32;
+    bufs.operands[6u64].virtual_register = 2u32;
+
     // Valid admission + out-of-range copy operand skip must fail closed before apply succeeds
     let ok_adm: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
         @bufs.copy_insts[..],
