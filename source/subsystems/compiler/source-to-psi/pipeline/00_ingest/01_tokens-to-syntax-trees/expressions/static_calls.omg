@@ -464,7 +464,7 @@ public machine finish_operand(
     rest: |input|::ParserCursor
 ) -> Result {
     let value: Taken = Taken::Value { item: argument, rest: rest };
-    let step: ArgumentStep = store_argument(pending, table.lifetime_count, value, operand.list);
+    let step: ArgumentStep = store_argument(stream, generation, table, pending, value, operand.list);
     let result: Result = run_arguments(source, stream, generation, table, pending, step, 3 * |tokens|::COMPACT_MAX_TOKENS);
     let completed: Result = finish_pending(pending, operand.list, result);
     transition is_expression_selection(operand) {
@@ -610,7 +610,7 @@ machine read_argument(
         false -> Route::Inline
     };
     transition route {
-        Route::Inline -> store_argument(pending, table.lifetime_count, taken, list),
+        Route::Inline -> store_argument(stream, generation, table, pending, taken, list),
         _ -> {
             // The provisional name may have recorded a file qualifier.
             |values|::rewind(table, before);
@@ -629,8 +629,10 @@ machine read_argument(
 }
 
 machine store_argument(
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
-    lifetimes: u32,
     taken: Taken,
     list: ArgumentList
 ) -> ArgumentStep {
@@ -640,16 +642,34 @@ machine store_argument(
         Taken::Incomplete -> ArgumentStep::Stop { result: Result::Incomplete },
         Taken::Lifetime { rest } -> {
             mutable current: ArgumentList = list;
-            current.lifetime_end = lifetimes;
+            current.lifetime_end = table.lifetime_count;
             ArgumentStep::Suffix { cursor: rest, list: current }
         },
         Taken::Value { item, rest } -> {
-            transition slot < pending.items.length {
-                false -> ArgumentStep::Stop { result: Result::Incomplete },
-                true -> {
+            // A completed single operand needs no pending slot. A path
+            // that can still take a member or an application must wait.
+            let first: bool = slot == list.first && list.owner_count == 0;
+            let comma: bool = first && |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
+            let next: |input|::ParserCursor = match comma {
+                true -> |input|::cursor_advance(stream, rest),
+                false -> rest
+            };
+            transition {
+                first && slot <= pending.items.length && |input|::cursor_code(stream, next) == GREATER -> {
+                    let start: |rel|::PageHandle = |values|::insert_static_argument(table, generation, item);
+                    transition start.arena_index == 0 {
+                        true -> ArgumentStep::Stop { result: Result::Incomplete },
+                        false -> finish_arguments(stream, next, generation, pending, list, |rel|::PageHandleSpan { start: start, count: 1u32 })
+                    }
+                },
+                slot >= pending.items.length -> ArgumentStep::Stop { result: Result::Incomplete },
+                _ -> {
                     pending.items[slot] = item;
                     pending.count = slot + 1;
-                    ArgumentStep::Suffix { cursor: rest, list: list }
+                    match comma {
+                        true -> ArgumentStep::Read { cursor: next, list: list },
+                        false -> ArgumentStep::Suffix { cursor: rest, list: list }
+                    }
                 }
             }
         }
@@ -797,7 +817,6 @@ machine close_arguments(
     let first: u64 = list.first;
     let end: u64 = pending.count;
     let base: u64 = table.static_count as u64;
-    let depth: u64 = pending.depth;
     transition first <= end && end <= pending.items.length && base <= table.static_arguments.length && end - first <= table.static_arguments.length - base
             && end - first <= 4294967295 - base {
         false -> ArgumentStep::Stop { result: Result::Incomplete },
@@ -807,31 +826,45 @@ machine close_arguments(
             pending.count = first;
             table.static_count = limit as u32;
             let arguments: |rel|::PageHandleSpan = span(base as u32, table.static_count, generation);
-            let lifetimes: |rel|::PageHandleSpan = span(list.lifetime_base, list.lifetime_end, generation);
-            let after: |input|::ParserCursor = |input|::cursor_advance(stream, closing);
-            transition {
-                depth == list.root_depth ->
-                    ArgumentStep::Stop {
-                        result: finish_list(stream, closing, after, list.site in ListSite::Call, arguments, lifetimes)
-                    },
-                depth > 0 && depth <= pending.parents.length && first > 0 -> {
-                    transition pending.items[first - 1] {
-                        |values|::StaticMachineArgument::Name { path,.. } -> {
-                            let application: |values|::StaticSymbolApplication = |values|::StaticSymbolApplication {
-                                arguments: arguments,
-                                lifetime_arguments: lifetimes,
-                                ..
-                            };
-                            pending.items[first - 1] = |values|::StaticMachineArgument::Name { path: path, application: application };
-                            pending.depth = depth - 1;
-                            ArgumentStep::Suffix { cursor: after, list: pending.parents[depth - 1] }
-                        },
-                        _ -> ArgumentStep::Stop { result: Result::Invalid }
-                    }
-                },
-                _ -> ArgumentStep::Stop { result: Result::Incomplete }
-            }
+            finish_arguments(stream, closing, generation, pending, list, arguments)
         }
+    }
+}
+
+// A nested application attaches to the same pending owner whether its
+// arguments were copied from scratch or written directly to the page.
+machine finish_arguments(
+    stream: @|tokens|::CompactTokenStream,
+    closing: |input|::ParserCursor,
+    generation: u32,
+    pending: @mutable Pending,
+    list: ArgumentList,
+    arguments: |rel|::PageHandleSpan
+) -> ArgumentStep {
+    let first: u64 = list.first;
+    let depth: u64 = pending.depth;
+    let lifetimes: |rel|::PageHandleSpan = span(list.lifetime_base, list.lifetime_end, generation);
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, closing);
+    transition {
+        depth == list.root_depth -> ArgumentStep::Stop {
+                result: finish_list(stream, closing, after, list.site in ListSite::Call, arguments, lifetimes)
+            },
+        depth > 0 && depth <= pending.parents.length && first > 0 && first <= pending.items.length -> {
+            transition pending.items[first - 1] {
+                |values|::StaticMachineArgument::Name { path,.. } -> {
+                    let application: |values|::StaticSymbolApplication = |values|::StaticSymbolApplication {
+                        arguments: arguments,
+                        lifetime_arguments: lifetimes,
+                        ..
+                    };
+                    pending.items[first - 1] = |values|::StaticMachineArgument::Name { path: path, application: application };
+                    pending.depth = depth - 1;
+                    ArgumentStep::Suffix { cursor: after, list: pending.parents[depth - 1] }
+                },
+                _ -> ArgumentStep::Stop { result: Result::Invalid }
+            }
+        },
+        _ -> ArgumentStep::Stop { result: Result::Incomplete }
     }
 }
 

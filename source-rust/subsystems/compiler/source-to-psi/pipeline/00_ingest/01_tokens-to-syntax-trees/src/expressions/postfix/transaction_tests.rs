@@ -149,6 +149,47 @@ fn static_call_and_symbol_keep_the_same_arguments_and_continuation() {
 }
 
 #[test]
+fn single_static_arguments_preserve_lifetimes_and_nested_owners() {
+    for source in [
+        "::<'scope, Entry>()",
+        "::<'scope, Entry,>()",
+        "::<'scope, Buffer<Entry,>>()",
+        "::<'scope, Buffer<Entry,>,>()",
+    ] {
+        let tokens = crate::frontend_fixture::Lexer::new(source)
+            .tokenize()
+            .unwrap();
+        let source_id = source_text::SourceId(7);
+        let mut syntax = SyntaxTrees::new(source_id);
+        let input = Input::new(source_id, &tokens, &mut syntax);
+        let (call, opening) = try_parse_static_machine_arguments(&mut syntax, input)
+            .unwrap()
+            .expect("one static operand");
+        let [lifetime] = call.lifetimes.as_ref() else {
+            panic!("expected one lifetime in {source}");
+        };
+        assert_eq!(lifetime.as_str(&syntax), "scope");
+        assert!(opening.at_punctuation(PunctuationKind::LeftParen));
+        let [owner] = call.arguments.as_ref() else {
+            panic!("expected one static operand in {source}");
+        };
+        let entry = if source.contains("Buffer") {
+            assert_eq!(owner.path[0].as_str(&syntax), "Buffer");
+            let application = owner.application.as_ref().expect("buffer application");
+            assert!(application.lifetime_arguments.is_empty());
+            let [element] = application.arguments.as_ref() else {
+                panic!("expected one element type in {source}");
+            };
+            element
+        } else {
+            owner
+        };
+        assert_eq!(entry.path[0].as_str(&syntax), "Entry");
+        assert!(entry.application.is_none());
+    }
+}
+
+#[test]
 fn standalone_static_integers_need_no_expression_or_type_rows() {
     let source_id = source_text::SourceId(7);
     let tokens = crate::frontend_fixture::Lexer::new("::<42 /* gap */,0xffu32>()")
