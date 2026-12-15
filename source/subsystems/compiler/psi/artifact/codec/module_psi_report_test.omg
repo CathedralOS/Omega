@@ -464,6 +464,22 @@ machine put_machine_body(
     put_u32(writer, target, 2u32);
     put_bytes(writer, target, "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
     match fixture {
+        ReportFixture::Trapping { primitive } -> {
+            put_id(writer, target, 2u64);
+            put_bool(writer, target, false);
+            put_bool(writer, target, false);
+            put_u8(writer, target, 1u8);
+            put_id(writer, target, 4u64);
+            put_bytes(writer, target, "\x02\x02\x20\0\0\0\0\0\0\0\0\0");
+            put_u8(writer, target, 91u8);
+            put_u8(writer, target, primitive);
+            put_id(writer, target, 1u64);
+            match primitive != 8u8 {
+                true -> put_id(writer, target, 3u64),
+                false -> {}
+            };
+            put_bool(writer, target, false);
+        },
         ReportFixture::Sealed -> put_safety_op(writer, target, 2u64, 4u64, 101u64),
         ReportFixture::ContentAndCalls -> put_call_op(writer, target, 2u64, 4u64, 2u64),
         _ -> put_bytes(writer, target, "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0")
@@ -480,6 +496,7 @@ data ReportFixture [copy] {
     case Populated;
     case Sealed;
     case Crash(cause: u8);
+    case Trapping(primitive: u8);
     case Boundary;
     case ContentAndCalls;
     case MachineBodies;
@@ -871,6 +888,23 @@ machine verify_populated_report_with_header(
     expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
     expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
     match fixture {
+        ReportFixture::Trapping { primitive } -> {
+            expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:2 kind=TrappingInteger { operation: ");
+            match primitive {
+                1u8 -> expect_segment(actual, @mutable pos, "Add { left: ValueId(1), right: ValueId(3) }"),
+                2u8 -> expect_segment(actual, @mutable pos, "Subtract { left: ValueId(1), right: ValueId(3) }"),
+                3u8 -> expect_segment(actual, @mutable pos, "Multiply { left: ValueId(1), right: ValueId(3) }"),
+                4u8 -> expect_segment(actual, @mutable pos, "Divide { left: ValueId(1), right: ValueId(3) }"),
+                5u8 -> expect_segment(actual, @mutable pos, "Remainder { left: ValueId(1), right: ValueId(3) }"),
+                6u8 -> expect_segment(actual, @mutable pos, "ShiftLeft { value: ValueId(1), count: ValueId(3) }"),
+                7u8 -> expect_segment(actual, @mutable pos, "ShiftRight { value: ValueId(1), count: ValueId(3) }"),
+                8u8 -> expect_segment(actual, @mutable pos, "Convert { operand: ValueId(1) }"),
+                _ -> {
+                    crash Trap;
+                }
+            };
+            expect_segment(actual, @mutable pos, " }\n");
+        },
         ReportFixture::Sealed ->
             expect_segment(
                 actual,
@@ -938,13 +972,13 @@ machine verify_populated_report(
     verify_populated_report_with_header(actual, fingerprint, false, ReportFixture::Populated);
 }
 
-machine check_crash_report(
+machine check_operation_report(
     bufs: @mutable ModuleReportTestBufs,
-    cause: u8
+    fixture: ReportFixture,
+    valid: bool
 )
     crashes? Trap
 {
-    let fixture: ReportFixture = ReportFixture::Crash { cause: cause };
     let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], fixture);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
     let artifact: @[u8] = @bufs.artifact[0..art_len];
@@ -952,7 +986,7 @@ machine check_crash_report(
     let result: |report|::ReportWriteResult = |report|::inspect_non_scalar(artifact, limits, @mutable bufs.report[..]);
     let n: u64 = result.written;
     match {
-        cause == 0u8 -> require_ok(!result.ok && n == 0),
+        !valid -> require_ok(!result.ok && n == 0),
         result.ok && n <= bufs.report.length -> {
             match |mi|::read(
                     artifact,
@@ -977,15 +1011,40 @@ machine check_crash_report(
     }
 }
 
+public machine test_module_report_trapping_arithmetic(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 1u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 2u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 3u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 4u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 5u8 }, true);
+}
+
+public machine test_module_report_trapping_shifts_and_conversion(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 6u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 7u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 8u8 }, true);
+    check_operation_report(bufs, ReportFixture::Trapping { primitive: 9u8 }, false);
+}
+
 public machine test_module_report_crash_terminators(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
     crashes? Trap
 {
-    check_crash_report(bufs, |tags|::CRASH_CAUSE_TRAP);
-    check_crash_report(bufs, |tags|::CRASH_CAUSE_ABORT);
-    check_crash_report(bufs, 0u8);
+    check_operation_report(bufs, ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_TRAP }, true);
+    check_operation_report(bufs, ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_ABORT }, true);
+    check_operation_report(bufs, ReportFixture::Crash { cause: 0u8 }, false);
 }
 
 public machine test_module_report_refuses_machine_only_contracts(
