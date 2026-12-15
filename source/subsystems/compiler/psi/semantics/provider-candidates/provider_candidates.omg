@@ -5,6 +5,7 @@ public const SELECT_ERR_EMPTY_OWNER: u8 = 1u8;
 public const SELECT_ERR_DUPLICATE_REALIZATION: u8 = 2u8;
 public const SELECT_ERR_MISSING_SURFACE_METHOD: u8 = 3u8;
 public const SELECT_ERR_OBLIGATION_INSTANCE_COUNT: u8 = 4u8;
+public const SELECT_ERR_CAPACITY: u8 = 5u8;
 
 public data CandidateRow [copy] {
     source_requirement_id: u64;
@@ -56,6 +57,11 @@ public data ReceiverAppRow [copy] {
 public data SelectionOutcome [copy] {
     status: u8;
     matched_count: u64;
+}
+
+data CollectCandidatesOutcome [copy] {
+    overflow: bool;
+    count: u64;
 }
 
 machine opt_u64_eq(
@@ -124,11 +130,11 @@ machine collect_matching_candidates_loop(
     out_positions: @mutable [u64],
     out_reqs: @mutable [u64],
     written: u64
-) -> u64
+) -> CollectCandidatesOutcome
     requires idx <= candidates.length
     requires out_positions.length == out_reqs.length
     requires written <= out_positions.length
-    ensures result <= out_positions.length
+    ensures result.count <= out_positions.length
     terminates by candidates.length - idx
 {
     transition idx < candidates.length {
@@ -142,13 +148,13 @@ machine collect_matching_candidates_loop(
                             out_reqs[written] = cand.requirement_identity;
                             collect_matching_candidates_loop(owner_decl_id, provider_id, row, candidates, idx + 1u64, out_positions, out_reqs, written + 1u64)
                         },
-                        false -> written
+                        false -> CollectCandidatesOutcome { overflow: true, count: 0u64 }
                     }
                 },
                 false -> collect_matching_candidates_loop(owner_decl_id, provider_id, row, candidates, idx + 1u64, out_positions, out_reqs, written)
             }
         },
-        false -> written
+        false -> CollectCandidatesOutcome { overflow: false, count: written }
     }
 }
 
@@ -372,7 +378,7 @@ machine count_serving_instances_loop(
                         false -> count_serving_instances_loop(candidates, positions, pos_count, idx + 1u64, req, acc)
                     }
                 },
-                false -> count_serving_instances_loop(candidates, positions, pos_count, idx + 1u64, req, acc)
+                false -> 0u64
             }
         },
         false -> acc
@@ -430,25 +436,40 @@ public machine select_candidate_positions_for_row(
     transition owner_non_empty {
         false -> SelectionOutcome { status: SELECT_ERR_EMPTY_OWNER, matched_count: 0u64 },
         true -> {
-            let count: u64 = collect_matching_candidates_loop(owner_decl_id, provider_id, row, candidates, 0u64, out_positions, scratch_reqs, 0u64);
-            transition has_duplicate_requirements(scratch_reqs, count) {
-                true -> SelectionOutcome {
-                        status: SELECT_ERR_DUPLICATE_REALIZATION,
-                        matched_count: 0u64
-                    },
+            let collected: CollectCandidatesOutcome = collect_matching_candidates_loop(
+                owner_decl_id,
+                provider_id,
+                row,
+                candidates,
+                0u64,
+                out_positions,
+                scratch_reqs,
+                0u64
+            );
+            transition collected.overflow || collected.count > 1073741824u64 {
+                true -> SelectionOutcome { status: SELECT_ERR_CAPACITY, matched_count: 0u64 },
                 false -> {
-                    transition row.in_surface_methods {
-                        false -> SelectionOutcome {
-                                status: SELECT_ERR_MISSING_SURFACE_METHOD,
+                    let count: u64 = collected.count;
+                    transition has_duplicate_requirements(scratch_reqs, count) {
+                        true -> SelectionOutcome {
+                                status: SELECT_ERR_DUPLICATE_REALIZATION,
                                 matched_count: 0u64
                             },
-                        true -> {
-                            transition verify_obligations_loop(owner_decl_id, row, candidates, @out_positions[..], count, obligations, 0u64) {
-                                true -> SelectionOutcome { status: SELECT_OK, matched_count: count },
+                        false -> {
+                            transition row.in_surface_methods {
                                 false -> SelectionOutcome {
-                                        status: SELECT_ERR_OBLIGATION_INSTANCE_COUNT,
+                                        status: SELECT_ERR_MISSING_SURFACE_METHOD,
                                         matched_count: 0u64
+                                    },
+                                true -> {
+                                    transition verify_obligations_loop(owner_decl_id, row, candidates, @out_positions[..], count, obligations, 0u64) {
+                                        true -> SelectionOutcome { status: SELECT_OK, matched_count: count },
+                                        false -> SelectionOutcome {
+                                                status: SELECT_ERR_OBLIGATION_INSTANCE_COUNT,
+                                                matched_count: 0u64
+                                            }
                                     }
+                                }
                             }
                         }
                     }
