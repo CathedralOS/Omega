@@ -966,7 +966,7 @@ machine select_single_operation(
                                                                             match op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL {
                                                                                 true -> {
                                                                                     let arg_count: u64 = operation.call_arg_count;
-                                                                                    transition arg_count <= 4u64 {
+                                                                                    transition arg_count <= 8u64 {
                                                                                         false ->
                                                                                             record_select_refusal(
                                                                                                 out_selected,
@@ -980,11 +980,11 @@ machine select_single_operation(
                                                                                             };
                                                                                             let call_slot: u64 = |call_dispatch|::classify_invocation_argument_slot(site_kind);
                                                                                             // SysV x86_64 vs AAPCS64 register argument ordering.
-                                                                                            let abi_order: [u64; 4] = match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
-                                                                                                true -> [0u64, 1u64, 2u64, 3u64],
-                                                                                                false -> [3u64, 2u64, 1u64, 0u64]
+                                                                                            let abi_order: [u64; 8] = match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
+                                                                                                true -> [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64],
+                                                                                                false -> [7u64, 6u64, 5u64, 4u64, 3u64, 2u64, 1u64, 0u64]
                                                                                             };
-                                                                                            mutable arg_pairs: [|call_dispatch|::ArgRegPair; 4];
+                                                                                            mutable arg_pairs: [|call_dispatch|::ArgRegPair; 8];
                                                                                             arg_pairs[0u64] = |call_dispatch|::ArgRegPair {
                                                                                                 arg_index: 0u64,
                                                                                                 vreg: operation.call_arg_0
@@ -1001,6 +1001,22 @@ machine select_single_operation(
                                                                                                 arg_index: 3u64,
                                                                                                 vreg: operation.call_arg_3
                                                                                             };
+                                                                                            arg_pairs[4u64] = |call_dispatch|::ArgRegPair {
+                                                                                                arg_index: 4u64,
+                                                                                                vreg: operation.call_arg_4
+                                                                                            };
+                                                                                            arg_pairs[5u64] = |call_dispatch|::ArgRegPair {
+                                                                                                arg_index: 5u64,
+                                                                                                vreg: operation.call_arg_5
+                                                                                            };
+                                                                                            arg_pairs[6u64] = |call_dispatch|::ArgRegPair {
+                                                                                                arg_index: 6u64,
+                                                                                                vreg: operation.call_arg_6
+                                                                                            };
+                                                                                            arg_pairs[7u64] = |call_dispatch|::ArgRegPair {
+                                                                                                arg_index: 7u64,
+                                                                                                vreg: operation.call_arg_7
+                                                                                            };
                                                                                             let args_defined: bool = check_call_args_defined(
                                                                                                 state,
                                                                                                 @arg_pairs[0u64..arg_count],
@@ -1016,13 +1032,13 @@ machine select_single_operation(
                                                                                                         operation_index
                                                                                                     ),
                                                                                                 true -> {
-                                                                                                    mutable marshaled: [u64; 4];
+                                                                                                    mutable marshaled: [u64; 8];
                                                                                                     let order_res: |call_dispatch|::OrderedOperandsResult = |call_dispatch|::register_ordered_operands(
                                                                                                         @abi_order[..],
                                                                                                         @arg_pairs[0u64..arg_count],
                                                                                                         @mutable marshaled[..]
                                                                                                     );
-                                                                                                    transition order_res.ok && order_res.count <= 4u64 {
+                                                                                                    transition order_res.ok && order_res.count <= 8u64 {
                                                                                                         false ->
                                                                                                             record_select_refusal(
                                                                                                                 out_selected,
@@ -1050,6 +1066,10 @@ machine select_single_operation(
                                                                                                                     call_arg_1_vreg: operation.call_arg_1,
                                                                                                                     call_arg_2_vreg: operation.call_arg_2,
                                                                                                                     call_arg_3_vreg: operation.call_arg_3,
+                                                                                                                    call_arg_4_vreg: operation.call_arg_4,
+                                                                                                                    call_arg_5_vreg: operation.call_arg_5,
+                                                                                                                    call_arg_6_vreg: operation.call_arg_6,
+                                                                                                                    call_arg_7_vreg: operation.call_arg_7,
                                                                                                                     call_slot_kind: call_slot,
                                                                                                                     call_abi_order_digest: order_digest,
                                                                                                                     writes_flags: true,
@@ -1756,6 +1776,22 @@ machine reserve_cross_block_uses(
                         };
                         match op.call_arg_count > 3 {
                             true -> reserve(state, op.call_arg_3),
+                            false -> {}
+                        };
+                        match op.call_arg_count > 4 {
+                            true -> reserve(state, op.call_arg_4),
+                            false -> {}
+                        };
+                        match op.call_arg_count > 5 {
+                            true -> reserve(state, op.call_arg_5),
+                            false -> {}
+                        };
+                        match op.call_arg_count > 6 {
+                            true -> reserve(state, op.call_arg_6),
+                            false -> {}
+                        };
+                        match op.call_arg_count > 7 {
+                            true -> reserve(state, op.call_arg_7),
                             false -> {}
                         };
                     },

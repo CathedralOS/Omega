@@ -233,6 +233,286 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 }
 
+machine text_has_pair(
+    bytes: @[u8],
+    len: u64,
+    b0: u8,
+    b1: u8,
+    idx: u64
+) -> bool
+    requires len <= 4096u64 && len <= bytes.length && idx <= len
+    terminates by len - idx
+{
+    transition idx + 1u64 < len {
+        false -> false,
+        true ->
+            match bytes[idx] == b0 && bytes[idx + 1u64] == b1 {
+                true -> true,
+                false -> text_has_pair(bytes, len, b0, b1, idx + 1u64)
+            }
+    }
+}
+
+machine text_has_u32(
+    bytes: @[u8],
+    len: u64,
+    word: u32,
+    idx: u64
+) -> bool
+    requires len <= 4096u64 && len <= bytes.length && idx <= len
+    terminates by len - idx
+{
+    transition idx + 3u64 < len {
+        false -> false,
+        true -> {
+            let b0: u8 = (word & 255u32) as u8;
+            let b1: u8 = ((word >> 8u32) & 255u32) as u8;
+            let b2: u8 = ((word >> 16u32) & 255u32) as u8;
+            let b3: u8 = ((word >> 24u32) & 255u32) as u8;
+            match bytes[idx] == b0 && bytes[idx + 1u64] == b1 && bytes[idx + 2u64] == b2 && bytes[idx + 3u64] == b3 {
+                true -> true,
+                false -> text_has_u32(bytes, len, word, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_psiart_v4_six_sysv_and_eight_aapcs64_call_args_five_stage_native(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    let word_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let pkg_key: [u8; 32] = [
+        21u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+
+    // 1. Six-argument direct call: admitted on SysV AMD64 (rdi..r9) and AAPCS64 (x0..x5),
+    //    refused fail-closed on Microsoft x64 (max 4 register arguments).
+    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
+    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let main6_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
+    let sum6_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::sum6");
+
+    bufs.publish_input.params[0] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.params[1] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.params[2] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.params[3] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.params[4] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 5u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.params[5] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 6u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.param_count = 6u64;
+
+    bufs.publish_input.args[0] = 1u64;
+    bufs.publish_input.args[1] = 2u64;
+    bufs.publish_input.args[2] = 3u64;
+    bufs.publish_input.args[3] = 4u64;
+    bufs.publish_input.args[4] = 5u64;
+    bufs.publish_input.args[5] = 6u64;
+    bufs.publish_input.arg_count = 6u64;
+
+    // Machine 1 ops (0..7): six constants + 6-arg call to machine 2.
+    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation { id: 1u64, result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 1u64, .. };
+    bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation { id: 2u64, result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 2u64, .. };
+    bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation { id: 3u64, result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 3u64, .. };
+    bufs.publish_input.ops[3] = |scalar_body|::ScalarOperation { id: 4u64, result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 4u64, .. };
+    bufs.publish_input.ops[4] = |scalar_body|::ScalarOperation { id: 5u64, result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 5u64, .. };
+    bufs.publish_input.ops[5] = |scalar_body|::ScalarOperation { id: 6u64, result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 6u64, .. };
+    bufs.publish_input.ops[6] = |scalar_body|::ScalarOperation { id: 7u64, result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: word_ty }, kind: |scalar_body|::SCALAR_CALL, callee: 2u64, argument_count: 6u64, argument_start: 0u64, .. };
+    // Machine 2 ops (7..12): sum p1..p6 -> v11.
+    bufs.publish_input.ops[7] = |scalar_body|::ScalarOperation { id: 1u64, result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: word_ty }, kind: |scalar_body|::WRAPPING_INTEGER_ADD, left: 1u64, right: 2u64, .. };
+    bufs.publish_input.ops[8] = |scalar_body|::ScalarOperation { id: 2u64, result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: word_ty }, kind: |scalar_body|::WRAPPING_INTEGER_ADD, left: 3u64, right: 4u64, .. };
+    bufs.publish_input.ops[9] = |scalar_body|::ScalarOperation { id: 3u64, result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: word_ty }, kind: |scalar_body|::WRAPPING_INTEGER_ADD, left: 5u64, right: 6u64, .. };
+    bufs.publish_input.ops[10] = |scalar_body|::ScalarOperation { id: 4u64, result: |scalar_body|::ScalarValue { id: 10u64, scalar_type: word_ty }, kind: |scalar_body|::WRAPPING_INTEGER_ADD, left: 7u64, right: 8u64, .. };
+    bufs.publish_input.ops[11] = |scalar_body|::ScalarOperation { id: 5u64, result: |scalar_body|::ScalarValue { id: 11u64, scalar_type: word_ty }, kind: |scalar_body|::WRAPPING_INTEGER_ADD, left: 10u64, right: 9u64, .. };
+    bufs.publish_input.op_count = 12u64;
+
+    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock { id: 1u64, first_param: 0u64, param_count: 0u64, first_op: 0u64, op_count: 7u64, exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 7u64 } };
+    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock { id: 1u64, first_param: 0u64, param_count: 0u64, first_op: 7u64, op_count: 5u64, exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 11u64 } };
+    bufs.publish_input.blocks.count = 2u64;
+
+    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+        package_key: pkg_key,
+        promises: |canonical_publish|::ScalarPromises { termination: true, authored_reaches: false, authored_invokes: false, crash_mask: 0u8 },
+        id: 1u64,
+        name_start: main6_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: word_ty },
+        ..
+    };
+    bufs.publish_input.machines[1] = |canonical_publish|::PublishedMachineSpec {
+        package_key: pkg_key,
+        promises: |canonical_publish|::ScalarPromises { termination: true, authored_reaches: false, authored_invokes: false, crash_mask: 0u8 },
+        id: 2u64,
+        name_start: sum6_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 6u64,
+        first_block: 1u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar_body|::ScalarValue { id: 11u64, scalar_type: word_ty },
+        ..
+    };
+    bufs.publish_input.machine_count = 2u64;
+
+    let pub6: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(pub6.ok && pub6.written > 0u64 && pub6.written <= 16384u64);
+
+    let x64_six: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub6.written],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_six.admitted && x64_six.failed_stage == |driver|::STAGE_NONE);
+    require_ok(x64_six.text_byte_length > 0u64 && x64_six.text_byte_length <= 4096u64);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_count == 6u64);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[6].call_arg_count == 6u64);
+    // Verify SysV AMD64 5th/6th argument pops: `pop r9` (41 59) and `pop r8` (41 58).
+    require_ok(text_has_pair(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], x64_six.text_byte_length, 65u8, 89u8, 0u64));
+    require_ok(text_has_pair(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], x64_six.text_byte_length, 65u8, 88u8, 0u64));
+
+    let arm64_six: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub6.written],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm64_six.admitted && arm64_six.failed_stage == |driver|::STAGE_NONE);
+    require_ok(arm64_six.text_byte_length > 0u64 && arm64_six.text_byte_length <= 4096u64);
+    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm64_six.text_byte_length, 3506504703u32, 0u64));
+    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm64_six.text_byte_length, 2432762879u32, 0u64));
+
+    // Negative twin: Microsoft x64 supports at most 4 register arguments.
+    let win64_six: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub6.written],
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!win64_six.admitted && win64_six.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && win64_six.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+
+    // 2. Eight-argument direct call: admitted on AAPCS64 (x0..x7), refused fail-closed on SysV AMD64 (max 6).
+    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
+    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let main8_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
+    let sum8_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::sum8");
+
+    bufs.publish_input.params[0] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.params[1] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.params[2] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.params[3] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.params[4] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 5u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.params[5] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 6u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.params[6] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 7u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.params[7] = |canonical_publish|::PublishedParameter { value: |scalar_body|::ScalarValue { id: 8u64, scalar_type: word_ty }, is_mutable: false };
+    bufs.publish_input.param_count = 8u64;
+
+    bufs.publish_input.args[0] = 1u64;
+    bufs.publish_input.args[1] = 2u64;
+    bufs.publish_input.args[2] = 3u64;
+    bufs.publish_input.args[3] = 4u64;
+    bufs.publish_input.args[4] = 5u64;
+    bufs.publish_input.args[5] = 6u64;
+    bufs.publish_input.args[6] = 7u64;
+    bufs.publish_input.args[7] = 8u64;
+    bufs.publish_input.arg_count = 8u64;
+
+    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation { id: 1u64, result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 1u64, .. };
+    bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation { id: 2u64, result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 2u64, .. };
+    bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation { id: 3u64, result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 3u64, .. };
+    bufs.publish_input.ops[3] = |scalar_body|::ScalarOperation { id: 4u64, result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 4u64, .. };
+    bufs.publish_input.ops[4] = |scalar_body|::ScalarOperation { id: 5u64, result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 5u64, .. };
+    bufs.publish_input.ops[5] = |scalar_body|::ScalarOperation { id: 6u64, result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 6u64, .. };
+    bufs.publish_input.ops[6] = |scalar_body|::ScalarOperation { id: 7u64, result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 7u64, .. };
+    bufs.publish_input.ops[7] = |scalar_body|::ScalarOperation { id: 8u64, result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: word_ty }, kind: |scalar_body|::INTEGER_CONSTANT, constant: 8u64, .. };
+    bufs.publish_input.ops[8] = |scalar_body|::ScalarOperation { id: 9u64, result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: word_ty }, kind: |scalar_body|::SCALAR_CALL, callee: 2u64, argument_count: 8u64, argument_start: 0u64, .. };
+    bufs.publish_input.ops[9] = |scalar_body|::ScalarOperation { id: 1u64, result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: word_ty }, kind: |scalar_body|::WRAPPING_INTEGER_ADD, left: 1u64, right: 2u64, .. };
+    bufs.publish_input.ops[10] = |scalar_body|::ScalarOperation { id: 2u64, result: |scalar_body|::ScalarValue { id: 10u64, scalar_type: word_ty }, kind: |scalar_body|::WRAPPING_INTEGER_ADD, left: 3u64, right: 4u64, .. };
+    bufs.publish_input.ops[11] = |scalar_body|::ScalarOperation { id: 3u64, result: |scalar_body|::ScalarValue { id: 11u64, scalar_type: word_ty }, kind: |scalar_body|::WRAPPING_INTEGER_ADD, left: 5u64, right: 6u64, .. };
+    bufs.publish_input.ops[12] = |scalar_body|::ScalarOperation { id: 4u64, result: |scalar_body|::ScalarValue { id: 12u64, scalar_type: word_ty }, kind: |scalar_body|::WRAPPING_INTEGER_ADD, left: 7u64, right: 8u64, .. };
+    bufs.publish_input.ops[13] = |scalar_body|::ScalarOperation { id: 5u64, result: |scalar_body|::ScalarValue { id: 13u64, scalar_type: word_ty }, kind: |scalar_body|::WRAPPING_INTEGER_ADD, left: 9u64, right: 10u64, .. };
+    bufs.publish_input.ops[14] = |scalar_body|::ScalarOperation { id: 6u64, result: |scalar_body|::ScalarValue { id: 14u64, scalar_type: word_ty }, kind: |scalar_body|::WRAPPING_INTEGER_ADD, left: 11u64, right: 12u64, .. };
+    bufs.publish_input.ops[15] = |scalar_body|::ScalarOperation { id: 7u64, result: |scalar_body|::ScalarValue { id: 15u64, scalar_type: word_ty }, kind: |scalar_body|::WRAPPING_INTEGER_ADD, left: 13u64, right: 14u64, .. };
+    bufs.publish_input.op_count = 16u64;
+
+    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock { id: 1u64, first_param: 0u64, param_count: 0u64, first_op: 0u64, op_count: 9u64, exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 9u64 } };
+    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock { id: 1u64, first_param: 0u64, param_count: 0u64, first_op: 9u64, op_count: 7u64, exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 15u64 } };
+    bufs.publish_input.blocks.count = 2u64;
+
+    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+        package_key: pkg_key,
+        promises: |canonical_publish|::ScalarPromises { termination: true, authored_reaches: false, authored_invokes: false, crash_mask: 0u8 },
+        id: 1u64,
+        name_start: main8_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: word_ty },
+        ..
+    };
+    bufs.publish_input.machines[1] = |canonical_publish|::PublishedMachineSpec {
+        package_key: pkg_key,
+        promises: |canonical_publish|::ScalarPromises { termination: true, authored_reaches: false, authored_invokes: false, crash_mask: 0u8 },
+        id: 2u64,
+        name_start: sum8_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 8u64,
+        first_block: 1u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar_body|::ScalarValue { id: 15u64, scalar_type: word_ty },
+        ..
+    };
+    bufs.publish_input.machine_count = 2u64;
+
+    let pub8: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(pub8.ok && pub8.written > 0u64 && pub8.written <= 16384u64);
+
+    let arm64_eight: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub8.written],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm64_eight.admitted && arm64_eight.failed_stage == |driver|::STAGE_NONE);
+    require_ok(arm64_eight.text_byte_length > 0u64 && arm64_eight.text_byte_length <= 4096u64);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_count == 8u64);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[8].call_arg_count == 8u64);
+    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm64_eight.text_byte_length, 3506504703u32, 0u64));
+    require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm64_eight.text_byte_length, 2432762879u32, 0u64));
+
+    // Negative twin: SysV AMD64 supports at most 6 register arguments.
+    let x64_eight: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub8.written],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!x64_eight.admitted && x64_eight.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && x64_eight.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+}
+
 public machine test_psiart_v4_unary_not_widen_and_saturating_ops_five_stage_native(
     bufs: @mutable PsiartMultifuncTestBufs
 )
@@ -1726,7 +2006,10 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
     match arm_widen_start <= 60u64 {
         true -> {
             require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[arm_widen_start].opcode == 36u8);
-            require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[arm_widen_start + 1u64].opcode == 33u8);
+            // Stage 02 (#17872) fuses ZEXT_U16 into AArch64 extended-register ADD (UXTH: aux=9, shift_amount=1<<3=8) and DCEs the standalone ZEXT_U16.
+            require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[arm_widen_start + 1u64].opcode == 23u8);
+            require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[arm_widen_start + 1u64].auxiliary_kind == 9u8);
+            require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[arm_widen_start + 1u64].shift_amount == 8u8);
         },
         false -> {
             crash Trap;
