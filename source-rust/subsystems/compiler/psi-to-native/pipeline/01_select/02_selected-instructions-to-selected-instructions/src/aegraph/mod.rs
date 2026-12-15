@@ -128,6 +128,38 @@ pub(crate) fn optimize_function_aegraph_with_model(
     proved_value_ranges: Option<EntryRanges<'_>>,
     model: &TargetCostModel,
 ) -> bool {
+    let run = |function: &mut SelectedFunction| {
+        optimize_graph_body(
+            function,
+            environment,
+            keys,
+            gpr64_class,
+            proved_value_ranges,
+            model,
+        )
+    };
+    #[cfg(feature = "dag-trial")]
+    return trial::reuse::optimize(
+        function,
+        environment,
+        keys,
+        gpr64_class,
+        proved_value_ranges,
+        model,
+        run,
+    );
+    #[cfg(not(feature = "dag-trial"))]
+    run(function)
+}
+
+fn optimize_graph_body(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    gpr64_class: RegisterClassId,
+    proved_value_ranges: Option<EntryRanges<'_>>,
+    model: &TargetCostModel,
+) -> bool {
     let _scope = GraphScope(GRAPH_MACHINE.replace(Some(function.machine.get())));
     graph_event(format_args!(
         "graph exact={} revisit={} extended={} lookback={}",

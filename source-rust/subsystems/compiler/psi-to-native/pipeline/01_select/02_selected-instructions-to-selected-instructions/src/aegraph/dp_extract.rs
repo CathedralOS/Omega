@@ -221,7 +221,7 @@ impl SearchPolicy {
 }
 
 /// Hardware cost model for bottom-up Sethi-Ullman DP extraction.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TargetCostModel {
     pub(crate) search: SearchPolicy,
     pub(crate) arch: Architecture,

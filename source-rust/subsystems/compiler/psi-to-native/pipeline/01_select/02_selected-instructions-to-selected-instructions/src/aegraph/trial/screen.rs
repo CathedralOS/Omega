@@ -98,26 +98,42 @@ pub(super) fn observe(
 pub struct GraphScreen {
     screen: Arc<Mutex<Screen>>,
     _scope: worker_budget::Experiment,
+    capture: Option<Arc<Mutex<super::GraphReuse>>>,
 }
 
 impl GraphScreen {
     pub fn begin() -> Option<Self> {
+        Self::begin_with_capture(false)
+    }
+
+    pub fn begin_with_capture(enabled: bool) -> Option<Self> {
+        let capture = enabled.then(|| Arc::new(Mutex::new(super::GraphReuse::default())));
         let screen = Arc::new(Mutex::new(Screen::default()));
         let mut trial = Trial::parse("observe")?;
+        trial.capture = capture.clone();
         trial.mode = "screen".to_owned();
         trial.screen = Some(screen.clone());
         let scope = worker_budget::begin_experiment(Arc::new(trial))?;
         Some(Self {
             screen,
             _scope: scope,
+            capture,
         })
     }
 
     pub fn finish(self) -> Option<Vec<String>> {
+        self.finish_with_reuse().map(|(keys, _)| keys)
+    }
+
+    pub fn finish_with_reuse(self) -> Option<(Vec<String>, Option<super::GraphReuse>)> {
         let screen = self.screen.lock().ok()?;
         let keys = screen.keys();
         eprintln!("frontier screen eligible={} keys={keys:?}", screen.eligible);
-        Some(keys)
+        let reuse = match self.capture {
+            Some(capture) => Some(std::mem::take(&mut *capture.lock().ok()?)),
+            None => None,
+        };
+        Some((keys, reuse))
     }
 }
 
