@@ -132,9 +132,9 @@ impl Flow<'_> {
     }
     // Discover all direct successors first. An unknown exit could
     // re-enter the loop, so refuse it before excluding exit-only paths.
-    fn returning(&self, entry: usize, header: usize) -> Vec<bool> {
+    fn reaching(&self, entry: usize, start: usize, target: usize) -> Vec<bool> {
         let mut reached = vec![false; self.rows.len()];
-        let mut pending = vec![header];
+        let mut pending = vec![start];
         let mut predecessors = Vec::new();
         while let Some(position) = pending.pop() {
             assert!(position > entry, "loop re-enters prologue");
@@ -147,8 +147,9 @@ impl Flow<'_> {
             });
         }
         predecessors.sort_unstable();
+        assert!(reached[target], "unreachable address");
         reached.fill(false);
-        pending.push(header);
+        pending.push(target);
         while let Some(position) = pending.pop() {
             if std::mem::replace(&mut reached[position], true) {
                 continue;
@@ -169,10 +170,23 @@ impl Flow<'_> {
             assert_eq!(initial, seed, "inconsistent ABI inputs for loop");
             return stable.clone();
         }
-        let reaches = self.returning(entry, header);
+        let stable = self.propagate(entry, header, header, initial, true);
+        self.invariants
+            .push((header, initial.clone(), stable.clone()));
+        stable
+    }
+    pub(super) fn propagate(
+        &self,
+        entry: usize,
+        start: usize,
+        target: usize,
+        initial: &State,
+        advance: bool,
+    ) -> State {
+        let reaches = self.reaching(entry, start, target);
         let mut states = vec![None; self.rows.len()];
-        states[header] = Some(Box::new(initial.clone()));
-        let mut pending = vec![header];
+        states[start] = Some(Box::new(initial.clone()));
+        let mut pending = vec![start];
         let mut returned = false;
         let mut factory = InstructionInfoFactory::new();
         while let Some(position) = pending.pop() {
@@ -184,7 +198,7 @@ impl Flow<'_> {
                     return;
                 }
                 let mut incoming = state.clone();
-                if next == header {
+                if advance && next == start {
                     returned = true;
                     incoming.advance();
                 }
@@ -199,10 +213,7 @@ impl Flow<'_> {
             };
             self.successors(position, send);
         }
-        assert!(returned, "no reachable back edge");
-        let stable = *states[header].take().unwrap();
-        self.invariants
-            .push((header, initial.clone(), stable.clone()));
-        stable
+        assert!(!advance || returned, "no reachable back edge");
+        *states[target].take().unwrap()
     }
 }

@@ -31,7 +31,7 @@ fn direct_prefix(bytes: &[u8]) -> Vec<u8> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::aegraph::byte_site_replay) enum Calculation {
     Bias { immediate: i64, parameter: Inputs },
-    Mask { bits: u8, offset: u64 },
+    Mask { bits: u8, offset: u64, scalars: u8 },
 }
 
 pub(super) struct Flow<'rows> {
@@ -133,7 +133,7 @@ impl<'rows> Flow<'rows> {
 
     // Walk every predecessor until the first write to any alias. Require
     // a single reaching definition and refuse unmodeled call boundaries.
-    fn mask(&self, position: usize, index: Register, bits: u8, offset: u64) {
+    fn mask(&self, position: usize, index: Register, bits: u8, offset: u64, scalars: u8) {
         let mut pending = vec![position];
         let mut visited = vec![false; self.rows.len()];
         let mut factory = InstructionInfoFactory::new();
@@ -194,7 +194,7 @@ impl<'rows> Flow<'rows> {
                 assert_eq!(read.memory_displacement64(), offset);
             }
         }
-        assert!(writer.is_some(), "no reaching index mask");
+        self.masked_address(writer.expect("no reaching index mask") - 1, scalars);
     }
 
     pub(super) fn check(&mut self, end: u64, calculation: Calculation) {
@@ -209,7 +209,11 @@ impl<'rows> Flow<'rows> {
                 immediate,
                 parameter,
             } => self.bias(position, index, immediate, parameter),
-            Calculation::Mask { bits, offset } => self.mask(position, index, bits, offset),
+            Calculation::Mask {
+                bits,
+                offset,
+                scalars,
+            } => self.mask(position, index, bits, offset, scalars),
         }
     }
 }
@@ -226,9 +230,11 @@ mod tests {
                 prefixed = direct_prefix(code);
                 &prefixed[..]
             } else {
-                code
+                prefixed = [&direct_prefix(&[])[..14], code].concat();
+                &prefixed[..]
             };
-            let rows: Vec<_> = Decoder::new(64, code, DecoderOptions::NONE)
+            let instructions = [code, &[0xc3]].concat();
+            let rows: Vec<_> = Decoder::new(64, &instructions, DecoderOptions::NONE)
                 .into_iter()
                 .collect();
             Flow::new(&rows).check(code.len() as u64, calculation);
@@ -279,16 +285,48 @@ mod tests {
     }
 
     #[test]
+    fn byte_masked_index_tracks_both_stack_sources() {
+        let bytes = [
+            0x48, 0x8b, 0x5c, 0x24, 88, // argument seven above a 24-byte frame
+            0x48, 0x89, 0x7c, 0x24, 8, // save index
+            0x48, 0x8b, 0x44, 0x24, 8, // reload index
+            0x48, 0x8b, 0x44, 0xc3, 8, // read table word
+            0x83, 0xe0, 31, 0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0x48, 0x8b, 4, 0xc1,
+        ];
+        verify(
+            &bytes,
+            Calculation::Mask {
+                bits: 5,
+                offset: 8,
+                scalars: 7,
+            },
+            &[(4, 80), (7, 0x74), (14, 16), (18, 0xc2), (18, 0xcb)],
+        );
+    }
+
+    #[test]
     fn byte_masked_index_requires_one_writer_across_both_paths() {
         verify(
             &[
-                0x48, 0x8b, 0x44, 0xfa, 8, // mov rax,[rdx+rdi*8+8]
+                0x49, 0x8b, 0x44, 0xf8, 8, // mov rax,[r8+rdi*8+8]
                 0x83, 0xe0, 31, // and eax,31
                 0x74, 2, // skip xor on one path
                 0x31, 0xc9, 0x48, 0x8d, 0x0d, 0, 0, 0, 0, 0x48, 0x8b, 4, 0xc1,
             ],
-            Calculation::Mask { bits: 5, offset: 8 },
-            &[(3, 0xba), (4, 16), (7, 63), (11, 0xc0), (22, 0xd1)],
+            Calculation::Mask {
+                bits: 5,
+                offset: 8,
+                scalars: 4,
+            },
+            &[
+                (3, 0xf9),
+                (3, 0xf0),
+                (3, 0xb8),
+                (4, 16),
+                (7, 63),
+                (11, 0xc0),
+                (22, 0xd1),
+            ],
         );
     }
 }

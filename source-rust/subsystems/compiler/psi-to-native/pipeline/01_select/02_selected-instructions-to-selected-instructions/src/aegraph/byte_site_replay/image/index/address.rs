@@ -9,6 +9,7 @@ enum Value {
     #[default]
     Unknown,
     Width,
+    ParameterIndex,
     Adjacent(u8),
     Sum(u8, u8),
     Stride,
@@ -25,7 +26,7 @@ use Value::*;
 pub(super) struct State {
     registers: [Value; 16],
     slots: Vec<Value>,
-    loop_entry: bool,
+    allow_stack_arguments: bool,
     stack_descriptor: Option<usize>,
 }
 
@@ -35,7 +36,7 @@ impl State {
         let mut state = Self {
             registers: [Unknown; 16],
             stack_descriptor: None,
-            loop_entry: false,
+            allow_stack_arguments: false,
             slots: vec![Unknown; size as usize / 8],
         };
         for (register, value) in [
@@ -62,7 +63,9 @@ impl State {
             if Some(slot) == self.stack_descriptor {
                 return Descriptor;
             }
-            if self.loop_entry && (self.slots.len() + 7..=self.slots.len() + 11).contains(&slot) {
+            if self.allow_stack_arguments
+                && (self.slots.len() + 7..=self.slots.len() + 11).contains(&slot)
+            {
                 return Unknown;
             }
             return self.slots[slot];
@@ -70,7 +73,7 @@ impl State {
         assert_eq!(row.memory_index(), Register::None);
         if self.read(row.memory_base()) != Descriptor {
             assert!(
-                self.loop_entry
+                self.allow_stack_arguments
                     && self.read(row.memory_base()) == Unknown
                     && row.memory_displacement64() == 8,
                 "unexpected descriptor base"
@@ -103,7 +106,7 @@ impl State {
         } else if code == Code::Lea_r64_m {
             assert_eq!(row.memory_index_scale(), 1);
             if row.memory_index() == Register::None {
-                assert!(self.loop_entry);
+                assert!(self.allow_stack_arguments);
                 let result = match (self.read(row.memory_base()), row.memory_displacement64()) {
                     (Sum(terms, 0), 1) => Sum(terms, 1),
                     _ => Unknown,
@@ -132,7 +135,7 @@ impl State {
             Unknown
         } else {
             assert!(
-                self.loop_entry && code == Code::Mov_r32_rm32,
+                self.allow_stack_arguments && code == Code::Mov_r32_rm32,
                 "unsupported address instruction {code:?}"
             );
             Unknown
@@ -149,6 +152,41 @@ impl State {
 }
 
 impl Flow<'_> {
+    pub(super) fn masked_address(&self, position: usize, scalars: u8) {
+        let frame = self.frame(position);
+        let mut state = State::entry(self.rows[frame].immediate(1));
+        state.registers.fill(Unknown);
+        state.allow_stack_arguments = true;
+        state.registers[Register::RDI.number()] = ParameterIndex;
+        let registers = [
+            Register::RDI,
+            Register::RSI,
+            Register::RDX,
+            Register::RCX,
+            Register::R8,
+            Register::R9,
+        ];
+        let slot = usize::from(scalars);
+        assert!(slot > 0);
+        if let Some(register) = registers.get(slot) {
+            state.registers[register.number()] = Descriptor;
+        } else {
+            // Six preserved registers and the return address precede stack arguments.
+            state.stack_descriptor = Some(state.slots.len() + 7 + slot - registers.len());
+        }
+        let before = self.propagate(frame, frame + 1, position, &state, false);
+        let read = self.rows[position];
+        assert_eq!(
+            before.read(read.memory_base()),
+            Descriptor,
+            "wrong masked base"
+        );
+        assert_eq!(
+            before.read(read.memory_index()),
+            ParameterIndex,
+            "wrong masked index"
+        );
+    }
     fn frame(&self, first: usize) -> usize {
         let frame = (0..first)
             .rev()
@@ -246,7 +284,7 @@ impl Flow<'_> {
     fn loop_addresses(&mut self, first: usize, second: usize, scalars: u8, terms: u8) {
         let frame = self.frame(first.min(second));
         let mut state = State::entry(self.rows[frame].immediate(1));
-        state.loop_entry = true;
+        state.allow_stack_arguments = true;
         state.registers.fill(Unknown);
         for (slot, register) in [
             Register::RDI,
