@@ -131,6 +131,7 @@ public data LeafCell [copy] {
 // Indexed by structural catalog slot. Only the first alternative's payload
 // participates in zero initialization of an ordinary sum or mixed record.
 public data ZeroShape [copy] {
+    shared_bytes: bool;
     fields_start: u64;
     fields_end: u64;
     payload_start: u64;
@@ -187,6 +188,7 @@ public data InterpreterState {
     field_owner_types: [u64; 2048];
     field_case_ids: [u64; 2048];
     field_zeros: [|vals|::ScalarVal; 2048];
+    field_shared_byte_types: [u64; 2048];
     field_ids: [u64; 2048];
     field_identities: [u32; 2048];
     field_target_types: [u64; 2048];
