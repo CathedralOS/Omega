@@ -284,7 +284,7 @@ pub(super) fn observe(
 }
 
 impl Call<'_> {
-    fn operation(&self) -> u64 {
+    pub(super) fn operation(&self) -> u64 {
         self.site
             .strip_prefix("Operation(OperationId(")
             .and_then(|id| id.strip_suffix("))"))

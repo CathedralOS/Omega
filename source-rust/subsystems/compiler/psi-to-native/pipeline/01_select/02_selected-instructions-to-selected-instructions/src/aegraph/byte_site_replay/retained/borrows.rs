@@ -258,7 +258,11 @@ impl Borrows {
 
 // Inspect every edge to a block parameter. A loop may carry itself, but
 // it must have an independent initializer and all paths must agree.
-fn whole_place(module: &TerminalModule, machine: &TerminalMachine, place: PlaceId) -> PlaceId {
+pub(in crate::aegraph::byte_site_replay) fn whole_place(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    place: PlaceId,
+) -> PlaceId {
     unique_root(place, |current| {
         let StructuralPlaceKind::BlockParameter { block, position } =
             machine.structural_place(current).unwrap().kind

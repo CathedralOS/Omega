@@ -42,7 +42,7 @@ impl Source {
         assert!(fields.next().is_none());
     }
 
-    pub(super) fn decode(&self) -> &(TerminalModule, [u8; 32]) {
+    pub(in crate::aegraph::byte_site_replay) fn decode(&self) -> &(TerminalModule, [u8; 32]) {
         self.decoded.get_or_init(|| {
             assert_eq!(
                 self.length,
@@ -56,7 +56,7 @@ impl Source {
     }
 }
 
-pub(super) fn check_site(
+pub(in crate::aegraph::byte_site_replay) fn check_site(
     machine: &TerminalMachine,
     invocation: &terminal_psi::execution::callable_reach::CallableInvocation,
     site: semantic_vocabulary::InvocationSite,

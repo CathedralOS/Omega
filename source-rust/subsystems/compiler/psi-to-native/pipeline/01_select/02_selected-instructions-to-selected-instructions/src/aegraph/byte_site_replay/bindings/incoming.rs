@@ -1,7 +1,9 @@
 //! Reconcile stack formals with call contracts and both selected streams.
 use super::super::visits::{field, list};
 use super::Input;
+mod forwarded;
 mod inlined;
+pub(in crate::aegraph::byte_site_replay) use forwarded::Route;
 pub(in crate::aegraph::byte_site_replay) use inlined::Call;
 
 #[derive(Debug, PartialEq)]
@@ -96,6 +98,7 @@ pub(in crate::aegraph::byte_site_replay) struct Incoming {
     matched: usize,
     matched_pointers: usize,
     copies: Vec<inlined::Transfer>,
+    chains: Vec<forwarded::Chain>,
 }
 
 impl Incoming {
@@ -235,6 +238,9 @@ impl Incoming {
                 stream,
                 output.is_some(),
             );
+        }
+        if self.required(owner, machine) {
+            forwarded::observe(&mut self.chains, machine, input, stream);
         }
         let parameters = output.map(formals);
         let Some(function) = self.function(owner, machine) else {

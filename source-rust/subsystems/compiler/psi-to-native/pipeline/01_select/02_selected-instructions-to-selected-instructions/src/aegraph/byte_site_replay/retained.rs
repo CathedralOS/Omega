@@ -11,8 +11,9 @@ use super::{
     sealed,
     visits::{ScalarInput, ScalarOrigin, field, list},
 };
+pub(super) use borrows::whole_place;
 pub(super) use entries::Entries;
-pub(super) use source::Source;
+pub(super) use source::{Source, check_site};
 use terminal_psi::execution::callable_reach::{CallableInvocationTarget, ReachedCallableTarget};
 
 #[derive(Default)]
