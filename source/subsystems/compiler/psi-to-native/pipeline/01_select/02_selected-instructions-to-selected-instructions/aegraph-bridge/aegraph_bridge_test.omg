@@ -3133,6 +3133,249 @@ public machine test_packed_regions_and_literal_transfers_replay(
     ) == |prr|::PREG_STATUS_OK);
 }
 
+machine check_bound_operation(
+    ws: @mutable |av|::AlgebraWorkspace,
+    operation: u8,
+    left: u32,
+    right: u32,
+    expected: u64
+)
+    crashes? Trap
+{
+    let fact: |cc|::ExactFact = |cc|::ExactFact {
+        obligation_id: 3u32,
+        digest0: 1u64,
+        digest1: 2u64,
+        digest2: 3u64,
+        digest3: 4u64,
+        op_kind: operation,
+        arg0_value_id: left,
+        arg1_value_id: right
+    };
+    let incoming: [|cc|::ExactFact; 1] = [fact];
+    let bindings: [|cc|::ExactBinding; 1] = [|cc|::ExactBinding { op_kind: operation, instruction_index: 2u64, left: 0u32, right: 1u32, immediate_bits: 0u64, destination: 2u32 }];
+    let input: |sc|::ShiftRegisterInfo = |sc|::ShiftRegisterInfo {
+        is_integer: true,
+        reg_class: 0u16,
+        definition_count: 1u32,
+        use_count: 1u32,
+        has_literal: false,
+        literal_value: 0u64,
+        has_producer: false,
+        producer_row: 0u64
+    };
+    mutable registers: [|sc|::ShiftRegisterInfo; 3] = [input, input, input];
+    registers[2u64].has_producer = true;
+    registers[2u64].producer_row = 2u64;
+    let values: [u32; 3] = [left, right, |cc|::CORR_NONE_U32];
+    let origins: [u32; 0] = [];
+    mutable consumed: [u8; 1];
+    let result: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
+        ws,
+        @incoming[..],
+        @incoming[0u64..0u64],
+        @origins[..],
+        @bindings[..],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..]
+    );
+    require_true(result.status == |cc|::CORR_STATUS_OK && result.discharged_count == expected);
+}
+
+public machine test_indexed_masked_arithmetic(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphBridgeTests::run
+    crashes? Trap
+{
+    |av|::algebra_reset(@mutable bufs.alg_ws);
+    let input: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 1u32);
+    let masked: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_MASK, 4u8, input.value_id);
+    let incremented: |av|::AlgebraValueResult = |av|::algebra_apply_add_imm(@mutable bufs.alg_ws, masked.value_id, 1u64);
+    let one: |av|::AlgebraValueResult = |av|::algebra_literal(@mutable bufs.alg_ws, 1u64);
+    let two: |av|::AlgebraValueResult = |av|::algebra_literal(@mutable bufs.alg_ws, 2u64);
+    require_true(input.status == |av|::ALG_STATUS_OK && masked.status == |av|::ALG_STATUS_OK && incremented.status == |av|::ALG_STATUS_OK);
+    require_true(one.status == |av|::ALG_STATUS_OK && two.status == |av|::ALG_STATUS_OK);
+    // The JPEG sequence adds one and then two to the low four bits.
+    let facts: [|cc|::ExactFact; 2] = [
+        |cc|::ExactFact {
+            obligation_id: 1u32,
+            digest0: 1u64,
+            digest1: 2u64,
+            digest2: 3u64,
+            digest3: 4u64,
+            op_kind: |cc|::FACT_OP_ADD,
+            arg0_value_id: masked.value_id,
+            arg1_value_id: one.value_id
+        },
+        |cc|::ExactFact {
+            obligation_id: 5u32,
+            digest0: 5u64,
+            digest1: 6u64,
+            digest2: 7u64,
+            digest3: 8u64,
+            op_kind: |cc|::FACT_OP_ADD,
+            arg0_value_id: incremented.value_id,
+            arg1_value_id: two.value_id
+        }
+    ];
+    mutable bindings: [|cc|::ExactBinding; 2] = [
+        |cc|::ExactBinding {
+            op_kind: |cc|::FACT_OP_ADD,
+            instruction_index: 1u64,
+            left: 0u32,
+            right: |cc|::CORR_NONE_U32,
+            immediate_bits: 1u64,
+            destination: 1u32
+        },
+        |cc|::ExactBinding {
+            op_kind: |cc|::FACT_OP_ADD,
+            instruction_index: 4u64,
+            left: 1u32,
+            right: |cc|::CORR_NONE_U32,
+            immediate_bits: 2u64,
+            destination: 2u32
+        }
+    ];
+    let scalar: |sc|::ShiftRegisterInfo = |sc|::ShiftRegisterInfo {
+        is_integer: true,
+        reg_class: 0u16,
+        definition_count: 1u32,
+        use_count: 1u32,
+        has_literal: false,
+        literal_value: 0u64,
+        has_producer: true,
+        producer_row: 0u64
+    };
+    mutable registers: [|sc|::ShiftRegisterInfo; 3] = [scalar, scalar, scalar];
+    registers[1u64].producer_row = 1u64;
+    registers[2u64].producer_row = 4u64;
+    let values: [u32; 3] = [masked.value_id, incremented.value_id, |cc|::CORR_NONE_U32];
+    let origins: [u32; 1] = [1u32];
+    mutable consumed: [u8; 2];
+
+    let complete: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
+        @mutable bufs.alg_ws,
+        @facts[..],
+        @facts[0u64..0u64],
+        @origins[0u64..0u64],
+        @bindings[..],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..]
+    );
+    require_true(complete.status == |cc|::CORR_STATUS_OK && complete.discharged_count == 2u64);
+
+    let partial: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
+        @mutable bufs.alg_ws,
+        @facts[..],
+        @facts[1u64..2u64],
+        @origins[..],
+        @bindings[..],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..]
+    );
+    require_true(partial.status == |cc|::CORR_STATUS_OK && partial.discharged_count == 1u64);
+
+    let missing: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
+        @mutable bufs.alg_ws,
+        @facts[..],
+        @facts[0u64..0u64],
+        @origins[0u64..0u64],
+        @bindings[0u64..1u64],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..]
+    );
+    require_true(missing.status == |cc|::CORR_STATUS_FACT_MISMATCH && missing.discharged_count == 0u64);
+    registers[1u64].definition_count = 2u32;
+    let ambiguous: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
+        @mutable bufs.alg_ws,
+        @facts[..],
+        @facts[0u64..0u64],
+        @origins[0u64..0u64],
+        @bindings[..],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..]
+    );
+    require_true(ambiguous.status == |cc|::CORR_STATUS_OK && ambiguous.discharged_count == 0u64);
+    registers[1u64].definition_count = 1u32;
+    registers[0u64].producer_row = 1u64;
+    let late: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
+        @mutable bufs.alg_ws,
+        @facts[..],
+        @facts[0u64..0u64],
+        @origins[0u64..0u64],
+        @bindings[..],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..]
+    );
+    require_true(late.status == |cc|::CORR_STATUS_OK && late.discharged_count == 1u64);
+    registers[0u64].producer_row = 0u64;
+    bindings[1u64].left = 0u32;
+    let substitution: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
+        @mutable bufs.alg_ws,
+        @facts[..],
+        @facts[0u64..0u64],
+        @origins[0u64..0u64],
+        @bindings[..],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..]
+    );
+    require_true(substitution.status == |cc|::CORR_STATUS_OK && substitution.discharged_count == 1u64);
+    bindings[1u64].left = 1u32;
+    bindings[0u64].immediate_bits = 2u64;
+    let wrong_immediate: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
+        @mutable bufs.alg_ws,
+        @facts[..],
+        @facts[0u64..0u64],
+        @origins[0u64..0u64],
+        @bindings[..],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..]
+    );
+    require_true(wrong_immediate.status == |cc|::CORR_STATUS_OK && wrong_immediate.discharged_count == 1u64);
+    bindings[0u64].immediate_bits = 1u64;
+    bindings[1u64].instruction_index = 1u64;
+    let duplicate: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
+        @mutable bufs.alg_ws,
+        @facts[..],
+        @facts[0u64..0u64],
+        @origins[0u64..0u64],
+        @bindings[..],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..]
+    );
+    require_true(duplicate.status == |cc|::CORR_STATUS_FACT_MISMATCH && duplicate.discharged_count == 0u64);
+    require_true(|av|::algebra_add_range(@mutable bufs.alg_ws, 1u32, |av|::s128_zero(), |av|::s128_from_u64(15u64)));
+    check_bound_operation(@mutable bufs.alg_ws, |cc|::FACT_OP_ADD, input.value_id, one.value_id, 0u64);
+    let constant112: |av|::AlgebraValueResult = |av|::algebra_literal(@mutable bufs.alg_ws, 112u64);
+    require_true(constant112.status == |av|::ALG_STATUS_OK);
+    check_bound_operation(@mutable bufs.alg_ws, |cc|::FACT_OP_ADD, masked.value_id, constant112.value_id, 1u64);
+    let constant113: |av|::AlgebraValueResult = |av|::algebra_literal(@mutable bufs.alg_ws, 113u64);
+    require_true(constant113.status == |av|::ALG_STATUS_OK);
+    check_bound_operation(@mutable bufs.alg_ws, |cc|::FACT_OP_ADD, masked.value_id, constant113.value_id, 0u64);
+    let constant8: |av|::AlgebraValueResult = |av|::algebra_literal(@mutable bufs.alg_ws, 8u64);
+    require_true(constant8.status == |av|::ALG_STATUS_OK);
+    check_bound_operation(@mutable bufs.alg_ws, |cc|::FACT_OP_MUL, masked.value_id, constant8.value_id, 1u64);
+    let constant9: |av|::AlgebraValueResult = |av|::algebra_literal(@mutable bufs.alg_ws, 9u64);
+    require_true(constant9.status == |av|::ALG_STATUS_OK);
+    check_bound_operation(@mutable bufs.alg_ws, |cc|::FACT_OP_MUL, masked.value_id, constant9.value_id, 0u64);
+    let constant15: |av|::AlgebraValueResult = |av|::algebra_literal(@mutable bufs.alg_ws, 15u64);
+    require_true(constant15.status == |av|::ALG_STATUS_OK);
+    check_bound_operation(@mutable bufs.alg_ws, |cc|::FACT_OP_SUB, constant15.value_id, masked.value_id, 1u64);
+    let constant14: |av|::AlgebraValueResult = |av|::algebra_literal(@mutable bufs.alg_ws, 14u64);
+    require_true(constant14.status == |av|::ALG_STATUS_OK);
+    check_bound_operation(@mutable bufs.alg_ws, |cc|::FACT_OP_SUB, constant14.value_id, masked.value_id, 0u64);
+}
+
 public machine test_correspondence_binary_facts_and_single_packed(
     bufs: @mutable TestBufs
 )

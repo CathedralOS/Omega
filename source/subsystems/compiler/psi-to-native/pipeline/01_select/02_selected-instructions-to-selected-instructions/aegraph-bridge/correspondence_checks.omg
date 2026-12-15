@@ -7,6 +7,7 @@
 //   - `aegraph/byte_replay/correspondence/packed.rs`
 
 use algebra_values.omg as av;
+use shift_catalog_and_call_literal.omg as sc;
 
 public const CORR_NONE_U32: u32 = 4294967295u32;
 
@@ -774,7 +775,172 @@ public machine compare_indexed_exact_facts(
     }
 }
 
+// Original selected register numbers, in incoming fact order. The right
+// operand is an immediate only when its register is CORR_NONE_U32.
+public data ExactBinding [copy] {
+    op_kind: u8;
+    instruction_index: u64;
+    left: u32;
+    right: u32;
+    immediate_bits: u64;
+    destination: u32;
+}
+
+machine bound_operand(
+    ws: @|av|::AlgebraWorkspace,
+    registers: @[|sc|::ShiftRegisterInfo],
+    values: @[u32],
+    register_id: u32,
+    before: u64,
+    expected: u32
+) -> bool {
+    let index: u64 = register_id as u64;
+    index < values.length && index < registers.length && |sc|::is_typed_scalar_single_def(registers, index) && (!registers[index].has_producer
+        || registers[index].producer_row < before) && |av|::algebra_values_equal(ws, values[index], expected)
+}
+
+machine bound_exact_subject(
+    ws: @|av|::AlgebraWorkspace,
+    registers: @[|sc|::ShiftRegisterInfo],
+    values: @[u32],
+    binding: ExactBinding,
+    fact: ExactFact
+) -> bool {
+    let destination: u64 = binding.destination as u64;
+    match binding.op_kind == fact.op_kind && destination < registers.length && |sc|::is_typed_scalar_single_def(registers, destination) && registers[destination].has_producer
+            && registers[destination].producer_row == binding.instruction_index && binding.destination != binding.left && binding.destination != binding.right
+            && bound_operand(ws, registers, values, binding.left, binding.instruction_index, fact.arg0_value_id) {
+        false -> false,
+        true ->
+            match binding.right == CORR_NONE_U32 {
+                false -> bound_operand(ws, registers, values, binding.right, binding.instruction_index, fact.arg1_value_id),
+                true -> {
+                    let literal: |av|::AlgebraConstResult = |av|::algebra_value_constant(ws, fact.arg1_value_id);
+                    literal.is_const && literal.bits == binding.immediate_bits
+                }
+            }
+    }
+}
+
+// All supported fixed integer carriers include the interval 0 through 127.
+// Check both operands first so a wrapped word cannot conceal overflow.
+machine nonnegative_word_interval(
+    interval: |av|::Interval128
+) -> bool {
+    interval.valid && interval.low.high == 0u64 && interval.high.high == 0u64 && interval.low.low <= interval.high.low
+}
+
+machine bounded_exact_fact(
+    ws: @mutable |av|::AlgebraWorkspace,
+    fact: ExactFact
+) -> bool {
+    let left: |av|::Interval128 = |av|::algebra_masked_bounds(ws, fact.arg0_value_id);
+    let right: |av|::Interval128 = |av|::algebra_masked_bounds(ws, fact.arg1_value_id);
+    match nonnegative_word_interval(left) && nonnegative_word_interval(right) && left.high.low <= 127u64 && right.high.low <= 127u64 {
+        false -> false,
+        true ->
+            match fact.op_kind {
+                0u8 -> left.high.low + right.high.low <= 127u64,
+                1u8 -> left.low.low >= right.high.low,
+                2u8 -> left.high.low * right.high.low <= 127u64,
+                _ -> false
+            }
+    }
+}
+
+machine count_bound_discharges(
+    ws: @mutable |av|::AlgebraWorkspace,
+    incoming: @[ExactFact],
+    consumed: @[u8],
+    bindings: @[ExactBinding],
+    registers: @[|sc|::ShiftRegisterInfo],
+    values: @[u32],
+    cursor: u64,
+    count: u64
+) -> u64
+    requires cursor <= incoming.length
+    requires count <= cursor
+    terminates by incoming.length - cursor
+{
+    transition cursor < incoming.length {
+        false -> count,
+        true ->
+            match cursor < consumed.length && consumed[cursor] == 0u8 && cursor < bindings.length && (unconditional_exact_fact(ws, incoming[cursor])
+                    || (bound_exact_subject(ws, registers, values, bindings[cursor], incoming[cursor]) && bounded_exact_fact(ws, incoming[cursor]))) {
+                true -> count_bound_discharges(ws, incoming, consumed, bindings, registers, values, cursor + 1u64, count + 1u64),
+                false -> count_bound_discharges(ws, incoming, consumed, bindings, registers, values, cursor + 1u64, count)
+            }
+    }
+}
+
+// A second occurrence must have its own original instruction.
+machine ordered_exact_bindings(
+    bindings: @[ExactBinding],
+    cursor: u64
+) -> bool
+    requires cursor <= bindings.length
+    terminates by bindings.length - cursor
+{
+    transition cursor >= bindings.length {
+        true -> true,
+        false ->
+            match cursor > 0u64 && bindings[cursor - 1u64].instruction_index >= bindings[cursor].instruction_index {
+                true -> false,
+                false -> ordered_exact_bindings(bindings, cursor + 1u64)
+            }
+    }
+}
+
+public machine compare_bound_indexed_exact_facts(
+    ws: @mutable |av|::AlgebraWorkspace,
+    incoming: @[ExactFact],
+    retained: @[ExactFact],
+    origins: @[u32],
+    bindings: @[ExactBinding],
+    registers: @[|sc|::ShiftRegisterInfo],
+    values: @[u32],
+    consumed: @mutable [u8]
+) -> FactCompareResult {
+    match bindings.length == incoming.length && values.length == registers.length && origins.length == retained.length && ordered_exact_bindings(bindings, 0u64) {
+        false ->
+            FactCompareResult {
+                status: CORR_STATUS_FACT_MISMATCH,
+                incoming_count: incoming.length,
+                retained_count: retained.length,
+                commuted_count: 0u64,
+                discharged_count: 0u64
+            },
+        true -> {
+            mutable result: FactCompareResult = match_fact_roster(ws, incoming, retained, origins, consumed);
+            match result.status == CORR_STATUS_OK {
+                true -> {
+                    result.discharged_count = count_bound_discharges(ws, incoming, consumed, bindings, registers, values, 0u64, 0u64);
+                },
+                false -> {}
+            };
+            result
+        }
+    }
+}
+
 machine compare_fact_roster(
+    alg_ws: @|av|::AlgebraWorkspace,
+    incoming: @[ExactFact],
+    retained: @[ExactFact],
+    origins: @[u32],
+    consumed_buf: @mutable [u8]
+) -> FactCompareResult {
+    mutable result: FactCompareResult = match_fact_roster(alg_ws, incoming, retained, origins, consumed_buf);
+    match result.status == CORR_STATUS_OK {
+        true -> {
+            result.discharged_count = count_discharged(alg_ws, incoming, consumed_buf, 0u64, 0u64);
+        },
+        false -> {}
+    };
+    result
+}
+
+machine match_fact_roster(
     alg_ws: @|av|::AlgebraWorkspace,
     incoming: @[ExactFact],
     retained: @[ExactFact],
@@ -799,10 +965,7 @@ machine compare_fact_roster(
                 incoming_count: incoming.length,
                 retained_count: retained.length,
                 commuted_count: commuted,
-                discharged_count: match status == CORR_STATUS_OK {
-                    true -> count_discharged(alg_ws, incoming, consumed_buf, 0u64, 0u64),
-                    false -> 0u64
-                }
+                discharged_count: 0u64
             }
         }
     }

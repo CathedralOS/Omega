@@ -100,7 +100,7 @@ machine index_in_bounds(
     }
 }
 
-machine is_typed_scalar_single_def(
+public machine is_typed_scalar_single_def(
     registers: @[ShiftRegisterInfo],
     reg_index: u64
 ) -> bool {
