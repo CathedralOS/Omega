@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const SOURCE_TO_PSI_ROOT: &str = "source/subsystems/compiler/source-to-psi";
-const PSI_TO_NATIVE_ROOT: &str = "source/subsystems/compiler/psi-to-native";
+const PSI_TO_NATIVE_ROOT: &str = "source/subsystems/compiler/psi-to-code";
 
 // The port uses the Rust stage directories verbatim, including their ordinal
 // and phase. Keep one source of truth for both boundary checks.
@@ -62,8 +62,8 @@ const COMPILER_HALVES: &[CompilerHalfSpec] = &[
     },
     CompilerHalfSpec {
         root: PSI_TO_NATIVE_ROOT,
-        package_name: "compiler_psi_to_native",
-        envelope: "psi_to_native_envelope.omg",
+        package_name: "compiler_psi_to_code",
+        envelope: "psi_to_code_envelope.omg",
         stages: &super::linear_pipeline::NATIVE_STAGES,
         source_free_phase: None,
         allowed_subdirs: &[
@@ -408,7 +408,7 @@ fn check_retired_foundation_psi_files(root: &Path, violations: &mut Vec<String>)
     }
 }
 
-/// Audit `source/subsystems/compiler/{source-to-psi,psi-to-native}` layout and
+/// Audit `source/subsystems/compiler/{source-to-psi,psi-to-code}` layout and
 /// stage-to-stage DAG rules.
 pub(super) fn check(root: &Path, modules: &[Module], violations: &mut Vec<String>) {
     check_retired_foundation_psi_files(root, violations);
@@ -645,7 +645,7 @@ mod tests {
         assert!(valid.is_empty(), "unexpected violations: {valid:?}");
         assert!(
             invalid.iter().any(|message| message
-                .contains("psi-to-native/compile_time_invocations: unexpected directory")),
+                .contains("psi-to-code/compile_time_invocations: unexpected directory")),
             "expected native half to reject compile-time invocations: {invalid:?}"
         );
     }
@@ -709,7 +709,7 @@ mod tests {
     fn rejects_new_root_monolith_and_undeclared_pipeline_dirs() {
         let root = temp_root("layout-bad");
         let half = root.join("source/subsystems/compiler/source-to-psi");
-        let native_half = root.join("source/subsystems/compiler/psi-to-native");
+        let native_half = root.join("source/subsystems/compiler/psi-to-code");
         fs::create_dir_all(half.join("pipeline/99_rogue")).unwrap();
         fs::create_dir_all(half.join("pipeline/00_ingest/99_extra-stage")).unwrap();
         fs::create_dir_all(&native_half).unwrap();
@@ -728,7 +728,7 @@ mod tests {
             "expected retired root monolith index.omg rejection: {errs:?}"
         );
         assert!(
-            errs.iter().any(|e| e.contains("psi-to-native/emit.omg")),
+            errs.iter().any(|e| e.contains("psi-to-code/emit.omg")),
             "expected retired root monolith emit.omg rejection: {errs:?}"
         );
         assert!(
@@ -785,7 +785,7 @@ mod tests {
     #[test]
     fn rejects_unbraced_package_root_relative_cross_stage_legacy_and_driver_edges() {
         let ok_root = temp_root("unbraced-valid");
-        let ok_half = ok_root.join("source/subsystems/compiler/psi-to-native");
+        let ok_half = ok_root.join("source/subsystems/compiler/psi-to-code");
         let ok_emit = ok_half.join("pipeline/03_emit/04_bound-framed-machine-to-image");
         fs::create_dir_all(ok_half.join("representations")).unwrap();
         fs::create_dir_all(&ok_emit).unwrap();
@@ -805,7 +805,7 @@ mod tests {
         assert!(ok_errs.is_empty(), "unexpected violations: {ok_errs:?}");
 
         let bad_root = temp_root("unbraced-bad");
-        let bad_half = bad_root.join("source/subsystems/compiler/psi-to-native");
+        let bad_half = bad_root.join("source/subsystems/compiler/psi-to-code");
         let bad_emit = bad_half.join("pipeline/03_emit/04_bound-framed-machine-to-image");
         let bad_reps = bad_half.join("representations");
         fs::create_dir_all(&bad_emit).unwrap();

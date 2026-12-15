@@ -1,0 +1,410 @@
+/*
+psi-to-code/driver/psi-to-native-facade/driver_callbacks_and_body_stage.omg:
+Callback thunk plan preparation, post-order handler planning, private-body
+callback demand closure, body compilation replay-custody validation, stage error
+routing, and synchronized pipeline observation recording for the canonical
+native driver facade.
+Composes:
+- `native_driver_callback_thunks`
+- `native_driver_handler_order`
+- `native_driver_image_and_callables`
+- `native_driver_compile_body_and_observations`
+- `native_driver_installation_inputs`
+
+Zero `terminates?`: every traversal carries a proved `terminates by` bound.
+*/
+
+use {native_driver_callback_thunks}/callback_thunks.omg;
+use {native_driver_compile_body_and_observations}/compile_body_and_observations.omg;
+use {native_driver_handler_order}/handler_order.omg;
+use {native_driver_image_and_callables}/image_and_callables.omg;
+use {native_driver_installation_inputs}/installation_inputs.omg;
+
+public const MAX_DRIVER_HANDLERS: u64 = 16u64;
+public const MAX_DRIVER_ENTRY_SLOTS: u64 = 16u64;
+
+public const BODY_ERROR_STAGE_NONE: u64 = 0u64;
+public const BODY_ERROR_STAGE_SELECTION: u64 = 1u64;
+public const BODY_ERROR_STAGE_ALLOCATION: u64 = 2u64;
+public const BODY_ERROR_STAGE_ENCODING: u64 = 3u64;
+public const BODY_ERROR_STAGE_LAYOUT: u64 = 4u64;
+
+public const CALLBACK_BODY_STAGE_OK: u64 = 0u64;
+public const CALLBACK_BODY_STAGE_ERR_SIGNATURE_DRIFT: u64 = 1u64;
+public const CALLBACK_BODY_STAGE_ERR_DUPLICATE_APPLICATION: u64 = 2u64;
+public const CALLBACK_BODY_STAGE_ERR_RETAIN_ENTRIES: u64 = 3u64;
+public const CALLBACK_BODY_STAGE_ERR_BODY_ASSOCIATION: u64 = 4u64;
+public const CALLBACK_BODY_STAGE_ERR_HANDLER_ORDER: u64 = 5u64;
+public const CALLBACK_BODY_STAGE_ERR_CALLBACK_DEMAND: u64 = 6u64;
+public const CALLBACK_BODY_STAGE_ERR_TARGET_CUSTODY: u64 = 7u64;
+public const CALLBACK_BODY_STAGE_ERR_PHYSICAL_CUSTODY: u64 = 8u64;
+public const CALLBACK_BODY_STAGE_ERR_LAYOUT_CUSTODY: u64 = 9u64;
+public const CALLBACK_BODY_STAGE_ERR_BODY_COMPILE: u64 = 10u64;
+public const CALLBACK_BODY_STAGE_ERR_CAPACITY: u64 = 11u64;
+
+public data CallbackAndBodyStageConfig [copy] {
+    emitted_param_count: u64;
+    declared_param_count: u64;
+    parameter_formal_count: u64;
+    entry_parameter_count: u64;
+    has_installed_scope: bool;
+    installed_scope: |callback_thunks|::InstalledScopeRow;
+    has_body_contract: bool;
+    body_contract: |callback_thunks|::PrivateEntryContractRow;
+    handler_node_count: u64;
+    body_psi_id: u64;
+    callbacks_psi_id: u64;
+    interrupts_psi_id: u64;
+    retains_stage_inputs: bool;
+    has_target_replay: bool;
+    replay_belongs_to_facts: bool;
+    has_machine_replay: bool;
+    has_allocation_replay: bool;
+    has_baseline_layout: bool;
+    has_relaxed_layout: bool;
+    originals_belong_to_relaxed_layout: bool;
+    body_error_stage: u64;
+    body_error_subkind: u64;
+    physical_error_kind: u64;
+    inner_has_unimplemented_optimization: bool;
+    optimization_selection_count: u64;
+}
+
+public data CallbackAndBodyStageResult [copy] {
+    ok: bool;
+    status: u64;
+    detail_code: u64;
+    routed_error_domain: u64;
+    pipeline_failure_class: u64;
+    has_body_thunk_plan: bool;
+    body_thunk_plan_kind: u8;
+    body_fatal_gate_offset: u32;
+    before_root_handler_count: u64;
+    after_root_handler_count: u64;
+    pending_callback_count: u64;
+    target_custody_state: u64;
+    physical_custody_state: u64;
+    layout_custody_state: u64;
+}
+
+machine failed_callback_body_result(
+    status: u64,
+    detail_code: u64,
+    routed_error_domain: u64,
+    pipeline_failure_class: u64
+) -> CallbackAndBodyStageResult
+    reaches none
+{
+    CallbackAndBodyStageResult {
+        ok: false,
+        status: status,
+        detail_code: detail_code,
+        routed_error_domain: routed_error_domain,
+        pipeline_failure_class: pipeline_failure_class,
+        has_body_thunk_plan: false,
+        body_thunk_plan_kind: |callback_thunks|::PLAN_NONE,
+        body_fatal_gate_offset: 0u32,
+        before_root_handler_count: 0u64,
+        after_root_handler_count: 0u64,
+        pending_callback_count: 0u64,
+        target_custody_state: 0u64,
+        physical_custody_state: 0u64,
+        layout_custody_state: 0u64
+    }
+}
+
+machine init_prepared_slots(
+    slots: @mutable [|callback_thunks|::PreparedEntrySlot; 16],
+    slot_index: u64
+)
+    requires slot_index <= MAX_DRIVER_ENTRY_SLOTS
+    reaches none
+    terminates by MAX_DRIVER_ENTRY_SLOTS - slot_index
+{
+    transition slot_index < MAX_DRIVER_ENTRY_SLOTS {
+        true -> {
+            slots[slot_index] = |callback_thunks|::empty_slot();
+            init_prepared_slots(slots, slot_index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine record_stage_entry(
+    body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
+    install_observation: @mutable |installation_inputs|::PipelineObservation,
+    stage_index: u64
+)
+    reaches none
+{
+    |compile_body_and_observations|::observation_enter(body_observation, stage_index);
+    |installation_inputs|::enter_stage(install_observation, stage_index);
+}
+
+machine route_body_stage_error(
+    body_error_stage: u64,
+    body_error_subkind: u64
+) -> u64
+    reaches none
+{
+    match body_error_stage == BODY_ERROR_STAGE_SELECTION {
+        true -> |compile_body_and_observations|::route_selection_error(body_error_subkind),
+        false ->
+            match body_error_stage == BODY_ERROR_STAGE_ALLOCATION {
+                true -> |compile_body_and_observations|::route_allocation_error(body_error_subkind),
+                false ->
+                    match body_error_stage == BODY_ERROR_STAGE_ENCODING {
+                        true -> |compile_body_and_observations|::route_encoding_error(body_error_subkind),
+                        false -> |compile_body_and_observations|::route_layout_error(body_error_subkind)
+                    }
+            }
+    }
+}
+
+public machine execute_callbacks_and_body_stage(
+    config: CallbackAndBodyStageConfig,
+    ack_entries: @[|callback_thunks|::AckEntryRow],
+    fatal_entries: @[|callback_thunks|::FatalEntryRow],
+    installed_interrupt_entries: @[|callback_thunks|::InstalledInterruptEntryRow],
+    handler_dep_offsets: @[u64],
+    handler_dep_targets: @[u64],
+    root_handlers: @[u64],
+    retained_handlers: @[u64],
+    callback_occurrences: @[|image_and_callables|::CallbackOccurrenceRow],
+    private_references: @[|image_and_callables|::PrivateReferenceRow],
+    body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
+    install_observation: @mutable |installation_inputs|::PipelineObservation
+) -> CallbackAndBodyStageResult
+    reaches none
+{
+    let signature_status: u32 = |callback_thunks|::check_callback_signature_drift(
+        config.emitted_param_count,
+        config.declared_param_count,
+        config.parameter_formal_count,
+        config.entry_parameter_count
+    );
+    match signature_status != |callback_thunks|::OK {
+        true -> failed_callback_body_result(CALLBACK_BODY_STAGE_ERR_SIGNATURE_DRIFT, signature_status as u64, 0u64, 0u64),
+        false -> {
+            let duplicate_status: u32 = |callback_thunks|::check_no_duplicate_applications(installed_interrupt_entries, 0u64);
+            match duplicate_status != |callback_thunks|::OK {
+                true -> failed_callback_body_result(CALLBACK_BODY_STAGE_ERR_DUPLICATE_APPLICATION, duplicate_status as u64, 0u64, 0u64),
+                false -> {
+                    mutable prepared_slots: [|callback_thunks|::PreparedEntrySlot; 16];
+                    init_prepared_slots(@mutable prepared_slots, 0u64);
+                    let retain_status: u32 = match config.has_installed_scope {
+                        false -> |callback_thunks|::OK,
+                        true ->
+                            |callback_thunks|::retain_installation_entries(
+                                config.installed_scope,
+                                ack_entries,
+                                fatal_entries,
+                                installed_interrupt_entries,
+                                @mutable prepared_slots[..]
+                            )
+                    };
+                    match retain_status != |callback_thunks|::OK {
+                        true -> failed_callback_body_result(CALLBACK_BODY_STAGE_ERR_RETAIN_ENTRIES, retain_status as u64, 0u64, 0u64),
+                        false -> {
+                            let body_lookup: |callback_thunks|::ForBodyResult = match config.has_body_contract {
+                                false ->
+                                    |callback_thunks|::ForBodyResult {
+                                        code: |callback_thunks|::OK,
+                                        has_plan: false,
+                                        plan_kind: |callback_thunks|::PLAN_NONE,
+                                        fatal_gate_offset: 0u32
+                                    },
+                                true -> |callback_thunks|::for_body_lookup(@prepared_slots[..], config.body_contract, installed_interrupt_entries)
+                            };
+                            match body_lookup.code != |callback_thunks|::OK {
+                                true -> failed_callback_body_result(CALLBACK_BODY_STAGE_ERR_BODY_ASSOCIATION, body_lookup.code as u64, 0u64, 0u64),
+                                false ->
+                                    match config.handler_node_count > MAX_DRIVER_HANDLERS {
+                                        true -> failed_callback_body_result(CALLBACK_BODY_STAGE_ERR_CAPACITY, config.handler_node_count, 0u64, 0u64),
+                                        false -> {
+                                            mutable handler_states: [u8; 16];
+                                            mutable stack_nodes: [u64; 16];
+                                            mutable stack_next: [u64; 16];
+                                            mutable before_root: [u64; 16];
+                                            mutable after_root: [u64; 16];
+                                            let order_result: |handler_order|::PlanOrderResult = |handler_order|::handler_planning_order(
+                                                handler_dep_offsets,
+                                                handler_dep_targets,
+                                                config.handler_node_count,
+                                                root_handlers,
+                                                retained_handlers,
+                                                @mutable handler_states[..],
+                                                @mutable stack_nodes[..],
+                                                @mutable stack_next[..],
+                                                @mutable before_root[..],
+                                                @mutable after_root[..]
+                                            );
+                                            match order_result.code != |handler_order|::OK {
+                                                true -> failed_callback_body_result(CALLBACK_BODY_STAGE_ERR_HANDLER_ORDER, order_result.code as u64, 0u64, 0u64),
+                                                false -> {
+                                                    mutable demand_table: |image_and_callables|::PrivateBodyDemandTable;
+                                                    let roster_status: u64 = |image_and_callables|::demand_init_roster(
+                                                        callback_occurrences,
+                                                        @mutable demand_table
+                                                    );
+                                                    match roster_status != |image_and_callables|::DEMAND_OK {
+                                                        true -> failed_callback_body_result(CALLBACK_BODY_STAGE_ERR_CALLBACK_DEMAND, roster_status, 0u64, 0u64),
+                                                        false -> {
+                                                            let enqueue_status: u64 = |image_and_callables|::demand_enqueue_references(
+                                                                config.body_psi_id,
+                                                                config.callbacks_psi_id,
+                                                                config.interrupts_psi_id,
+                                                                private_references,
+                                                                @mutable demand_table
+                                                            );
+                                                            match enqueue_status != |image_and_callables|::DEMAND_OK {
+                                                                true ->
+                                                                    failed_callback_body_result(
+                                                                        CALLBACK_BODY_STAGE_ERR_CALLBACK_DEMAND,
+                                                                        enqueue_status,
+                                                                        0u64,
+                                                                        0u64
+                                                                    ),
+                                                                false -> {
+                                                                    record_stage_entry(
+                                                                        body_observation,
+                                                                        install_observation,
+                                                                        |compile_body_and_observations|::STAGE_ABSTRACT_TO_TARGET
+                                                                    );
+                                                                    let target_custody: u64 = |compile_body_and_observations|::validate_target_replay_custody(
+                                                                        config.retains_stage_inputs,
+                                                                        config.has_target_replay,
+                                                                        config.replay_belongs_to_facts
+                                                                    );
+                                                                    match target_custody != |compile_body_and_observations|::CUSTODY_OK_NONE && target_custody != |compile_body_and_observations|::CUSTODY_OK_RETAINED {
+                                                                        true ->
+                                                                            failed_callback_body_result(
+                                                                                CALLBACK_BODY_STAGE_ERR_TARGET_CUSTODY,
+                                                                                target_custody,
+                                                                                0u64,
+                                                                                0u64
+                                                                            ),
+                                                                        false -> {
+                                                                            record_stage_entry(
+                                                                                body_observation,
+                                                                                install_observation,
+                                                                                |compile_body_and_observations|::STAGE_INSTRUCTION_SELECTION
+                                                                            );
+                                                                            record_stage_entry(
+                                                                                body_observation,
+                                                                                install_observation,
+                                                                                |compile_body_and_observations|::STAGE_SELECTED_OPTIMIZATION
+                                                                            );
+                                                                            record_stage_entry(
+                                                                                body_observation,
+                                                                                install_observation,
+                                                                                |compile_body_and_observations|::STAGE_REGISTER_ALLOCATION
+                                                                            );
+                                                                            let physical_custody: u64 = |compile_body_and_observations|::validate_physical_originals_custody(
+                                                                                config.has_target_replay,
+                                                                                config.has_machine_replay,
+                                                                                config.has_allocation_replay
+                                                                            );
+                                                                            match physical_custody != |compile_body_and_observations|::CUSTODY_OK_NONE
+                                                                                    && physical_custody != |compile_body_and_observations|::CUSTODY_OK_RETAINED {
+                                                                                true ->
+                                                                                    failed_callback_body_result(
+                                                                                        CALLBACK_BODY_STAGE_ERR_PHYSICAL_CUSTODY,
+                                                                                        physical_custody,
+                                                                                        0u64,
+                                                                                        0u64
+                                                                                    ),
+                                                                                false -> {
+                                                                                    record_stage_entry(
+                                                                                        body_observation,
+                                                                                        install_observation,
+                                                                                        |compile_body_and_observations|::STAGE_SELECTED_FORM_ENCODING
+                                                                                    );
+                                                                                    record_stage_entry(
+                                                                                        body_observation,
+                                                                                        install_observation,
+                                                                                        |compile_body_and_observations|::STAGE_RESOLVED_LAYOUT
+                                                                                    );
+                                                                                    let has_physical_originals: bool = physical_custody == |compile_body_and_observations|::CUSTODY_OK_RETAINED;
+                                                                                    let layout_custody: u64 = |compile_body_and_observations|::validate_layout_replay_custody(
+                                                                                        has_physical_originals,
+                                                                                        config.has_baseline_layout,
+                                                                                        config.has_relaxed_layout,
+                                                                                        config.originals_belong_to_relaxed_layout
+                                                                                    );
+                                                                                    match layout_custody != |compile_body_and_observations|::CUSTODY_OK_NONE
+                                                                                            && layout_custody != |compile_body_and_observations|::CUSTODY_OK_RETAINED {
+                                                                                        true ->
+                                                                                            failed_callback_body_result(
+                                                                                                CALLBACK_BODY_STAGE_ERR_LAYOUT_CUSTODY,
+                                                                                                layout_custody,
+                                                                                                0u64,
+                                                                                                0u64
+                                                                                            ),
+                                                                                        false -> {
+                                                                                            record_stage_entry(
+                                                                                                body_observation,
+                                                                                                install_observation,
+                                                                                                |compile_body_and_observations|::STAGE_FRAGMENT_EMISSION
+                                                                                            );
+                                                                                            match config.body_error_stage != BODY_ERROR_STAGE_NONE {
+                                                                                                true -> {
+                                                                                                    let routed_domain: u64 = route_body_stage_error(
+                                                                                                        config.body_error_stage,
+                                                                                                        config.body_error_subkind
+                                                                                                    );
+                                                                                                    let carries_unimplemented: bool = |compile_body_and_observations|::physical_error_carries_unimplemented_optimization(
+                                                                                                        config.physical_error_kind,
+                                                                                                        config.inner_has_unimplemented_optimization
+                                                                                                    );
+                                                                                                    let failure_class: u64 = |image_and_callables|::classify_selected_pipeline_failure(
+                                                                                                        carries_unimplemented,
+                                                                                                        config.optimization_selection_count
+                                                                                                    );
+                                                                                                    failed_callback_body_result(
+                                                                                                        CALLBACK_BODY_STAGE_ERR_BODY_COMPILE,
+                                                                                                        config.body_error_stage,
+                                                                                                        routed_domain,
+                                                                                                        failure_class
+                                                                                                    )
+                                                                                                },
+                                                                                                false ->
+                                                                                                    CallbackAndBodyStageResult {
+                                                                                                        ok: true,
+                                                                                                        status: CALLBACK_BODY_STAGE_OK,
+                                                                                                        detail_code: 0u64,
+                                                                                                        routed_error_domain: 0u64,
+                                                                                                        pipeline_failure_class: 0u64,
+                                                                                                        has_body_thunk_plan: body_lookup.has_plan,
+                                                                                                        body_thunk_plan_kind: body_lookup.plan_kind,
+                                                                                                        body_fatal_gate_offset: body_lookup.fatal_gate_offset,
+                                                                                                        before_root_handler_count: order_result.before_len,
+                                                                                                        after_root_handler_count: order_result.after_len,
+                                                                                                        pending_callback_count: demand_table.pending_count,
+                                                                                                        target_custody_state: target_custody,
+                                                                                                        physical_custody_state: physical_custody,
+                                                                                                        layout_custody_state: layout_custody
+                                                                                                    }
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

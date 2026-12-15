@@ -1,0 +1,23 @@
+use {omega}/build/dependency.omg;
+use admit_lowering_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "admitted_native_inputs_to_abstract_operations" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "abstract_lowering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling_policy_plans/callback-storage-and-signatures" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling_policy_plans" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling_policy_plans/calling-policy-selection" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "execution-scope" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "abstract_lowering/folded-entry-and-settlements" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "abstract_lowering/machine-and-scalar-lowering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "native_execution" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "program_entry" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "providers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "scalar-applications" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "abstract_lowering/selected-input-and-loop-lengths" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "abstract_lowering/storage-lowering" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "target_supply" }));
+    _ = builder.tests.group::<|test|::AdmitLoweringTests::run>();
+}

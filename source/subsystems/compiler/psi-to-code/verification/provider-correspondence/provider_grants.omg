@@ -1,0 +1,228 @@
+// Authored root-grant matching against sorted selected provider plans.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-correspondence/src/trust/provider_grants.rs` 1:1.
+
+public const GRANT_OK: u8 = 0;
+public const GRANT_SKIPPED_TARGET: u8 = 1;
+public const GRANT_NOT_UNIQUE: u8 = 2;
+public const GRANT_PACKAGE_MISMATCH: u8 = 3;
+
+public data SelectedPlanKey [copy] {
+    original_index: u64;
+    provider_type_id: u32;
+    application_id: u32;
+    has_package: bool;
+    package_id: u32;
+}
+
+public data PlanRange [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data GrantMatchResult [copy] {
+    status: u8;
+    plan_index: u64;
+    match_count: u64;
+}
+
+machine cmp_plan_key(
+    p: SelectedPlanKey,
+    type_id: u32,
+    app_id: u32
+) -> i8 {
+    match p.provider_type_id < type_id {
+        true -> -1i8,
+        _ ->
+            match p.provider_type_id > type_id {
+                true -> 1i8,
+                _ ->
+                    match p.application_id < app_id {
+                        true -> -1i8,
+                        _ ->
+                            match p.application_id > app_id {
+                                true -> 1i8,
+                                _ -> 0i8
+                            }
+                    }
+            }
+    }
+}
+
+// O(log n) lower_bound + narrowed upper_bound on a sorted `SelectedPlanKey` slice.
+public machine lookup_plan_range(
+    plans: @[SelectedPlanKey],
+    type_id: u32,
+    app_id: u32
+) -> PlanRange {
+    let first: u64 = lower_bound(plans, type_id, app_id, 0, plans.length, plans.length);
+    match first <= plans.length {
+        true -> {
+            let last: u64 = upper_bound(plans, type_id, app_id, first, plans.length, plans.length);
+            PlanRange { start: first, end: last }
+        },
+        _ -> PlanRange { start: 0, end: 0 }
+    }
+
+    machine lower_bound(
+        ps: @[SelectedPlanKey],
+        tid: u32,
+        aid: u32,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> u64
+        requires lo <= hi
+        requires hi <= ps.length
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                match cmp_plan_key(ps[mid], tid, aid) < 0i8 {
+                    true -> lower_bound(ps, tid, aid, mid + 1, hi, remaining - 1),
+                    _ -> lower_bound(ps, tid, aid, lo, mid, remaining - 1)
+                }
+            },
+            _ -> lo
+        }
+    }
+
+    machine upper_bound(
+        ps: @[SelectedPlanKey],
+        tid: u32,
+        aid: u32,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> u64
+        requires lo <= hi
+        requires hi <= ps.length
+        terminates by remaining
+    {
+        transition lo < hi && remaining > 0 {
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                match cmp_plan_key(ps[mid], tid, aid) <= 0i8 {
+                    true -> upper_bound(ps, tid, aid, mid + 1, hi, remaining - 1),
+                    _ -> upper_bound(ps, tid, aid, lo, mid, remaining - 1)
+                }
+            },
+            _ -> lo
+        }
+    }
+}
+
+machine plans_non_decreasing(
+    ps: @[SelectedPlanKey],
+    idx: u64
+) -> bool
+    requires 1u64 <= idx && idx <= ps.length
+    terminates by ps.length - idx
+{
+    transition idx < ps.length {
+        false -> true,
+        true ->
+            match cmp_plan_key(ps[idx - 1u64], ps[idx].provider_type_id, ps[idx].application_id) > 0i8 {
+                true -> false,
+                _ -> plans_non_decreasing(ps, idx + 1u64)
+            }
+    }
+}
+
+data LinearPlanScan [copy] {
+    count: u64;
+    first_idx: u64;
+}
+
+machine linear_scan_plans(
+    ps: @[SelectedPlanKey],
+    type_id: u32,
+    app_id: u32,
+    idx: u64,
+    count: u64,
+    first_idx: u64
+) -> LinearPlanScan
+    requires idx <= ps.length && count <= idx
+    terminates by ps.length - idx
+{
+    transition idx < ps.length {
+        false -> LinearPlanScan { count: count, first_idx: first_idx },
+        true ->
+            match ps[idx].provider_type_id == type_id && ps[idx].application_id == app_id {
+                true ->
+                    match count == 0u64 {
+                        true -> linear_scan_plans(ps, type_id, app_id, idx + 1u64, 1u64, idx),
+                        _ -> linear_scan_plans(ps, type_id, app_id, idx + 1u64, count + 1u64, first_idx)
+                    },
+                _ -> linear_scan_plans(ps, type_id, app_id, idx + 1u64, count, first_idx)
+            }
+    }
+}
+
+public machine match_provider_grant(
+    plans: @[SelectedPlanKey],
+    decl_id: u32,
+    has_app: bool,
+    app_id: u32,
+    has_target_filter: bool,
+    target_matches: bool,
+    subject_has_pkg: bool,
+    subject_pkg_id: u32
+) -> GrantMatchResult {
+    let primary_app: u32 = match has_app {
+        true -> app_id,
+        _ -> 0u32
+    };
+    let is_sorted: bool = match plans.length <= 1u64 {
+        true -> true,
+        _ -> plans_non_decreasing(plans, 1u64)
+    };
+    let scan: LinearPlanScan = match is_sorted {
+        true -> {
+            let r1: PlanRange = lookup_plan_range(plans, decl_id, primary_app);
+            let range: PlanRange = match r1.start == r1.end && has_app {
+                true -> lookup_plan_range(plans, app_id, app_id),
+                _ -> r1
+            };
+            let cnt: u64 = match range.end >= range.start {
+                true -> range.end - range.start,
+                _ -> 0u64
+            };
+            LinearPlanScan { count: cnt, first_idx: range.start }
+        },
+        _ -> {
+            let s1: LinearPlanScan = linear_scan_plans(plans, decl_id, primary_app, 0u64, 0u64, 0u64);
+            match s1.count == 0u64 && has_app {
+                true -> linear_scan_plans(plans, app_id, app_id, 0u64, 0u64, 0u64),
+                _ -> s1
+            }
+        }
+    };
+    match scan.count == 0 && has_target_filter && !target_matches {
+        true -> GrantMatchResult { status: GRANT_SKIPPED_TARGET, plan_index: 0, match_count: 0 },
+        _ ->
+            match scan.count == 1 && scan.first_idx < plans.length {
+                true -> {
+                    let chosen: SelectedPlanKey = plans[scan.first_idx];
+                    let pkg_ok: bool = chosen.has_package == subject_has_pkg && (!subject_has_pkg || chosen.package_id == subject_pkg_id);
+                    match pkg_ok {
+                        true -> GrantMatchResult {
+                                status: GRANT_OK,
+                                plan_index: chosen.original_index,
+                                match_count: 1
+                            },
+                        _ -> GrantMatchResult {
+                                status: GRANT_PACKAGE_MISMATCH,
+                                plan_index: chosen.original_index,
+                                match_count: 1
+                            }
+                    }
+                },
+                _ -> GrantMatchResult {
+                        status: GRANT_NOT_UNIQUE,
+                        plan_index: 0,
+                        match_count: scan.count
+                    }
+            }
+    }
+}

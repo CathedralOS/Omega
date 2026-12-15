@@ -17,6 +17,7 @@
 //   and canonical `conclude_verdict` returns `VERDICT_ACCEPTED`.
 
 use branch_bounds.omg;
+use result_fields.omg;
 use call_progress.omg;
 use collection_bounds.omg;
 use integer_bounds.omg;
@@ -34,8 +35,9 @@ use {stage06_verdict_checks}/verdict.omg as s6_verdict;
 const MAX_MACHINE_BLOCKS: u64 = |lpir|::MAX_LOWERED_BLOCKS;
 const OFFSET_COUNT: u64 = MAX_MACHINE_BLOCKS + 1u64;
 const MAX_MACHINE_EDGES: u64 = MAX_MACHINE_BLOCKS * 2u64;
-const MAX_MACHINE_LOCALS: u64 = 32u64;
-const MAX_BLOCK_LOCAL_SLOTS: u64 = MAX_MACHINE_BLOCKS * MAX_MACHINE_LOCALS;
+// Each machine reuses the same exit storage. Pack one row of its own
+// locals per block so short machines can spend the budget on wider rows.
+const MAX_BLOCK_LOCAL_SLOTS: u64 = 16384u64;
 const MAX_ACTIVE_LOANS: u64 = 32u64;
 
 data LocalStateTable {
@@ -344,14 +346,14 @@ machine init_local_states(
 machine snapshot_block_exit_states(
     local_start: u64,
     local_count: u64,
-    block_local_slot: u64,
+    row_base: u64,
     states: @LocalStateTable,
     workspace: @mutable MachineCheckWorkspace
 )
     requires local_start <= |lpir|::MAX_LOWERED_LOCALS && local_count <= |lpir|::MAX_LOWERED_LOCALS - local_start
-    requires local_count <= MAX_MACHINE_LOCALS && block_local_slot < MAX_MACHINE_BLOCKS
+    requires row_base <= MAX_BLOCK_LOCAL_SLOTS && local_count <= MAX_BLOCK_LOCAL_SLOTS - row_base
 {
-    copy_step(local_start, 0u64, local_count, block_local_slot * MAX_MACHINE_LOCALS, states, workspace);
+    copy_step(local_start, 0u64, local_count, row_base, states, workspace);
 
     machine copy_step(
         local_start: u64,
@@ -381,24 +383,29 @@ machine snapshot_block_exit_states(
     }
 }
 
+data BlockEntry [copy] {
+    case Unreached;
+    case Reached;
+    case Capacity;
+}
+
 machine merge_predecessor_local_states(
     local_start: u64,
     local_count: u64,
     block_local_slot: u64,
     workspace: @MachineCheckWorkspace,
     states: @mutable LocalStateTable
-) -> bool
+) -> BlockEntry
     requires local_start <= |lpir|::MAX_LOWERED_LOCALS && local_count <= |lpir|::MAX_LOWERED_LOCALS - local_start
-    requires local_count <= MAX_MACHINE_LOCALS && block_local_slot < MAX_MACHINE_BLOCKS
+    requires block_local_slot < MAX_MACHINE_BLOCKS
 {
     let pred_begin: u64 = workspace.pred_offsets[block_local_slot];
     let pred_end: u64 = workspace.pred_offsets[block_local_slot + 1u64];
-    transition pred_begin <= pred_end && pred_end <= MAX_MACHINE_EDGES {
-        false -> false,
-        true -> {
-            let checked_preds: u64 = merge_all_locals(local_start, 0u64, local_count, pred_begin, pred_end, workspace, states);
-            checked_preds > 0u64
-        }
+    transition {
+        pred_begin > pred_end || pred_end > MAX_MACHINE_EDGES -> BlockEntry::Capacity,
+        !has_predecessor(pred_begin, pred_end, workspace) -> BlockEntry::Unreached,
+        !merge_all_locals(local_start, 0u64, local_count, pred_begin, pred_end, workspace, states) -> BlockEntry::Capacity,
+        _ -> BlockEntry::Reached
     }
 
     machine merge_all_locals(
@@ -409,18 +416,19 @@ machine merge_predecessor_local_states(
         pred_end: u64,
         workspace: @MachineCheckWorkspace,
         states: @mutable LocalStateTable
-    ) -> u64
+    ) -> bool
         requires offset <= local_count && local_start <= |lpir|::MAX_LOWERED_LOCALS && local_count <= |lpir|::MAX_LOWERED_LOCALS - local_start
-        requires local_count <= MAX_MACHINE_LOCALS && pred_begin <= pred_end && pred_end <= MAX_MACHINE_EDGES
+        requires pred_begin <= pred_end && pred_end <= MAX_MACHINE_EDGES
         terminates by local_count - offset
     {
         transition offset < local_count {
-            false -> count_checked_preds(pred_begin, pred_end, workspace, 0u64),
+            false -> true,
             true -> {
                 let global_slot: u64 = local_start + offset;
-                merge_one_local(
+                let merged: bool = merge_one_local(
                     pred_begin,
                     pred_end,
+                    local_count,
                     offset,
                     false,
                     |s6_reach|::reached_unestablished(),
@@ -432,29 +440,30 @@ machine merge_predecessor_local_states(
                     global_slot,
                     states
                 );
-                merge_all_locals(local_start, offset + 1u64, local_count, pred_begin, pred_end, workspace, states)
+                transition merged {
+                    false -> false,
+                    true -> merge_all_locals(local_start, offset + 1u64, local_count, pred_begin, pred_end, workspace, states)
+                }
             }
         }
     }
 
-    machine count_checked_preds(
+    machine has_predecessor(
         edge_index: u64,
         pred_end: u64,
-        workspace: @MachineCheckWorkspace,
-        acc: u64
-    ) -> u64
+        workspace: @MachineCheckWorkspace
+    ) -> bool
         requires edge_index <= pred_end && pred_end <= MAX_MACHINE_EDGES
         terminates by pred_end - edge_index
     {
         transition edge_index < pred_end {
-            false -> acc,
+            false -> false,
             true -> {
                 let pred_slot: u64 = workspace.pred_sources[edge_index];
-                let next_acc: u64 = match pred_slot < MAX_MACHINE_BLOCKS && workspace.block_checked[pred_slot] && acc < MAX_MACHINE_EDGES {
-                    true -> acc + 1u64,
-                    false -> acc
-                };
-                count_checked_preds(edge_index + 1u64, pred_end, workspace, next_acc)
+                transition pred_slot < MAX_MACHINE_BLOCKS && workspace.block_checked[pred_slot] {
+                    true -> true,
+                    false -> has_predecessor(edge_index + 1u64, pred_end, workspace)
+                }
             }
         }
     }
@@ -462,6 +471,7 @@ machine merge_predecessor_local_states(
     machine merge_one_local(
         edge_index: u64,
         pred_end: u64,
+        local_count: u64,
         local_offset: u64,
         has_seed: bool,
         acc_reached: |s6_reach|::Reached,
@@ -472,9 +482,9 @@ machine merge_predecessor_local_states(
         workspace: @MachineCheckWorkspace,
         global_slot: u64,
         states: @mutable LocalStateTable
-    )
+    ) -> bool
         requires edge_index <= pred_end && pred_end <= MAX_MACHINE_EDGES
-        requires local_offset < MAX_MACHINE_LOCALS && global_slot < |lpir|::MAX_LOWERED_LOCALS
+        requires local_offset < local_count && global_slot < |lpir|::MAX_LOWERED_LOCALS
         terminates by pred_end - edge_index
     {
         transition edge_index < pred_end {
@@ -490,14 +500,18 @@ machine merge_predecessor_local_states(
                     false -> 0u64
                 };
                 states.kb_width[global_slot] = acc_kb_width;
+                true
             },
             true -> {
                 let pred_slot: u64 = workspace.pred_sources[edge_index];
-                match pred_slot < MAX_MACHINE_BLOCKS && workspace.block_checked[pred_slot] {
-                    false ->
+                let cell_slot: u64 = (pred_slot *| local_count) +| local_offset;
+                transition {
+                    pred_slot >= MAX_MACHINE_BLOCKS -> false,
+                    !workspace.block_checked[pred_slot] ->
                         merge_one_local(
                             edge_index + 1u64,
                             pred_end,
+                            local_count,
                             local_offset,
                             has_seed,
                             acc_reached,
@@ -509,8 +523,8 @@ machine merge_predecessor_local_states(
                             global_slot,
                             states
                         ),
-                    true -> {
-                        let cell_slot: u64 = pred_slot * MAX_MACHINE_LOCALS + local_offset;
+                    cell_slot >= MAX_BLOCK_LOCAL_SLOTS -> false,
+                    _ -> {
                         let pred_reached: |s6_reach|::Reached = match workspace.exit_init[cell_slot] {
                             true -> |s6_reach|::reached_established(0u64),
                             false -> |s6_reach|::reached_unestablished()
@@ -536,6 +550,7 @@ machine merge_predecessor_local_states(
                                 merge_one_local(
                                     edge_index + 1u64,
                                     pred_end,
+                                    local_count,
                                     local_offset,
                                     true,
                                     pred_reached,
@@ -556,6 +571,7 @@ machine merge_predecessor_local_states(
                                 merge_one_local(
                                     edge_index + 1u64,
                                     pred_end,
+                                    local_count,
                                     local_offset,
                                     true,
                                     merged_reached,
@@ -2364,6 +2380,13 @@ machine check_instruction(
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {
                 true -> {
+                    verdict.payload_test[inst_slot] = |branch_bounds|::payload_test(
+                        program,
+                        typed,
+                        @workspace.branches[..],
+                        @workspace.dominators[block_local_slot].positive,
+                        inst
+                    );
                     let recv_slot: u64 = (inst.arg_a - 1u32) as u64;
                     workspace.val_origin_local[inst_slot] = workspace.val_origin_local[recv_slot];
                     let child_writable: bool = |tside|::type_kind(@typed.pool, inst.type_id) != |tside|::TY_KIND_REFERENCE || reference_allows_write(
@@ -2812,7 +2835,12 @@ machine check_block(
                 },
                 blk.terminator_kind == |lpir|::TERM_RETURN -> {
                     let routes: CrashContract = contract_for(workspace, machine_idx);
-                    match workspace.normal_path && !proves_result(program, machine_idx, blk.term_val_a, verdict) {
+                    match workspace.normal_path && (!proves_result(program, machine_idx, blk.term_val_a, verdict) || machine_idx == 0 || !|result_fields|::proves(
+                            program,
+                            typed,
+                            (machine_idx as u64) - 1,
+                            blk
+                        )) {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_POSTCONDITION, machine_idx, block_id, 0, 0),
                         false -> {}
                     };
@@ -3194,9 +3222,8 @@ public machine check_lowered_program(
                 let block_start: u64 = lowered_machine.block_start as u64;
                 let block_count: u64 = lowered_machine.block_count as u64;
 
-                match local_start <= |lpir|::MAX_LOWERED_LOCALS && local_count <= |lpir|::MAX_LOWERED_LOCALS - local_start && local_count <= MAX_MACHINE_LOCALS
-                        && block_start <= |lpir|::MAX_LOWERED_BLOCKS && block_count <= |lpir|::MAX_LOWERED_BLOCKS - block_start && block_count > 0u64
-                        && block_count <= MAX_MACHINE_BLOCKS {
+                match local_start <= |lpir|::MAX_LOWERED_LOCALS && local_count <= |lpir|::MAX_LOWERED_LOCALS - local_start && block_start <= |lpir|::MAX_LOWERED_BLOCKS
+                        && block_count <= |lpir|::MAX_LOWERED_BLOCKS - block_start && block_count > 0u64 && block_count <= MAX_MACHINE_BLOCKS {
                     false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_id, 0u32, 0u32, 0u32),
                     true -> {
                         let entry_id: u64 = lowered_machine.entry_block as u64;
@@ -3337,7 +3364,6 @@ public machine check_lowered_program(
         requires block_start <= |lpir|::MAX_LOWERED_BLOCKS && block_count <= |lpir|::MAX_LOWERED_BLOCKS - block_start
         requires entry_local_slot < block_count
         requires (local_start as u64) <= |lpir|::MAX_LOWERED_LOCALS && (local_count as u64) <= |lpir|::MAX_LOWERED_LOCALS - (local_start as u64)
-        requires (local_count as u64) <= MAX_MACHINE_LOCALS
         terminates by ordered_len - order_index
     {
         transition order_index < ordered_len && |cverdict|::is_ok(verdict) {
@@ -3345,15 +3371,19 @@ public machine check_lowered_program(
                 let block_local_slot: u64 = workspace.ordered[order_index];
                 match block_local_slot < block_count {
                     true -> {
-                        let reachable_block: bool = match block_local_slot == entry_local_slot {
+                        let row_base: u64 = block_local_slot *| (local_count as u64);
+                        let entry: BlockEntry = match block_local_slot == entry_local_slot {
                             true -> {
                                 init_local_states(program, typed, local_start as u64, 0u64, local_count as u64, states, machine_idx, verdict);
-                                true
+                                BlockEntry::Reached
                             },
                             false -> merge_predecessor_local_states(local_start as u64, local_count as u64, block_local_slot, workspace, states)
                         };
-                        match reachable_block {
-                            true -> {
+                        match {
+                            entry in BlockEntry::Unreached -> {},
+                            entry in BlockEntry::Capacity || row_base > MAX_BLOCK_LOCAL_SLOTS || (local_count as u64) > MAX_BLOCK_LOCAL_SLOTS - row_base ->
+                                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, 0u32, 0u32, 0u32),
+                            _ -> {
                                 workspace.normal_path = block_local_slot == entry_local_slot || workspace.normal_entry[block_local_slot];
                                 workspace.dominators[block_local_slot] = compute_block_dominators(block_local_slot, entry_local_slot, workspace);
                                 check_block(
@@ -3373,7 +3403,7 @@ public machine check_lowered_program(
                                     true -> {
                                         let block: |lpir|::LoweredBlock = program.blocks[block_start + block_local_slot];
                                         workspace.branches[block_local_slot] = |branch_bounds|::read(program, typed, verdict, block, block_start);
-                                        snapshot_block_exit_states(local_start as u64, local_count as u64, block_local_slot, states, workspace);
+                                        snapshot_block_exit_states(local_start as u64, local_count as u64, row_base, states, workspace);
                                         workspace.block_checked[block_local_slot] = true;
                                         match verdict.checked_block_count < 4294967295u32 {
                                             true -> {
@@ -3384,8 +3414,7 @@ public machine check_lowered_program(
                                     },
                                     false -> {}
                                 };
-                            },
-                            false -> {}
+                            }
                         };
                     },
                     false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET, machine_idx, 0u32, 0u32, 0u32)

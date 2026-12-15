@@ -85,7 +85,7 @@ When the checker and the final instruction disagree, find the first differing pa
 | A control gets shorter during a replay | Compare the same fixture revision first. Follow all calls to the changed body and check the distinguishing output. In [the three-path control](../../../wiki/development/fact_preservation.md#run-10-a-guard-on-the-path-to-a-call), every caller passed salt 1. A literal 256 could replace the shift. The AND still had to keep bit eight observable. Vary the other operand independently in the sweep. | `tier4_native_fact_transport_private_range` |
 | One target still emits the work | Inspect the selected instruction before graph construction. A shift may already be part of another operand. Compare known zeros and ones for fused and separate forms, including an overlapping bit and both directions of right shift. Verify both binaries. | `fused_shifted_operands_keep_the_same_known_bits` |
 
-Use [the live compiler tests](../../../source-rust/subsystems/compiler/tests/fact_transport/) for end-to-end cases and [the object verifier](../../../source-rust/subsystems/compiler/psi-to-native/verification/published-objects/src/) for focused mutations. To replay a case, substitute its test-name fragment in the relevant command.
+Use [the live compiler tests](../../../source-rust/subsystems/compiler/tests/fact_transport/) for end-to-end cases and [the object verifier](../../../source-rust/subsystems/compiler/psi-to-code/verification/published-objects/src/) for focused mutations. To replay a case, substitute its test-name fragment in the relevant command.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
@@ -115,10 +115,10 @@ timeout 1200 mbx test --locked -p published-object-verification --lib a_shifted_
 timeout 1620 mbx test --locked -p compiler --test fact_transport -- tier4_native_fact_transport_paired_reads tier4_native_fact_transport_widened_sum --nocapture --test-threads=2 </dev/null
 ```
 
-When a matching [Omega implementation](../../../source/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scoped_ranges_relations_and_queries/scoped_ranges_relations_and_queries.omg) exists, check the distinguishing case there too. Confirm which code actually calls the implementation. Compare the two executions of its registered tests and report package coverage separately from compiler agreement. Run native stage validators on the executable fixture. A source package with no target operations cannot run `TargetOperationCorrespondence`.
+When a matching [Omega implementation](../../../source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scoped_ranges_relations_and_queries/scoped_ranges_relations_and_queries.omg) exists, check the distinguishing case there too. Confirm which code actually calls the implementation. Compare the two executions of its registered tests and report package coverage separately from compiler agreement. Run native stage validators on the executable fixture. A source package with no target operations cannot run `TargetOperationCorrespondence`.
 
 ```sh
-timeout 420 target/debug/omega build --target linux_x86_64 --compare-tests --build-dir "$(mktemp -d)/relations" source/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scoped_ranges_relations_and_queries/build.omg </dev/null
+timeout 420 target/debug/omega build --target linux_x86_64 --compare-tests --build-dir "$(mktemp -d)/relations" source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scoped_ranges_relations_and_queries/build.omg </dev/null
 ```
 
 A standalone snapshot has no independently verified table of proof origins. Use it to challenge an operand change that needs no other evidence. For a checked cast or an exact temporary, confirm the result again on the bound object. If a service such as the console prevents a standalone probe, isolate the calculation in a new application and retain the original program for the CLI test. [Replay the carry sweep](../../../wiki/development/fact_preservation.md#replay-the-carry-sweep) to check the cast, constant and word boundary together.

@@ -8,24 +8,24 @@ version.workspace = true
 path = "host.rs"
 
 [dependencies]
-component-description = { path = "../../compiler/psi-to-native/verification/component-description" }
-native-artifact = { path = "../../compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
-native-behavior-exclusions = { path = "../../compiler/psi-to-native/verification/behavior-exclusions" }
+component-description = { path = "../../compiler/psi-to-code/verification/component-description" }
+native-artifact = { path = "../../compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
+native-behavior-exclusions = { path = "../../compiler/psi-to-code/verification/behavior-exclusions" }
 platform-custody = { path = "../../../foundation/filesystem" }
 bounded-process = { path = "../../../foundation/bounded-process" }
 wire = { path = "../../../foundation/wire" }
 psi-publication-records = { path = "../../compiler/psi/artifact/publication" }
 interpreter-numeric-imports = { path = "../numeric-imports" }
-target-provider-admission = { path = "../../compiler/psi-to-native/verification/target-providers" }
+target-provider-admission = { path = "../../compiler/psi-to-code/verification/target-providers" }
 psi-provider-selections = { path = "../../compiler/psi/execution-inputs/providers" }
 psi-entry-memory = { path = "../../compiler/psi/execution-inputs/entry-memory" }
 psi-target-layouts = { path = "../../compiler/psi/execution-inputs/target-layouts" }
-published-runtime-input = { path = "../../compiler/psi-to-native/verification/runtime-publication" }
+published-runtime-input = { path = "../../compiler/psi-to-code/verification/runtime-publication" }
 access-vocabulary = { path = "../../compiler/psi/access/policies" }
 native-provider-runtime = { path = "native-worker" }
-runtime-abi = { path = "../../compiler/psi-to-native/targets/runtime-abi" }
+runtime-abi = { path = "../../compiler/psi-to-code/targets/runtime-abi" }
 semantic-vocabulary = { path = "../../compiler/foundation/semantic-records" }
-target = { path = "../../compiler/psi-to-native/targets/target" }
+target = { path = "../../compiler/psi-to-code/targets/target" }
 terminal-psi = { path = "../../compiler/psi" }
 terminal-codec = { path = "../../compiler/psi/artifact/codec" }
 terminal-semantics = { path = "../../compiler/psi/semantics" }
@@ -33,8 +33,8 @@ terminal-work = { path = "../../compiler/psi/semantics/work" }
 terminal-interpreter = { path = ".." }
 psi-authorization = { path = "../../compiler/psi/artifact/authorization" }
 build-model = { path = "../../compiler/build/model" }
-target-vocabulary = { path = "../../compiler/psi-to-native/representations/target-operations/target-vocabulary" }
-calling-conventions = { path = "../../compiler/psi-to-native/targets/calling-conventions" }
+target-vocabulary = { path = "../../compiler/psi-to-code/representations/target-operations/target-vocabulary" }
+calling-conventions = { path = "../../compiler/psi-to-code/targets/calling-conventions" }
 
 [dev-dependencies]
 compiler = { path = "../../compiler" }

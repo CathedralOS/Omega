@@ -1,0 +1,651 @@
+// Flat sorted-slice ID maps and sets with O(1) ascending-append fast paths
+// and deterministic ascending key order.
+// Mirrors `source-rust/subsystems/interpreter/memory/primitives/sorted_id_tables.rs`.
+
+public data SortedMapEntry [copy] {
+    key: u64;
+    value: u64;
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    index: u64;
+    value: u64;
+}
+
+public data InsertMapResult [copy] {
+    new_len: u64;
+    replaced: bool;
+    previous: u64;
+}
+
+public data RemoveMapResult [copy] {
+    new_len: u64;
+    removed: bool;
+    previous: u64;
+}
+
+public data InsertSetResult [copy] {
+    new_len: u64;
+    inserted: bool;
+}
+
+machine sorted_map_bsearch_inner(
+    rows: @[SortedMapEntry],
+    hi: u64,
+    lo: u64,
+    span: u64,
+    key: u64
+) -> LookupResult
+    requires hi <= rows.length
+    requires lo <= hi
+    requires span <= hi - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> LookupResult { found: false, index: lo, value: 0u64 },
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < hi - lo {
+                false -> LookupResult { found: false, index: lo, value: 0u64 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_key: u64 = rows[mid].key;
+                    match mid_key == key {
+                        true -> LookupResult { found: true, index: mid, value: rows[mid].value },
+                        false ->
+                            match mid_key < key {
+                                true -> sorted_map_bsearch_inner(rows, hi, mid + 1u64, span_minus_one - half, key),
+                                false -> sorted_map_bsearch_inner(rows, hi, lo, half, key)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sorted_map_bsearch_loop(
+    rows: @[SortedMapEntry],
+    lo: u64,
+    hi: u64,
+    key: u64
+) -> LookupResult
+    requires lo <= hi && hi <= rows.length
+{
+    sorted_map_bsearch_inner(rows, hi, lo, hi - lo, key)
+}
+
+machine probe_sorted_map_at(
+    rows: @[SortedMapEntry],
+    last_idx: u64,
+    probe_index: u64,
+    key: u64
+) -> LookupResult
+    requires last_idx < rows.length
+    requires 1u64 <= last_idx
+    requires probe_index < last_idx
+{
+    let entry: SortedMapEntry = rows[probe_index];
+    match entry.key == key {
+        true -> LookupResult { found: true, index: probe_index, value: entry.value },
+        false -> sorted_map_bsearch_loop(rows, 1u64, last_idx, key)
+    }
+}
+
+public machine sorted_map_get(
+    rows: @[SortedMapEntry],
+    len: u64,
+    key: u64
+) -> LookupResult
+    requires len <= rows.length
+{
+    match len == 0u64 {
+        true -> LookupResult { found: false, index: 0u64, value: 0u64 },
+        false -> {
+            let first: SortedMapEntry = rows[0u64];
+            match key < first.key {
+                true -> LookupResult { found: false, index: 0u64, value: 0u64 },
+                false ->
+                    match key == first.key {
+                        true -> LookupResult { found: true, index: 0u64, value: first.value },
+                        false -> {
+                            let last_idx: u64 = len - 1u64;
+                            let last: SortedMapEntry = rows[last_idx];
+                            match key > last.key {
+                                true -> LookupResult { found: false, index: len, value: 0u64 },
+                                false ->
+                                    match key == last.key {
+                                        true -> LookupResult { found: true, index: last_idx, value: last.value },
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> LookupResult { found: false, index: 1u64, value: 0u64 },
+                                                false -> {
+                                                    let offset: u64 = key - first.key;
+                                                    match offset < last_idx {
+                                                        true -> probe_sorted_map_at(rows, last_idx, offset, key),
+                                                        false -> sorted_map_bsearch_loop(rows, 1u64, last_idx, key)
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine shift_map_right_loop(
+    rows: @mutable [SortedMapEntry],
+    dst_idx: u64,
+    stop_idx: u64
+)
+    requires stop_idx <= dst_idx && dst_idx < rows.length
+    terminates by dst_idx
+{
+    transition (dst_idx == stop_idx) {
+        true -> {},
+        false -> {
+            let prev: u64 = dst_idx - 1u64;
+            rows[dst_idx] = rows[prev];
+            shift_map_right_loop(rows, prev, stop_idx)
+        }
+    }
+}
+
+// Mirrors `SortedIdMap::insert` with O(1) ascending-append fast path.
+public machine sorted_map_insert(
+    rows: @mutable [SortedMapEntry],
+    len: u64,
+    key: u64,
+    value: u64
+) -> InsertMapResult
+    requires len <= rows.length
+    ensures result.new_len <= rows.length
+{
+    transition (len == 0u64) {
+        true -> {
+            transition (rows.length == 0u64) {
+                true -> InsertMapResult { new_len: 0u64, replaced: false, previous: 0u64 },
+                false -> {
+                    rows[0u64] = SortedMapEntry { key: key, value: value };
+                    InsertMapResult { new_len: 1u64, replaced: false, previous: 0u64 }
+                }
+            }
+        },
+        false -> {
+            // Fast path: strictly greater than the last key -> O(1) append.
+            transition (rows[len - 1u64].key < key) {
+                true -> {
+                    transition (len < rows.length) {
+                        true -> {
+                            rows[len] = SortedMapEntry { key: key, value: value };
+                            InsertMapResult { new_len: len + 1u64, replaced: false, previous: 0u64 }
+                        },
+                        false -> InsertMapResult { new_len: len, replaced: false, previous: 0u64 }
+                    }
+                },
+                false -> {
+                    // Fast path: equal to the last key -> O(1) tail overwrite.
+                    let last_idx: u64 = len - 1u64;
+                    transition (rows[last_idx].key == key) {
+                        true -> {
+                            let prev: u64 = rows[last_idx].value;
+                            rows[last_idx] = SortedMapEntry { key: key, value: value };
+                            InsertMapResult { new_len: len, replaced: true, previous: prev }
+                        },
+                        false -> {
+                            let found: LookupResult = sorted_map_get(@rows[..], len, key);
+                            transition (found.found) {
+                                true -> {
+                                    let idx: u64 = found.index;
+                                    transition (idx < rows.length) {
+                                        true -> {
+                                            let prev: u64 = rows[idx].value;
+                                            rows[idx] = SortedMapEntry { key: key, value: value };
+                                            InsertMapResult { new_len: len, replaced: true, previous: prev }
+                                        },
+                                        false -> InsertMapResult { new_len: len, replaced: false, previous: 0u64 }
+                                    }
+                                },
+                                false -> {
+                                    let idx: u64 = found.index;
+                                    transition (len < rows.length && idx <= len) {
+                                        true -> {
+                                            shift_map_right_loop(rows, len, idx);
+                                            rows[idx] = SortedMapEntry { key: key, value: value };
+                                            InsertMapResult { new_len: len + 1u64, replaced: false, previous: 0u64 }
+                                        },
+                                        false -> InsertMapResult { new_len: len, replaced: false, previous: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_map_left_loop(
+    rows: @mutable [SortedMapEntry],
+    idx: u64,
+    last_dst: u64
+)
+    requires idx <= last_dst && last_dst < rows.length
+    terminates by last_dst - idx
+{
+    transition (idx == last_dst) {
+        true -> {},
+        false -> {
+            rows[idx] = rows[idx + 1u64];
+            shift_map_left_loop(rows, idx + 1u64, last_dst)
+        }
+    }
+}
+
+public machine sorted_map_remove(
+    rows: @mutable [SortedMapEntry],
+    len: u64,
+    key: u64
+) -> RemoveMapResult
+    requires len <= rows.length
+    ensures result.new_len <= rows.length
+{
+    let found: LookupResult = sorted_map_get(@rows[..], len, key);
+    transition (!found.found || len == 0u64 || found.index >= len) {
+        true -> RemoveMapResult { new_len: len, removed: false, previous: 0u64 },
+        false -> {
+            let idx: u64 = found.index;
+            let prev: u64 = rows[idx].value;
+            shift_map_left_loop(rows, idx, len - 1u64);
+            RemoveMapResult { new_len: len - 1u64, removed: true, previous: prev }
+        }
+    }
+}
+
+machine sorted_set_bsearch_inner(
+    rows: @[u64],
+    hi: u64,
+    lo: u64,
+    span: u64,
+    key: u64
+) -> LookupResult
+    requires hi <= rows.length
+    requires lo <= hi
+    requires span <= hi - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> LookupResult { found: false, index: lo, value: 0u64 },
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < hi - lo {
+                false -> LookupResult { found: false, index: lo, value: 0u64 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let mid_key: u64 = rows[mid];
+                    match mid_key == key {
+                        true -> LookupResult { found: true, index: mid, value: mid_key },
+                        false ->
+                            match mid_key < key {
+                                true -> sorted_set_bsearch_inner(rows, hi, mid + 1u64, span_minus_one - half, key),
+                                false -> sorted_set_bsearch_inner(rows, hi, lo, half, key)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sorted_set_bsearch_loop(
+    rows: @[u64],
+    lo: u64,
+    hi: u64,
+    key: u64
+) -> LookupResult
+    requires lo <= hi && hi <= rows.length
+{
+    sorted_set_bsearch_inner(rows, hi, lo, hi - lo, key)
+}
+
+machine probe_sorted_set_at(
+    rows: @[u64],
+    last_idx: u64,
+    probe_index: u64,
+    key: u64
+) -> LookupResult
+    requires last_idx < rows.length
+    requires 1u64 <= last_idx
+    requires probe_index < last_idx
+{
+    match rows[probe_index] == key {
+        true -> LookupResult { found: true, index: probe_index, value: key },
+        false -> sorted_set_bsearch_loop(rows, 1u64, last_idx, key)
+    }
+}
+
+public machine sorted_set_get(
+    rows: @[u64],
+    len: u64,
+    key: u64
+) -> LookupResult
+    requires len <= rows.length
+{
+    match len == 0u64 {
+        true -> LookupResult { found: false, index: 0u64, value: 0u64 },
+        false -> {
+            let first: u64 = rows[0u64];
+            match key < first {
+                true -> LookupResult { found: false, index: 0u64, value: 0u64 },
+                false ->
+                    match key == first {
+                        true -> LookupResult { found: true, index: 0u64, value: first },
+                        false -> {
+                            let last_idx: u64 = len - 1u64;
+                            let last: u64 = rows[last_idx];
+                            match key > last {
+                                true -> LookupResult { found: false, index: len, value: 0u64 },
+                                false ->
+                                    match key == last {
+                                        true -> LookupResult { found: true, index: last_idx, value: last },
+                                        false ->
+                                            match last_idx <= 1u64 {
+                                                true -> LookupResult { found: false, index: 1u64, value: 0u64 },
+                                                false -> {
+                                                    let offset: u64 = key - first;
+                                                    match offset < last_idx {
+                                                        true -> probe_sorted_set_at(rows, last_idx, offset, key),
+                                                        false -> sorted_set_bsearch_loop(rows, 1u64, last_idx, key)
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine sorted_set_contains(
+    rows: @[u64],
+    len: u64,
+    key: u64
+) -> bool
+    requires len <= rows.length
+{
+    sorted_set_get(rows, len, key).found
+}
+
+machine shift_set_right_loop(
+    rows: @mutable [u64],
+    dst_idx: u64,
+    stop_idx: u64
+)
+    requires stop_idx <= dst_idx && dst_idx < rows.length
+    terminates by dst_idx
+{
+    transition (dst_idx == stop_idx) {
+        true -> {},
+        false -> {
+            let prev: u64 = dst_idx - 1u64;
+            rows[dst_idx] = rows[prev];
+            shift_set_right_loop(rows, prev, stop_idx)
+        }
+    }
+}
+
+// Mirrors `SortedIdSet::insert` with O(1) ascending-append fast path.
+public machine sorted_set_insert(
+    rows: @mutable [u64],
+    len: u64,
+    key: u64
+) -> InsertSetResult
+    requires len <= rows.length
+    ensures result.new_len <= rows.length
+{
+    transition (len == 0u64) {
+        true -> {
+            transition (rows.length == 0u64) {
+                true -> InsertSetResult { new_len: 0u64, inserted: false },
+                false -> {
+                    rows[0u64] = key;
+                    InsertSetResult { new_len: 1u64, inserted: true }
+                }
+            }
+        },
+        false -> {
+            transition (rows[len - 1u64] < key) {
+                true -> {
+                    transition (len < rows.length) {
+                        true -> {
+                            rows[len] = key;
+                            InsertSetResult { new_len: len + 1u64, inserted: true }
+                        },
+                        false -> InsertSetResult { new_len: len, inserted: false }
+                    }
+                },
+                false -> {
+                    transition (rows[len - 1u64] == key) {
+                        true -> InsertSetResult { new_len: len, inserted: false },
+                        false -> {
+                            let found: LookupResult = sorted_set_get(@rows[..], len, key);
+                            transition (found.found || len >= rows.length || found.index > len) {
+                                true -> InsertSetResult { new_len: len, inserted: false },
+                                false -> {
+                                    let idx: u64 = found.index;
+                                    shift_set_right_loop(rows, len, idx);
+                                    rows[idx] = key;
+                                    InsertSetResult { new_len: len + 1u64, inserted: true }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data MergeMapResult [copy] {
+    merged_count: u64;
+    inserted_count: u64;
+}
+
+machine compact_sorted_map_loop(
+    rows: @mutable [SortedMapEntry],
+    row_count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires row_count <= rows.length
+    requires read_index <= row_count
+    requires write_index <= read_index
+    ensures result <= row_count
+    terminates by row_count - read_index
+{
+    transition read_index < row_count {
+        false -> write_index,
+        true -> {
+            let current: SortedMapEntry = rows[read_index];
+            transition write_index > 0u64 && rows[write_index - 1u64].key == current.key {
+                true -> {
+                    rows[write_index - 1u64] = current;
+                    compact_sorted_map_loop(rows, row_count, read_index + 1u64, write_index)
+                },
+                false -> {
+                    rows[write_index] = current;
+                    compact_sorted_map_loop(rows, row_count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `sorted_id_tables.rs::compact_sorted_map_keep_last`: in-place O(N)
+// last-wins deduplication over key-sorted entries without a second buffer.
+public machine compact_sorted_map_keep_last(
+    rows: @mutable [SortedMapEntry],
+    row_count: u64
+) -> u64
+    requires row_count <= rows.length
+    ensures result <= row_count
+{
+    compact_sorted_map_loop(rows, row_count, 0u64, 0u64)
+}
+
+machine merge_sorted_map_loop(
+    existing: @[SortedMapEntry],
+    existing_count: u64,
+    existing_index: u64,
+    incoming: @[SortedMapEntry],
+    incoming_count: u64,
+    incoming_index: u64,
+    merged: @mutable [SortedMapEntry],
+    merged_count: u64,
+    inserted_count: u64
+) -> MergeMapResult
+    requires existing_count <= existing.length
+    requires incoming_count <= incoming.length
+    requires existing_count <= 1000000u64
+    requires incoming_count <= 1000000u64
+    requires existing_index <= existing_count
+    requires incoming_index <= incoming_count
+    requires merged_count <= merged.length
+    requires inserted_count <= incoming_index
+    ensures result.merged_count <= merged.length
+    terminates by existing_count - existing_index + incoming_count - incoming_index
+{
+    transition existing_index < existing_count && incoming_index < incoming_count {
+        true -> {
+            transition merged_count < merged.length {
+                false -> MergeMapResult { merged_count: merged_count, inserted_count: inserted_count },
+                true -> {
+                    let left: SortedMapEntry = existing[existing_index];
+                    let right: SortedMapEntry = incoming[incoming_index];
+                    transition left.key < right.key {
+                        true -> {
+                            merged[merged_count] = left;
+                            merge_sorted_map_loop(
+                                existing,
+                                existing_count,
+                                existing_index + 1u64,
+                                incoming,
+                                incoming_count,
+                                incoming_index,
+                                merged,
+                                merged_count + 1u64,
+                                inserted_count
+                            )
+                        },
+                        false -> {
+                            transition left.key > right.key {
+                                true -> {
+                                    merged[merged_count] = right;
+                                    merge_sorted_map_loop(
+                                        existing,
+                                        existing_count,
+                                        existing_index,
+                                        incoming,
+                                        incoming_count,
+                                        incoming_index + 1u64,
+                                        merged,
+                                        merged_count + 1u64,
+                                        inserted_count + 1u64
+                                    )
+                                },
+                                false -> {
+                                    merged[merged_count] = right;
+                                    merge_sorted_map_loop(
+                                        existing,
+                                        existing_count,
+                                        existing_index + 1u64,
+                                        incoming,
+                                        incoming_count,
+                                        incoming_index + 1u64,
+                                        merged,
+                                        merged_count + 1u64,
+                                        inserted_count
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition existing_index < existing_count {
+                true -> {
+                    transition merged_count < merged.length {
+                        false -> MergeMapResult { merged_count: merged_count, inserted_count: inserted_count },
+                        true -> {
+                            merged[merged_count] = existing[existing_index];
+                            merge_sorted_map_loop(
+                                existing,
+                                existing_count,
+                                existing_index + 1u64,
+                                incoming,
+                                incoming_count,
+                                incoming_index,
+                                merged,
+                                merged_count + 1u64,
+                                inserted_count
+                            )
+                        }
+                    }
+                },
+                false -> {
+                    transition incoming_index < incoming_count {
+                        true -> {
+                            transition merged_count < merged.length {
+                                false -> MergeMapResult { merged_count: merged_count, inserted_count: inserted_count },
+                                true -> {
+                                    merged[merged_count] = incoming[incoming_index];
+                                    merge_sorted_map_loop(
+                                        existing,
+                                        existing_count,
+                                        existing_index,
+                                        incoming,
+                                        incoming_count,
+                                        incoming_index + 1u64,
+                                        merged,
+                                        merged_count + 1u64,
+                                        inserted_count + 1u64
+                                    )
+                                }
+                            }
+                        },
+                        false -> MergeMapResult { merged_count: merged_count, inserted_count: inserted_count }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_slots.rs::ScalarSlots::append` overflow merge: O(N + M) sorted
+// two-pointer merge tracking both final row count and newly inserted live count.
+public machine merge_sorted_map_entries(
+    existing: @[SortedMapEntry],
+    existing_count: u64,
+    incoming: @[SortedMapEntry],
+    incoming_count: u64,
+    merged: @mutable [SortedMapEntry]
+) -> MergeMapResult
+    requires existing_count <= existing.length
+    requires incoming_count <= incoming.length
+    requires existing_count <= 1000000u64
+    requires incoming_count <= 1000000u64
+    ensures result.merged_count <= merged.length
+{
+    merge_sorted_map_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, merged, 0u64, 0u64)
+}

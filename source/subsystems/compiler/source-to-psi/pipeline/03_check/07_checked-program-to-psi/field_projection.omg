@@ -1,6 +1,7 @@
 // A field ordinal addresses its immediate source declaration. The wire
 // operand uses published field IDs. Scalar accesses carry the leaf
 // separately. Replacing a whole structural field includes it in the path.
+use members.omg;
 use storage_types.omg as storage;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -15,8 +16,7 @@ public data Projection {
     count: u64;
     // Canonical paths encode declaration identities. Operand paths
     // encode zero-based ordinals within each immediate record.
-    fields: [u64; 17];
-    ordinals: [u32; 17];
+    segments: [|codec|::PublishedPathSeg; 17];
 }
 
 public machine trace(
@@ -41,8 +41,8 @@ public machine trace(
                     path.root = slot;
                     true
                 },
-                (write && depth != 0) || (!write && op.imm_u64 != 0) -> false,
-                depth >= path.fields.length || base == 0 || base > slot || base > program.insts.length -> false,
+                write && depth != 0 -> false,
+                depth >= path.segments.length || base == 0 || base > slot || base > program.insts.length -> false,
                 _ -> {
                     let receiver: u32 = program.insts[base - 1].type_id;
                     let ty: u32 = |types|::reference_carrier(@typed.pool, receiver);
@@ -50,13 +50,26 @@ public machine trace(
                         true -> op.imm_u64,
                         false -> op.arg_b as u64
                     };
-                    let id: u64 = field_id(typed, program, map, input, ty, ordinal, op.type_id);
-                    transition id != 0 && ordinal <= 4294967295u64 {
-                        false -> false,
-                        true -> {
-                            path.fields[depth] = id;
-                            path.ordinals[depth] = ordinal as u32;
+                    let member: Member = field(typed, program, map, input, ty, ordinal, op);
+                    transition {
+                        member.id == 0 || ordinal > 4294967295u64 -> false,
+                        member.variant != 0 && depth + 1 >= path.segments.length -> false,
+                        _ -> {
+                            path.segments[depth] = |codec|::PublishedPathSeg {
+                                tag: |places|::SEG_FIELD,
+                                field_index: ordinal as u32,
+                                u64_a: member.id,
+                                ..
+                            };
                             path.count = depth + 1;
+                            // Trace runs backwards. The case precedes its field on the wire.
+                            match member.variant != 0 {
+                                true -> {
+                                    path.segments[depth + 1] = |codec|::PublishedPathSeg { tag: |places|::SEG_CASE, u64_a: member.variant, .. };
+                                    path.count = depth + 2;
+                                },
+                                false -> {}
+                            };
                             trace(typed, program, map, input, base - 1, path)
                         }
                     }
@@ -76,41 +89,57 @@ public machine nominal(
     kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE
 }
 
-machine field_id(
+data Member [copy] {
+    id: u64;
+    variant: u64;
+}
+
+machine field(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     map: @|storage|::TypeMap,
     input: @|codec|::CanonicalPublishInput,
     ty: u32,
     ordinal: u64,
-    expected: u32
-) -> u64 {
+    op: |ir|::LoweredInst
+) -> Member {
     let slot: u64 = (ty as u64) -| 1;
     let owner: u32 = |types|::type_data_a(@typed.pool, ty);
     transition {
-        ty == 0 || slot >= map.ids.length || !nominal(@typed.pool, ty) -> 0,
+        ty == 0 || slot >= map.ids.length || !nominal(@typed.pool, ty) -> Member { .. },
         _ -> {
             let id: u64 = map.ids[slot];
             let index: u64 = id -| 1;
             transition {
-                id == 0 || index >= input.structural_type_count || index >= input.structural_types.length -> 0,
+                id == 0 || index >= input.structural_type_count || index >= input.structural_types.length -> Member { .. },
                 _ -> {
                     let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[index];
-                    let at: u64 = row.first_field +| ordinal;
-                    transition |ir|::record_for(program, owner) {
-                        |ir|::SourceRecord::Fields { first, count } -> {
-                            let source: u64 = (first as u64) +| ordinal;
-                            transition {
-                                row.id != id || row.field_count != (count as u64) || ordinal >= row.field_count -> 0,
-                                source >= program.field_count || source >= program.fields.length || program.fields[source].type_id != expected -> 0,
-                                at >= input.structural_field_count || at >= input.structural_fields.length -> 0,
-                                _ -> input.structural_fields[at].id
-                            }
-                        },
-                        _ -> 0
+                    let fields: |members|::Roster = |members|::roster(program, input, owner, op, row);
+                    let source: u64 = fields.source +| ordinal;
+                    let at: u64 = fields.published +| ordinal;
+                    transition {
+                        row.id != id || !fields.valid || ordinal >= fields.count -> Member { .. },
+                        source >= program.field_count || source >= program.fields.length || program.fields[source].type_id != op.type_id -> Member { .. },
+                        at >= input.structural_field_count || at >= input.structural_fields.length -> Member { .. },
+                        _ -> Member { id: input.structural_fields[at].id, variant: fields.variant }
                     }
                 }
             }
+        }
+    }
+}
+
+public machine verified_payload(
+    program: @|ir|::LoweredProgram,
+    read: |ir|::LoweredInst,
+    evidence: u32
+) -> bool {
+    let slot: u64 = (evidence as u64) -| 1;
+    transition {
+        evidence == 0 || evidence > program.inst_count || slot >= program.insts.length -> false,
+        _ -> {
+            let test: |ir|::LoweredInst = program.insts[slot];
+            test.op == |ir|::OP_CASE_TEST && test.arg_a == read.arg_a && test.imm_u64 == read.imm_u64
         }
     }
 }
@@ -126,14 +155,9 @@ public machine append_path(
     let at: u64 = input.path_seg_count;
     transition {
         remaining == 0 || (remaining == 1 && omit_leaf) -> true,
-        remaining > path.fields.length || at >= input.path_segs.length -> false,
+        remaining > path.segments.length || at >= input.path_segs.length -> false,
         _ -> {
-            input.path_segs[at] = |codec|::PublishedPathSeg {
-                tag: |places|::SEG_FIELD,
-                field_index: path.ordinals[remaining - 1],
-                u64_a: path.fields[remaining - 1],
-                ..
-            };
+            input.path_segs[at] = path.segments[remaining - 1];
             input.path_seg_count = at + 1;
             append_path(path, input, remaining - 1, omit_leaf)
         }

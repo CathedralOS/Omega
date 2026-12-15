@@ -425,3 +425,99 @@ public machine test_result_unproved_call()
     mutable workspace: |pipeline|::Stage06Workspace;
     expect("machine promised() -> bool { false } machine pick() -> u64 ensures promised() { 1u64 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
 }
+
+public machine test_result_field_direct()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x.offset = n; x }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}
+
+public machine test_result_field_alias()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; let a: @mutable R = @mutable x; a.offset = n; x }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}
+
+public machine test_result_field_copy()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; mutable y: R = x; y.offset = n; x = y; x }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}
+
+public machine test_result_field_replace()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x = R { ok: true, offset: n }; x }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+}
+
+public machine test_result_field_wrong_field()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x.ok = true; x }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        @mutable workspace
+    );
+}
+
+public machine test_result_field_overwritten()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; x.offset = n; x.offset = i; x }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        @mutable workspace
+    );
+}
+
+public machine test_result_field_copied_before()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; mutable y: R = x; x.offset = n; x = y; x }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        @mutable workspace
+    );
+}
+
+public machine test_result_field_unrelated_alias()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    expect(
+        "data R [copy] { offset: u64; ok: bool; } machine f(i: u64, j: u64, n: u64, b: bool) -> R requires i < n, j < n ensures result.offset == n { mutable x: R = match b { true -> R { offset: i, ok: true }, false -> R { offset: j, ok: false } }; mutable y: R = x; let a: @mutable R = @mutable y; a.offset = n; x }",
+        |verdict|::CHECK_REFUSAL_POSTCONDITION,
+        @mutable workspace
+    );
+}

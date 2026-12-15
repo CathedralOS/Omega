@@ -834,7 +834,7 @@ machine emit_projection(
             let member: u64 = match {
                 membership -> |constructors|::case_identity(typed, program, @workspace.storage_types, @workspace.input, inst),
                 aggregate -> 0,
-                _ -> path.fields[0]
+                _ -> path.segments[0].u64_a
             };
             let omit_leaf: bool = !aggregate && !membership;
             let count: u64 = match !omit_leaf {
@@ -1890,7 +1890,16 @@ machine publish_selected(
                                         transition condition_value == 0u64 || !|scalar_body|::is_boolean(condition_type) {
                                             true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                             false -> {
-                                                transition true_target == 0u64 || false_target == 0u64 {
+                                                transition true_target == 0u64 || false_target == 0u64 || !|cleanup|::branch_discards(
+                                                        @mutable workspace.input,
+                                                        program,
+                                                        first_op,
+                                                        output_block_slot,
+                                                        block_start,
+                                                        true_target,
+                                                        false_target,
+                                                        shape.storage == 0
+                                                    ) {
                                                     true -> block_state_error(CANONICAL_PUB_INVALID_CFG),
                                                     false -> {
                                                         let true_edge: u64 = ops_state.next_edge_id;
@@ -2029,6 +2038,8 @@ machine publish_selected(
                     false -> 0u8
                 };
                 match {
+                    opcode == |lowered_ir|::OP_FIELD_READ && instruction.imm_u64 != 0 && !|projection|::verified_payload(program, instruction, verdict.payload_test[inst_slot]) ->
+                        block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                     establishes_storage(opcode) || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || projects_place(opcode) || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
                         let next: MachineBlockState = emit_place(
                             resolved,

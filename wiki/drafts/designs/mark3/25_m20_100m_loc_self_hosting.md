@@ -1,7 +1,7 @@
 # M20 Engineering Blueprint — 100M LOC Scaling & Stage-2 == Stage-3 Self-Hosting
 
 ## 1. Measured Compiler Footprint (`source/`)
-- 17 active compiler files (~38k lines, ~1.91 MiB, ~4,500 declarations) across 6 packages (`omega_source`, `compiler_foundation`, `compiler_source_to_psi`, `compiler_psi_to_native`, `omega_interpreter`, `omega`), plus `omega_package_manager` after M19.
+- 17 active compiler files (~38k lines, ~1.91 MiB, ~4,500 declarations) across 6 packages (`omega_source`, `compiler_foundation`, `compiler_source_to_psi`, `compiler_psi_to_code`, `omega_interpreter`, `omega`), plus `omega_package_manager` after M19.
 - Largest single file: `lower.omg` (~7.5k lines, ~90k tokens, ~665 machines).
 
 ## 2. Extent-Backed Growable SoA Arenas (100M LOC Architecture)

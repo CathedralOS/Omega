@@ -25,7 +25,7 @@ Open items are listed under [Remaining](#remaining).
 | `omega psi inspect --artifact` | Inspection only. Decodes under the size cap and work budget and never runs guest code. | `application/src/inspection/inspection.rs`; `named_psi_inspection` tests |
 | Embedding: `TerminalProgram::admit`, `retain_authorized`, `TerminalExecution::start_artifact` | Each requires `&AuthorizedTerminalArtifact`. `borrow` and `retain` reject received code. Only `authorize_terminal_artifact` builds an executable copy. | `received_artifacts_execute_only_with_host_trust_in_their_exact_bytes`, `only_authorization_records_host_acceptance` |
 | Runtime host: `HostedTerminalProgram::prepare`, component preparation | Rejects unauthorized received artifacts with `InvalidProvision`. | `interpreter/host/src/execution/execution.rs`, `execution/components.rs` |
-| Native lowering | Image emission, component emission, foreign-adapter compilation, and the optimizer all require `AuthorizedTerminalArtifact`. Runtime admission accepts `AdmittedTerminalArtifact`, which may also be contained. | `psi-to-native` driver; `contained_saved_psi_is_admitted_for_the_interpreter_and_refused_native_code` |
+| Native lowering | Image emission, component emission, foreign-adapter compilation, and the optimizer all require `AuthorizedTerminalArtifact`. Runtime admission accepts `AdmittedTerminalArtifact`, which may also be contained. | `psi-to-code` driver; `contained_saved_psi_is_admitted_for_the_interpreter_and_refused_native_code` |
 | Contained interpretation: `TerminalProgram::admit_contained`, `TerminalRuntimeContainment` | Takes `&ContainedTerminalArtifact` from `admit_contained_interpretation` without producer trust. See [Contained interpretation](#contained-interpretation). | `a_contained_guest_needs_an_account_and_contained_adapters`, `an_untrusted_artifact_runs_only_with_containable_grants` |
 
 Authorization replays execution-only checks (`prepare_received_execution`) and
@@ -106,7 +106,7 @@ either admission; every stage after runtime admission requires producer trust.
 
 | Rule | How it holds | Evidence |
 | --- | --- | --- |
-| One admission type for shared stages | Stages 00–02, realization admission, and runtime provision planning accept `psi_authorization::AdmittedTerminalArtifact` (authorized or contained). Target folding keeps contained artifacts contained. | `psi-to-native/driver/inputs/published_application.rs`, stage 01 `published_application.rs` |
+| One admission type for shared stages | Stages 00–02, realization admission, and runtime provision planning accept `psi_authorization::AdmittedTerminalArtifact` (authorized or contained). Target folding keeps contained artifacts contained. | `psi-to-code/driver/inputs/published_application.rs`, stage 01 `published_application.rs` |
 | No optimizer | Stage 04 `admit_abstract_body` rejects contained artifacts with `ProducerTrustRequired`. | `abstract_input.rs` |
 | No image, components, or foreign adapters | `produce` rejects exports and suppliers for contained programs, attaches no native foreign adapters, and requires authorization before image planning. `compiler::CompileRequest::Native` rejects `Program::ContainedPsi`. | `contained_saved_psi_is_admitted_for_the_interpreter_and_refused_native_code` |
 | Compile-time evaluation stays contained | Calling policies and scalar conditions evaluated during runtime admission use `TerminalProgram::borrow_admitted`, running contained guest code under an invocation account. | `a_contained_guest_needs_an_account_and_contained_adapters` |

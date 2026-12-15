@@ -115,7 +115,7 @@ handoff has no result here, and unknown needs investigation.
 | Route or result | State | Producer, consumer and evidence |
 | --- | --- | --- |
 | Installed direct executable | Tested | application/commands/compile.omg dispatches targets. commands/build_command.omg passes the image to commands/build_directory.omg for publication. Linux x86-64 ran. |
-| Native image | Tested | application/source_to_native/application_image.omg passes checked bytes to C/psi-to-native/driver/saved_psi_to_native and compares target, entry and fingerprint. Other backend routes remain unknown. |
+| Native image | Tested | application/source_to_native/application_image.omg passes checked bytes to C/psi-to-code/driver/saved_psi_to_native and compares target, entry and fingerprint. Other backend routes remain unknown. |
 | Interpreted direct file | Tested | application/commands/run.omg sends the checked artifact to execute_compilation. Saved Psi uses execute_artifact separately. |
 | Checked Psi | Partial | C/source-to-psi/source_to_psi_envelope.omg supplies check_parsed_text and publish_checked_application to the direct build route. The scalar sample exercises parsing, resolution, typing, preparation, lowering and checking. General multi-file support is unknown. |
 | Default entry | Tested | application/build_manifest_extraction counts free main declarations. C/build/manifest-planner selects default_main_slot for the named file. |

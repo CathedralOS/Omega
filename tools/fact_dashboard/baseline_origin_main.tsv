@@ -3,7 +3,7 @@
 # generated_date=2026-12-13
 # notes=Reconciled origin/main baseline across Rust (Stages 06-15 + Wasm + merged PSISYNC #14625) and Omega self-host production drivers; uninstrumented boundaries report facts_in=0 with unresolved_cases>0.
 # parity_basis_omega_source_psi=0/3 reflects the 3 PR #15131 seal-emission qualification fixtures (floor, generics_heavy, codegen_heavy) where Rust emits 10/200/309 PSIOEVD\0 seals and Omega emits 0 (G1/G2/G3).
-# parity_basis_omega_psi_native=0/1 reflects the production native range-transport pipeline check (G5: psi-to-native/driver/driver.omg:179 calls stub optimize_target_operations instead of admit_value_ranges/optimize_target_ir).
+# parity_basis_omega_psi_native=0/1 reflects the production native range-transport pipeline check (G5: psi-to-code/driver/driver.omg:179 calls stub optimize_target_operations instead of admit_value_ranges/optimize_target_ir).
 # psisync_main_basis=Merged PR #14625 (98eb6ec3): 7 structured sync effects (v2) vs 4 encoded in saved PSITERM 321/144 (3 unexplained_loss); 1 of 6 execution families strictly certified (supported=1, unsupported=5).
 compiler_impl	stage_boundary	machine_id	coverage_scope	inventoried_families_total	inventoried_families_accounted	facts_in	preserved	translated	legitimately_invalidated	discharged	retained_as_provenance	unexplained_loss	avoidable_rediscovery_count	invalidated_reused_count	silent_substitution_count	undetected_mutations_count	rust_omega_qualified_total	rust_omega_qualified_agreed	supported_cases	unsupported_cases	unresolved_cases	inapplicable_cases	wall_ms	peak_rss_kib	artifact_bytes	proof_searches	proof_verifications
 Rust	Source_06->Psi_07	corpus_rollup	corpus	9	2	0	0	0	0	0	0	0	0	0	0	0	0	0	2	7	1	0	0	0	0	0	0

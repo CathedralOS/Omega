@@ -242,7 +242,7 @@ fn check_timings_tsv_emits_split_lex_parse_and_matching_stage_counts() {
 fn spill_trials_have_separate_timings_and_one_published_image() {
     let scratch = scratch_dir("spill-trials");
     let fixture = support::repository_root().join(concat!(
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/",
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/",
         "03_selected-instructions-to-bound-framed-machine/tests/fixtures/",
         "allocation_recovery/positive/masked_cut_9/build.omg"
     ));

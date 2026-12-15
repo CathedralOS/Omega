@@ -1,0 +1,1455 @@
+// Unit & parity tests for `source/subsystems/compiler/psi-to-code/targets/target/`.
+// Mirrors Rust unit tests from `target_profile.rs`, `explicit_target_set.rs`,
+// `linux_filesystem.rs`, `aarch64_features.rs`, `x86_features.rs`,
+// `elf_loader.rs`, `target_semantics.rs`, and `lib.rs`.
+
+use {wire}/codec_bytes.omg as cb;
+use {wire}/digest_encoder.omg as dde;
+use {compiler_foundation}/language-core/float_operations.omg as fops;
+use target_profile.omg as tp;
+use explicit_target_set.omg as ets;
+use linux_filesystem.omg as lfs;
+use aarch64_features.omg as af;
+use x86_features.omg as xf;
+use elf_loader.omg as el;
+use target_semantics.omg as ts;
+use foreign_locator.omg as fl;
+use component_locator.omg as cl;
+use float_realization.omg as fr;
+use simd_features.omg as sf;
+use image_request.omg as ir;
+use entry_contract.omg as ec;
+use cpu_feature_policies.omg as cfp;
+
+public data TargetTestBufs {
+    enc: |dde|::DomainDigestEncoder;
+    out_buf: [u8; 128];
+}
+
+public trait TargetTests {
+    machine run(
+        bufs: @mutable TargetTestBufs
+    )
+        crashes? Trap;
+}
+
+public data TargetTestFn = machine(bufs: @mutable TargetTestBufs) crashes? Trap;
+
+public machine with_target_bufs<const Test: TargetTestFn>()
+    crashes? Trap
+{
+    mutable bufs: TargetTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine test_target_profile_and_app_id(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    check_all_profiles(0u64);
+
+    // Hosted intrinsic bundle resolution and BUNDLE_ALL round-trip.
+    require_true(|tp|::hosted_intrinsic_bundle_from_target_name("linux_arm64") == |tp|::BUNDLE_LINUX_ARM64);
+    require_true(|tp|::hosted_intrinsic_bundle_from_target_name("linux_x86_64") == |tp|::BUNDLE_LINUX_X64);
+    require_true(|tp|::hosted_intrinsic_bundle_from_target_name("macos_arm64") == |tp|::BUNDLE_MACOS_ARM64);
+    require_true(|tp|::hosted_intrinsic_bundle_from_target_name("macos_x86_64") == |tp|::BUNDLE_MACOS_X64);
+    require_true(|tp|::hosted_intrinsic_bundle_from_target_name("windows_x86_64") == |tp|::BUNDLE_NONE);
+    require_true(|tp|::hosted_intrinsic_bundle_from_native_target(|tp|::target_linux_x64()) == |tp|::BUNDLE_LINUX_X64);
+    require_true(|tp|::hosted_intrinsic_bundle_from_native_target(|tp|::target_uefi_x64()) == |tp|::BUNDLE_NONE);
+    check_all_bundles(0u64);
+    require_true(|tp|::hosted_intrinsic_bundle_target_profile(|tp|::BUNDLE_NONE) == |tp|::PROFILE_NONE);
+    require_true(|tp|::bytes_eq(|tp|::hosted_intrinsic_bundle_target_name(|tp|::BUNDLE_NONE), ""));
+
+    // Root-slot owner name, address representation admission, layout target facts, and hosted targets.
+    require_true(|tp|::bytes_eq(|tp|::profile_root_slot_owner_name(|tp|::PROFILE_LINUX_X64), "linux_x86_64"));
+    require_true(|tp|::profile_from_root_slot_owner("linux_x86_64") == |tp|::PROFILE_LINUX_X64);
+    require_true(|tp|::profile_from_root_slot_owner("unknown_target") == |tp|::PROFILE_NONE);
+    require_true(|tp|::profile_admit_address_representation(|tp|::PROFILE_LINUX_X64));
+    require_true(|tp|::profile_admit_address_representation(|tp|::PROFILE_WASM32_WASI));
+    require_true(|tp|::profile_admit_address_representation(|tp|::PROFILE_CROSS_PLATFORM_CLI));
+    require_true(!|tp|::profile_admit_address_representation(0u8));
+    require_true(!|tp|::profile_admit_address_representation(16u8));
+    require_true(!|tp|::profile_admit_address_representation(255u8));
+
+    let facts_x64: |tp|::TargetLayoutFacts = |tp|::profile_layout_target_facts(|tp|::PROFILE_LINUX_X64);
+    require_true(facts_x64.valid && facts_x64.profile == |tp|::PROFILE_LINUX_X64 && facts_x64.pointer_size == 8u64 && facts_x64.pointer_alignment == 8u64
+        && facts_x64.case_tag_size == 4u64 && facts_x64.case_tag_alignment == 4u64 && facts_x64.little_endian);
+    let facts_wasm32: |tp|::TargetLayoutFacts = |tp|::profile_layout_target_facts(|tp|::PROFILE_WASM32_WASI);
+    require_true(facts_wasm32.valid && facts_wasm32.pointer_size == 4u64 && facts_wasm32.pointer_alignment == 4u64 && facts_wasm32.little_endian);
+    require_true(!|tp|::profile_layout_target_facts(|tp|::PROFILE_CROSS_PLATFORM_CLI).valid);
+    require_true(!|tp|::profile_layout_target_facts(|tp|::PROFILE_LOCAL_UNCHECKED).valid);
+    require_true(!|tp|::profile_layout_target_facts(|tp|::PROFILE_ALPHA_BOOTSTRAP).valid);
+    require_true(!|tp|::profile_layout_target_facts(|tp|::PROFILE_NONE).valid);
+
+    let hosted_targets: [|tp|::NativeTarget; 6] = |tp|::native_hosted_targets();
+    check_hosted_targets(@hosted_targets, 0u64);
+
+    // Wire identity encode/decode round-trip and error rejection.
+    let win_arm: |tp|::NativeTarget = |tp|::target_windows_arm64();
+    let enc_res: |tp|::WireIdentityBytesResult = |tp|::native_target_wire_identity_bytes(win_arm);
+    require_true(enc_res.ok);
+    let encoded: [u8; 18] = enc_res.bytes;
+    let decoded: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@encoded);
+    require_true(decoded.error == |tp|::WIRE_ERR_NONE);
+    require_true(|tp|::native_target_eq(decoded.target, win_arm));
+
+    let bad_nt: |tp|::NativeTarget = |tp|::NativeTarget {
+        architecture: 99u8,
+        object_format: 99u8,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    require_true(!|tp|::native_target_wire_identity_bytes(bad_nt).ok);
+    require_true(!|tp|::loader_stack_supply_bytes(bad_nt, 0u64).some);
+
+    mutable bad_arch: [u8; 18] = encoded;
+    bad_arch[0u64] = 99u8;
+    let bad_arch_res: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@bad_arch);
+    require_true(bad_arch_res.error == |tp|::WIRE_ERR_UNKNOWN_ARCH && bad_arch_res.bad_tag == 99u8);
+
+    mutable bad_fmt: [u8; 18] = encoded;
+    bad_fmt[1u64] = 0u8;
+    let bad_fmt_res: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@bad_fmt);
+    require_true(bad_fmt_res.error == |tp|::WIRE_ERR_UNKNOWN_FORMAT && bad_fmt_res.bad_tag == 0u8);
+
+    // Stack granules, call entry residue, and loader stack supply.
+    let mac_arm_gran: |tp|::OptU64 = |tp|::stack_commit_granule_bytes(|tp|::target_macos_arm64());
+    require_true(mac_arm_gran.some && mac_arm_gran.value == 16384u64);
+    let lin_x64_gran: |tp|::OptU64 = |tp|::stack_commit_granule_bytes(|tp|::target_linux_x64());
+    require_true(lin_x64_gran.some && lin_x64_gran.value == 4096u64);
+    let wasm_gran: |tp|::OptU64 = |tp|::stack_commit_granule_bytes(|tp|::target_wasm32_wasi());
+    require_true(!wasm_gran.some);
+
+    let x64_res: |tp|::OptU32 = |tp|::call_entry_stack_residue_bytes(|tp|::target_linux_x64());
+    require_true(x64_res.some && x64_res.value == 8u32);
+    let arm_res: |tp|::OptU32 = |tp|::call_entry_stack_residue_bytes(|tp|::target_linux_arm64());
+    require_true(arm_res.some && arm_res.value == 0u32);
+
+    let posix_sup: |tp|::OptU64 = |tp|::loader_stack_supply_bytes(|tp|::target_linux_x64(), 0u64);
+    require_true(posix_sup.some && posix_sup.value == |tp|::POSIX_LOADER_STACK_LIMIT_BYTES);
+    let win_sup_small: |tp|::OptU64 = |tp|::loader_stack_supply_bytes(|tp|::target_windows_x64(), 1024u64);
+    require_true(win_sup_small.some && win_sup_small.value == |tp|::WINDOWS_LOADER_STACK_RESERVE_BYTES);
+    let win_sup_big: |tp|::OptU64 = |tp|::loader_stack_supply_bytes(|tp|::target_windows_x64(), 2000000u64);
+    require_true(win_sup_big.some && win_sup_big.value > 2000000u64 && (win_sup_big.value % 65536u64) == 0u64);
+    let win_sup_ovf: |tp|::OptU64 = |tp|::loader_stack_supply_bytes(|tp|::target_windows_x64(), 18446744073709551615u64);
+    require_true(!win_sup_ovf.some);
+
+    // Entry slots, metadata accessors, queries, and ProgramEntrySlots::resolve parity.
+    require_true(!|tp|::profile_program_entry_slot(|tp|::PROFILE_NONE).exists);
+    require_true(!|tp|::profile_program_entry_slot(99u8).exists);
+    require_true(|tp|::profile_entry_slot_count(|tp|::PROFILE_NONE) == 0u64);
+    require_true(|tp|::profile_entry_slot_count(|tp|::PROFILE_UEFI_X64) == 2u64);
+    require_true(|tp|::profile_entry_slot_count(|tp|::PROFILE_LINUX_X64) == 2u64);
+    require_true(|tp|::profile_entry_slot_count(|tp|::PROFILE_LINUX_ARM64) == 2u64);
+    require_true(|tp|::profile_entry_slot_count(|tp|::PROFILE_MACOS_ARM64) == 1u64);
+
+    let uefi_slot: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(|tp|::PROFILE_UEFI_X64);
+    require_true(uefi_slot.exists && uefi_slot.schema == |tp|::ENTRY_SCHEMA_PROGRAM_STORAGE_APP && uefi_slot.visible_param_count == 2u8);
+    require_true(uefi_slot.visible_param_roles[0u64] == |tp|::ROOT_ROLE_IMAGE && uefi_slot.visible_param_roles[1u64] == |tp|::ROOT_ROLE_INITIAL_STORAGE);
+    require_true(uefi_slot.physical_contract_package == |ec|::ENTRY_PKG_UEFI_X64);
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_name(uefi_slot), "ProgramEntry"));
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_semantic_arrival_requirement(uefi_slot), "ProgramStorageEntry::enter"));
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_physical_arrival_requirement(uefi_slot), "targets::uefi_x86_64::UefiPhysicalEntry::enter"));
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_boundary_schema(uefi_slot), "targets::uefi_x86_64::UefiApplication"));
+
+    let uefi_alt: |tp|::EntrySlotInfo = |tp|::profile_alternate_entry_slot(|tp|::PROFILE_UEFI_X64);
+    require_true(uefi_alt.exists && uefi_alt.schema == |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE);
+    require_true(uefi_alt.visible_param_roles[0u64] == |tp|::ROOT_ROLE_EFI_BOOT_SESSION && uefi_alt.visible_param_roles[1u64] == |tp|::ROOT_ROLE_EFI_SYSTEM_TABLE);
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_name(uefi_alt), "PhysicalEntry"));
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_semantic_arrival_requirement(uefi_alt), "targets::uefi_x86_64::UefiDirectPhysicalEntry::enter"));
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_physical_arrival_requirement(uefi_alt), "targets::uefi_x86_64::UefiDirectPhysicalEntry::enter"));
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_boundary_schema(uefi_alt), "targets::uefi_x86_64::UefiPhysicalImage"));
+
+    let lin_alt: |tp|::EntrySlotInfo = |tp|::profile_alternate_entry_slot(|tp|::PROFILE_LINUX_X64);
+    require_true(lin_alt.exists && lin_alt.schema == |tp|::ENTRY_SCHEMA_LINUX_CLI_APP && lin_alt.visible_param_count == 1u8);
+    require_true(lin_alt.visible_param_roles[0u64] == |tp|::ROOT_ROLE_PROCESS_ARGUMENTS && lin_alt.physical_contract_package == |ec|::ENTRY_PKG_LINUX_X64);
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_name(lin_alt), "CliEntry"));
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_semantic_arrival_requirement(lin_alt), "targets::linux_x86_64::LinuxX86_64CliEntry::enter"));
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_physical_arrival_requirement(lin_alt), "targets::linux_x86_64::LinuxX86_64PhysicalEntry::enter"));
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_boundary_schema(lin_alt), "targets::linux_x86_64::LinuxX86_64CliApplication"));
+
+    let lin_arm_alt: |tp|::EntrySlotInfo = |tp|::profile_alternate_entry_slot(|tp|::PROFILE_LINUX_ARM64);
+    require_true(lin_arm_alt.exists && |tp|::bytes_eq(
+        |tp|::entry_slot_physical_arrival_requirement(lin_arm_alt),
+        "targets::linux_arm64::LinuxArm64PhysicalEntry::enter"
+    ));
+
+    let mac_primary: |tp|::EntrySlotInfo = |tp|::profile_program_entry_slot(|tp|::PROFILE_MACOS_ARM64);
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_physical_arrival_requirement(mac_primary), "targets::macos_arm64::MacosArm64PhysicalEntry::enter"));
+    let forged_mac_alt: |tp|::EntrySlotInfo = |tp|::EntrySlotInfo {
+        exists: true,
+        owner: |tp|::PROFILE_MACOS_ARM64,
+        slot_kind: |tp|::ENTRY_SLOT_KIND_ALTERNATE,
+        schema: mac_primary.schema,
+        physical_contract_package: mac_primary.physical_contract_package,
+        physical_cc: mac_primary.physical_cc,
+        semantic_cc: mac_primary.semantic_cc,
+        visible_param_count: mac_primary.visible_param_count,
+        visible_param_roles: mac_primary.visible_param_roles
+    };
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_physical_arrival_requirement(forged_mac_alt), ""));
+    let forged_bad_kind: |tp|::EntrySlotInfo = |tp|::EntrySlotInfo {
+        exists: true,
+        owner: |tp|::PROFILE_MACOS_ARM64,
+        slot_kind: 99u8,
+        schema: mac_primary.schema,
+        physical_contract_package: mac_primary.physical_contract_package,
+        physical_cc: mac_primary.physical_cc,
+        semantic_cc: mac_primary.semantic_cc,
+        visible_param_count: mac_primary.visible_param_count,
+        visible_param_roles: mac_primary.visible_param_roles
+    };
+    require_true(|tp|::bytes_eq(|tp|::entry_slot_physical_arrival_requirement(forged_bad_kind), ""));
+    check_invalid_entry_slot_owner(0u8);
+    check_invalid_entry_slot_owner(16u8);
+    check_invalid_entry_slot_owner(255u8);
+
+    let mac_alt: |tp|::EntrySlotInfo = |tp|::profile_alternate_entry_slot(|tp|::PROFILE_MACOS_ARM64);
+    require_true(!mac_alt.exists);
+    require_true(|tp|::profile_recognizes_entry_slot(|tp|::PROFILE_UEFI_X64, uefi_slot));
+    require_true(|tp|::profile_recognizes_entry_slot(|tp|::PROFILE_UEFI_X64, uefi_alt));
+    require_true(!|tp|::profile_recognizes_entry_slot(|tp|::PROFILE_LINUX_X64, uefi_slot));
+    require_true(!|tp|::profile_recognizes_entry_slot(|tp|::PROFILE_LINUX_X64, mac_alt));
+
+    let by_schema_lin: |tp|::EntrySlotInfo = |tp|::profile_entry_slot_for_boundary_schema(
+        |tp|::PROFILE_LINUX_X64,
+        "targets::linux_x86_64::LinuxX86_64CliApplication"
+    );
+    require_true(|tp|::entry_slot_eq(by_schema_lin, lin_alt));
+    let by_schema_miss: |tp|::EntrySlotInfo = |tp|::profile_entry_slot_for_boundary_schema(|tp|::PROFILE_CROSS_PLATFORM_CLI, "");
+    require_true(!by_schema_miss.exists);
+    let req_slot: |tp|::EntrySlotInfo = |tp|::profile_required_root_slot(|tp|::PROFILE_LINUX_X64, "CliEntry");
+    require_true(|tp|::entry_slot_eq(req_slot, lin_alt));
+    require_true(!|tp|::profile_required_root_slot(|tp|::PROFILE_MACOS_ARM64, "CliEntry").exists);
+
+    let res_lin_prog: |tp|::ResolvedEntrySlot = |tp|::resolve_program_entry_slot("linux_x86_64::ProgramEntry");
+    require_true(res_lin_prog.error == |tp|::SLOT_RESOLVE_OK && |tp|::entry_slot_eq(
+        res_lin_prog.slot,
+        |tp|::profile_program_entry_slot(|tp|::PROFILE_LINUX_X64)
+    ));
+    let res_lin_cli: |tp|::ResolvedEntrySlot = |tp|::resolve_program_entry_slot("linux_x86_64::CliEntry");
+    require_true(res_lin_cli.error == |tp|::SLOT_RESOLVE_OK && |tp|::entry_slot_eq(res_lin_cli.slot, lin_alt));
+    let res_uefi_phys: |tp|::ResolvedEntrySlot = |tp|::resolve_program_entry_slot("uefi_x86_64::PhysicalEntry");
+    require_true(res_uefi_phys.error == |tp|::SLOT_RESOLVE_OK && |tp|::entry_slot_eq(res_uefi_phys.slot, uefi_alt));
+    require_true(|tp|::resolve_program_entry_slot("ProgramEntry").error == |tp|::SLOT_RESOLVE_ERR_NOT_QUALIFIED);
+    require_true(|tp|::resolve_program_entry_slot("bogus::ProgramEntry").error == |tp|::SLOT_RESOLVE_ERR_UNKNOWN_PROFILE);
+    require_true(|tp|::resolve_program_entry_slot("a::b::ProgramEntry").error == |tp|::SLOT_RESOLVE_ERR_UNKNOWN_PROFILE);
+    require_true(|tp|::resolve_program_entry_slot("macos_arm64::CliEntry").error == |tp|::SLOT_RESOLVE_ERR_UNDECLARED_SLOT);
+    require_true(|tp|::resolve_program_entry_slot("linux_x86_64::").error == |tp|::SLOT_RESOLVE_ERR_UNDECLARED_SLOT);
+
+    // ApplicationIdentifier validation and strict error precedence (NonAscii > InvalidByte > EmptySegment).
+    require_true(|tp|::validate_application_identifier("org.cathedral.app-1") == |tp|::APP_ID_OK);
+    require_true(|tp|::validate_application_identifier("") == |tp|::APP_ID_EMPTY);
+    require_true(|tp|::validate_application_identifier(".leading") == |tp|::APP_ID_EMPTY_SEGMENT);
+    require_true(|tp|::validate_application_identifier("trailing.") == |tp|::APP_ID_EMPTY_SEGMENT);
+    require_true(|tp|::validate_application_identifier("a..b") == |tp|::APP_ID_EMPTY_SEGMENT);
+    require_true(|tp|::validate_application_identifier("bad_id") == |tp|::APP_ID_INVALID_BYTE);
+    require_true(|tp|::validate_application_identifier("a.._") == |tp|::APP_ID_INVALID_BYTE);
+    let non_ascii: [u8; 2] = [97u8, 255u8];
+    require_true(|tp|::validate_application_identifier(@non_ascii[..]) == |tp|::APP_ID_NON_ASCII);
+    let dot_then_non_ascii: [u8; 2] = [46u8, 255u8];
+    require_true(|tp|::validate_application_identifier(@dot_then_non_ascii[..]) == |tp|::APP_ID_NON_ASCII);
+    let invalid_then_non_ascii: [u8; 2] = [95u8, 255u8];
+    require_true(|tp|::validate_application_identifier(@invalid_then_non_ascii[..]) == |tp|::APP_ID_NON_ASCII);
+
+    machine check_all_bundles(
+        bundle_index: u64
+    )
+        requires bundle_index <= 4u64
+        crashes? Trap
+        terminates by 4u64 - bundle_index
+    {
+        transition bundle_index < 4u64 {
+            true -> {
+                let bundle: u8 = |tp|::BUNDLE_ALL[bundle_index];
+                let bundle_name: @[u8] = |tp|::hosted_intrinsic_bundle_target_name(bundle);
+                require_true(|tp|::hosted_intrinsic_bundle_from_target_name(bundle_name) == bundle);
+                let bundle_profile: u8 = |tp|::hosted_intrinsic_bundle_target_profile(bundle);
+                require_true(|tp|::hosted_intrinsic_bundle_from_native_target(|tp|::profile_native_target(bundle_profile, |tp|::target_linux_x64())) == bundle);
+                check_all_bundles(bundle_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine check_hosted_targets(
+        targets: @[|tp|::NativeTarget; 6],
+        target_index: u64
+    )
+        requires target_index <= 6u64
+        crashes? Trap
+        terminates by 6u64 - target_index
+    {
+        transition target_index < 6u64 {
+            true -> {
+                let target: |tp|::NativeTarget = targets[target_index];
+                require_true(|tp|::stack_commit_granule_bytes(target).some);
+                require_true(|tp|::call_entry_stack_residue_bytes(target).some);
+                check_hosted_targets(targets, target_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine check_all_profiles(
+        profile_index: u64
+    )
+        requires profile_index <= 15u64
+        crashes? Trap
+        terminates by 15u64 - profile_index
+    {
+        transition profile_index < 15u64 {
+            true -> {
+                let p: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
+                require_true(|tp|::profile_is_valid(p));
+                require_true(|tp|::profile_admit_address_representation(p));
+                require_true(|tp|::profile_from_target_name(|tp|::profile_target_name(p)) == p);
+                require_true(|tp|::profile_from_build_case_name(|tp|::profile_build_case_name(p)) == p);
+                check_all_profiles(profile_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine check_invalid_entry_slot_owner(
+        invalid_owner: u8
+    )
+        crashes? Trap
+    {
+        let forged_primary: |tp|::EntrySlotInfo = |tp|::EntrySlotInfo {
+            exists: true,
+            owner: invalid_owner,
+            slot_kind: |tp|::ENTRY_SLOT_KIND_PRIMARY,
+            schema: 0u8,
+            physical_contract_package: 0u8,
+            physical_cc: 0u8,
+            semantic_cc: 0u8,
+            visible_param_count: 0u8,
+            visible_param_roles: [0u8, 0u8]
+        };
+        require_true(|tp|::bytes_eq(|tp|::entry_slot_name(forged_primary), ""));
+        require_true(|tp|::bytes_eq(|tp|::entry_slot_semantic_arrival_requirement(forged_primary), ""));
+        require_true(|tp|::bytes_eq(|tp|::entry_slot_physical_arrival_requirement(forged_primary), ""));
+        require_true(|tp|::bytes_eq(|tp|::entry_slot_boundary_schema(forged_primary), ""));
+    }
+}
+
+machine test_explicit_target_set(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    let empty_names: [|ets|::NameRange; 0] = [];
+    let r_empty: |ets|::ExplicitTargetSetResult = |ets|::explicit_target_set_from_names(@empty_names[..], "");
+    require_true(!r_empty.ok && r_empty.first_error == |ets|::TSET_ERR_EMPTY && r_empty.error_count == 1u64);
+
+    let pool_valid: @[u8] = "windows_x86_64linux_x86_64windows_x86_64linux_arm64";
+    let valid_ranges: [|ets|::NameRange; 4] = [
+        |ets|::name_range(0u64, 14u64),
+        |ets|::name_range(14u64, 12u64),
+        |ets|::name_range(26u64, 14u64),
+        |ets|::name_range(40u64, 11u64)
+    ];
+    let r_valid: |ets|::ExplicitTargetSetResult = |ets|::explicit_target_set_from_names(@valid_ranges[..], pool_valid);
+    require_true(r_valid.ok && r_valid.count == 3u64);
+    require_true(r_valid.profiles[0u64] == |tp|::PROFILE_LINUX_ARM64);
+    require_true(r_valid.profiles[1u64] == |tp|::PROFILE_LINUX_X64);
+    require_true(r_valid.profiles[2u64] == |tp|::PROFILE_WINDOWS_X64);
+
+    let pool_bad: @[u8] = "all*linuxdarwin";
+    let bad_ranges: [|ets|::NameRange; 4] = [
+        |ets|::name_range(0u64, 3u64),
+        |ets|::name_range(3u64, 1u64),
+        |ets|::name_range(4u64, 5u64),
+        |ets|::name_range(9u64, 6u64)
+    ];
+    let r_bad: |ets|::ExplicitTargetSetResult = |ets|::explicit_target_set_from_names(@bad_ranges[..], pool_bad);
+    require_true(!r_bad.ok && r_bad.first_error == |ets|::TSET_ERR_WILDCARD && r_bad.error_count == 4u64);
+}
+
+machine test_linux_filesystem(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_LINUX_X64, 257i64) == |lfs|::LINUX_FS_OPENAT);
+    require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_LINUX_ARM64, 56i64) == |lfs|::LINUX_FS_OPENAT);
+    require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_LINUX_X64, 280i64) == |lfs|::LINUX_FS_UTIMENSAT);
+    require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_LINUX_ARM64, 88i64) == |lfs|::LINUX_FS_UTIMENSAT);
+    require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_LINUX_X64, 93i64) == |lfs|::LINUX_FS_FCHOWN);
+    require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_LINUX_ARM64, 55i64) == |lfs|::LINUX_FS_FCHOWN);
+    require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_LINUX_X64, 9999i64) == |lfs|::LINUX_FS_NONE);
+    require_true(|lfs|::linux_fs_op_from_syscall(|tp|::PROFILE_MACOS_ARM64, 56i64) == |lfs|::LINUX_FS_NONE);
+}
+
+machine test_aarch64_features(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    let dot: |af|::Aarch64FeatureSet = |af|::aarch64_set_from_feature(|af|::AARCH64_FEAT_DOT_PROD);
+    let base: |af|::Aarch64FeatureSet = |af|::aarch64_set_baseline();
+    let mac_base: |af|::Aarch64FeatureSet = |af|::aarch64_set_baseline_macos_arm64();
+
+    require_true(|af|::aarch64_set_satisfies(dot, base));
+    require_true(!|af|::aarch64_set_satisfies(base, dot));
+    require_true(|af|::aarch64_set_missing_for(base, dot).bits == dot.bits);
+    require_true(|af|::aarch64_set_satisfies(mac_base, dot));
+    require_true(|af|::aarch64_set_satisfies(mac_base, |af|::aarch64_set_from_feature(|af|::AARCH64_FEAT_PMULL)));
+
+    let req_lin: |af|::Aarch64FeatureRequirement = |af|::aarch64_requirement_for_profile(@mutable bufs.enc, |tp|::PROFILE_LINUX_ARM64, dot);
+    let req_mac: |af|::Aarch64FeatureRequirement = |af|::aarch64_requirement_for_profile(@mutable bufs.enc, |tp|::PROFILE_MACOS_ARM64, dot);
+    let req_x64: |af|::Aarch64FeatureRequirement = |af|::aarch64_requirement_for_profile(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, base);
+
+    require_true(req_lin.valid && req_mac.valid && !req_x64.valid);
+    require_true(|af|::aarch64_requirement_has_canonical_identity(@mutable bufs.enc, @req_lin));
+    require_true(|af|::aarch64_requirement_has_canonical_identity(@mutable bufs.enc, @req_mac));
+    require_true(!|af|::digest32_eq(@req_lin.identity, @req_mac.identity));
+    require_true(|af|::aarch64_set_contains(req_lin.features, |af|::AARCH64_FEAT_NEON));
+
+    mutable tampered: |af|::Aarch64FeatureRequirement = req_lin;
+    tampered.identity[0u64] = tampered.identity[0u64] ^ 1u8;
+    require_true(!|af|::aarch64_requirement_has_canonical_identity(@mutable bufs.enc, @tampered));
+
+    // Undefined high bits must neither imply Neon, mark a set non-empty, nor bypass canonical-identity tamper detection.
+    let bogus_high: |af|::Aarch64FeatureSet = |af|::Aarch64FeatureSet { bits: 32u32 };
+    require_true(|af|::aarch64_set_is_empty(bogus_high));
+    require_true(!|af|::aarch64_set_is_empty(|af|::Aarch64FeatureSet { bits: 33u32 }));
+    require_true(|af|::aarch64_set_with_implied(bogus_high).bits == 0u32);
+    require_true(!|af|::aarch64_set_satisfies(bogus_high, base));
+    let supports_neon: |cfp|::OptBool = |cfp|::cpu_feature_set_supports(
+        |cfp|::cpu_feature_set_aarch64(bogus_high),
+        |cfp|::cpu_feature_aarch64(|af|::AARCH64_FEAT_NEON)
+    );
+    require_true(supports_neon.some && !supports_neon.value);
+
+    mutable tampered_bits: |af|::Aarch64FeatureRequirement = req_lin;
+    tampered_bits.features = |af|::Aarch64FeatureSet { bits: req_lin.features.bits | 32u32 };
+    require_true(!|af|::aarch64_requirement_has_canonical_identity(@mutable bufs.enc, @tampered_bits));
+}
+
+machine test_x86_features(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    let avx512vl: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX512VL);
+    let closed: |xf|::X86FeatureSet = |xf|::x86_set_with_implied(avx512vl);
+    require_true(|xf|::x86_set_contains(closed, |xf|::X86_FEAT_AVX512F));
+    require_true(|xf|::x86_set_contains(closed, |xf|::X86_FEAT_AVX2));
+    require_true(|xf|::x86_set_contains(closed, |xf|::X86_FEAT_FMA3));
+    require_true(|xf|::x86_set_contains(closed, |xf|::X86_FEAT_AVX));
+    require_true(|xf|::x86_set_contains(closed, |xf|::X86_FEAT_SSE4_2));
+    require_true(|xf|::x86_set_contains(closed, |xf|::X86_FEAT_SSE4_1));
+    require_true(|xf|::x86_set_contains(closed, |xf|::X86_FEAT_SSSE3));
+    require_true(|xf|::x86_set_contains(closed, |xf|::X86_FEAT_SSE3));
+    require_true(|xf|::x86_set_contains(closed, |xf|::X86_FEAT_SSE2));
+
+    let pclmul: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_PCLMULQDQ);
+    require_true(|xf|::x86_set_satisfies(pclmul, |xf|::x86_set_baseline()));
+
+    let req_lin: |xf|::X86FeatureRequirement = |xf|::x86_requirement_scalar_fma(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64);
+    let req_win: |xf|::X86FeatureRequirement = |xf|::x86_requirement_scalar_fma(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_X64);
+    let req_uefi: |xf|::X86FeatureRequirement = |xf|::x86_requirement_scalar_fma(@mutable bufs.enc, |tp|::PROFILE_UEFI_X64);
+    let req_arm: |xf|::X86FeatureRequirement = |xf|::x86_requirement_scalar_fma(@mutable bufs.enc, |tp|::PROFILE_LINUX_ARM64);
+    require_true(req_lin.valid && req_win.valid && req_uefi.valid && !req_arm.valid);
+    require_true(|xf|::x86_requirement_has_canonical_identity(@mutable bufs.enc, @req_lin));
+    require_true(!|af|::digest32_eq(@req_lin.identity, @req_win.identity));
+    require_true(!|af|::digest32_eq(@req_win.identity, @req_uefi.identity));
+
+    let exact_feats: [u8; 2] = [|xf|::X86_FEAT_AVX, |xf|::X86_FEAT_FMA3];
+    let only_avx: [u8; 1] = [|xf|::X86_FEAT_AVX];
+    let rev_feats: [u8; 2] = [|xf|::X86_FEAT_FMA3, |xf|::X86_FEAT_AVX];
+
+    let dep_ok: |xf|::X86DeploymentFeatures = |xf|::x86_deployment_scalar_fma(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, @exact_feats[..]);
+    let dep_short: |xf|::X86DeploymentFeatures = |xf|::x86_deployment_scalar_fma(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, @only_avx[..]);
+    let dep_rev: |xf|::X86DeploymentFeatures = |xf|::x86_deployment_scalar_fma(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, @rev_feats[..]);
+    require_true(dep_ok.error == |xf|::X86_FMA_OK);
+    require_true(dep_short.error == |xf|::X86_FMA_ERR_MISSING_EXACT_FEATURES);
+    require_true(dep_rev.error == |xf|::X86_FMA_ERR_MISSING_EXACT_FEATURES);
+
+    let prov_lin: |xf|::AdmittedX86ScalarFmaProvider = |xf|::x86_fma_provider_from_deployment_claim(
+        @mutable bufs.enc,
+        |tp|::PROFILE_LINUX_X64,
+        @exact_feats[..]
+    );
+    let prov_win: |xf|::AdmittedX86ScalarFmaProvider = |xf|::x86_fma_provider_from_deployment_claim(
+        @mutable bufs.enc,
+        |tp|::PROFILE_WINDOWS_X64,
+        @exact_feats[..]
+    );
+    require_true(prov_lin.error == |xf|::X86_FMA_OK && prov_win.error == |xf|::X86_FMA_OK);
+    require_true(|xf|::x86_fma_provider_has_canonical_identity(@mutable bufs.enc, @prov_lin));
+    require_true(!|af|::digest32_eq(@prov_lin.identity, @prov_win.identity));
+    require_true(|xf|::x86_fma_provider_admits(@mutable bufs.enc, @prov_lin, @req_lin, |xf|::X86_SLOT_BINARY32));
+    require_true(|xf|::x86_fma_provider_admits(@mutable bufs.enc, @prov_lin, @req_lin, |xf|::X86_SLOT_BINARY64));
+    require_true(!|xf|::x86_fma_provider_admits(@mutable bufs.enc, @prov_lin, @req_win, |xf|::X86_SLOT_BINARY32));
+
+    let dep_win: |xf|::X86DeploymentFeatures = |xf|::x86_deployment_scalar_fma(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_X64, @exact_feats[..]);
+    let mismatch: |xf|::AdmittedX86ScalarFmaProvider = |xf|::x86_fma_provider_admit(
+        @mutable bufs.enc,
+        req_lin,
+        dep_win,
+        prov_lin.receipt_f32,
+        prov_lin.receipt_f64
+    );
+    require_true(mismatch.error == |xf|::X86_FMA_ERR_PROFILE_MISMATCH);
+
+    let swapped: |xf|::AdmittedX86ScalarFmaProvider = |xf|::x86_fma_provider_admit(
+        @mutable bufs.enc,
+        req_lin,
+        dep_ok,
+        prov_lin.receipt_f64,
+        prov_lin.receipt_f32
+    );
+    require_true(swapped.error == |xf|::X86_FMA_ERR_INVALID_DIFF_RECEIPT && swapped.error_slot == |xf|::X86_SLOT_BINARY32);
+
+    let bad_receipt: |xf|::X86ScalarFmaDifferentialReceipt = |xf|::x86_differential_receipt_admit(
+        @mutable bufs.enc,
+        |xf|::X86_SLOT_BINARY32,
+        0x3f800001u64,
+        0x3f7ffffeu64,
+        0xbf800000u64,
+        0u64,
+        0u64
+    );
+    require_true(bad_receipt.error == |xf|::X86_FMA_ERR_INVALID_DIFF_RECEIPT);
+
+    let arm_claim: |xf|::AdmittedX86ScalarFmaProvider = |xf|::x86_fma_provider_from_deployment_claim(
+        @mutable bufs.enc,
+        |tp|::PROFILE_LINUX_ARM64,
+        @exact_feats[..]
+    );
+    require_true(arm_claim.error == |xf|::X86_FMA_ERR_UNSUPPORTED_PROFILE);
+
+    // Undefined high bits (bit 19+) must be masked off by x86_set_is_empty and x86_set_with_implied.
+    let x86_high_only: |xf|::X86FeatureSet = |xf|::X86FeatureSet { bits: 524288u32 };
+    require_true(|xf|::x86_set_is_empty(x86_high_only));
+    require_true(!|xf|::x86_set_is_empty(|xf|::X86FeatureSet { bits: 524289u32 }));
+    require_true(|xf|::x86_set_with_implied(x86_high_only).bits == 0u32);
+
+    // Tampered error_slot on an otherwise-valid provider must fail canonical-identity and admission checks.
+    mutable tampered_error_slot: |xf|::AdmittedX86ScalarFmaProvider = prov_lin;
+    tampered_error_slot.error_slot = 99u8;
+    require_true(!|xf|::x86_fma_provider_has_canonical_identity(@mutable bufs.enc, @tampered_error_slot));
+    require_true(!|xf|::x86_fma_provider_admits(@mutable bufs.enc, @tampered_error_slot, @req_lin, |xf|::X86_SLOT_BINARY32));
+
+    // Forged non-x86 and invalid profiles must fail canonical-identity and provider admission even with matching digests.
+    check_forged_x86_profile(@mutable bufs.enc, |tp|::PROFILE_LINUX_ARM64, prov_lin.receipt_f32, prov_lin.receipt_f64);
+    check_forged_x86_profile(@mutable bufs.enc, 0u8, prov_lin.receipt_f32, prov_lin.receipt_f64);
+    check_forged_x86_profile(@mutable bufs.enc, 255u8, prov_lin.receipt_f32, prov_lin.receipt_f64);
+
+    machine check_forged_x86_profile(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        forged_profile: u8,
+        receipt_f32: |xf|::X86ScalarFmaDifferentialReceipt,
+        receipt_f64: |xf|::X86ScalarFmaDifferentialReceipt
+    )
+        crashes? Trap
+    {
+        |dde|::dde_init(enc, "omega.x86-feature-requirement.v1");
+        |dde|::dde_bytes(enc, |tp|::profile_identity(forged_profile));
+        |dde|::dde_u64(enc, 2u64);
+        |dde|::dde_byte(enc, |xf|::X86_FEAT_AVX);
+        |dde|::dde_byte(enc, |xf|::X86_FEAT_FMA3);
+        let forged_req_id: [u8; 32] = |dde|::dde_finish(enc);
+
+        |dde|::dde_init(enc, "omega.x86-deployment-features.v1");
+        |dde|::dde_bytes(enc, |tp|::profile_identity(forged_profile));
+        |dde|::dde_u64(enc, 2u64);
+        |dde|::dde_byte(enc, |xf|::X86_FEAT_AVX);
+        |dde|::dde_byte(enc, |xf|::X86_FEAT_FMA3);
+        let forged_dep_id: [u8; 32] = |dde|::dde_finish(enc);
+
+        let forged_req: |xf|::X86FeatureRequirement = |xf|::X86FeatureRequirement {
+            valid: true,
+            profile: forged_profile,
+            features: [|xf|::X86_FEAT_AVX, |xf|::X86_FEAT_FMA3],
+            identity: forged_req_id
+        };
+        let forged_dep: |xf|::X86DeploymentFeatures = |xf|::X86DeploymentFeatures {
+            error: |xf|::X86_FMA_OK,
+            profile: forged_profile,
+            features: [|xf|::X86_FEAT_AVX, |xf|::X86_FEAT_FMA3],
+            identity: forged_dep_id
+        };
+        require_true(!|xf|::x86_requirement_has_canonical_identity(enc, @forged_req));
+        require_true(!|xf|::x86_deployment_has_canonical_identity(enc, @forged_dep));
+        let forged_prov: |xf|::AdmittedX86ScalarFmaProvider = |xf|::x86_fma_provider_admit(enc, forged_req, forged_dep, receipt_f32, receipt_f64);
+        require_true(forged_prov.error == |xf|::X86_FMA_ERR_NON_CANONICAL_IDENTITY);
+    }
+}
+
+machine test_elf_loader(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    let raw_path: [u8; 6] = [47u8, 108u8, 105u8, 98u8, 255u8, 120u8];
+    let plan_raw: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan(@raw_path[..], |tp|::PROFILE_LINUX_X64);
+    require_true(plan_raw.error == |el|::ELF_LOADER_OK && plan_raw.path_len == 6u64 && plan_raw.target == |tp|::PROFILE_LINUX_X64);
+
+    require_true(|el|::normalize_elf_interpreter_plan("/loader", |tp|::PROFILE_MACOS_ARM64).error == |el|::ELF_LOADER_ERR_UNSUPPORTED_TARGET);
+    require_true(|el|::normalize_elf_interpreter_plan("/loader", |tp|::PROFILE_WINDOWS_X64).error == |el|::ELF_LOADER_ERR_UNSUPPORTED_TARGET);
+
+    require_true(|el|::normalize_elf_interpreter_plan("", |tp|::PROFILE_LINUX_X64).error == |el|::ELF_LOADER_ERR_EMPTY_PATH);
+    require_true(|el|::normalize_elf_interpreter_plan("lib64/ld.so", |tp|::PROFILE_LINUX_X64).error == |el|::ELF_LOADER_ERR_RELATIVE_PATH);
+    let nul_path: [u8; 6] = [47u8, 108u8, 105u8, 98u8, 0u8, 97u8];
+    let nul_res: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan(@nul_path[..], |tp|::PROFILE_LINUX_ARM64);
+    require_true(nul_res.error == |el|::ELF_LOADER_ERR_FORBIDDEN_NUL && nul_res.nul_offset == 4u64);
+
+    let p_ab_x64: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan("/ab", |tp|::PROFILE_LINUX_X64);
+    let p_a_x64: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan("/a", |tp|::PROFILE_LINUX_X64);
+    let p_abc_x64: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan("/abc", |tp|::PROFILE_LINUX_X64);
+    let p_ac_x64: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan("/ac", |tp|::PROFILE_LINUX_X64);
+    let p_ab_arm: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan("/ab", |tp|::PROFILE_LINUX_ARM64);
+    require_true(p_ab_x64.error == |el|::ELF_LOADER_OK && p_ab_x64.path_len == 3u64 && p_a_x64.path_len == 2u64);
+    require_true(p_abc_x64.error == |el|::ELF_LOADER_OK && p_abc_x64.path_len == 4u64);
+    require_true(p_ac_x64.error == |el|::ELF_LOADER_OK && p_ac_x64.path_len == 3u64);
+    require_true(p_ab_arm.error == |el|::ELF_LOADER_OK && p_ab_arm.target == |tp|::PROFILE_LINUX_ARM64);
+
+    let def_x64: |el|::NormalizedElfInterpreterPlan = |el|::declared_elf_interpreter_default(|tp|::PROFILE_LINUX_X64);
+    let def_arm: |el|::NormalizedElfInterpreterPlan = |el|::declared_elf_interpreter_default(|tp|::PROFILE_LINUX_ARM64);
+    let def_mac: |el|::NormalizedElfInterpreterPlan = |el|::declared_elf_interpreter_default(|tp|::PROFILE_MACOS_ARM64);
+    require_true(def_x64.error == |el|::ELF_LOADER_OK && def_arm.error == |el|::ELF_LOADER_OK && def_mac.error == |el|::ELF_LOADER_ERR_UNSUPPORTED_TARGET);
+    require_true(|tp|::bytes_eq(|el|::declared_elf_interpreter_default_path(|tp|::PROFILE_LINUX_X64), "/lib64/ld-linux-x86-64.so.2"));
+    require_true(|tp|::bytes_eq(|el|::declared_elf_interpreter_default_path(|tp|::PROFILE_LINUX_ARM64), "/lib/ld-linux-aarch64.so.1"));
+}
+
+machine test_target_semantics(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    check_address_models(@mutable bufs.enc, 0u64);
+
+    let app: |ts|::SymbolicTargetObservationApplication = |ts|::guaranteed_entry_stack_uefi_x64(@mutable bufs.enc, |tp|::PROFILE_UEFI_X64);
+    require_true(app.ok);
+    require_true(app.projection_semantics_version == 1u32);
+    require_true(app.selected_profile == |tp|::PROFILE_UEFI_X64);
+    let zero: [u8; 32] = |af|::digest32_zero();
+    require_true(!|af|::digest32_eq(@app.compatibility_commitment, @zero));
+    require_true(|ts|::application_matches_exact_uefi_x64(@mutable bufs.enc, @app));
+
+    let bad_app: |ts|::SymbolicTargetObservationApplication = |ts|::guaranteed_entry_stack_uefi_x64(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64);
+    require_true(!bad_app.ok && bad_app.selected_profile == |tp|::PROFILE_LINUX_X64 && bad_app.required_profile == |tp|::PROFILE_UEFI_X64);
+
+    mutable t_ver: |ts|::SymbolicTargetObservationApplication = app;
+    t_ver.projection_semantics_version = 2u32;
+    require_true(!|ts|::application_matches_exact_uefi_x64(@mutable bufs.enc, @t_ver));
+
+    mutable t_commit: |ts|::SymbolicTargetObservationApplication = app;
+    t_commit.compatibility_commitment[0u64] = t_commit.compatibility_commitment[0u64] ^ 1u8;
+    require_true(!|ts|::application_matches_exact_uefi_x64(@mutable bufs.enc, @t_commit));
+
+    let g: |ts|::TargetEntryStackGuarantee = |ts|::close_guaranteed_entry_stack_uefi_x64(@mutable bufs.enc, |tp|::PROFILE_UEFI_X64);
+    require_true(g.ok);
+    require_true(|ts|::guarantee_matches_exact_uefi_x64(@mutable bufs.enc, @g));
+    require_true(g.guaranteed_available_bytes == 131072u64);
+    require_true(g.required_alignment == 16u64);
+    require_true(g.admission_reserve_bytes == 4096u64);
+    require_true(!|af|::digest32_eq(@g.compatibility_commitment, @g.application.compatibility_commitment));
+    require_true(!|af|::digest32_eq(@g.compatibility_commitment, @zero));
+
+    let avail: u64 = 131072u64 - 4096u64;
+    require_true(|ts|::guarantee_admits_demand(@g, avail, 16u64));
+    require_true(!|ts|::guarantee_admits_demand(@g, avail + 1u64, 16u64));
+    require_true(!|ts|::guarantee_admits_demand(@g, 18446744073709551615u64, 16u64));
+    require_true(!|ts|::guarantee_admits_demand(@g, 0u64, 32u64));
+    require_true(!|ts|::guarantee_admits_demand(@g, 0u64, 0u64));
+    mutable zero_align_g: |ts|::TargetEntryStackGuarantee = g;
+    zero_align_g.required_alignment = 0u64;
+    require_true(!|ts|::guarantee_admits_demand(@zero_align_g, 0u64, 16u64));
+
+    // Invalid guarantee (`ok == false`) must never admit even a zero-byte demand.
+    let bad_g: |ts|::TargetEntryStackGuarantee = |ts|::close_guaranteed_entry_stack_uefi_x64(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64);
+    require_true(!bad_g.ok && !|ts|::guarantee_admits_demand(@bad_g, 0u64, 16u64));
+
+    mutable t_bytes: |ts|::TargetEntryStackGuarantee = g;
+    t_bytes.guaranteed_available_bytes = 131073u64;
+    require_true(!|ts|::guarantee_matches_exact_uefi_x64(@mutable bufs.enc, @t_bytes));
+
+    machine check_address_models(
+        enc: @mutable |dde|::DomainDigestEncoder,
+        profile_index: u64
+    )
+        requires profile_index <= 15u64
+        crashes? Trap
+        terminates by 15u64 - profile_index
+    {
+        transition profile_index < 15u64 {
+            true -> {
+                let p: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
+                let expected: |tp|::OptU32 = |tp|::profile_address_bits(p);
+                let closed: |ts|::TargetAddressModel = |ts|::close_address_model(enc, p);
+                require_true(closed.valid == expected.some);
+                verify_closed(closed, expected);
+                check_address_models(enc, profile_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine verify_closed(
+        closed: |ts|::TargetAddressModel,
+        expected: |tp|::OptU32
+    )
+        crashes? Trap
+    {
+        transition closed.valid {
+            true -> {
+                let zero: [u8; 32] = |af|::digest32_zero();
+                require_true((closed.carrier_bits as u32) == expected.value);
+                require_true(closed.semantics_version == 1u32);
+                require_true(!|af|::digest32_eq(@closed.commitment, @zero));
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine test_foreign_locator(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    // Windows PE by-name imports bind their physical coordinates.
+    let pe: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_name(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_X64, "kernel32.dll", "WriteFile");
+    require_true(pe.error == |fl|::FOREIGN_LOC_OK);
+    let zero_digest: [u8; 32] = |af|::digest32_zero();
+    let expected_pe: [u8; 32] = [
+        49u8,
+        57u8,
+        42u8,
+        95u8,
+        78u8,
+        151u8,
+        27u8,
+        85u8,
+        219u8,
+        61u8,
+        255u8,
+        84u8,
+        28u8,
+        237u8,
+        217u8,
+        99u8,
+        179u8,
+        15u8,
+        77u8,
+        153u8,
+        26u8,
+        67u8,
+        29u8,
+        248u8,
+        105u8,
+        214u8,
+        172u8,
+        207u8,
+        95u8,
+        75u8,
+        83u8,
+        0u8
+    ];
+    require_true(|af|::digest32_eq(@pe.identity_digest, @expected_pe));
+
+    // UEFI is COFF but does NOT import through PE.
+    let pe_uefi: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_name(@mutable bufs.enc, |tp|::PROFILE_UEFI_X64, "kernel32.dll", "WriteFile");
+    require_true(pe_uefi.error == |fl|::FOREIGN_LOC_ERR_UNSUPPORTED_TARGET);
+
+    // PE ordinal zero rejects; non-zero ordinal succeeds.
+    let ord0: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_ordinal(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_X64, "user32.dll", 0u16);
+    require_true(ord0.error == |fl|::FOREIGN_LOC_ERR_ZERO_PE_ORDINAL);
+    let ord17: |fl|::NormalizedForeignLocator = |fl|::normalize_pe_by_ordinal(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_ARM64, "user32.dll", 17u16);
+    require_true(ord17.error == |fl|::FOREIGN_LOC_OK && ord17.ordinal == 17u16);
+
+    // ELF versioned works on Linux x64/arm64 and rejects empty/NUL coordinates.
+    let elf_ok: |fl|::NormalizedForeignLocator = |fl|::normalize_elf_versioned(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, "libc.so.6", "memcpy", "GLIBC_2.14");
+    require_true(elf_ok.error == |fl|::FOREIGN_LOC_OK && !|af|::digest32_eq(@elf_ok.identity_digest, @zero_digest));
+    let elf_empty: |fl|::NormalizedForeignLocator = |fl|::normalize_elf_versioned(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, "libc.so.6", "", "GLIBC_2.14");
+    require_true(elf_empty.error == |fl|::FOREIGN_LOC_ERR_EMPTY_COORDINATE && elf_empty.coordinate == |fl|::COORD_SYMBOL);
+
+    // Mach-O retains non-UTF-8 raw bytes and distinguishes macos_arm64 vs macos_x86_64.
+    let raw_sym: [u8; 4] = [95u8, 255u8, 120u8, 121u8];
+    let mac_arm: |fl|::NormalizedForeignLocator = |fl|::normalize_macho_dylib_symbol(
+        @mutable bufs.enc,
+        |tp|::PROFILE_MACOS_ARM64,
+        "/usr/lib/libSystem.B.dylib",
+        @raw_sym[..]
+    );
+    let mac_x64: |fl|::NormalizedForeignLocator = |fl|::normalize_macho_dylib_symbol(
+        @mutable bufs.enc,
+        |tp|::PROFILE_MACOS_X64,
+        "/usr/lib/libSystem.B.dylib",
+        @raw_sym[..]
+    );
+    require_true(mac_arm.error == |fl|::FOREIGN_LOC_OK && mac_x64.error == |fl|::FOREIGN_LOC_OK);
+    require_true(!|af|::digest32_eq(@mac_arm.identity_digest, @mac_x64.identity_digest));
+
+    // Wasm imports require valid UTF-8 and Wasm targets.
+    let wasm_ok: |fl|::NormalizedForeignLocator = |fl|::normalize_wasm_import(
+        @mutable bufs.enc,
+        |tp|::PROFILE_WASM32_WASI,
+        "wasi_snapshot_preview1",
+        "fd_write"
+    );
+    require_true(wasm_ok.error == |fl|::FOREIGN_LOC_OK);
+    let bad_utf8: [u8; 2] = [0xc0u8, 0xafu8]; // overlong slash
+    let wasm_bad: |fl|::NormalizedForeignLocator = |fl|::normalize_wasm_import(@mutable bufs.enc, |tp|::PROFILE_WASM32_WASI, @bad_utf8[..], "fd_write");
+    require_true(wasm_bad.error == |fl|::FOREIGN_LOC_ERR_INVALID_UTF8 && wasm_bad.coordinate == |fl|::COORD_MODULE);
+
+    // Evaluated syscall identity binds target and number and rejects invalid target profiles.
+    let sc_x64_60: |fl|::Digest32Result = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, 60u32);
+    let sc_x64_61: |fl|::Digest32Result = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, 61u32);
+    let sc_arm_60: |fl|::Digest32Result = |fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, |tp|::PROFILE_LINUX_ARM64, 60u32);
+    require_true(sc_x64_60.ok && sc_x64_61.ok && sc_arm_60.ok);
+    require_true(!|af|::digest32_eq(@sc_x64_60.digest, @sc_x64_61.digest));
+    require_true(!|af|::digest32_eq(@sc_x64_60.digest, @sc_arm_60.digest));
+    require_true(!|fl|::evaluated_syscall_identity_digest(@mutable bufs.enc, 99u8, 60u32).ok);
+}
+
+machine test_component_locator(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    let slot: [u8; 32] = [
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8,
+        7u8
+    ];
+    let loc_x64: |cl|::NormalizedComponentLocator = |cl|::component_locator_for_image(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_X64, "component bytes", slot);
+    let loc_arm: |cl|::NormalizedComponentLocator = |cl|::component_locator_for_image(@mutable bufs.enc, |tp|::PROFILE_WINDOWS_ARM64, "component bytes", slot);
+    let loc_uefi: |cl|::NormalizedComponentLocator = |cl|::component_locator_for_image(@mutable bufs.enc, |tp|::PROFILE_UEFI_X64, "component bytes", slot);
+    require_true(loc_x64.error == |cl|::COMP_LOC_OK && loc_arm.error == |cl|::COMP_LOC_OK);
+    require_true(loc_uefi.error == |cl|::COMP_LOC_ERR_UNSUPPORTED_TARGET);
+    require_true(!|af|::digest32_eq(@loc_x64.identity_digest, @loc_arm.identity_digest));
+
+    // Zero commitment rejects.
+    let zero_loc: |cl|::NormalizedComponentLocator = |cl|::component_locator_new(@mutable bufs.enc, |tp|::PROFILE_LINUX_X64, |af|::digest32_zero(), slot);
+    require_true(zero_loc.error == |cl|::COMP_LOC_ERR_ZERO_COMMITMENT);
+
+    // Image filename formatting (`libomega-component-<64hex>.dll`, len 87) and negative twins.
+    let fn_res: |cb|::WriteResult = |cl|::component_locator_format_image_filename(@loc_x64, @mutable bufs.out_buf[..]);
+    require_true(fn_res.ok && fn_res.next_pos == 87u64);
+    require_true(|tp|::bytes_eq(@bufs.out_buf[0u64..19u64], "libomega-component-"));
+    require_true(|tp|::bytes_eq(@bufs.out_buf[83u64..87u64], ".dll"));
+    require_true(|cl|::component_locator_image_suffix(99u8).length == 0u64);
+    require_true(!|cl|::component_locator_format_image_filename(@loc_uefi, @mutable bufs.out_buf[..]).ok);
+    require_true(!|cl|::component_locator_format_image_filename(@zero_loc, @mutable bufs.out_buf[..]).ok);
+
+    // Export symbol formatting (`__omega_slot_<64hex>`, len 77) and negative twins.
+    let sym_res: |cb|::WriteResult = |cl|::component_locator_format_export_symbol(@loc_x64, @mutable bufs.out_buf[..]);
+    require_true(sym_res.ok && sym_res.next_pos == 77u64);
+    require_true(|tp|::bytes_eq(@bufs.out_buf[0u64..13u64], "__omega_slot_"));
+    require_true(!|cl|::component_locator_format_export_symbol(@loc_uefi, @mutable bufs.out_buf[..]).ok);
+    require_true(!|cl|::component_locator_format_export_symbol(@zero_loc, @mutable bufs.out_buf[..]).ok);
+
+    // Export slot digest distinguishes vocabulary.
+    let s1: [u8; 32] = |cl|::component_export_slot(@mutable bufs.enc, 1u16, @slot, @slot);
+    let s2: [u8; 32] = |cl|::component_export_slot(@mutable bufs.enc, 2u16, @slot, @slot);
+    require_true(!|af|::digest32_eq(@s1, @s2));
+}
+
+machine test_float_realization(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    // All 104 canonical float operations classify on hosted targets.
+    check_all_ops(|tp|::PROFILE_LINUX_X64, 0u64);
+    check_all_ops(|tp|::PROFILE_LINUX_ARM64, 0u64);
+    check_all_ops(|tp|::PROFILE_WASM32_WASI, 0u64);
+
+    // Directed FMA rejected on x86-64, admitted on ARM64 with directed-rounding-restored.
+    let dir_fma_x64: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(
+        |tp|::PROFILE_LINUX_X64,
+        "F64::fused_multiply_add_toward_zero(named(name(f64)))"
+    );
+    require_true(dir_fma_x64.kind == |fr|::FLOAT_REAL_UNSUPPORTED && dir_fma_x64.constraint == |fr|::FLOAT_CONSTRAINT_X86_FMA_NEAREST_ONLY);
+
+    let dir_fma_arm: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(
+        |tp|::PROFILE_LINUX_ARM64,
+        "F64::fused_multiply_add_toward_zero(named(name(f64)))"
+    );
+    require_true(dir_fma_arm.kind == |fr|::FLOAT_REAL_CATALOG_INTRINSIC && dir_fma_arm.isa == |fr|::FLOAT_ISA_BASELINE && dir_fma_arm.controls == |fr|::FLOAT_CTRL_DIRECTED_RESTORED);
+
+    // multiply_then_add uses checked Omega software machines on all hosted targets.
+    let mta_f32: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_WASM32_WASI, "F32::multiply_then_add");
+    require_true(mta_f32.kind == |fr|::FLOAT_REAL_CHECKED_MACHINE && mta_f32.checked_machine == |fr|::CHECKED_FLOAT_MUL_THEN_ADD_F32);
+    let mta_f64: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_WINDOWS_X64, "F64::multiply_then_add");
+    require_true(mta_f64.kind == |fr|::FLOAT_REAL_CHECKED_MACHINE && mta_f64.checked_machine == |fr|::CHECKED_FLOAT_MUL_THEN_ADD_F64);
+
+    // x86-64 nearest FMA requires AVX+FMA3; Wasm rejects FMA and directed rounding.
+    let fma_win: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_WINDOWS_X64, "F32::fused_multiply_add");
+    require_true(fma_win.kind == |fr|::FLOAT_REAL_CATALOG_INTRINSIC && fma_win.isa == |fr|::FLOAT_ISA_X86_AVX_FMA3 && fma_win.controls == |fr|::FLOAT_CTRL_CANONICAL);
+    let fma_wasm: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_WASM64_WASI, "F32::fused_multiply_add");
+    require_true(fma_wasm.kind == |fr|::FLOAT_REAL_UNSUPPORTED && fma_wasm.constraint == |fr|::FLOAT_CONSTRAINT_WASM_NO_FMA);
+    let div_dir_wasm: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_WASM64_WASI, "F64::divide_toward_zero");
+    require_true(div_dir_wasm.kind == |fr|::FLOAT_REAL_UNSUPPORTED && div_dir_wasm.constraint == |fr|::FLOAT_CONSTRAINT_WASM_NEAREST_ONLY);
+
+    // Unknown requirement returns NONE.
+    let unknown: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization(|tp|::PROFILE_LINUX_X64, "FloatNativeOperations");
+    require_true(unknown.kind == |fr|::FLOAT_REAL_NONE);
+
+    machine check_all_ops(
+        profile: u8,
+        operation_index: u64
+    )
+        requires operation_index <= |fops|::CANONICAL_FLOAT_OPERATION_COUNT
+        crashes? Trap
+        terminates by |fops|::CANONICAL_FLOAT_OPERATION_COUNT - operation_index
+    {
+        transition operation_index < |fops|::CANONICAL_FLOAT_OPERATION_COUNT {
+            true -> {
+                let r: |fr|::CanonicalFloatRealization = |fr|::canonical_float_realization_by_index(profile, operation_index);
+                require_true(r.kind != |fr|::FLOAT_REAL_NONE);
+                check_all_ops(profile, operation_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine test_simd_features(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    // Every single one of the 312 packed primitives declares non-empty x86-64 and AArch64 requirements.
+    require_true(|sf|::PACKED_PRIMITIVE_COUNT == 312u64);
+    check_all_primitives(0u64);
+
+    let sse2: |xf|::X86FeatureSet = |xf|::x86_set_baseline();
+    let avx2: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX2);
+    let avx512: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX512F);
+    let fma3: |xf|::X86FeatureSet = |xf|::x86_set_from_feature(|xf|::X86_FEAT_FMA3);
+    let avx2_fma: |xf|::X86FeatureSet = |xf|::x86_set_union(avx2, fma3);
+
+    require_true(|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_WRAPPING_ADD_U8X16, sse2)));
+    let miss_shuf: |xf|::X86FeatureSet = |sf|::check_packed_primitive_missing_x86(|sf|::PRIM_SHUFFLE_BYTES_U8X16, sse2);
+    require_true(|xf|::x86_set_contains(miss_shuf, |xf|::X86_FEAT_SSE3) && |xf|::x86_set_contains(miss_shuf, |xf|::X86_FEAT_SSSE3));
+    require_true(|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_SHUFFLE_BYTES_U8X16, avx2)));
+    let miss_fma: |xf|::X86FeatureSet = |sf|::check_packed_primitive_missing_x86(|sf|::PRIM_FMA_F32X4, avx2);
+    require_true(miss_fma.bits == fma3.bits);
+    require_true(|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_FMA_F32X8, avx2_fma)));
+    require_true(|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_FMA_F32X8, avx512)));
+    // vextracti128_low_u8x32 is a 256-bit AVX2 primitive even though its result is 128 bits.
+    require_true(!|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_LOW_HALF_U8X32, sse2)));
+    require_true(|xf|::x86_set_is_empty(|sf|::check_packed_primitive_missing_x86(|sf|::PRIM_LOW_HALF_U8X32, avx2)));
+    require_true(!|sf|::check_packed_primitive_for_profile_baseline(|tp|::PROFILE_LINUX_X64, |sf|::PACKED_PRIMITIVE_COUNT));
+    let miss_clmul: |xf|::X86FeatureSet = |sf|::check_packed_primitive_missing_x86(|sf|::PRIM_CLMUL_STEP_U64X2, avx512);
+    require_true(miss_clmul.bits == |xf|::x86_feature_bit(|xf|::X86_FEAT_PCLMULQDQ));
+
+    // AArch64 profile baselines distinguish LinuxArm64 from MacosArm64.
+    require_true(!|sf|::check_packed_primitive_for_profile_baseline(|tp|::PROFILE_LINUX_ARM64, |sf|::PRIM_UDOT_U8X16_TO_U32X4));
+    require_true(|sf|::check_packed_primitive_for_profile_baseline(|tp|::PROFILE_MACOS_ARM64, |sf|::PRIM_UDOT_U8X16_TO_U32X4));
+    require_true(|sf|::check_packed_primitive_for_profile_baseline(|tp|::PROFILE_MACOS_ARM64, |sf|::PRIM_CLMUL_STEP_U64X2));
+    require_true(|sf|::check_packed_primitive_for_profile_baseline(|tp|::PROFILE_WINDOWS_X64, |sf|::PRIM_WRAPPING_ADD_U8X16));
+    require_true(!|sf|::check_packed_primitive_for_profile_baseline(|tp|::PROFILE_WINDOWS_X64, |sf|::PRIM_FMA_F32X8));
+
+    // Structured Rust-parity checks distinguish valid primitives from out-of-bounds indices.
+    let x86_ok_res: |sf|::X86PackedPrimitiveCheckResult = |sf|::check_packed_primitive_for_x86(|sf|::PRIM_WRAPPING_ADD_U8X16, sse2);
+    require_true(x86_ok_res.ok && x86_ok_res.valid_primitive && |xf|::x86_set_is_empty(x86_ok_res.missing));
+    let x86_miss_res: |sf|::X86PackedPrimitiveCheckResult = |sf|::check_packed_primitive_for_x86(|sf|::PRIM_FMA_F32X4, avx2);
+    require_true(!x86_miss_res.ok && x86_miss_res.valid_primitive && x86_miss_res.missing.bits == fma3.bits);
+
+    let arm_base: |af|::Aarch64FeatureSet = |af|::aarch64_set_baseline();
+    let arm_ok_res: |sf|::Aarch64PackedPrimitiveCheckResult = |sf|::check_packed_primitive_for_aarch64(|sf|::PRIM_WRAPPING_ADD_U8X16, arm_base);
+    require_true(arm_ok_res.ok && arm_ok_res.valid_primitive && |af|::aarch64_set_is_empty(arm_ok_res.missing));
+    let arm_miss_res: |sf|::Aarch64PackedPrimitiveCheckResult = |sf|::check_packed_primitive_for_aarch64(|sf|::PRIM_UDOT_U8X16_TO_U32X4, arm_base);
+    require_true(!arm_miss_res.ok && arm_miss_res.valid_primitive && arm_miss_res.missing.bits == |af|::aarch64_feature_bit(|af|::AARCH64_FEAT_DOT_PROD));
+
+    // Out-of-bounds primitive indices fail closed for both missing-set and structured checks, even with all features enabled.
+    check_oob_packed_primitive(312u64);
+    check_oob_packed_primitive(313u64);
+    check_oob_packed_primitive(18446744073709551615u64);
+
+    machine check_oob_packed_primitive(
+        oob_index: u64
+    )
+        crashes? Trap
+    {
+        let empty_x86: |xf|::X86FeatureSet = |xf|::x86_set_empty();
+        let all_x86: |xf|::X86FeatureSet = |xf|::X86FeatureSet { bits: 524287u32 };
+        let empty_arm: |af|::Aarch64FeatureSet = |af|::aarch64_set_empty();
+        let all_arm: |af|::Aarch64FeatureSet = |af|::Aarch64FeatureSet { bits: 31u32 };
+
+        let miss_x86_empty: |xf|::X86FeatureSet = |sf|::check_packed_primitive_missing_x86(oob_index, empty_x86);
+        let miss_x86_all: |xf|::X86FeatureSet = |sf|::check_packed_primitive_missing_x86(oob_index, all_x86);
+        require_true(!|xf|::x86_set_is_empty(miss_x86_empty) && miss_x86_empty.bits == 524287u32);
+        require_true(!|xf|::x86_set_is_empty(miss_x86_all) && miss_x86_all.bits == 524287u32);
+
+        let miss_arm_empty: |af|::Aarch64FeatureSet = |sf|::check_packed_primitive_missing_aarch64(oob_index, empty_arm);
+        let miss_arm_all: |af|::Aarch64FeatureSet = |sf|::check_packed_primitive_missing_aarch64(oob_index, all_arm);
+        require_true(!|af|::aarch64_set_is_empty(miss_arm_empty) && miss_arm_empty.bits == 31u32);
+        require_true(!|af|::aarch64_set_is_empty(miss_arm_all) && miss_arm_all.bits == 31u32);
+
+        let chk_x86_empty: |sf|::X86PackedPrimitiveCheckResult = |sf|::check_packed_primitive_for_x86(oob_index, empty_x86);
+        let chk_x86_all: |sf|::X86PackedPrimitiveCheckResult = |sf|::check_packed_primitive_for_x86(oob_index, all_x86);
+        require_true(!chk_x86_empty.ok && !chk_x86_empty.valid_primitive);
+        require_true(!chk_x86_all.ok && !chk_x86_all.valid_primitive);
+
+        let chk_arm_empty: |sf|::Aarch64PackedPrimitiveCheckResult = |sf|::check_packed_primitive_for_aarch64(oob_index, empty_arm);
+        let chk_arm_all: |sf|::Aarch64PackedPrimitiveCheckResult = |sf|::check_packed_primitive_for_aarch64(oob_index, all_arm);
+        require_true(!chk_arm_empty.ok && !chk_arm_empty.valid_primitive);
+        require_true(!chk_arm_all.ok && !chk_arm_all.valid_primitive);
+    }
+
+    machine check_all_primitives(
+        primitive_index: u64
+    )
+        requires primitive_index <= |sf|::PACKED_PRIMITIVE_COUNT
+        crashes? Trap
+        terminates by |sf|::PACKED_PRIMITIVE_COUNT - primitive_index
+    {
+        transition primitive_index < |sf|::PACKED_PRIMITIVE_COUNT {
+            true -> {
+                let req: |sf|::SimdTargetFeatureRequirement = |sf|::packed_primitive_features(primitive_index);
+                require_true(req.valid);
+                require_true(!|xf|::x86_set_is_empty(req.x86_64));
+                require_true(!|af|::aarch64_set_is_empty(req.aarch64));
+                require_true(|xf|::x86_set_contains(|xf|::x86_set_with_implied(req.x86_64), |xf|::X86_FEAT_SSE2));
+                require_true(|af|::aarch64_set_contains(|af|::aarch64_set_with_implied(req.aarch64), |af|::AARCH64_FEAT_NEON));
+                check_all_primitives(primitive_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine test_image_request_and_entry_contract(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    // Image metadata settlement: subsystem mismatch, identifier mismatch, macOS GUI adoption/missing.
+    let s_sub: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(
+        |ir|::IMAGE_REQ_DIRECT,
+        2u16,
+        false,
+        "",
+        |tp|::target_windows_x64(),
+        |tp|::INTENT_CONSOLE,
+        3u16,
+        false,
+        ""
+    );
+    require_true(s_sub.error == |ir|::IMAGE_META_ERR_SUBSYSTEM_MISMATCH);
+
+    let s_id_bad: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(
+        |ir|::IMAGE_REQ_DIRECT,
+        3u16,
+        true,
+        "org.a.one",
+        |tp|::target_macos_arm64(),
+        |tp|::INTENT_GUI,
+        3u16,
+        true,
+        "org.a.two"
+    );
+    require_true(s_id_bad.error == |ir|::IMAGE_META_ERR_IDENTIFIER_MISMATCH);
+
+    let s_gui_miss: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(
+        |ir|::IMAGE_REQ_DIRECT,
+        3u16,
+        false,
+        "",
+        |tp|::target_macos_arm64(),
+        |tp|::INTENT_GUI,
+        3u16,
+        false,
+        ""
+    );
+    require_true(s_gui_miss.error == |ir|::IMAGE_META_ERR_MISSING_GUI_IDENTIFIER);
+
+    let s_gui_adopt: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(
+        |ir|::IMAGE_REQ_DIRECT,
+        3u16,
+        false,
+        "",
+        |tp|::target_macos_arm64(),
+        |tp|::INTENT_GUI,
+        3u16,
+        true,
+        "org.cathedral.demo"
+    );
+    require_true(s_gui_adopt.error == |ir|::IMAGE_META_OK && s_gui_adopt.adopted_authored_identifier);
+
+    let s_bad_req: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(
+        99u8,
+        3u16,
+        false,
+        "",
+        |tp|::target_linux_x64(),
+        |tp|::INTENT_CONSOLE,
+        3u16,
+        false,
+        ""
+    );
+    require_true(s_bad_req.error == |ir|::IMAGE_META_ERR_INVALID_REQUEST);
+    let s_bad_intent: |ir|::ImageMetadataSettlement = |ir|::settle_application_metadata(
+        |ir|::IMAGE_REQ_DIRECT,
+        3u16,
+        false,
+        "",
+        |tp|::target_linux_x64(),
+        99u8,
+        3u16,
+        false,
+        ""
+    );
+    require_true(s_bad_intent.error == |ir|::IMAGE_META_ERR_INVALID_REQUEST);
+
+    // Entry contract digest computation & tamper rejection across all 12 packages.
+    let sample_src: @[u8] = "machine enter() {}";
+    let d_lin: |ec|::EntryContractDigest = |ec|::entry_contract_digest_for_source(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src);
+    let d_arm: |ec|::EntryContractDigest = |ec|::entry_contract_digest_for_source(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_ARM64, sample_src);
+    require_true(d_lin.valid && d_arm.valid);
+    require_true(!|af|::digest32_eq(@d_lin.bytes, @d_arm.bytes));
+    require_true(|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src, @d_lin.bytes));
+    mutable tampered: [u8; 32] = d_lin.bytes;
+    tampered[31u64] = tampered[31u64] ^ 1u8;
+    require_true(!|ec|::verify_entry_contract_digest(@mutable bufs.enc, |ec|::ENTRY_PKG_LINUX_X64, sample_src, @tampered));
+}
+
+machine test_target_contract_sources(
+    _bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    let first: @[u8] = |ec|::contract_source(0);
+    require_true(|tp|::bytes_eq(first, |ec|::entry_pkg_relative_source(|ec|::ENTRY_PKG_UEFI_X64)));
+    walk(0);
+
+    machine walk(
+        i: u64
+    )
+        requires i <= |ec|::CONTRACT_SOURCE_COUNT
+        crashes? Trap
+        terminates by |ec|::CONTRACT_SOURCE_COUNT - i
+    {
+        let path: @[u8] = |ec|::contract_source(i);
+        transition i < |ec|::CONTRACT_SOURCE_COUNT {
+            true -> {
+                require_true(path.length > 0 && unique(path, i));
+                walk(i + 1)
+            },
+            _ -> require_true(path.length == 0)
+        }
+    }
+
+    machine unique(
+        path: @[u8],
+        before: u64
+    ) -> bool
+        terminates by before
+    {
+        transition before > 0 {
+            true ->
+                match |tp|::bytes_eq(path, |ec|::contract_source(before - 1)) {
+                    true -> false,
+                    _ -> unique(path, before - 1)
+                },
+            _ -> true
+        }
+    }
+}
+
+machine test_cpu_feature_policies(
+    bufs: @mutable TargetTestBufs
+)
+    satisfies TargetTests::run
+    crashes? Trap
+{
+    let x86_avx2: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_AVX2);
+    let x86_avx512f: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_AVX512F);
+    let x86_avx512bw: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_AVX512BW);
+    let x86_pclmul: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_PCLMULQDQ);
+    let x86_sse2: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_SSE2);
+    let x86_ssse3: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_SSSE3);
+    let x86_avx: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_AVX);
+    let x86_sse41: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(|xf|::X86_FEAT_SSE4_1);
+    let arm_neon: |cfp|::CpuFeature = |cfp|::cpu_feature_aarch64(|af|::AARCH64_FEAT_NEON);
+    let arm_dotprod: |cfp|::CpuFeature = |cfp|::cpu_feature_aarch64(|af|::AARCH64_FEAT_DOT_PROD);
+
+    // 1. Query resolution folds policy and uses only the supplied runtime features.
+    let overrides_basic: [|cfp|::CpuFeatureOverride; 2] = [
+        |cfp|::cpu_feature_override(x86_avx2, |cfp|::CPU_POLICY_GUARANTEED),
+        |cfp|::cpu_feature_override(x86_avx512f, |cfp|::CPU_POLICY_DISABLED)
+    ];
+    let basic_result: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(
+        |tp|::PROFILE_LINUX_X64,
+        |xf|::x86_set_empty(),
+        @overrides_basic[..]
+    );
+    require_true(basic_result.error == |cfp|::CPU_POLICY_ERR_NONE && basic_result.policies.architecture == |cfp|::CPU_ARCH_X86_64);
+
+    let empty_runtime: |cfp|::CpuFeatureSet = |cfp|::cpu_feature_set_x86(|xf|::x86_set_empty());
+    let available_tags: [u8; 2] = [|xf|::X86_FEAT_AVX512F, |xf|::X86_FEAT_PCLMULQDQ];
+    let available_runtime: |cfp|::CpuFeatureSet = |cfp|::cpu_feature_set_x86(|xf|::x86_set_from_slice(@available_tags[..]));
+    let missing_runtime: |cfp|::CpuFeatureSet = |cfp|::cpu_feature_set_none();
+    let foreign_runtime: |cfp|::CpuFeatureSet = |cfp|::cpu_feature_set_aarch64(|af|::aarch64_set_empty());
+
+    let sup_guaranteed: |cfp|::OptBool = |cfp|::target_cpu_feature_supports(basic_result.policies, x86_avx2, empty_runtime);
+    require_true(sup_guaranteed.some && sup_guaranteed.value);
+    let sup_disabled: |cfp|::OptBool = |cfp|::target_cpu_feature_supports(basic_result.policies, x86_avx512f, available_runtime);
+    require_true(sup_disabled.some && !sup_disabled.value);
+    let sup_runtime_yes: |cfp|::OptBool = |cfp|::target_cpu_feature_supports(basic_result.policies, x86_pclmul, available_runtime);
+    require_true(sup_runtime_yes.some && sup_runtime_yes.value);
+    let sup_runtime_no: |cfp|::OptBool = |cfp|::target_cpu_feature_supports(basic_result.policies, x86_pclmul, empty_runtime);
+    require_true(sup_runtime_no.some && !sup_runtime_no.value);
+    let sup_runtime_none: |cfp|::OptBool = |cfp|::target_cpu_feature_supports(basic_result.policies, x86_pclmul, missing_runtime);
+    require_true(!sup_runtime_none.some);
+    let sup_runtime_foreign: |cfp|::OptBool = |cfp|::target_cpu_feature_supports(basic_result.policies, x86_pclmul, foreign_runtime);
+    require_true(!sup_runtime_foreign.some);
+
+    // 2. Target baseline and three policy states are distinct (including transitive disable).
+    require_true(|cfp|::target_cpu_feature_policy(basic_result.policies, x86_sse2) == |cfp|::CPU_POLICY_GUARANTEED);
+    require_true(|cfp|::target_cpu_feature_policy(basic_result.policies, x86_ssse3) == |cfp|::CPU_POLICY_GUARANTEED);
+    require_true(|cfp|::target_cpu_feature_policy(basic_result.policies, x86_avx) == |cfp|::CPU_POLICY_GUARANTEED);
+    require_true(|cfp|::target_cpu_feature_policy(basic_result.policies, x86_avx512bw) == |cfp|::CPU_POLICY_DISABLED);
+    require_true(|cfp|::target_cpu_feature_policy(basic_result.policies, x86_pclmul) == |cfp|::CPU_POLICY_RUNTIME);
+    require_true(|cfp|::target_cpu_feature_policy(basic_result.policies, arm_neon) == |cfp|::CPU_POLICY_NONE);
+
+    // 3. Refuse a guarantee with a disabled prerequisite.
+    let overrides_conflict: [|cfp|::CpuFeatureOverride; 2] = [
+        |cfp|::cpu_feature_override(x86_avx2, |cfp|::CPU_POLICY_GUARANTEED),
+        |cfp|::cpu_feature_override(x86_sse41, |cfp|::CPU_POLICY_DISABLED)
+    ];
+    let conflict_result: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(
+        |tp|::PROFILE_LINUX_X64,
+        |xf|::x86_set_empty(),
+        @overrides_conflict[..]
+    );
+    require_true(conflict_result.error == |cfp|::CPU_POLICY_ERR_CONFLICT && |cfp|::cpu_feature_eq(conflict_result.conflict_feature, x86_sse41));
+
+    // 4. AArch64 LinuxArm64 can disable its default NEON feature; MacosArm64 conflicts because baseline guarantees DotProd/Pmull/Sha3.
+    let overrides_disable_neon: [|cfp|::CpuFeatureOverride; 1] = [|cfp|::cpu_feature_override(arm_neon, |cfp|::CPU_POLICY_DISABLED)];
+    let arm_disable_result: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(
+        |tp|::PROFILE_LINUX_ARM64,
+        |xf|::x86_set_empty(),
+        @overrides_disable_neon[..]
+    );
+    require_true(arm_disable_result.error == |cfp|::CPU_POLICY_ERR_NONE && arm_disable_result.policies.architecture == |cfp|::CPU_ARCH_AARCH64);
+    require_true(|cfp|::target_cpu_feature_policy(arm_disable_result.policies, arm_neon) == |cfp|::CPU_POLICY_DISABLED);
+    require_true(|cfp|::target_cpu_feature_policy(arm_disable_result.policies, arm_dotprod) == |cfp|::CPU_POLICY_DISABLED);
+
+    let mac_disable_result: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(
+        |tp|::PROFILE_MACOS_ARM64,
+        |xf|::x86_set_empty(),
+        @overrides_disable_neon[..]
+    );
+    require_true(mac_disable_result.error == |cfp|::CPU_POLICY_ERR_CONFLICT && |cfp|::cpu_feature_eq(mac_disable_result.conflict_feature, arm_neon));
+
+    // 5. Foreign architecture overrides and non-CPU profiles (Wasm32Wasi).
+    let overrides_foreign: [|cfp|::CpuFeatureOverride; 1] = [|cfp|::cpu_feature_override(x86_avx2, |cfp|::CPU_POLICY_RUNTIME)];
+    let foreign_result: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(
+        |tp|::PROFILE_LINUX_ARM64,
+        |xf|::x86_set_empty(),
+        @overrides_foreign[..]
+    );
+    require_true(foreign_result.error == |cfp|::CPU_POLICY_ERR_FOREIGN_ARCHITECTURE && |cfp|::cpu_feature_eq(foreign_result.conflict_feature, x86_avx2));
+
+    let empty_overrides: [|cfp|::CpuFeatureOverride; 0] = [];
+    let wasm_ok: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(
+        |tp|::PROFILE_WASM32_WASI,
+        |xf|::x86_set_empty(),
+        @empty_overrides[..]
+    );
+    require_true(wasm_ok.error == |cfp|::CPU_POLICY_ERR_NONE && wasm_ok.policies.architecture == |cfp|::CPU_ARCH_NONE);
+    let wasm_err: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(
+        |tp|::PROFILE_WASM32_WASI,
+        |xf|::x86_set_empty(),
+        @overrides_foreign[..]
+    );
+    require_true(wasm_err.error == |cfp|::CPU_POLICY_ERR_FOREIGN_ARCHITECTURE);
+
+    // 6. Duplicate override refusal on both x86-64 and AArch64.
+    let dup_x86: [|cfp|::CpuFeatureOverride; 2] = [
+        |cfp|::cpu_feature_override(x86_avx2, |cfp|::CPU_POLICY_GUARANTEED),
+        |cfp|::cpu_feature_override(x86_avx2, |cfp|::CPU_POLICY_RUNTIME)
+    ];
+    let dup_x86_res: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(|tp|::PROFILE_LINUX_X64, |xf|::x86_set_empty(), @dup_x86[..]);
+    require_true(dup_x86_res.error == |cfp|::CPU_POLICY_ERR_DUPLICATE_OVERRIDE && |cfp|::cpu_feature_eq(dup_x86_res.conflict_feature, x86_avx2));
+
+    let dup_arm: [|cfp|::CpuFeatureOverride; 2] = [
+        |cfp|::cpu_feature_override(arm_dotprod, |cfp|::CPU_POLICY_GUARANTEED),
+        |cfp|::cpu_feature_override(arm_dotprod, |cfp|::CPU_POLICY_DISABLED)
+    ];
+    let dup_arm_res: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(|tp|::PROFILE_LINUX_ARM64, |xf|::x86_set_empty(), @dup_arm[..]);
+    require_true(dup_arm_res.error == |cfp|::CPU_POLICY_ERR_DUPLICATE_OVERRIDE && |cfp|::cpu_feature_eq(dup_arm_res.conflict_feature, arm_dotprod));
+
+    // 7. x86_preset union + implication closure, conflict with disabled, and ignored on AArch64.
+    let disable_sse41: [|cfp|::CpuFeatureOverride; 1] = [|cfp|::cpu_feature_override(x86_sse41, |cfp|::CPU_POLICY_DISABLED)];
+    let preset_conflict: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(
+        |tp|::PROFILE_LINUX_X64,
+        |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX2),
+        @disable_sse41[..]
+    );
+    require_true(preset_conflict.error == |cfp|::CPU_POLICY_ERR_CONFLICT && |cfp|::cpu_feature_eq(preset_conflict.conflict_feature, x86_sse41));
+
+    let preset_vnni: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(
+        |tp|::PROFILE_LINUX_X64,
+        |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX_VNNI),
+        @empty_overrides[..]
+    );
+    require_true(preset_vnni.error == |cfp|::CPU_POLICY_ERR_NONE);
+    require_true(|cfp|::target_cpu_feature_policy(preset_vnni.policies, x86_avx2) == |cfp|::CPU_POLICY_GUARANTEED);
+    require_true(|cfp|::target_cpu_feature_policy(preset_vnni.policies, x86_avx) == |cfp|::CPU_POLICY_GUARANTEED);
+    require_true(|cfp|::target_cpu_feature_policy(preset_vnni.policies, x86_sse2) == |cfp|::CPU_POLICY_GUARANTEED);
+
+    let arm_ignores_x86_preset: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(
+        |tp|::PROFILE_LINUX_ARM64,
+        |xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX512_VNNI),
+        @empty_overrides[..]
+    );
+    require_true(arm_ignores_x86_preset.error == |cfp|::CPU_POLICY_ERR_NONE && arm_ignores_x86_preset.policies.architecture == |cfp|::CPU_ARCH_AARCH64);
+
+    // 8. Runtime override removes baseline feature.
+    let runtime_sse2: [|cfp|::CpuFeatureOverride; 1] = [|cfp|::cpu_feature_override(x86_sse2, |cfp|::CPU_POLICY_RUNTIME)];
+    let runtime_sse2_res: |cfp|::TargetCpuFeaturePoliciesResult = |cfp|::target_cpu_feature_policies(
+        |tp|::PROFILE_LINUX_X64,
+        |xf|::x86_set_empty(),
+        @runtime_sse2[..]
+    );
+    require_true(runtime_sse2_res.error == |cfp|::CPU_POLICY_ERR_NONE && |cfp|::target_cpu_feature_policy(runtime_sse2_res.policies, x86_sse2) == |cfp|::CPU_POLICY_RUNTIME);
+
+    // 9. New x86 features (15..=19) implication closure, source_case, and wire_tags round-trips.
+    let avx512_vnni_implied: |xf|::X86FeatureSet = |xf|::x86_set_with_implied(|xf|::x86_set_from_feature(|xf|::X86_FEAT_AVX512_VNNI));
+    require_true(|xf|::x86_set_contains(avx512_vnni_implied, |xf|::X86_FEAT_AVX512F));
+    require_true(|xf|::x86_set_contains(avx512_vnni_implied, |xf|::X86_FEAT_AVX2));
+    require_true(|xf|::x86_set_contains(avx512_vnni_implied, |xf|::X86_FEAT_FMA3));
+    require_true(|xf|::x86_set_contains(avx512_vnni_implied, |xf|::X86_FEAT_SSE2));
+    let aes_implied: |xf|::X86FeatureSet = |xf|::x86_set_with_implied(|xf|::x86_set_from_feature(|xf|::X86_FEAT_AES_NI));
+    require_true(aes_implied.bits == |xf|::x86_feature_bit(|xf|::X86_FEAT_AES_NI));
+    let sha_implied: |xf|::X86FeatureSet = |xf|::x86_set_with_implied(|xf|::x86_set_from_feature(|xf|::X86_FEAT_SHA_NI));
+    require_true(sha_implied.bits == |xf|::x86_feature_bit(|xf|::X86_FEAT_SHA_NI));
+    let cx16_implied: |xf|::X86FeatureSet = |xf|::x86_set_with_implied(|xf|::x86_set_from_feature(|xf|::X86_FEAT_COMPARE_EXCHANGE_16_BYTES));
+    require_true(cx16_implied.bits == |xf|::x86_feature_bit(|xf|::X86_FEAT_COMPARE_EXCHANGE_16_BYTES));
+
+    // Verify Fma3 source_case is "Fma" (NOT "Fma3") and all 19 x86 + 5 aarch64 features round-trip source_case and wire_tags.
+    require_true(|tp|::bytes_eq(|xf|::x86_feature_source_case(|xf|::X86_FEAT_FMA3), "Fma"));
+    require_true(|xf|::x86_feature_from_source_case("Fma") == |xf|::X86_FEAT_FMA3);
+    require_true(|xf|::x86_feature_from_source_case("Fma3") == 0u8);
+    check_all_x86_features(0u64);
+    check_all_aarch64_features(0u64);
+    require_true(!|cfp|::cpu_feature_is_valid(|cfp|::cpu_feature_from_wire_tags(2u8, 1u8)));
+    require_true(!|cfp|::cpu_feature_is_valid(|cfp|::cpu_feature_from_wire_tags(0u8, 20u8)));
+    require_true(!|cfp|::cpu_feature_is_valid(|cfp|::cpu_feature_from_wire_tags(1u8, 6u8)));
+
+    machine check_all_x86_features(
+        feature_index: u64
+    )
+        requires feature_index <= |xf|::X86_FEATURE_COUNT
+        crashes? Trap
+        terminates by |xf|::X86_FEATURE_COUNT - feature_index
+    {
+        transition feature_index < |xf|::X86_FEATURE_COUNT {
+            true -> {
+                let feature_tag: u8 = |xf|::X86_ALL_FEATURES[feature_index];
+                let feature: |cfp|::CpuFeature = |cfp|::cpu_feature_x86(feature_tag);
+                require_true(|cfp|::cpu_feature_is_valid(feature));
+                let case_name: @[u8] = |cfp|::cpu_feature_source_case(feature);
+                require_true(case_name.length > 0u64);
+                require_true(|cfp|::cpu_feature_eq(|cfp|::cpu_feature_from_source_case(|cfp|::CPU_ARCH_X86_64, case_name), feature));
+                let wire_tags: |cfp|::CpuFeatureWireTags = |cfp|::cpu_feature_wire_tags(feature);
+                require_true(wire_tags.valid && wire_tags.architecture_tag == |cfp|::CPU_WIRE_ARCH_X86_64 && wire_tags.feature_tag == feature_tag);
+                require_true(|cfp|::cpu_feature_eq(|cfp|::cpu_feature_from_wire_tags(wire_tags.architecture_tag, wire_tags.feature_tag), feature));
+                let implied_set: |cfp|::CpuFeatureSet = |cfp|::cpu_feature_implied(feature);
+                let supports_self: |cfp|::OptBool = |cfp|::cpu_feature_set_supports(implied_set, feature);
+                require_true(supports_self.some && supports_self.value);
+                check_all_x86_features(feature_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine check_all_aarch64_features(
+        feature_index: u64
+    )
+        requires feature_index <= |af|::AARCH64_FEATURE_COUNT
+        crashes? Trap
+        terminates by |af|::AARCH64_FEATURE_COUNT - feature_index
+    {
+        transition feature_index < |af|::AARCH64_FEATURE_COUNT {
+            true -> {
+                let feature_tag: u8 = |af|::AARCH64_ALL_FEATURES[feature_index];
+                let feature: |cfp|::CpuFeature = |cfp|::cpu_feature_aarch64(feature_tag);
+                require_true(|cfp|::cpu_feature_is_valid(feature));
+                let case_name: @[u8] = |cfp|::cpu_feature_source_case(feature);
+                require_true(case_name.length > 0u64);
+                require_true(|cfp|::cpu_feature_eq(|cfp|::cpu_feature_from_source_case(|cfp|::CPU_ARCH_AARCH64, case_name), feature));
+                let wire_tags: |cfp|::CpuFeatureWireTags = |cfp|::cpu_feature_wire_tags(feature);
+                require_true(wire_tags.valid && wire_tags.architecture_tag == |cfp|::CPU_WIRE_ARCH_AARCH64 && wire_tags.feature_tag == feature_tag);
+                require_true(|cfp|::cpu_feature_eq(|cfp|::cpu_feature_from_wire_tags(wire_tags.architecture_tag, wire_tags.feature_tag), feature));
+                let implied_set: |cfp|::CpuFeatureSet = |cfp|::cpu_feature_implied(feature);
+                let supports_self: |cfp|::OptBool = |cfp|::cpu_feature_set_supports(implied_set, feature);
+                require_true(supports_self.some && supports_self.value);
+                check_all_aarch64_features(feature_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}

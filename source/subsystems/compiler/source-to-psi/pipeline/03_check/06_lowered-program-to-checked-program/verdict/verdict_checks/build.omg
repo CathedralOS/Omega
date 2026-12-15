@@ -1,0 +1,15 @@
+use {omega}/build/dependency.omg;
+// Build plan for Stage 06 verdict precedence, restated-clause filtering, witness scheduling,
+// examination, affine checking, accepted closure, compilation verdicts, and diagnostics.
+
+use verdict_test.omg as test_mod;
+use examination_and_diagnostics_test.omg as exam_diag_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_verdict_checks" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/checked-output" }));
+    _ = builder.tests.group::<|test_mod|::VerdictTests::run>();
+    _ = builder.tests.group::<|exam_diag_test|::ExaminationAndDiagnosticsTests::run>();
+}

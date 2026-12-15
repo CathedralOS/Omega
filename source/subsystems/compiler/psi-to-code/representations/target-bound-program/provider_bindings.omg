@@ -1,0 +1,329 @@
+// Provider adapter rows derived from one selected provider closure.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-bound-program/provider_bindings.rs` 1:1.
+
+public const PB_OK: u32 = 0u32;
+public const PB_ERR_WRONG_SELECTION: u32 = 1u32;
+public const PB_ERR_INCOMPLETE_CUSTODY: u32 = 2u32;
+public const PB_ERR_NO_SELECTING_DECL: u32 = 3u32;
+public const PB_ERR_EMPTY_MACHINE_ID: u32 = 4u32;
+public const PB_ERR_DUPLICATE_ADAPTER: u32 = 5u32;
+public const PB_ERR_CAPACITY: u32 = 6u32;
+
+public data SelectedProviderAdapter [copy] {
+    provider_declaration_id: u32;
+    provider_plan_digest: u64;
+    selected_requirement_id: u32;
+    requirement_id: u32;
+    provider_identity_id: u32;
+    machine_identity_id: u32;
+}
+
+public data AdapterPlanRowInput [copy] {
+    is_checked_adapter: bool;
+    provider_plan_digest: u64;
+    provider_type_id: u32;
+    has_provider_declaration: bool;
+    provider_declaration_id: u32;
+    has_origin_package: bool;
+    origin_package_id: u32;
+    has_machine_package: bool;
+    machine_package_id: u32;
+    selected_requirement_id: u32;
+    requirement_id: u32;
+    machine_identity_id: u32;
+}
+
+public data SelectedProviderAdaptersHeader [copy] {
+    selection_digest: u64;
+    rows_len: u64;
+}
+
+public data RetainAdaptersOutcome [copy] {
+    status: u32;
+    count: u64;
+}
+
+machine opt_u32_eq(
+    has_a: bool,
+    a: u32,
+    has_b: bool,
+    b: u32
+) -> bool {
+    transition (has_a != has_b) {
+        true -> false,
+        false -> {
+            transition (!has_a) {
+                true -> true,
+                false -> {
+                    a == b
+                }
+            }
+        }
+    }
+}
+
+public machine require_adapter_selection(
+    header: SelectedProviderAdaptersHeader,
+    expected_selection_digest: u64
+) -> u32 {
+    transition (header.selection_digest != expected_selection_digest) {
+        true -> PB_ERR_WRONG_SELECTION,
+        false -> PB_OK
+    }
+}
+
+machine adapter_lt(
+    a: SelectedProviderAdapter,
+    b: SelectedProviderAdapter
+) -> bool {
+    a.requirement_id < b.requirement_id || (a.requirement_id == b.requirement_id && a.provider_plan_digest < b.provider_plan_digest)
+}
+
+machine adapter_key_eq(
+    a: SelectedProviderAdapter,
+    b: SelectedProviderAdapter
+) -> bool {
+    a.requirement_id == b.requirement_id && a.provider_plan_digest == b.provider_plan_digest
+}
+
+machine sift_down_adapters(
+    adapters: @mutable [SelectedProviderAdapter],
+    root_index: u64,
+    heap_count: u64,
+    steps_remaining: u64
+)
+    requires heap_count <= adapters.length && root_index < heap_count
+    terminates by steps_remaining
+{
+    match steps_remaining > 0u64 && root_index < 1073741824u64 {
+        false -> {},
+        true -> {
+            let left_child: u64 = root_index * 2u64 + 1u64;
+            match left_child < heap_count && left_child < adapters.length {
+                false -> {},
+                true -> {
+                    let right_child: u64 = left_child + 1u64;
+                    let best_child: u64 = match right_child < heap_count && right_child < adapters.length {
+                        true ->
+                            match adapter_lt(adapters[left_child], adapters[right_child]) {
+                                true -> right_child,
+                                false -> left_child
+                            },
+                        false -> left_child
+                    };
+                    match adapter_lt(adapters[root_index], adapters[best_child]) {
+                        false -> {},
+                        true -> {
+                            let saved_root: SelectedProviderAdapter = adapters[root_index];
+                            adapters[root_index] = adapters[best_child];
+                            adapters[best_child] = saved_root;
+                            sift_down_adapters(adapters, best_child, heap_count, steps_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_adapters_heap(
+    adapters: @mutable [SelectedProviderAdapter],
+    remaining_roots: u64,
+    adapter_count: u64
+)
+    requires adapter_count <= adapters.length && remaining_roots <= adapter_count
+    terminates by remaining_roots
+{
+    match remaining_roots == 0u64 {
+        true -> {},
+        false -> {
+            let root_index: u64 = remaining_roots - 1u64;
+            sift_down_adapters(adapters, root_index, adapter_count, 64u64);
+            build_adapters_heap(adapters, root_index, adapter_count)
+        }
+    }
+}
+
+machine drain_adapters_heap(
+    adapters: @mutable [SelectedProviderAdapter],
+    heap_count: u64
+)
+    requires heap_count <= adapters.length
+    terminates by heap_count
+{
+    match heap_count <= 1u64 {
+        true -> {},
+        false -> {
+            let last_index: u64 = heap_count - 1u64;
+            let top_adapter: SelectedProviderAdapter = adapters[0u64];
+            adapters[0u64] = adapters[last_index];
+            adapters[last_index] = top_adapter;
+            sift_down_adapters(adapters, 0u64, last_index, 64u64);
+            drain_adapters_heap(adapters, last_index)
+        }
+    }
+}
+
+machine sort_adapters_heapsort(
+    adapters: @mutable [SelectedProviderAdapter],
+    adapter_count: u64
+)
+    requires adapter_count <= adapters.length
+{
+    match adapter_count <= 1u64 {
+        true -> {},
+        false -> {
+            build_adapters_heap(adapters, adapter_count / 2u64, adapter_count);
+            drain_adapters_heap(adapters, adapter_count)
+        }
+    }
+}
+
+machine has_dup_adapter_iter(
+    buf: @[SelectedProviderAdapter],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= buf.length && idx >= 1u64 && idx <= len
+    terminates by len - idx
+{
+    transition (idx >= len) {
+        true -> false,
+        false -> {
+            transition (adapter_key_eq(buf[idx - 1u64], buf[idx])) {
+                true -> true,
+                false -> has_dup_adapter_iter(buf, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine collect_adapters_iter(
+    inputs: @[AdapterPlanRowInput],
+    idx: u64,
+    out_rows: @mutable [SelectedProviderAdapter],
+    written: u64
+) -> RetainAdaptersOutcome
+    requires idx <= inputs.length && written <= out_rows.length
+    terminates by inputs.length - idx
+{
+    transition (idx >= inputs.length) {
+        true -> RetainAdaptersOutcome { status: PB_OK, count: written },
+        false -> {
+            let inp: AdapterPlanRowInput = inputs[idx];
+            transition (!inp.is_checked_adapter) {
+                true -> collect_adapters_iter(inputs, idx + 1u64, out_rows, written),
+                false -> {
+                    let pkg_ok: bool = opt_u32_eq(inp.has_machine_package, inp.machine_package_id, inp.has_origin_package, inp.origin_package_id);
+                    let custody_bad: bool = inp.provider_type_id == 0u32 || inp.selected_requirement_id == 0u32 || inp.machine_identity_id == 0u32
+                        || !pkg_ok;
+                    transition (custody_bad) {
+                        true -> RetainAdaptersOutcome { status: PB_ERR_INCOMPLETE_CUSTODY, count: written },
+                        false -> {
+                            transition (!inp.has_provider_declaration || inp.provider_declaration_id == 0u32) {
+                                true -> RetainAdaptersOutcome { status: PB_ERR_NO_SELECTING_DECL, count: written },
+                                false -> {
+                                    transition (written >= out_rows.length) {
+                                        true -> RetainAdaptersOutcome { status: PB_ERR_CAPACITY, count: written },
+                                        false -> {
+                                            out_rows[written] = SelectedProviderAdapter {
+                                                provider_declaration_id: inp.provider_declaration_id,
+                                                provider_plan_digest: inp.provider_plan_digest,
+                                                selected_requirement_id: inp.selected_requirement_id,
+                                                requirement_id: inp.requirement_id,
+                                                provider_identity_id: inp.provider_type_id,
+                                                machine_identity_id: inp.machine_identity_id
+                                            };
+                                            collect_adapters_iter(inputs, idx + 1u64, out_rows, written + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retain_selected_provider_adapters(
+    inputs: @[AdapterPlanRowInput],
+    out_rows: @mutable [SelectedProviderAdapter]
+) -> RetainAdaptersOutcome {
+    let col: RetainAdaptersOutcome = collect_adapters_iter(inputs, 0u64, out_rows, 0u64);
+    transition (col.status != PB_OK || col.count > out_rows.length) {
+        true -> col,
+        false -> {
+            transition (col.count <= 1u64) {
+                true -> col,
+                false -> {
+                    sort_adapters_heapsort(out_rows, col.count);
+                    let dup: bool = has_dup_adapter_iter(out_rows, col.count, 1u64);
+                    transition (dup) {
+                        true -> RetainAdaptersOutcome { status: PB_ERR_DUPLICATE_ADAPTER, count: 0u64 },
+                        false -> col
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_digest_iter(
+    digests: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= digests.length
+    terminates by digests.length - idx
+{
+    transition (idx >= digests.length) {
+        true -> false,
+        false -> {
+            transition (digests[idx] == target) {
+                true -> true,
+                false -> contains_digest_iter(digests, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine filter_imports_iter(
+    rows: @mutable [SelectedProviderAdapter],
+    len: u64,
+    imported: @[u64],
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires len <= rows.length && read_idx <= len && write_idx <= read_idx
+    terminates by len - read_idx
+{
+    transition (read_idx >= len) {
+        true -> write_idx,
+        false -> {
+            let r: SelectedProviderAdapter = rows[read_idx];
+            let is_imp: bool = contains_digest_iter(imported, r.provider_plan_digest, 0u64);
+            transition (is_imp) {
+                true -> filter_imports_iter(rows, len, imported, read_idx + 1u64, write_idx),
+                false -> {
+                    rows[write_idx] = r;
+                    filter_imports_iter(rows, len, imported, read_idx + 1u64, write_idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine adapters_without_imports(
+    rows: @mutable [SelectedProviderAdapter],
+    len: u64,
+    imported: @[u64]
+) -> u64
+    requires len <= rows.length
+{
+    transition (imported.length == 0u64) {
+        true -> len,
+        false -> filter_imports_iter(rows, len, imported, 0u64, 0u64)
+    }
+}

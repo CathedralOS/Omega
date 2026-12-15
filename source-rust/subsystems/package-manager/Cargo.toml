@@ -14,7 +14,7 @@ build-providers = { path = "../compiler/build/providers" }
 build-model = { path = "../compiler/build/model" }
 project-build = { path = "../compiler/build" }
 source-completion-accounting = { path = "../compiler/source-to-psi/representations/evaluation-receipts" }
-host-provider-inputs = { path = "../compiler/psi-to-native/representations/admitted-native-inputs/host-providers" }
+host-provider-inputs = { path = "../compiler/psi-to-code/representations/admitted-native-inputs/host-providers" }
 declaration-scope = { path = "../compiler/foundation/declaration-scope" }
 record-storage = { path = "../../foundation/record-storage" }
 source-text = { path = "../../foundation/source-text" }
@@ -29,8 +29,8 @@ service-surface = { path = "../compiler/psi/interfaces/service-surface" }
 source-provenance = { path = "../compiler/foundation/source-provenance" }
 package-compilation = { path = "../compiler/build/inputs" }
 platform-custody = { path = "../../foundation/filesystem" }
-target = { path = "../compiler/psi-to-native/targets/target" }
-provider-admission = { path = "../compiler/psi-to-native/verification/provider-admission" }
+target = { path = "../compiler/psi-to-code/targets/target" }
+provider-admission = { path = "../compiler/psi-to-code/verification/provider-admission" }
 semantic-vocabulary = { path = "../compiler/foundation/semantic-records" }
 diagnostics = { path = "../../foundation/diagnostics" }
 source-syntax = { path = "../compiler/source-to-psi/source-syntax" }

@@ -1,0 +1,3128 @@
+use {backend_target}/target_profile.omg as tp;
+use x86_branch_relaxation.omg as br;
+use relative_branches.omg as rb;
+use jump_threading.omg as jt;
+use branch_patching.omg as bp;
+use ordinary_order.omg as oo;
+use text_placement.omg as tplace;
+use post_alloc_scheduler.omg as pas;
+use spill_reload.omg as sr;
+use aarch64_ldpstp.omg as ldp;
+use post_alloc_decode_and_liveness.omg as pdl;
+use publication_and_control_encoding.omg as pce;
+use resolve_layout.omg as rl;
+use {body_encoding}/body_encoding.omg as body_enc;
+use {encoding_and_layout_body_object_pools}/body_object_pools.omg as body_pools;
+use {encoding_and_layout_code_and_entry_layout}/code_and_entry_layout.omg as code_entry;
+use {exit_contract}/exit_contract.omg as exit_ctr;
+use {fragment_emission}/fragment_emission.omg as frag_emit;
+use {frame_application}/frame_application.omg as frame_app;
+use {ordinary_layout_and_fallthrough}/ordinary_fixups_and_fallthrough.omg as ordinary_fix;
+use {pgo_layout}/branch_flip.omg as pgo_flip;
+use {resolve_layout_and_views}/resolve_layout_and_views.omg as resolve_views;
+use {encoding_and_layout_text_section_and_imports}/text_section_and_imports.omg as text_sec;
+use {encoding_and_layout_x86_peephole}/x86_peephole.omg as xp;
+use {wire}/digest_encoder.omg as de;
+
+public trait EncodingAndLayoutTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_cascading_x86_branch_relaxation()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 3 blocks:
+    //   B0: 6B conditional branch to B2 (fallthrough B1)
+    //   B1: 122B body + 6B conditional branch to B2 (fallthrough B2)
+    //       Initial layout: B0=[0..6), B1=[6..134), B2=[134..135).
+    //       Sweep 1:
+    //         - B0's prospective short disp = (134 - 4) - (0 + 2) = 128 -> OUTSIDE i8!
+    //         - B1's branch at 128 has prospective short disp = (134 - 4) - (128 + 2) = 0 -> FITS i8! Shrinks 6B -> 2B!
+    //       After reflow: B0=[0..6), B1=[6..130), B2=[130..131).
+    //       Sweep 2:
+    //         - B0's prospective short disp = (130 - 4) - (0 + 2) = 124 -> FITS i8! Shrinks 6B -> 2B!
+    //       After reflow: B0=[0..2), B1=[2..126), B2=[126..127). Total = 127B (8 bytes saved across 3 iterations).
+    mutable blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 10u64,
+            offset: 0u64,
+            byte_count: 0u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 20u64,
+            offset: 0u64,
+            byte_count: 0u64,
+            inst_start: 1u64,
+            inst_len: 2u64
+        },
+        |br|::BlockLayout {
+            block_id: 30u64,
+            offset: 0u64,
+            byte_count: 0u64,
+            inst_start: 3u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable insts: [|br|::InstRow; 4] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 6u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 30u64,
+            fallthrough_block: 20u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 0u64,
+            byte_len: 122u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 3u64,
+            offset: 0u64,
+            byte_len: 6u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 30u64,
+            fallthrough_block: 30u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 4u64,
+            offset: 0u64,
+            byte_len: 1u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    mutable offsets: [|br|::BlockOffsetEntry; 3] = [
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 }
+    ];
+    let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+        iterations: 10u64,
+        rule_evaluations: 100u64,
+        candidates: 10u64,
+        validation_steps: 10u64,
+        commits: 10u64
+    };
+    let res: |br|::RelaxOutcome = |br|::relax_function_branches(@mutable blocks[..], 3u64, @mutable insts[..], 4u64, @mutable offsets[..], budget);
+    require_true(res.status == |br|::RELAX_OK);
+    require_true(res.total_bytes == 127u64);
+    require_true(res.usage.iterations == 3u64 && res.usage.commits == 2u64);
+    require_true(insts[0u64].byte_len == 2u64 && insts[0u64].displacement == 124i64);
+    require_true(insts[2u64].byte_len == 2u64 && insts[2u64].displacement == 0i64);
+    require_true(blocks[2u64].offset == 126u64);
+}
+
+public machine test_fallthrough_elision_and_relative_branches()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // Fallthrough jump at end of B0 -> B1 (5B -> 0B) reflows B1 from offset 8 to offset 3.
+    mutable blocks: [|br|::BlockLayout; 2] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 8u64,
+            inst_start: 0u64,
+            inst_len: 2u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 8u64,
+            byte_count: 1u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable insts: [|br|::InstRow; 3] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 3u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 3u64,
+            byte_len: 5u64,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 2u64,
+            fallthrough_block: 0u64,
+            target_offset: 8u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 3u64,
+            offset: 8u64,
+            byte_len: 1u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    mutable offsets: [|br|::BlockOffsetEntry; 2] = [
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 }
+    ];
+    let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+        iterations: 10u64,
+        rule_evaluations: 10u64,
+        candidates: 10u64,
+        validation_steps: 10u64,
+        commits: 10u64
+    };
+    let elided: |br|::RelaxOutcome = |br|::elide_fallthrough_jumps(@mutable blocks[..], 2u64, @mutable insts[..], @mutable offsets[..], budget);
+    require_true(elided.status == |br|::RELAX_OK && elided.total_bytes == 4u64 && elided.usage.commits == 1u64);
+    require_true(insts[1u64].byte_len == 0u64 && blocks[1u64].offset == 3u64);
+
+    // Relative branch verification across x86-64 (end-relative) and AArch64 (start-relative).
+    require_true(|rb|::validate_jump_displacement(|tp|::ARCH_X86_64, 3u64, 0u64, 3u64, 3u64, 0i64, true));
+    require_true(|rb|::validate_jump_displacement(|tp|::ARCH_X86_64, 10u64, 5u64, 35u64, 35u64, 20i64, false));
+    require_true(|rb|::validate_jump_displacement(|tp|::ARCH_AARCH64, 16u64, 4u64, 8u64, 8u64, -8i64, false));
+    require_true(!|rb|::validate_jump_displacement(|tp|::ARCH_AARCH64, 16u64, 4u64, 8u64, 8u64, -12i64, false));
+    require_true(|rb|::validate_conditional_branch(|tp|::ARCH_X86_64, 0u64, 2u64, 126u64, 2u64, 126u64, 124i64));
+    require_true(!|rb|::validate_conditional_branch(|tp|::ARCH_X86_64, 0u64, 2u64, 126u64, 6u64, 126u64, 124i64));
+}
+
+public machine test_jump_threading_chains_and_cycles()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 5 blocks (unsorted IDs to test sorted index lookup):
+    //   B50 (offset 0): conditional jump -> B20 (trampoline -> B10 -> B40)
+    //   B20 (offset 10): single direct x86 jmp -> B10
+    //   B10 (offset 15): single direct x86 jmp -> B40
+    //   B40 (offset 20): real body (ret) -> exit!
+    //   B30 (offset 30): direct x86 jmp -> B30 (cycle!) -> must not redirect
+    mutable blocks: [|jt|::ThreadBlock; 5] = [
+        |jt|::ThreadBlock {
+            block_id: 50u64,
+            offset: 0u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 20u64,
+            offset: 10u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 10u64,
+            offset: 15u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 40u64,
+            offset: 20u64,
+            inst_start: 3u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 30u64,
+            offset: 30u64,
+            inst_start: 4u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable insts: [|jt|::ThreadInst; 5] = [
+        |jt|::ThreadInst {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            is_direct_x86_jump: false,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 20u64,
+            target_offset: 10u64,
+            displacement: 8i64,
+            reference_offset: 2u64,
+            is_short_form: true
+        },
+        |jt|::ThreadInst {
+            inst_id: 2u64,
+            offset: 10u64,
+            byte_len: 5u64,
+            is_direct_x86_jump: true,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 10u64,
+            target_offset: 15u64,
+            displacement: 0i64,
+            reference_offset: 5u64,
+            is_short_form: false
+        },
+        |jt|::ThreadInst {
+            inst_id: 3u64,
+            offset: 15u64,
+            byte_len: 5u64,
+            is_direct_x86_jump: true,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 40u64,
+            target_offset: 20u64,
+            displacement: 0i64,
+            reference_offset: 5u64,
+            is_short_form: false
+        },
+        |jt|::ThreadInst {
+            inst_id: 4u64,
+            offset: 20u64,
+            byte_len: 1u64,
+            is_direct_x86_jump: false,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            target_offset: 0u64,
+            displacement: 0i64,
+            reference_offset: 0u64,
+            is_short_form: false
+        },
+        |jt|::ThreadInst {
+            inst_id: 5u64,
+            offset: 30u64,
+            byte_len: 5u64,
+            is_direct_x86_jump: true,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 30u64,
+            target_offset: 30u64,
+            displacement: -5i64,
+            reference_offset: 5u64,
+            is_short_form: false
+        }
+    ];
+    mutable indices: [|jt|::BlockIndexEntry; 5] = [
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 },
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 },
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 },
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 },
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 }
+    ];
+    let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+        iterations: 1u64,
+        rule_evaluations: 10u64,
+        candidates: 10u64,
+        validation_steps: 10u64,
+        commits: 10u64
+    };
+    let res: |jt|::ThreadOutcome = |jt|::thread_function_jumps(@blocks[..], 5u64, @mutable insts[..], 5u64, @mutable indices[..], budget);
+    require_true(res.status == |jt|::THREAD_OK);
+    // B50's conditional branch threaded from B20 -> B40 (offset 20, disp = 20 - 2 = 18).
+    require_true(insts[0u64].target_block == 40u64 && insts[0u64].target_offset == 20u64 && insts[0u64].displacement == 18i64);
+    // B20's jump threaded from B10 -> B40 (offset 20, disp = 20 - 15 = 5).
+    require_true(insts[1u64].target_block == 40u64 && insts[1u64].target_offset == 20u64 && insts[1u64].displacement == 5i64);
+    // B10 already targeted B40; B30 is a cycle -> stays B30. Total commits = 2.
+    require_true(insts[4u64].target_block == 30u64 && res.usage.commits == 2u64 && res.usage.rule_evaluations == 4u64);
+
+    // Duplicate block IDs must fail with THREAD_DUPLICATE_BLOCK instead of continuing with corrupt indices.
+    let dup_blocks: [|jt|::ThreadBlock; 2] = [
+        |jt|::ThreadBlock {
+            block_id: 10u64,
+            offset: 0u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 10u64,
+            offset: 5u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        }
+    ];
+    let dup_res: |jt|::ThreadOutcome = |jt|::thread_function_jumps(@dup_blocks[..], 2u64, @mutable insts[..], 2u64, @mutable indices[..], budget);
+    require_true(dup_res.status == |jt|::THREAD_DUPLICATE_BLOCK);
+}
+
+public machine test_branch_patching_widening_and_order()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // Frame-application widening: B0 has a 2B short x86 conditional branch to B2
+    // across a 130B body in B1 (target offset 132, ref = 2, disp = 130 > 127!).
+    // Widening grows B0's branch 2B -> 6B (+4B insertion at position 2), shifting
+    // B1 to offset 6, B2 to offset 136, and epilogue from 136 to 140, with final disp = 136 - 6 = 130.
+    mutable blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 100u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 200u64,
+            offset: 2u64,
+            byte_count: 130u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 300u64,
+            offset: 132u64,
+            byte_count: 4u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable insts: [|br|::InstRow; 3] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 300u64,
+            fallthrough_block: 200u64,
+            target_offset: 132u64,
+            fallthrough_offset: 2u64,
+            displacement: 130i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 2u64,
+            byte_len: 130u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 3u64,
+            offset: 132u64,
+            byte_len: 4u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    mutable epilogues: [u64; 1] = [136u64];
+    mutable offsets: [|br|::BlockOffsetEntry; 3] = [
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 }
+    ];
+    let patched: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable blocks[..],
+        3u64,
+        @mutable insts[..],
+        3u64,
+        @mutable epilogues[..],
+        1u64,
+        @mutable offsets[..]
+    );
+    require_true(patched.status == |bp|::PATCH_OK && patched.widened_count == 1u64 && patched.total_growth == 4u64);
+    require_true(insts[0u64].byte_len == 6u64 && insts[0u64].fallthrough_offset == 6u64 && insts[0u64].target_offset == 136u64 && insts[0u64].displacement == 130i64);
+    require_true(blocks[0u64].byte_count == 6u64 && blocks[1u64].offset == 6u64 && blocks[2u64].offset == 136u64);
+    require_true(epilogues[0u64] == 140u64);
+
+    // Negative branch-patching tests: overflow and unrecognized length/kind fail closed.
+    require_true(!|bp|::cond_branch_reaches(|tp|::ARCH_X86_64, 18446744073709551614u64, 6u64, 18446744073709551614u64));
+    require_true(!|bp|::cond_branch_reaches(|tp|::ARCH_X86_64, 0u64, 4u64, 8u64));
+    require_true(!|bp|::cond_branch_reaches(|tp|::ARCH_AARCH64, 0u64, 2u64, 4u64));
+
+    // x86-64 BRANCH_JUMP with overflowing row.offset + row.byte_len returns PATCH_OVERFLOW.
+    mutable ovf_jump_blocks: [|br|::BlockLayout; 1] = [|br|::BlockLayout { block_id: 1u64, offset: 18446744073709551614u64, byte_count: 5u64, inst_start: 0u64, inst_len: 1u64 }];
+    mutable ovf_jump_insts: [|br|::InstRow; 1] = [|br|::InstRow { inst_id: 1u64, offset: 18446744073709551614u64, byte_len: 5u64, branch_kind: |br|::BRANCH_JUMP, target_block: 1u64, fallthrough_block: 0u64, target_offset: 0u64, fallthrough_offset: 0u64, displacement: 0i64 }];
+    mutable one_off: [|br|::BlockOffsetEntry; 1] = [|br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 }];
+    let ovf_jump_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable ovf_jump_blocks[..],
+        1u64,
+        @mutable ovf_jump_insts[..],
+        1u64,
+        @mutable epilogues[..],
+        0u64,
+        @mutable one_off[..]
+    );
+    require_true(ovf_jump_res.status == |bp|::PATCH_OVERFLOW);
+
+    // Unknown branch_kind (99u8) returns PATCH_INVALID_BRANCH_KIND instead of falling through to conditional.
+    mutable bad_kind_blocks: [|br|::BlockLayout; 1] = [|br|::BlockLayout { block_id: 1u64, offset: 0u64, byte_count: 2u64, inst_start: 0u64, inst_len: 1u64 }];
+    mutable bad_kind_insts: [|br|::InstRow; 1] = [|br|::InstRow { inst_id: 1u64, offset: 0u64, byte_len: 2u64, branch_kind: 99u8, target_block: 1u64, fallthrough_block: 1u64, target_offset: 0u64, fallthrough_offset: 0u64, displacement: 0i64 }];
+    let bad_kind_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable bad_kind_blocks[..],
+        1u64,
+        @mutable bad_kind_insts[..],
+        1u64,
+        @mutable epilogues[..],
+        0u64,
+        @mutable one_off[..]
+    );
+    require_true(bad_kind_res.status == |bp|::PATCH_INVALID_BRANCH_KIND);
+
+    // Widening a block whose byte_count + growth would overflow u64 returns PATCH_OVERFLOW.
+    mutable ovf_bc_blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 10u64,
+            offset: 0u64,
+            byte_count: 18446744073709551614u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 20u64,
+            offset: 2u64,
+            byte_count: 130u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 30u64,
+            offset: 132u64,
+            byte_count: 4u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable ovf_bc_insts: [|br|::InstRow; 3] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 30u64,
+            fallthrough_block: 20u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 2u64,
+            byte_len: 130u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 3u64,
+            offset: 132u64,
+            byte_len: 4u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    let ovf_bc_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable ovf_bc_blocks[..],
+        3u64,
+        @mutable ovf_bc_insts[..],
+        3u64,
+        @mutable epilogues[..],
+        0u64,
+        @mutable offsets[..]
+    );
+    require_true(ovf_bc_res.status == |bp|::PATCH_OVERFLOW);
+
+    // Ordinary block ordering with sparse unsorted IDs, conditional fallthrough chain,
+    // and single-predecessor jump chaining:
+    //   Entry B50: cond(taken=B10, fallthrough=B40)
+    //   B10: jmp -> B30 (in_degree[B30] == 2: from B10 and B40)
+    //   B40: jmp -> B20 (in_degree[B20] == 1: chains directly after B40!)
+    //   B20: jmp -> B30
+    //   B30: return
+    // Expected order: B50 -> B40 -> B20 -> B30, then remaining root B10!
+    // Wait: B10 has preceding == NONE (pass 1 links B10 -> B30 before B20 -> B30? Let's verify!).
+    // Actually:
+    //   Pass 0 (in_degree == 1): B40 -> B20 links! (chain: B50 -> B40 -> B20)
+    //   Pass 1 (preceding[src] == NONE): B10 has preceding == NONE -> B10 -> B30 links!
+    //   Pass 2 (any remaining): B20 -> B30 blocked because preceding[B30] == B10!
+    //   Roots: entry B50 emits [50, 40, 20]; then root B10 emits [10, 30]!
+    let order_blocks: [|oo|::OrderBlock; 5] = [
+        |oo|::OrderBlock {
+            block_id: 10u64,
+            term_kind: |oo|::TERM_JUMP,
+            taken_or_jump_target: 30u64,
+            fallthrough_target: 0u64
+        },
+        |oo|::OrderBlock {
+            block_id: 50u64,
+            term_kind: |oo|::TERM_COND,
+            taken_or_jump_target: 10u64,
+            fallthrough_target: 40u64
+        },
+        |oo|::OrderBlock {
+            block_id: 30u64,
+            term_kind: |oo|::TERM_RETURN,
+            taken_or_jump_target: 0u64,
+            fallthrough_target: 0u64
+        },
+        |oo|::OrderBlock {
+            block_id: 40u64,
+            term_kind: |oo|::TERM_JUMP,
+            taken_or_jump_target: 20u64,
+            fallthrough_target: 0u64
+        },
+        |oo|::OrderBlock {
+            block_id: 20u64,
+            term_kind: |oo|::TERM_JUMP,
+            taken_or_jump_target: 30u64,
+            fallthrough_target: 0u64
+        }
+    ];
+    mutable order_out: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(|oo|::derive_block_order(@order_blocks[..], 5u64, 50u64, false, @mutable order_out[..]));
+    require_true(order_out[0u64] == 50u64 && order_out[1u64] == 40u64 && order_out[2u64] == 20u64 && order_out[3u64] == 10u64 && order_out[4u64] == 30u64);
+    // Single-entry policy rejects multi-block function.
+    require_true(!|oo|::derive_block_order(@order_blocks[..], 5u64, 50u64, true, @mutable order_out[..]));
+
+    // 40-block jump chain above MAX_ORDER_BLOCKS = 32 via derive_block_order_with_scratch.
+    // Stored in reverse order: index i has block_id = 40 - i, jumping to 39 - i (last returns).
+    mutable wide_blocks: [|oo|::OrderBlock; 40];
+    fill_wide_order_blocks(@mutable wide_blocks[..], 0u64);
+    mutable positions: [|jt|::BlockIndexEntry; 40];
+    mutable following: [u64; 40];
+    mutable preceding: [u64; 40];
+    mutable in_degree: [u64; 40];
+    mutable jump_target: [u64; 40];
+    mutable chain_head: [u64; 40];
+    mutable chain_tail: [u64; 40];
+    mutable visited: [bool; 40];
+    mutable wide_out: [u64; 40];
+    visited[0u64] = true;
+    visited[39u64] = true;
+    require_true(|oo|::derive_block_order_with_scratch(
+        @wide_blocks[..],
+        40u64,
+        40u64,
+        false,
+        @mutable positions[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable visited[..],
+        @mutable wide_out[..]
+    ));
+    require_true(wide_out[0u64] == 40u64 && wide_out[1u64] == 39u64 && wide_out[39u64] == 1u64);
+
+    // Undersized scratch fails closed with false.
+    mutable tiny_visited: [bool; 8];
+    require_true(!|oo|::derive_block_order_with_scratch(
+        @wide_blocks[..],
+        40u64,
+        40u64,
+        false,
+        @mutable positions[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable tiny_visited[..],
+        @mutable wide_out[..]
+    ));
+
+    machine fill_wide_order_blocks(
+        rows: @mutable [|oo|::OrderBlock],
+        i: u64
+    )
+        requires i <= rows.length && rows.length == 40u64
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            false -> {},
+            true -> {
+                let bid: u64 = 40u64 - i;
+                rows[i] = match bid > 1u64 {
+                    true -> |oo|::OrderBlock {
+                            block_id: bid,
+                            term_kind: |oo|::TERM_JUMP,
+                            taken_or_jump_target: bid - 1u64,
+                            fallthrough_target: 0u64
+                        },
+                    false -> |oo|::OrderBlock {
+                            block_id: bid,
+                            term_kind: |oo|::TERM_RETURN,
+                            taken_or_jump_target: 0u64,
+                            fallthrough_target: 0u64
+                        }
+                };
+                fill_wide_order_blocks(rows, i + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_text_placement_dense_calls_trampolines_and_fields()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. Dense function offset placement + alignment & duplicate detection.
+    let ids: [u32; 3] = [0u32, 2u32, 1u32];
+    let sizes: [u64; 3] = [16u64, 12u64, 8u64];
+    mutable out_offs: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable by_id: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let r_a64: |tplace|::PlaceOffsetsResult = |tplace|::place_function_offsets_dense(
+        |tp|::ARCH_AARCH64,
+        @ids[..],
+        @sizes[..],
+        @mutable out_offs[..],
+        @mutable by_id[..]
+    );
+    require_true(r_a64.status == |tplace|::TP_OK && r_a64.total_bytes == 36u64 && r_a64.section_alignment == 4u64);
+    require_true(out_offs[0u64] == 0u64 && out_offs[1u64] == 16u64 && out_offs[2u64] == 28u64 && by_id[2u64] == 16u64 && by_id[1u64] == 28u64);
+
+    // x86-64 uses 16-byte section alignment and pads each function span up to 16 bytes.
+    require_true(|tplace|::text_section_alignment(|tp|::ARCH_X86_64) == 16u64);
+    let x64_sizes: [u64; 3] = [5u64, 16u64, 1u64];
+    let r_x64: |tplace|::PlaceOffsetsResult = |tplace|::place_function_offsets_dense(
+        |tp|::ARCH_X86_64,
+        @ids[..],
+        @x64_sizes[..],
+        @mutable out_offs[..],
+        @mutable by_id[..]
+    );
+    require_true(r_x64.status == |tplace|::TP_OK && r_x64.total_bytes == 48u64 && r_x64.section_alignment == 16u64);
+    require_true(out_offs[0u64] == 0u64 && out_offs[1u64] == 16u64 && out_offs[2u64] == 32u64 && by_id[2u64] == 16u64 && by_id[1u64] == 32u64);
+
+    // Unaligned AArch64 span rejects; duplicate machine ID rejects.
+    let bad_sizes: [u64; 3] = [16u64, 10u64, 8u64];
+    require_true(|tplace|::place_function_offsets_dense(|tp|::ARCH_AARCH64, @ids[..], @bad_sizes[..], @mutable out_offs[..], @mutable by_id[..]).status == |tplace|::TP_ERR_MISALIGNED);
+    let dup_ids: [u32; 3] = [0u32, 2u32, 2u32];
+    require_true(|tplace|::place_function_offsets_dense(|tp|::ARCH_X86_64, @dup_ids[..], @sizes[..], @mutable out_offs[..], @mutable by_id[..]).status == |tplace|::TP_ERR_DUPLICATE_FUNCTION);
+
+    // 2. Acyclic multi-hop trampoline chain vs pure & rho-shaped cycle detection.
+    let tramps: [|tplace|::TrampolinePair; 3] = [
+        |tplace|::TrampolinePair { from_machine: 1u32, to_machine: 2u32 },
+        |tplace|::TrampolinePair { from_machine: 2u32, to_machine: 5u32 },
+        |tplace|::TrampolinePair { from_machine: 3u32, to_machine: 4u32 }
+    ];
+    require_true(|tplace|::resolve_trampoline_chain(@tramps[..], 1u32) == 5u32);
+    require_true(|tplace|::resolve_trampoline_chain(@tramps[..], 9u32) == 9u32);
+    let cyc: [|tplace|::TrampolinePair; 2] = [
+        |tplace|::TrampolinePair { from_machine: 1u32, to_machine: 2u32 },
+        |tplace|::TrampolinePair { from_machine: 2u32, to_machine: 1u32 }
+    ];
+    require_true(|tplace|::resolve_trampoline_chain(@cyc[..], 1u32) == 1u32);
+    let rho: [|tplace|::TrampolinePair; 3] = [
+        |tplace|::TrampolinePair { from_machine: 1u32, to_machine: 2u32 },
+        |tplace|::TrampolinePair { from_machine: 2u32, to_machine: 3u32 },
+        |tplace|::TrampolinePair { from_machine: 3u32, to_machine: 2u32 }
+    ];
+    require_true(|tplace|::resolve_trampoline_chain(@rho[..], 1u32) == 1u32);
+
+    // 3. Patch internal calls on x86-64 (CALL rel32 forward + backward) and AArch64 (BL imm26 forward + backward).
+    mutable x64_buf: [u8; 8] = [0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8, 0u8];
+    let px_fwd: |tplace|::PatchCallResult = |tplace|::patch_internal_machine_call(
+        |tp|::ARCH_X86_64,
+        |tplace|::CALL_KIND_X86_CALL32,
+        @mutable x64_buf[..],
+        1u64,
+        100u64,
+        146u64
+    );
+    // ref = 100 + 1 + 5 = 106, disp = 146 - 106 = 40
+    require_true(px_fwd.status == |tplace|::TP_OK && px_fwd.displacement == 40i32 && x64_buf[2u64] == 40u8);
+    // Re-patching non-zero field rejects!
+    require_true(|tplace|::patch_internal_machine_call(|tp|::ARCH_X86_64, |tplace|::CALL_KIND_X86_CALL32, @mutable x64_buf[..], 1u64, 100u64, 146u64).status == |tplace|::TP_ERR_SOURCE_SHAPE);
+
+    mutable a64_buf: [u8; 4] = [0u8, 0u8, 0u8, 0x94u8];
+    let pa_back: |tplace|::PatchCallResult = |tplace|::patch_internal_machine_call(
+        |tp|::ARCH_AARCH64,
+        |tplace|::CALL_KIND_AARCH64_BL26,
+        @mutable a64_buf[..],
+        0u64,
+        32u64,
+        16u64
+    );
+    require_true(pa_back.status == |tplace|::TP_OK && pa_back.displacement == -16i32 && a64_buf[0u64] == 0xfcu8 && a64_buf[3u64] == 0x97u8);
+
+    // 4. Address-field placeholder check + unchanged-bytes envelope + requirements classifier.
+    let x64_addr_insn: [u8; 7] = [0x48u8, 0x8du8, 0x05u8, 0u8, 0u8, 0u8, 0u8];
+    require_true(|tplace|::check_address_fields(@x64_addr_insn[..], 0u64, 7u64, |tplace|::ADDR_FIELD_X86_REL32, 3u64, 0u64) == |tplace|::TP_OK);
+    let a64_addr_insn: [u8; 8] = [0u8, 0u8, 0u8, 0x90u8, 0u8, 0u8, 0u8, 0x91u8];
+    require_true(|tplace|::check_address_fields(@a64_addr_insn[..], 0u64, 8u64, |tplace|::ADDR_FIELD_AARCH64_PAGE, 0u64, 4u64) == |tplace|::TP_OK);
+
+    let orig_b: [u8; 8] = [0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8, 0u8];
+    let p_starts: [u64; 1] = [2u64];
+    let p_ends: [u64; 1] = [6u64];
+    require_true(|tplace|::validate_unchanged_bytes(@orig_b[..], @x64_buf[..], @p_starts[..], @p_ends[..]) == |tplace|::TP_OK);
+    x64_buf[0u64] = 0x91u8;
+    require_true(|tplace|::validate_unchanged_bytes(@orig_b[..], @x64_buf[..], @p_starts[..], @p_ends[..]) == |tplace|::TP_ERR_ARTIFACT_MISMATCH);
+
+    require_true(|tplace|::classify_relocation_requirements(false, false, false) == |tplace|::REQ_PROVEN_NONE);
+    require_true(|tplace|::classify_relocation_requirements(true, false, false) == |tplace|::REQ_FOREIGN_IMPORTS);
+    require_true(|tplace|::classify_relocation_requirements(true, true, false) == |tplace|::REQ_OBJECT_SYMBOLS);
+}
+
+public machine test_post_alloc_latency_scheduler_and_aliasing()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    mutable ws: |pas|::SchedulerWorkspace;
+
+    // 1. Memory aliasing checks: same-base disjoint vs overlapping vs modified base vs unknown.
+    let loc_a: |pas|::MemLoc = |pas|::MemLoc {
+        kind: |pas|::LOC_BASE_OFFSET,
+        base: 1u8,
+        offset: 0i64,
+        size: 8u8
+    };
+    let loc_b: |pas|::MemLoc = |pas|::MemLoc {
+        kind: |pas|::LOC_BASE_OFFSET,
+        base: 1u8,
+        offset: 8i64,
+        size: 8u8
+    };
+    let loc_ov: |pas|::MemLoc = |pas|::MemLoc {
+        kind: |pas|::LOC_BASE_OFFSET,
+        base: 1u8,
+        offset: 4i64,
+        size: 8u8
+    };
+    let loc_unk: |pas|::MemLoc = |pas|::MemLoc { kind: |pas|::LOC_UNKNOWN, base: 0u8, offset: 0i64, size: 0u8 };
+    require_true(!|pas|::may_alias_loc(loc_a, loc_b));
+    require_true(|pas|::may_alias_loc(loc_a, loc_ov));
+    require_true(|pas|::may_alias_loc(loc_a, loc_unk));
+    require_true(!|pas|::mem_may_alias_across(loc_a, loc_b, 0u64));
+    require_true(|pas|::mem_may_alias_across(loc_a, loc_b, |pas|::gpr_or_sp_mask(1u8)));
+
+    // 2. Load-use stall hiding:
+    //   0: ldr x0, [x1, #0]   (latency 4, writes x0)
+    //   1: add x2, x0, #1     (latency 1, reads x0, writes x2) -> depends on 0 (4 cyc)
+    //   2: add x3, x4, #5     (latency 1, reads x4, writes x3) -> independent!
+    // Expected order: [0, 2, 1] so instruction 2 fills a stall cycle!
+    let insns_stall: [|pas|::DecodedInsn; 3] = [
+        |pas|::DecodedInsn {
+            reads_lo: |pas|::gpr_or_sp_mask(1u8),
+            reads_flags: false,
+            writes_lo: |pas|::gpr_or_sp_mask(0u8),
+            writes_flags: false,
+            mem_kind: |pas|::MEM_LOAD,
+            mem_loc: loc_a,
+            latency: 4u16,
+            is_barrier: false
+        },
+        |pas|::DecodedInsn {
+            reads_lo: |pas|::gpr_or_sp_mask(0u8),
+            reads_flags: false,
+            writes_lo: |pas|::gpr_or_sp_mask(2u8),
+            writes_flags: false,
+            mem_kind: |pas|::MEM_NONE,
+            mem_loc: loc_unk,
+            latency: 1u16,
+            is_barrier: false
+        },
+        |pas|::DecodedInsn {
+            reads_lo: |pas|::gpr_or_sp_mask(4u8),
+            reads_flags: false,
+            writes_lo: |pas|::gpr_or_sp_mask(3u8),
+            writes_flags: false,
+            mem_kind: |pas|::MEM_NONE,
+            mem_loc: loc_unk,
+            latency: 1u16,
+            is_barrier: false
+        }
+    ];
+    let r1: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_stall[..], @mutable ws);
+    require_true(r1.ok && r1.changed && r1.count == 3u64);
+    require_true(ws.order[0u64] == 0u8 && ws.order[1u64] == 2u8 && ws.order[2u64] == 1u8);
+
+    let a64: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_AARCH64, @insns_stall[..], @mutable ws);
+    require_true(a64.ok && !a64.changed && a64.count == 3u64 && ws.order[1u64] == 1u8);
+
+    mutable ends_in_cmp: [|pas|::DecodedInsn; 3] = insns_stall;
+    ends_in_cmp[2u64].writes_flags = true;
+    let pinned: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @ends_in_cmp[..], @mutable ws);
+    require_true(pinned.ok && !pinned.changed && pinned.count == 3u64 && ws.order[2u64] == 2u8);
+
+    // 3. Already-optimal order stays unchanged (`changed == false`).
+    let insns_opt: [|pas|::DecodedInsn; 3] = [insns_stall[0u64], insns_stall[2u64], insns_stall[1u64]];
+    let r2: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_opt[..], @mutable ws);
+    require_true(r2.ok && !r2.changed && r2.count == 3u64);
+
+    // 4. Aliasing store-to-load serializes (no reordering past aliasing store).
+    let insns_alias: [|pas|::DecodedInsn; 3] = [
+        |pas|::DecodedInsn {
+            reads_lo: |pas|::gpr_or_sp_mask(1u8) | |pas|::gpr_or_sp_mask(5u8),
+            reads_flags: false,
+            writes_lo: 0u64,
+            writes_flags: false,
+            mem_kind: |pas|::MEM_STORE,
+            mem_loc: loc_a,
+            latency: 1u16,
+            is_barrier: false
+        },
+        |pas|::DecodedInsn {
+            reads_lo: |pas|::gpr_or_sp_mask(1u8),
+            reads_flags: false,
+            writes_lo: |pas|::gpr_or_sp_mask(0u8),
+            writes_flags: false,
+            mem_kind: |pas|::MEM_LOAD,
+            mem_loc: loc_ov,
+            latency: 4u16,
+            is_barrier: false
+        },
+        |pas|::DecodedInsn {
+            reads_lo: |pas|::gpr_or_sp_mask(0u8),
+            reads_flags: false,
+            writes_lo: |pas|::gpr_or_sp_mask(2u8),
+            writes_flags: false,
+            mem_kind: |pas|::MEM_NONE,
+            mem_loc: loc_unk,
+            latency: 1u16,
+            is_barrier: false
+        }
+    ];
+    let r3: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_alias[..], @mutable ws);
+    require_true(r3.ok && !r3.changed);
+
+    // 5. Barrier instruction (even with zero reg/mem masks) and unknown mem_kind serialize reordering.
+    mutable insns_barrier: [|pas|::DecodedInsn; 3] = insns_stall;
+    insns_barrier[1u64] = |pas|::DecodedInsn {
+        reads_lo: 0u64,
+        reads_flags: false,
+        writes_lo: 0u64,
+        writes_flags: false,
+        mem_kind: |pas|::MEM_NONE,
+        mem_loc: loc_unk,
+        latency: 1u16,
+        is_barrier: true
+    };
+    let r4: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_barrier[..], @mutable ws);
+    require_true(r4.ok && !r4.changed && ws.order[0u64] == 0u8 && ws.order[1u64] == 1u8 && ws.order[2u64] == 2u8);
+
+    mutable insns_unk_mem: [|pas|::DecodedInsn; 3] = insns_stall;
+    insns_unk_mem[1u64].mem_kind = 9u8;
+    let r5: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_unk_mem[..], @mutable ws);
+    require_true(r5.ok && !r5.changed && ws.order[0u64] == 0u8 && ws.order[1u64] == 1u8 && ws.order[2u64] == 2u8);
+}
+
+public machine test_spill_reload_matchers_escape_and_cfg_dataflow()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. x86-64 RSP load/store matchers (disp0, disp8 signed, disp32 signed) & mov r64,r64 roundtrip.
+    let x86_ld0: [u8; 4] = [0x48u8, 0x8bu8, 0x04u8, 0x24u8]; // mov rax, [rsp]
+    let m0: |sr|::X86MemMatch = |sr|::match_x86_64_load_rsp64(@x86_ld0[..]);
+    require_true(m0.matched && m0.reg == 0u8 && m0.disp == 0i64);
+
+    let x86_st_neg8: [u8; 5] = [0x4cu8, 0x89u8, 0x44u8, 0x24u8, 0xf8u8]; // mov [rsp-8], r8
+    let m1: |sr|::X86MemMatch = |sr|::match_x86_64_store_rsp64(@x86_st_neg8[..]);
+    require_true(m1.matched && m1.reg == 8u8 && m1.disp == -8i64);
+
+    let x86_ld256: [u8; 8] = [0x48u8, 0x8bu8, 0x8cu8, 0x24u8, 0x00u8, 0x01u8, 0x00u8, 0x00u8]; // mov rcx, [rsp+256]
+    let m2: |sr|::X86MemMatch = |sr|::match_x86_64_load_rsp64(@x86_ld256[..]);
+    require_true(m2.matched && m2.reg == 1u8 && m2.disp == 256i64);
+
+    let enc_mov: [u8; 3] = |sr|::encode_x86_64_mov_r64_r64(12u8, 3u8); // mov rbx, r12
+    let mm: |sr|::MovRegMatch = |sr|::match_x86_64_mov_r64_r64(@enc_mov[..]);
+    require_true(mm.matched && mm.src == 12u8 && mm.dst == 3u8);
+
+    // Register-only x86-64 matchers: movsxd r9, eax; cmove rdx, rcx; setne dh (-> rdx).
+    let movsxd_b: [u8; 3] = [0x4cu8, 0x63u8, 0xc8u8];
+    let rw0: |sr|::RegOnlyWriteMatch = |sr|::match_x86_64_reg_only_write(@movsxd_b[..]);
+    require_true(rw0.matched && rw0.dst == 9u8);
+    let setne_dh: [u8; 3] = [0x0fu8, 0x95u8, 0xc6u8];
+    let rw1: |sr|::RegOnlyWriteMatch = |sr|::match_x86_64_reg_only_write(@setne_dh[..]);
+    require_true(rw1.matched && rw1.dst == 2u8);
+
+    // 2. AArch64 SP load/store & mov xDst, xSrc roundtrip.
+    let a64_ld: |sr|::Aarch64SpMemMatch = |sr|::match_aarch64_sp_x_mem(0xf940_0be5u32); // ldr x5, [sp, #16]
+    require_true(a64_ld.matched && a64_ld.is_load && a64_ld.rt == 5u8 && a64_ld.offset == 16i64);
+    let a64_mv: u32 = |sr|::encode_aarch64_mov_x(2u8, 19u8);
+    let a64_mm: |sr|::MovRegMatch = |sr|::match_aarch64_mov_x(a64_mv);
+    require_true(a64_mm.matched && a64_mm.src == 19u8 && a64_mm.dst == 2u8);
+
+    // 3. Multi-block diamond CFG dataflow with callee-saved preservation across calls:
+    //   B0: store [rsp+16] <- rbx (3); store [rsp+24] <- rax (0); branch -> B1, B2
+    //   B1: call (preserves rbx=3 [non-escaping], clobbers rax=0); jump -> B3
+    //   B2: write_gprs(rax); jump -> B3
+    //   B3: load rbx <- [rsp+16] (SAME-REG REDUNDANT -> DELETE!),
+    //       load rcx (1) <- [rsp+16] (CROSS-REG FORWARD from rbx -> MOV rbx->rcx!),
+    //       load rax (0) <- [rsp+24] (CLOBBERED in B1&B2 -> NONE).
+    let no_ranges: [|sr|::EscapeRange; 0] = [];
+    let no_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: false, unknown_escape: false };
+    let blocks: [|sr|::SpillBlockSpec; 4] = [
+        |sr|::SpillBlockSpec {
+            row_start: 0u64,
+            row_len: 2u64,
+            succ_start: 0u64,
+            succ_len: 2u64
+        },
+        |sr|::SpillBlockSpec {
+            row_start: 2u64,
+            row_len: 1u64,
+            succ_start: 2u64,
+            succ_len: 1u64
+        },
+        |sr|::SpillBlockSpec {
+            row_start: 3u64,
+            row_len: 1u64,
+            succ_start: 3u64,
+            succ_len: 1u64
+        },
+        |sr|::SpillBlockSpec {
+            row_start: 4u64,
+            row_len: 3u64,
+            succ_start: 4u64,
+            succ_len: 0u64
+        }
+    ];
+    let succs: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
+    let rows: [|sr|::SpillRowSpec; 7] = [
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_STORE_SP,
+            rewritable: false,
+            reg_a: 3u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_STORE_SP,
+            rewritable: false,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 24i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_CALL,
+            rewritable: false,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 0i32,
+            slot_size: 0u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_WRITE_GPRS,
+            rewritable: false,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 0i32,
+            slot_size: 0u8,
+            written_mask: 1u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 3u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 1u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 24i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        }
+    ];
+    mutable in_init: [bool; 4];
+    mutable in_states: [|sr|::SlotState; 4];
+    mutable wq: [u64; 16];
+    mutable inq: [bool; 4];
+    mutable rewrites: [|sr|::SpillRewriteOut; 7];
+
+    let df: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        |tp|::ARCH_X86_64,
+        @blocks[..],
+        @rows[..],
+        @succs[..],
+        no_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable wq[..],
+        @mutable inq[..],
+        @mutable rewrites[..]
+    );
+    require_true(df.ok && df.changed && df.deleted_count == 1u64 && df.forwarded_count == 1u64);
+    require_true(rewrites[4u64].kind == |sr|::REWRITE_DELETE);
+    require_true(rewrites[5u64].kind == |sr|::REWRITE_MOV_REG && rewrites[5u64].src_reg == 3u8 && rewrites[5u64].dst_reg == 1u8);
+    require_true(rewrites[6u64].kind == |sr|::REWRITE_NONE);
+
+    // 4. Unknown stack escape clears cached slots across calls so B3's reload of [rsp+16] is NOT deleted.
+    let unk_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: true, unknown_escape: true };
+    let df_esc: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        |tp|::ARCH_X86_64,
+        @blocks[..],
+        @rows[..],
+        @succs[..],
+        unk_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable wq[..],
+        @mutable inq[..],
+        @mutable rewrites[..]
+    );
+    require_true(df_esc.ok && df_esc.deleted_count == 0u64 && df_esc.forwarded_count == 1u64);
+
+    // 4b. Worklist ring-buffer wrap-around (3-block loop B0 -> B1 -> B2 -> B1 with exact 3-slot queue):
+    //     B0 spills rax to [rsp+16]; B1 reloads rax from [rsp+16]; B2 clobbers rax and loops back to B1.
+    //     Total queue pushes = 4 (> queue length 3), so only a wrapping ring buffer converges cleanly and
+    //     preserves B1's reload instead of deleting it on an unconverged optimistic state.
+    let loop_blocks: [|sr|::SpillBlockSpec; 3] = [
+        |sr|::SpillBlockSpec {
+            row_start: 0u64,
+            row_len: 1u64,
+            succ_start: 0u64,
+            succ_len: 1u64
+        },
+        |sr|::SpillBlockSpec {
+            row_start: 1u64,
+            row_len: 1u64,
+            succ_start: 1u64,
+            succ_len: 1u64
+        },
+        |sr|::SpillBlockSpec {
+            row_start: 2u64,
+            row_len: 1u64,
+            succ_start: 2u64,
+            succ_len: 1u64
+        }
+    ];
+    let loop_succs: [u64; 3] = [1u64, 2u64, 1u64];
+    let loop_rows: [|sr|::SpillRowSpec; 3] = [
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_STORE_SP,
+            rewritable: false,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_WRITE_GPRS,
+            rewritable: false,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 0i32,
+            slot_size: 0u8,
+            written_mask: 1u32 // clobbers rax
+        }
+    ];
+    mutable loop_wq: [u64; 3];
+    mutable loop_rewrites: [|sr|::SpillRewriteOut; 3];
+    let df_loop: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        |tp|::ARCH_X86_64,
+        @loop_blocks[..],
+        @loop_rows[..],
+        @loop_succs[..],
+        no_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable loop_wq[..],
+        @mutable inq[..],
+        @mutable loop_rewrites[..]
+    );
+    require_true(df_loop.ok && !df_loop.changed && df_loop.deleted_count == 0u64 && loop_rewrites[1u64].kind == |sr|::REWRITE_NONE);
+
+    // 4c. Negative twin: under-sized 1-slot worklist on 4-block diamond fails closed instead of dropping updates.
+    mutable tiny_wq: [u64; 1];
+    let df_tiny: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        |tp|::ARCH_X86_64,
+        @blocks[..],
+        @rows[..],
+        @succs[..],
+        no_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable tiny_wq[..],
+        @mutable inq[..],
+        @mutable rewrites[..]
+    );
+    require_true(!df_tiny.ok);
+
+    // 5. Canonicalized non-escaping ranges + O(log R) dominance lookup (1:1 with Rust spill_reload.rs):
+    //    Ranges [16, 24), [0, 8), [2, 6) (dominated by [0, 8)), [8, 16) (adjacent to [0, 8), NOT merged).
+    mutable esc_ranges: [|sr|::EscapeRange; 4] = [
+        |sr|::EscapeRange { lo: 16i64, hi: 24i64 },
+        |sr|::EscapeRange { lo: 0i64, hi: 8i64 },
+        |sr|::EscapeRange { lo: 2i64, hi: 6i64 },
+        |sr|::EscapeRange { lo: 8i64, hi: 16i64 }
+    ];
+    let canon_count: u64 = |sr|::canonicalize_escape_ranges(@mutable esc_ranges[..], 4u64);
+    require_true(canon_count == 3u64);
+    let known_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: true, unknown_escape: false };
+    require_true(|sr|::is_slot_non_escaping_sorted(known_esc, @esc_ranges[..], canon_count, |sr|::SlotKey { offset: 0i32, size: 8u8 }));
+    require_true(|sr|::is_slot_non_escaping_sorted(known_esc, @esc_ranges[..], canon_count, |sr|::SlotKey { offset: 8i32, size: 8u8 }));
+    require_true(|sr|::is_slot_non_escaping_sorted(known_esc, @esc_ranges[..], canon_count, |sr|::SlotKey { offset: 16i32, size: 8u8 }));
+    // Straddling adjacent [0, 8) and [8, 16) must stay false (exact match with original any-interval check).
+    require_true(!|sr|::is_slot_non_escaping_sorted(known_esc, @esc_ranges[..], canon_count, |sr|::SlotKey { offset: 4i32, size: 8u8 }));
+    require_true(!|sr|::is_slot_non_escaping_sorted(known_esc, @esc_ranges[..], canon_count, |sr|::SlotKey { offset: 24i32, size: 8u8 }));
+    require_true(rewrites[4u64].kind == |sr|::REWRITE_NONE);
+    require_true(rewrites[5u64].kind == |sr|::REWRITE_MOV_REG && rewrites[5u64].src_reg == 3u8);
+}
+
+public machine test_aarch64_ldpstp_pairing_post_index_and_streaming()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. Streaming vector loads: ldr q0,[x0]; add x0,x0,#16; ldr q1,[x0]; add x0,x0,#16 -> ldp q0,q1,[x0],#32
+    mutable stream: [u32; 4] = [0x3dc0_0000u32, 0x9100_4000u32, 0x3dc0_0001u32, 0x9100_4000u32];
+    require_true(!|ldp|::pair_loads_and_stores(@mutable stream[..]));
+    require_true(|ldp|::fold_post_index(@mutable stream[..]));
+    require_true(stream[0u64] == 0x3cc1_0400u32 && stream[1u64] == |ldp|::WORD_ELIDED && stream[2u64] == 0x3cc1_0401u32 && stream[3u64] == |ldp|::WORD_ELIDED);
+    require_true(|ldp|::pair_post_index_vectors(@mutable stream[..]));
+    require_true(stream[0u64] == 0xacc1_0400u32 && stream[1u64] == |ldp|::WORD_ELIDED && stream[2u64] == |ldp|::WORD_ELIDED && stream[3u64] == |ldp|::WORD_ELIDED);
+
+    // End-to-end optimize_aarch64_region produces the same streamed ldp.
+    mutable stream_e2e: [u32; 4] = [0x3dc0_0000u32, 0x9100_4000u32, 0x3dc0_0001u32, 0x9100_4000u32];
+    require_true(|ldp|::optimize_aarch64_region(@mutable stream_e2e[..]));
+    require_true(stream_e2e[0u64] == 0xacc1_0400u32 && stream_e2e[1u64] == |ldp|::WORD_ELIDED && stream_e2e[2u64] == |ldp|::WORD_ELIDED && stream_e2e[3u64] == |ldp|::WORD_ELIDED);
+
+    // 2. Duplicate store sources and signed writebacks (-240, +256, 0).
+    mutable neg_wb: [u32; 2] = [0x3c81_0462u32, 0x3c90_0462u32];
+    require_true(|ldp|::pair_post_index_vectors(@mutable neg_wb[..]));
+    require_true(neg_wb[0u64] == 0xacb8_8862u32 && neg_wb[1u64] == |ldp|::WORD_ELIDED);
+
+    mutable pos_wb: [u32; 2] = [0x3c81_0462u32, 0x3c8f_0462u32];
+    require_true(|ldp|::pair_post_index_vectors(@mutable pos_wb[..]));
+    require_true(pos_wb[0u64] == 0xac88_0862u32 && pos_wb[1u64] == |ldp|::WORD_ELIDED);
+
+    mutable zero_wb: [u32; 2] = [0x3c81_0462u32, 0x3c9f_0462u32];
+    require_true(|ldp|::pair_post_index_vectors(@mutable zero_wb[..]));
+    require_true(zero_wb[0u64] == 0xac80_0862u32 && zero_wb[1u64] == |ldp|::WORD_ELIDED);
+
+    // 3. Incompatible vector post-index pairs and intervening instructions must not pair.
+    mutable same_dst_v: [u32; 2] = [0x3cc1_0400u32, 0x3cc1_0400u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable same_dst_v[..]));
+
+    mutable mixed_v: [u32; 2] = [0x3cc1_0400u32, 0x3c81_0401u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable mixed_v[..]));
+
+    mutable diff_base_v: [u32; 2] = [0x3cc1_0400u32, 0x3cc1_0421u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable diff_base_v[..]));
+
+    mutable sp_base_v: [u32; 2] = [0x3cc1_07e0u32, 0x3cc1_07e1u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable sp_base_v[..]));
+
+    mutable non16_first: [u32; 2] = [0x3cc2_0400u32, 0x3cc1_0401u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable non16_first[..]));
+
+    mutable unscaled_sum: [u32; 2] = [0x3cc1_0400u32, 0x3ccf_f401u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable unscaled_sum[..]));
+
+    mutable pre_index_v: [u32; 2] = [0x3cc1_0c00u32, 0x3cc1_0c01u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable pre_index_v[..]));
+
+    mutable mid_store_v: [u32; 3] = [0x3cc1_0400u32, 0x3d80_0002u32, 0x3cc1_0401u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable mid_store_v[..]));
+
+    mutable mid_add_v: [u32; 3] = [0x3cc1_0400u32, 0x9100_0400u32, 0x3cc1_0401u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable mid_add_v[..]));
+
+    mutable mid_barrier_v: [u32; 3] = [0x3cc1_0400u32, 0xd503_3bbfu32, 0x3cc1_0401u32];
+    require_true(!|ldp|::pair_post_index_vectors(@mutable mid_barrier_v[..]));
+
+    // 4. X-register ldr/str pairing (forward & reverse), aliasing & disjoint hoisting, and post-index folding.
+    mutable fwd_ldr: [u32; 2] = [0xf940_03e0u32, 0xf940_07e1u32];
+    require_true(|ldp|::pair_loads_and_stores(@mutable fwd_ldr[..]));
+    require_true(fwd_ldr[0u64] == 0xa940_07e0u32 && fwd_ldr[1u64] == |ldp|::WORD_ELIDED);
+
+    mutable rev_str: [u32; 2] = [0xf900_0fe2u32, 0xf900_0be1u32];
+    require_true(|ldp|::pair_loads_and_stores(@mutable rev_str[..]));
+    require_true(rev_str[0u64] == 0xa901_0be1u32 && rev_str[1u64] == |ldp|::WORD_ELIDED);
+
+    mutable same_dst_x: [u32; 2] = [0xf940_03e0u32, 0xf940_07e0u32];
+    require_true(!|ldp|::pair_loads_and_stores(@mutable same_dst_x[..]));
+
+    mutable alias_store: [u32; 3] = [0xf940_03e0u32, 0xf900_07e5u32, 0xf940_07e1u32];
+    require_true(!|ldp|::pair_loads_and_stores(@mutable alias_store[..]));
+
+    mutable disjoint_store: [u32; 3] = [0xf940_03e0u32, 0xf900_13e5u32, 0xf940_07e1u32];
+    require_true(|ldp|::pair_loads_and_stores(@mutable disjoint_store[..]));
+    require_true(disjoint_store[0u64] == 0xa940_07e0u32 && disjoint_store[1u64] == 0xf900_13e5u32 && disjoint_store[2u64] == |ldp|::WORD_ELIDED);
+
+    // Base clobber blocks pairing, but post-index folding fuses ldr x0,[x2] + add x2,x2,#16 -> ldr x0,[x2],#16.
+    mutable base_clob: [u32; 3] = [0xf940_0040u32, 0x9100_4042u32, 0xf940_0441u32];
+    require_true(!|ldp|::pair_loads_and_stores(@mutable base_clob[..]));
+    require_true(|ldp|::fold_post_index(@mutable base_clob[..]));
+    require_true(base_clob[0u64] == 0xf841_0440u32 && base_clob[1u64] == |ldp|::WORD_ELIDED && base_clob[2u64] == 0xf940_0441u32);
+
+    // Pair post-index folding: ldp x0,x1,[x2,#0]; add x2,x2,#16 -> ldp x0,x1,[x2],#16.
+    mutable pair_post: [u32; 2] = [0xa940_0440u32, 0x9100_4042u32];
+    require_true(|ldp|::fold_post_index(@mutable pair_post[..]));
+    require_true(pair_post[0u64] == 0xa8c1_0440u32 && pair_post[1u64] == |ldp|::WORD_ELIDED);
+}
+
+// 1:1 port of function alignment padding & branch evidence suffix construction (#13498).
+public machine test_function_alignment_padding_and_x86_nops()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    let x86_0: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(|tp|::ARCH_X86_64, 0u64);
+    let x86_5: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(|tp|::ARCH_X86_64, 5u64);
+    let x86_16: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(|tp|::ARCH_X86_64, 16u64);
+    let x86_ovf: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(|tp|::ARCH_X86_64, 18446744073709551610u64);
+    let arm_7: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(|tp|::ARCH_AARCH64, 7u64);
+    require_true(x86_0.status == |tplace|::TP_OK && x86_0.byte_count == 0u64);
+    require_true(x86_5.status == |tplace|::TP_OK && x86_5.byte_count == 16u64);
+    require_true(x86_16.status == |tplace|::TP_OK && x86_16.byte_count == 16u64);
+    require_true(x86_ovf.status == |tplace|::TP_ERR_OVERFLOW);
+    require_true(arm_7.status == |tplace|::TP_OK && arm_7.byte_count == 7u64);
+
+    // x86-64 body length 5 needs 11 bytes of padding = 9-byte NOP + 2-byte NOP.
+    mutable buf: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    buf[0u64] = 0xebu8;
+    buf[1u64] = 0x02u8;
+    let pad_res: |rb|::AlignmentPaddingResult = |rb|::append_function_alignment_padding(|tp|::ARCH_X86_64, 5u64, @mutable buf[..], 2u64);
+    require_true(pad_res.status == |tplace|::TP_OK && pad_res.placed_length == 16u64 && pad_res.end_offset == 13u64);
+    // 9-byte NOP at 2..11: 66 0f 1f 84 00 00 00 00 00; 2-byte NOP at 11..13: 66 90.
+    require_true(buf[2u64] == 0x66u8 && buf[3u64] == 0x0fu8 && buf[4u64] == 0x1fu8 && buf[5u64] == 0x84u8);
+    require_true(buf[6u64] == 0x00u8 && buf[7u64] == 0x00u8 && buf[8u64] == 0x00u8 && buf[9u64] == 0x00u8 && buf[10u64] == 0x00u8);
+    require_true(buf[11u64] == 0x66u8 && buf[12u64] == 0x90u8);
+
+    // AArch64 appends zero padding bytes.
+    let arm_res: |rb|::AlignmentPaddingResult = |rb|::append_function_alignment_padding(|tp|::ARCH_AARCH64, 12u64, @mutable buf[..], 2u64);
+    require_true(arm_res.status == |tplace|::TP_OK && arm_res.placed_length == 12u64 && arm_res.end_offset == 2u64);
+}
+
+public machine test_post_alloc_decoders_and_x86_liveness()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. AArch64 single-register unsigned-offset ldr/str decoding.
+    // `ldr x1, [sp, #16]` => 0xf9400be1 (imm12 = 2, rn = 31, rt = 1).
+    let ldr_x1: |pdl|::Aarch64SingleMemOp = |pdl|::decode_aarch64_single_mem_op(0xf9400be1u32);
+    require_true(ldr_x1.matched && ldr_x1.is_load && ldr_x1.reg_class == |pdl|::REG_CLASS_X && ldr_x1.target_register == 1u32 && ldr_x1.base_register == 31u32
+        && ldr_x1.byte_offset == 16i64);
+    // `str w2, [x0, #12]` => 0xb9000c02 (imm12 = 3, rn = 0, rt = 2).
+    let str_w2: |pdl|::Aarch64SingleMemOp = |pdl|::decode_aarch64_single_mem_op(0xb9000c02u32);
+    require_true(str_w2.matched && !str_w2.is_load && str_w2.reg_class == |pdl|::REG_CLASS_W && str_w2.target_register == 2u32 && str_w2.base_register == 0u32
+        && str_w2.byte_offset == 12i64);
+    require_true(|pdl|::aarch64_gpr_or_zr_mask(31u32) == 0u64);
+    require_true(|pdl|::aarch64_gpr_or_sp_mask(31u32) == (1u64 << 31u64));
+
+    // 2. x86-64 instruction decoding: zero-idiom `xor eax, eax` (`31 c0`), `mov rax, [rsp+8]` (`48 8b 44 24 08`), `cmp rax, rbx` (`48 39 d8`).
+    let xor_zero: [u8; 2] = [0x31u8, 0xc0u8];
+    let d_xor: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@xor_zero[..]);
+    require_true(!d_xor.is_barrier && d_xor.reads_gpr == 0u16 && d_xor.writes_gpr == 1u16 && d_xor.writes_flags);
+
+    let mov_load: [u8; 5] = [0x48u8, 0x8bu8, 0x44u8, 0x24u8, 0x08u8];
+    let d_load: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@mov_load[..]);
+    require_true(!d_load.is_barrier && d_load.mem_access == |pdl|::MEM_ACCESS_LOAD && d_load.mem_base_known && d_load.mem_base_register == 4u8
+        && d_load.mem_displacement == 8i64 && d_load.writes_gpr == 1u16 && d_load.latency == 4u16);
+
+    let cmp_ab: [u8; 3] = [0x48u8, 0x39u8, 0xd8u8];
+    let d_cmp: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@cmp_ab[..]);
+    require_true(!d_cmp.is_barrier && d_cmp.reads_gpr == 9u16 && d_cmp.writes_gpr == 0u16 && d_cmp.writes_flags);
+
+    // 3. Affine liveness transfer + 2-block CSR fixpoint (B0 -> B1 -> exit).
+    let tf_xor: |pdl|::AffineLivenessTransfer = |pdl|::x86_64_decoded_liveness_transfer(d_xor, false);
+    require_true((tf_xor.keep_mask & 1u32) == 0u32 && (tf_xor.keep_mask & |pdl|::LIVE_FLAGS_BIT) == 0u32 && tf_xor.use_mask == 0u32);
+
+    let blocks: [|pdl|::BlockLivenessRow; 2] = [
+        |pdl|::BlockLivenessRow {
+            edge_start: 0u64,
+            edge_count: 1u64,
+            exit_live: 0u32,
+            pass_mask: |pdl|::LIVE_ALL_MASK,
+            gen_mask: 2u32
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 1u64,
+            edge_count: 0u64,
+            exit_live: |pdl|::LIVE_GPRS_MASK,
+            pass_mask: tf_xor.keep_mask,
+            gen_mask: 4u32
+        }
+    ];
+    let succs: [u64; 1] = [1u64];
+    mutable live_in: [u32; 2] = [0u32, 0u32];
+    mutable live_out: [u32; 2] = [0u32, 0u32];
+    let iters: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@blocks[..], @succs[..], @mutable live_in[..], @mutable live_out[..], 8u64);
+    require_true(iters == 2u64);
+    // B1 kills bit 0 (rax) and flags, keeps other GPRs from exit_live (0xffff), and generates bit 2.
+    require_true(live_out[1u64] == |pdl|::LIVE_GPRS_MASK);
+    require_true(live_in[1u64] == (|pdl|::LIVE_GPRS_MASK ^ 1u32));
+    require_true(live_out[0u64] == live_in[1u64]);
+    require_true(live_in[0u64] == (live_in[1u64] | 2u32));
+
+    // Sorted foreign-site set matching (1:1 with Rust ForeignSiteSet::matches_row).
+    let foreign_ops: [u64; 3] = [10u64, 25u64, 40u64];
+    let foreign_edges: [u64; 2] = [7u64, 19u64];
+    let row_ops_hit: [u64; 2] = [5u64, 25u64];
+    let row_ops_miss: [u64; 2] = [5u64, 26u64];
+    let row_edges_hit: [u64; 1] = [19u64];
+    let row_edges_miss: [u64; 1] = [18u64];
+    require_true(|pdl|::row_matches_sorted_foreign_sites(@row_ops_hit[..], 2u64, @row_edges_miss[..], 1u64, @foreign_ops[..], 3u64, @foreign_edges[..], 2u64));
+    require_true(|pdl|::row_matches_sorted_foreign_sites(@row_ops_miss[..], 2u64, @row_edges_hit[..], 1u64, @foreign_ops[..], 3u64, @foreign_edges[..], 2u64));
+    require_true(!|pdl|::row_matches_sorted_foreign_sites(@row_ops_miss[..], 2u64, @row_edges_miss[..], 1u64, @foreign_ops[..], 3u64, @foreign_edges[..], 2u64));
+}
+
+public machine test_publication_and_control_encoding()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. Bridge call relocation + foreign adapter export BLAKE3 commitment & Mach-O/ELF prefixing.
+    let x86_reloc: |pce|::BridgeCallRelocation = |pce|::bridge_call_relocation_from_field(|pce|::ADAPTER_CALL_X86_REL32, 12u64);
+    require_true(x86_reloc.offset == 12u64 && x86_reloc.relocation_kind == |pce|::RELOC_X86_64_RELATIVE32);
+    let arm_reloc: |pce|::BridgeCallRelocation = |pce|::bridge_call_relocation_from_field(|pce|::ADAPTER_CALL_AARCH64_BRANCH26, 8u64);
+    require_true(arm_reloc.offset == 8u64 && arm_reloc.relocation_kind == |pce|::RELOC_AARCH64_BRANCH26);
+    let bad_reloc: |pce|::BridgeCallRelocation = |pce|::bridge_call_relocation_from_field(99u8, 4u64);
+    require_true(bad_reloc.relocation_kind == |pce|::RELOC_INVALID);
+
+    mutable encoder: |de|::DomainDigestEncoder;
+    mutable app_digest: [u8; 32];
+    mutable locator_digest: [u8; 32];
+    app_digest[0u64] = 0x11u8;
+    locator_digest[0u64] = 0x22u8;
+    let bridge_bytes: [u8; 5] = [0xe8u8, 0x00u8, 0x00u8, 0x00u8, 0x00u8];
+    mutable commitment: [u8; 32];
+    mutable export_name: [u8; 86];
+    mutable macho_symbol: [u8; 87];
+    let macho_res: |pce|::ForeignAdapterExportResult = |pce|::build_foreign_adapter_export(
+        @mutable encoder,
+        @app_digest[..],
+        @locator_digest[..],
+        @bridge_bytes[..],
+        |tp|::FMT_MACHO,
+        @mutable commitment[..],
+        @mutable export_name[..],
+        @mutable macho_symbol[..]
+    );
+    require_true(macho_res.ok && macho_res.export_length == 86u64 && macho_res.symbol_length == 87u64);
+    // Mach-O symbol starts with `_` followed by `__omega_foreign_frame_`.
+    require_true(macho_symbol[0u64] == 95u8 && macho_symbol[1u64] == 95u8 && macho_symbol[2u64] == 95u8 && macho_symbol[3u64] == 111u8);
+    // ELF symbol omits leading `_`.
+    mutable elf_symbol: [u8; 86];
+    let elf_res: |pce|::ForeignAdapterExportResult = |pce|::build_foreign_adapter_export(
+        @mutable encoder,
+        @app_digest[..],
+        @locator_digest[..],
+        @bridge_bytes[..],
+        |tp|::FMT_ELF,
+        @mutable commitment[..],
+        @mutable export_name[..],
+        @mutable elf_symbol[..]
+    );
+    require_true(elf_res.ok && elf_res.symbol_length == 86u64 && elf_symbol[0u64] == 95u8 && elf_symbol[1u64] == 95u8 && elf_symbol[2u64] == 111u8);
+
+    // Unknown object format and wrong digest lengths fail closed.
+    let bad_fmt_res: |pce|::ForeignAdapterExportResult = |pce|::build_foreign_adapter_export(
+        @mutable encoder,
+        @app_digest[..],
+        @locator_digest[..],
+        @bridge_bytes[..],
+        99u8,
+        @mutable commitment[..],
+        @mutable export_name[..],
+        @mutable elf_symbol[..]
+    );
+    require_true(!bad_fmt_res.ok);
+    let short_digest_res: |pce|::ForeignAdapterExportResult = |pce|::build_foreign_adapter_export(
+        @mutable encoder,
+        @app_digest[0u64..16u64],
+        @locator_digest[..],
+        @bridge_bytes[..],
+        |tp|::FMT_ELF,
+        @mutable commitment[..],
+        @mutable export_name[..],
+        @mutable elf_symbol[..]
+    );
+    require_true(!short_digest_res.ok);
+
+    // 2. Fragment container custody & error mapping.
+    let valid_pub: |pce|::FunctionObjectPublicationInput = |pce|::FunctionObjectPublicationInput {
+        imports_target_arch: |tp|::ARCH_X86_64,
+        imports_target_os: |tp|::FAMILY_WINDOWS,
+        text_section_target_arch: |tp|::ARCH_X86_64,
+        text_section_target_os: |tp|::FAMILY_WINDOWS,
+        has_windows_internet: true,
+        retains_stage_inputs: true,
+        has_frame_application: true,
+        has_original_encoding: true
+    };
+    require_true(|pce|::validate_function_object_publication(valid_pub) == |pce|::CONTAINER_OK);
+    let bad_win_pub: |pce|::FunctionObjectPublicationInput = |pce|::FunctionObjectPublicationInput {
+        imports_target_arch: |tp|::ARCH_AARCH64,
+        imports_target_os: |tp|::FAMILY_MACOS,
+        text_section_target_arch: |tp|::ARCH_AARCH64,
+        text_section_target_os: |tp|::FAMILY_MACOS,
+        has_windows_internet: true,
+        retains_stage_inputs: false,
+        has_frame_application: false,
+        has_original_encoding: false
+    };
+    require_true(|pce|::validate_function_object_publication(bad_win_pub) == |pce|::CONTAINER_ERR_ARTIFACT_MISMATCH);
+    let bad_retain_pub: |pce|::FunctionObjectPublicationInput = |pce|::FunctionObjectPublicationInput {
+        imports_target_arch: |tp|::ARCH_X86_64,
+        imports_target_os: |tp|::FAMILY_LINUX,
+        text_section_target_arch: |tp|::ARCH_X86_64,
+        text_section_target_os: |tp|::FAMILY_LINUX,
+        has_windows_internet: false,
+        retains_stage_inputs: true,
+        has_frame_application: false,
+        has_original_encoding: true
+    };
+    require_true(|pce|::validate_function_object_publication(bad_retain_pub) == |pce|::CONTAINER_ERR_PUBLICATION_MISMATCH);
+    require_true(|pce|::map_object_from_text_error(|pce|::TEXT_OBJ_ERR_SOURCE_MISMATCH) == |pce|::CONTAINER_ERR_ARTIFACT_MISMATCH);
+    require_true(|pce|::map_object_from_text_error(|pce|::TEXT_OBJ_ERR_MISSING_SEMANTIC_ENTRY) == |pce|::CONTAINER_ERR_MISSING_SEMANTIC_ENTRY);
+
+    // 3. Function realization custody & settlement pass planning.
+    let geom_ok: |pce|::FrameGeometryCustody = |pce|::FrameGeometryCustody {
+        frame_policy: |pce|::FRAME_POLICY_CANONICAL_ORDINARY_V1,
+        frame_matches_plan: true,
+        protocol_frame_layout_id: 7u64,
+        program_frame_layout_id: 7u64,
+        protocol_target_id: 2u64,
+        environment_target_id: 2u64,
+        protocol_register_env_id: 9u64,
+        environment_identity_id: 9u64,
+        protocol_physical_model_id: 11u64,
+        environment_physical_model_id: 11u64
+    };
+    require_true(|pce|::validate_frame_geometry_contract(geom_ok) == |pce|::REALIZATION_OK);
+    let exits_ok: |pce|::CheckedExitsCustody = |pce|::CheckedExitsCustody {
+        receipts_valid: true,
+        run_complete_selection_id: 1u64,
+        selections_identity_id: 1u64,
+        run_phase_selections_id: 2u64,
+        post_allocation_selections_id: 2u64,
+        post_selected_id: 3u64,
+        machine_selected_id: 3u64,
+        machine_manifest_id: 4u64,
+        post_record_id: 4u64,
+        encoding_machine_id: 5u64,
+        machine_plan_id: 5u64,
+        baseline_machine_id: 5u64,
+        baseline_pre_layout_id: 6u64,
+        encoding_pre_layout_id: 6u64,
+        layout_machine_id: 5u64,
+        layout_pre_layout_id: 6u64,
+        frame_machine_id: 5u64,
+        protocol_frame_id: 7u64,
+        frame_id: 7u64,
+        exit_machine_id: 5u64,
+        exit_pre_layout_id: 6u64,
+        exit_resolved_layout_matches: true,
+        exit_layout_custody_id: 8u64,
+        expected_layout_custody_id: 8u64,
+        exit_frame_disposition: |pce|::FRAME_DISPOSITION_CANONICAL_FIXED_V1,
+        exit_frame_layout_id: 7u64,
+        exit_frame_protocol_id: 9u64,
+        program_protocol_id: 9u64
+    };
+    require_true(|pce|::validate_checked_exits_custody(exits_ok) == |pce|::REALIZATION_OK);
+
+    let prod_plan: |pce|::SettlementPlan = |pce|::plan_function_relative_settlement(true, true, true, false);
+    require_true(prod_plan.run_jump_threading && !prod_plan.retain_threaded_for_replay && prod_plan.run_branch_relaxation && prod_plan.relaxation_disposition == |pce|::RELAXATION_DISPOSITION_CONSUMED_BY_ELISION
+        && prod_plan.run_fallthrough_elision && !prod_plan.run_audit_validation);
+    let audit_plan: |pce|::SettlementPlan = |pce|::plan_function_relative_settlement(true, true, true, true);
+    require_true(audit_plan.retain_threaded_for_replay && audit_plan.relaxation_disposition == |pce|::RELAXATION_DISPOSITION_RETAINED && audit_plan.run_audit_validation);
+
+    // 4. Control-flow alternative geometry.
+    let x86_jcc: |pce|::ControlAlternativeGeometry = |pce|::plan_control_alternatives(
+        |tp|::ARCH_X86_64,
+        |pce|::CTRL_KIND_COND_U64_LT,
+        |pce|::CTRL_KIND_COND_U64_LT,
+        3u8,
+        0u64
+    );
+    require_true(x86_jcc.ok && x86_jcc.baseline_field == |pce|::DISP_FIELD_REL32 && x86_jcc.baseline_field_offset == 2u64 && x86_jcc.baseline_reference_offset == 6u64
+        && x86_jcc.has_shortened && x86_jcc.shortened_field == |pce|::DISP_FIELD_REL8 && x86_jcc.shortened_variant == 1u8 && !x86_jcc.has_widened);
+    let x86_cbz: |pce|::ControlAlternativeGeometry = |pce|::plan_control_alternatives(
+        |tp|::ARCH_X86_64,
+        |pce|::CTRL_KIND_BRANCH_IF_ZERO_I64,
+        |pce|::CTRL_KIND_BRANCH_IF_ZERO_I64,
+        0u8,
+        1u64
+    );
+    require_true(!x86_cbz.ok);
+    let arm_cbz: |pce|::ControlAlternativeGeometry = |pce|::plan_control_alternatives(
+        |tp|::ARCH_AARCH64,
+        |pce|::CTRL_KIND_BRANCH_IF_ZERO_I64,
+        |pce|::CTRL_KIND_BRANCH_IF_ZERO_I64,
+        0u8,
+        1u64
+    );
+    require_true(arm_cbz.ok && arm_cbz.baseline_field == |pce|::DISP_FIELD_AARCH64_COND19 && arm_cbz.has_widened && arm_cbz.widened_field == |pce|::DISP_FIELD_AARCH64_BRANCH26
+        && arm_cbz.widened_field_offset == 4u64);
+
+    // 5. Windows internet helper short-branch assembly (forward JNE +2, backward JMP -4).
+    let payload: [u8; 3] = [0x90u8, 0x90u8, 0xc3u8];
+    let steps: [|pce|::WindowsExportStep; 5] = [
+        |pce|::WindowsExportStep {
+            step_kind: |pce|::WIN_STEP_BRANCH_JNE,
+            payload_start_or_label: 0u64,
+            payload_length: 0u64
+        },
+        |pce|::WindowsExportStep {
+            step_kind: |pce|::WIN_STEP_EMIT_BYTES,
+            payload_start_or_label: 0u64,
+            payload_length: 2u64
+        },
+        |pce|::WindowsExportStep {
+            step_kind: |pce|::WIN_STEP_LABEL,
+            payload_start_or_label: 0u64,
+            payload_length: 0u64
+        },
+        |pce|::WindowsExportStep {
+            step_kind: |pce|::WIN_STEP_BRANCH_JMP,
+            payload_start_or_label: 0u64,
+            payload_length: 0u64
+        },
+        |pce|::WindowsExportStep {
+            step_kind: |pce|::WIN_STEP_EMIT_BYTES,
+            payload_start_or_label: 2u64,
+            payload_length: 1u64
+        }
+    ];
+    mutable out_bytes: [u8; 16];
+    mutable fixups: [|pce|::WindowsBranchFixup; 4];
+    let enc_res: |pce|::WindowsExportEncodeResult = |pce|::encode_windows_internet_steps(@steps[..], @payload[..], @mutable out_bytes[..], @mutable fixups[..]);
+    require_true(enc_res.status == |pce|::WIN_ENC_OK && enc_res.byte_length == 7u64);
+    // Bytes: 75 02 (jne +2 -> offset 4), 90 90, eb fe (jmp -2 -> offset 4), c3.
+    require_true(out_bytes[0u64] == 0x75u8 && out_bytes[1u64] == 0x02u8 && out_bytes[2u64] == 0x90u8 && out_bytes[3u64] == 0x90u8 && out_bytes[4u64] == 0xebu8
+        && out_bytes[5u64] == 0xfeu8 && out_bytes[6u64] == 0xc3u8);
+}
+
+public machine test_post_alloc_liveness_worklist_matches_fixpoint()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // B0 -> B1; B1 -> {B2, B3}; B2 -> B1; B3 exits with bit 0 live.
+    let rows: [|pdl|::BlockLivenessRow; 4] = [
+        |pdl|::BlockLivenessRow {
+            edge_start: 0u64,
+            edge_count: 1u64,
+            exit_live: 0u32,
+            pass_mask: 4294967295u32,
+            gen_mask: 0u32
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 1u64,
+            edge_count: 2u64,
+            exit_live: 0u32,
+            pass_mask: 4294967293u32,
+            gen_mask: 4u32
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 3u64,
+            edge_count: 1u64,
+            exit_live: 0u32,
+            pass_mask: 4294967295u32,
+            gen_mask: 8u32
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 4u64,
+            edge_count: 0u64,
+            exit_live: 1u32,
+            pass_mask: 4294967295u32,
+            gen_mask: 16u32
+        }
+    ];
+    let succ_targets: [u64; 4] = [1u64, 2u64, 3u64, 1u64];
+    mutable ref_in: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable ref_out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let ref_iters: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@rows[..], @succ_targets[..], @mutable ref_in[..], @mutable ref_out[..], 16u64);
+    require_true(ref_iters >= 1u64);
+
+    mutable wl_in: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable wl_out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable pred_counts: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable pred_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pred_targets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable in_worklist: [bool; 4] = [false, false, false, false];
+    let pops: u64 = |pdl|::solve_block_liveness_worklist(
+        @rows[..],
+        @succ_targets[..],
+        @mutable wl_in[..],
+        @mutable wl_out[..],
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_targets[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(pops >= 4u64);
+    require_true(wl_out[0u64] == ref_out[0u64] && wl_out[1u64] == ref_out[1u64] && wl_out[2u64] == ref_out[2u64] && wl_out[3u64] == ref_out[3u64]);
+    require_true(wl_in[0u64] == ref_in[0u64] && wl_in[1u64] == ref_in[1u64] && wl_in[2u64] == ref_in[2u64] && wl_in[3u64] == ref_in[3u64]);
+    require_true(wl_out[0u64] == 29u32 && wl_out[3u64] == 1u32);
+}
+
+public machine test_resolve_layout_stage04_body_and_entry_pipelines()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    let header: |resolve_views|::BaselineHeaderInput = |resolve_views|::BaselineHeaderInput {
+        pre_layout_machine: 1u64,
+        input_machine: 1u64,
+        target_arch: |resolve_views|::ARCH_X86_64,
+        physical_arch: |resolve_views|::ARCH_X86_64,
+        function_count: 2u64,
+        alternative_count: 2u64,
+        total_pre_rows: 5u64,
+        duplicate_instruction: false
+    };
+    let per_fn_rows: [u64; 8] = [2u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let publish_req: |resolve_views|::BodyPublishRequest = |resolve_views|::BodyPublishRequest {
+        baseline_ok: true,
+        audit_requested: false,
+        audit_valid: true,
+        relaxation_ok: true,
+        relaxation_unsupported_opt: 0u64,
+        placement_contract_matches: true,
+        exits_ok: true,
+        emit_ok: true,
+        retain_original: true,
+        place_ok: true,
+        publish_object_ok: true
+    };
+    let img_fixup: |ordinary_fix|::ImageFixupCheck = |ordinary_fix|::ImageFixupCheck {
+        kind: |ordinary_fix|::IMG_X86_REL32,
+        reference_id: 7u64,
+        expected_reference_id: 7u64,
+        patch_offset: 3u64,
+        page_offset_patch: 0u64
+    };
+    let ret_row: |exit_ctr|::ExitInstRow = |exit_ctr|::ExitInstRow {
+        instruction_id: 1u32,
+        control_kind: 0u8,
+        eff_control: |exit_ctr|::EFF_CTRL_RET_STACK,
+        eff_stack: |exit_ctr|::EFF_STACK_POP_8,
+        eff_memory: |exit_ctr|::EFF_MEM_READ_STACK_8,
+        eff_trap: |exit_ctr|::EFF_TRAP_MAY_FAULT,
+        offset: 15u64,
+        byte_len: 1u64,
+        block_end: 16u64,
+        opcode_tag: 195u32,
+        has_branch: false,
+        has_callback_mem: false,
+        is_syscall: false,
+        has_selector_read: false,
+        writes: |exit_ctr|::unit_mask_empty()
+    };
+    let selected_roster: [u64; 2] = [10u64, 20u64];
+    let layout_roster: [u64; 2] = [10u64, 20u64];
+    let protocol_roster: [u64; 2] = [10u64, 20u64];
+    let protocol_entries: [|frame_app|::MachineProtocolEntry; 2] = [
+        |frame_app|::MachineProtocolEntry { machine_id: 10u32, protocol_index: 1u32 },
+        |frame_app|::MachineProtocolEntry { machine_id: 20u32, protocol_index: 2u32 }
+    ];
+
+    // Positive body publication path across all wired Stage 04 sub-packages.
+    let body_ok: |rl|::BodyPublicationPipelineResult = |rl|::publish_function_body_pipeline(
+        |resolve_views|::FORM_FUNCTION_BODY,
+        true,
+        true,
+        header,
+        @per_fn_rows[..],
+        publish_req,
+        |body_enc|::KIND_INTERNAL_CALL,
+        7u64,
+        img_fixup,
+        |pgo_flip|::PRED_NON_ZERO_V1,
+        0u8,
+        |exit_ctr|::ARCH_X86_64,
+        ret_row,
+        |frag_emit|::CALL_STATE_IMPORT,
+        @selected_roster[..],
+        @layout_roster[..],
+        @protocol_roster[..],
+        @protocol_entries[..],
+        2u64,
+        20u32,
+        |text_sec|::BRANCH_COND_NE,
+        false,
+        0u64,
+        0u64
+    );
+    require_true(body_ok.status == |rl|::STAGE04_OK);
+    require_true(body_ok.published_kind == |resolve_views|::PUBLISHED_FUNCTION_OBJECT);
+    require_true(body_ok.protocol_index == 2u64);
+    require_true(body_ok.row_route == |body_enc|::ROUTE_INTERNAL_CALL);
+    require_true(body_ok.fragment_call_state == |frag_emit|::CALL_STATE_IMPORT);
+    require_true(body_ok.helper_branch_opcode == 0x75u8);
+    require_true(body_ok.inverted_pgo_predicate == |pgo_flip|::PRED_ZERO_V1);
+    require_true(body_ok.zero_reg_len == 2u64);
+
+    // Negative twin: unsealed bound form must be refused before encoding.
+    let body_unsealed: |rl|::BodyPublicationPipelineResult = |rl|::publish_function_body_pipeline(
+        |resolve_views|::FORM_FUNCTION_BODY,
+        false,
+        true,
+        header,
+        @per_fn_rows[..],
+        publish_req,
+        |body_enc|::KIND_INTERNAL_CALL,
+        7u64,
+        img_fixup,
+        |pgo_flip|::PRED_NON_ZERO_V1,
+        0u8,
+        |exit_ctr|::ARCH_X86_64,
+        ret_row,
+        |frag_emit|::CALL_STATE_IMPORT,
+        @selected_roster[..],
+        @layout_roster[..],
+        @protocol_roster[..],
+        @protocol_entries[..],
+        2u64,
+        20u32,
+        |text_sec|::BRANCH_COND_NE,
+        false,
+        0u64,
+        0u64
+    );
+    require_true(body_unsealed.status == |rl|::STAGE04_ERR_UNSEALED_BOUND_FORM);
+
+    // Negative twin: residence observation mismatch must be refused.
+    let body_bad_residence: |rl|::BodyPublicationPipelineResult = |rl|::publish_function_body_pipeline(
+        |resolve_views|::FORM_FUNCTION_BODY,
+        true,
+        true,
+        header,
+        @per_fn_rows[..],
+        publish_req,
+        |body_enc|::KIND_INTERNAL_CALL,
+        7u64,
+        img_fixup,
+        |pgo_flip|::PRED_NON_ZERO_V1,
+        0u8,
+        |exit_ctr|::ARCH_X86_64,
+        ret_row,
+        |frag_emit|::CALL_STATE_IMPORT,
+        @selected_roster[..],
+        @layout_roster[..],
+        @protocol_roster[..],
+        @protocol_entries[..],
+        2u64,
+        20u32,
+        |text_sec|::BRANCH_COND_NE,
+        true,
+        |body_pools|::PROFILE_UEFI_X64,
+        99u64
+    );
+    require_true(body_bad_residence.status == |rl|::STAGE04_ERR_RESIDENCE_PROFILE);
+
+    // Positive entry publication path across entry encoders, hosted fixups, fixed activations, and import templates.
+    let hosted_bytes: [u8; 8] = [0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x90u8];
+    let hosted_fixups: [|code_entry|::HostedFixup; 0] = [];
+    mutable prologue_buf: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let entry_ok: |rl|::EntryPublicationPipelineResult = |rl|::publish_entry_pipeline(
+        |resolve_views|::FORM_HOSTED_ENTRY,
+        true,
+        true,
+        |resolve_views|::ARCH_X86_64,
+        @hosted_bytes[..],
+        @hosted_fixups[..],
+        0u64,
+        1u8,
+        3u8,
+        @mutable prologue_buf[..],
+        2u32,
+        7u32,
+        0u64,
+        1u64,
+        5u64,
+        8u64
+    );
+    require_true(entry_ok.status == |rl|::STAGE04_OK);
+    require_true(entry_ok.published_kind == |resolve_views|::PUBLISHED_ENTRY_OBJECT);
+    require_true(entry_ok.prologue_next_pos == 1u64 && prologue_buf[0u64] == 0x53u8);
+    require_true(entry_ok.lease_tag == ((2u64 << 32u64) | 7u64));
+    require_true(entry_ok.import_has_body);
+
+    // Negative twin: bad fixed-activation field layout must be refused.
+    let entry_bad_fa: |rl|::EntryPublicationPipelineResult = |rl|::publish_entry_pipeline(
+        |resolve_views|::FORM_HOSTED_ENTRY,
+        true,
+        true,
+        |resolve_views|::ARCH_X86_64,
+        @hosted_bytes[..],
+        @hosted_fixups[..],
+        0u64,
+        1u8,
+        3u8,
+        @mutable prologue_buf[..],
+        2u32,
+        7u32,
+        0u64,
+        0u64,
+        5u64,
+        8u64
+    );
+    require_true(entry_bad_fa.status == |rl|::STAGE04_ERR_FIXED_ACTIVATION_FIELD);
+}
+
+public machine test_spill_reload_fail_closed_sp_writes_untracked_copy_and_oob_succ()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    let no_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: false, unknown_escape: false };
+    let no_ranges: [|sr|::EscapeRange; 0] = [];
+    let slot16: |sr|::SlotKey = |sr|::SlotKey { offset: 16i32, size: 8u8 };
+
+    // 1. Copying from an untracked register (e.g., AArch64 xzr = 31) into dst clears dst's stale slot binding.
+    mutable st_copy: |sr|::SlotState = |sr|::slot_state_empty();
+    |sr|::slot_state_set(@mutable st_copy, 0u8, slot16);
+    require_true(|sr|::slot_state_has_key(@st_copy, 0u8, slot16));
+    |sr|::slot_state_copy_reg(@mutable st_copy, 31u8, 0u8);
+    require_true(!|sr|::slot_state_has_key(@st_copy, 0u8, slot16));
+
+    // 2. SR_ROW_WRITE_GPRS touching x86 RSP bit (1 << 4 = 16) clears all tracked stack-slot bindings.
+    mutable st_sp_write: |sr|::SlotState = |sr|::slot_state_empty();
+    |sr|::slot_state_set(@mutable st_sp_write, 0u8, slot16);
+    |sr|::step_spill_row_analyze(
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_WRITE_GPRS,
+            rewritable: false,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 0i32,
+            slot_size: 0u8,
+            written_mask: 16u32
+        },
+        @mutable st_sp_write,
+        |tp|::ARCH_X86_64,
+        no_esc,
+        @no_ranges[..]
+    );
+    require_true(st_sp_write.occupied == 0u32);
+
+    // 3. Zero-size stack store conservatively clears all tracked stack-slot bindings.
+    mutable st_zero_store: |sr|::SlotState = |sr|::slot_state_empty();
+    |sr|::slot_state_set(@mutable st_zero_store, 0u8, slot16);
+    |sr|::step_spill_row_analyze(
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_STORE_SP,
+            rewritable: false,
+            reg_a: 1u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 0u8,
+            written_mask: 0u32
+        },
+        @mutable st_zero_store,
+        |tp|::ARCH_X86_64,
+        no_esc,
+        @no_ranges[..]
+    );
+    require_true(st_zero_store.occupied == 0u32);
+
+    // 4. Dataflow with SP load clears prior slot facts and refuses to rewrite the SP load itself.
+    let sp_load_rows: [|sr|::SpillRowSpec; 3] = [
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: |sr|::X86_RSP,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        },
+        |sr|::SpillRowSpec {
+            kind: |sr|::SR_ROW_LOAD_SP,
+            rewritable: true,
+            reg_a: 0u8,
+            reg_b: 0u8,
+            slot_offset: 16i32,
+            slot_size: 8u8,
+            written_mask: 0u32
+        }
+    ];
+    let single_block: [|sr|::SpillBlockSpec; 1] = [|sr|::SpillBlockSpec { row_start: 0u64, row_len: 3u64, succ_start: 0u64, succ_len: 0u64 }];
+    let no_succs: [u64; 0] = [];
+    mutable in_init: [bool; 1] = [false];
+    mutable in_states: [|sr|::SlotState; 1] = [|sr|::slot_state_empty()];
+    mutable work_queue: [u64; 1] = [0u64];
+    mutable in_queue: [bool; 1] = [false];
+    let zero_rw: |sr|::SpillRewriteOut = |sr|::SpillRewriteOut { kind: |sr|::REWRITE_NONE, src_reg: 0u8, dst_reg: 0u8 };
+    mutable rewrites: [|sr|::SpillRewriteOut; 3] = [zero_rw, zero_rw, zero_rw];
+    let res_sp: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        |tp|::ARCH_X86_64,
+        @single_block[..],
+        @sp_load_rows[..],
+        @no_succs[..],
+        no_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable work_queue[..],
+        @mutable in_queue[..],
+        @mutable rewrites[..]
+    );
+    require_true(res_sp.ok && !res_sp.changed && res_sp.deleted_count == 0u64 && res_sp.forwarded_count == 0u64);
+
+    // 5. Unknown architecture and out-of-bounds CFG successor fail closed with ok == false.
+    let res_bad_arch: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        99u8,
+        @single_block[..],
+        @sp_load_rows[..],
+        @no_succs[..],
+        no_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable work_queue[..],
+        @mutable in_queue[..],
+        @mutable rewrites[..]
+    );
+    require_true(!res_bad_arch.ok);
+
+    let oob_succ_block: [|sr|::SpillBlockSpec; 1] = [|sr|::SpillBlockSpec { row_start: 0u64, row_len: 1u64, succ_start: 0u64, succ_len: 1u64 }];
+    let oob_succs: [u64; 1] = [99u64];
+    let res_oob_succ: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
+        |tp|::ARCH_X86_64,
+        @oob_succ_block[..],
+        @sp_load_rows[..],
+        @oob_succs[..],
+        no_esc,
+        @no_ranges[..],
+        @mutable in_init[..],
+        @mutable in_states[..],
+        @mutable work_queue[..],
+        @mutable in_queue[..],
+        @mutable rewrites[..]
+    );
+    require_true(!res_oob_succ.ok);
+}
+
+public machine test_post_alloc_decode_and_liveness_fail_closed()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. 0x66 without REX.W forces 16-bit partial-register operand size and must decode as a barrier.
+    let xor_ax: [u8; 3] = [0x66u8, 0x31u8, 0xc0u8];
+    let d_xor_ax: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@xor_ax[..]);
+    require_true(d_xor_ax.is_barrier);
+
+    let mov_ax_imm: [u8; 4] = [0x66u8, 0xb8u8, 0x01u8, 0x00u8];
+    let d_mov_ax: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@mov_ax_imm[..]);
+    require_true(d_mov_ax.is_barrier);
+
+    // REX.W overrides 0x66 for 64-bit integer operations (`xor rax, rax`).
+    let xor_rax_66: [u8; 4] = [0x66u8, 0x48u8, 0x31u8, 0xc0u8];
+    let d_xor_rax: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@xor_rax_66[..]);
+    require_true(!d_xor_rax.is_barrier && d_xor_rax.reads_gpr == 0u16 && d_xor_rax.writes_gpr == 1u16);
+
+    // 2. Fixpoint liveness fails closed with LIVE_ALL_MASK on OOB target, OOB edge span, and budget exhaustion.
+    let oob_target_rows: [|pdl|::BlockLivenessRow; 1] = [|pdl|::BlockLivenessRow { edge_start: 0u64, edge_count: 1u64, exit_live: 0u32, pass_mask: |pdl|::LIVE_ALL_MASK, gen_mask: 0u32 }];
+    let oob_targets: [u64; 1] = [99u64];
+    mutable in1: [u32; 1] = [0u32];
+    mutable out1: [u32; 1] = [0u32];
+    let _it1: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@oob_target_rows[..], @oob_targets[..], @mutable in1[..], @mutable out1[..], 8u64);
+    require_true(out1[0u64] == |pdl|::LIVE_ALL_MASK && in1[0u64] == |pdl|::LIVE_ALL_MASK);
+
+    let oob_span_rows: [|pdl|::BlockLivenessRow; 2] = [
+        |pdl|::BlockLivenessRow {
+            edge_start: 0u64,
+            edge_count: 1u64,
+            exit_live: 0u32,
+            pass_mask: |pdl|::LIVE_ALL_MASK,
+            gen_mask: 0u32
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 10u64,
+            edge_count: 1u64,
+            exit_live: 0u32,
+            pass_mask: |pdl|::LIVE_ALL_MASK,
+            gen_mask: 0u32
+        }
+    ];
+    let edge_0_to_1: [u64; 1] = [1u64];
+    mutable in2: [u32; 2] = [0u32, 0u32];
+    mutable out2: [u32; 2] = [0u32, 0u32];
+    let _it2: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@oob_span_rows[..], @edge_0_to_1[..], @mutable in2[..], @mutable out2[..], 8u64);
+    require_true(out2[1u64] == |pdl|::LIVE_ALL_MASK && out2[0u64] == |pdl|::LIVE_ALL_MASK);
+
+    let chain_rows: [|pdl|::BlockLivenessRow; 2] = [
+        |pdl|::BlockLivenessRow {
+            edge_start: 0u64,
+            edge_count: 1u64,
+            exit_live: 0u32,
+            pass_mask: |pdl|::LIVE_ALL_MASK,
+            gen_mask: 0u32
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 1u64,
+            edge_count: 0u64,
+            exit_live: 0u32,
+            pass_mask: |pdl|::LIVE_ALL_MASK,
+            gen_mask: 4u32
+        }
+    ];
+    let _it_budget: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@chain_rows[..], @edge_0_to_1[..], @mutable in2[..], @mutable out2[..], 1u64);
+    require_true(in2[0u64] == |pdl|::LIVE_ALL_MASK && out2[0u64] == |pdl|::LIVE_ALL_MASK && in2[1u64] == |pdl|::LIVE_ALL_MASK && out2[1u64] == |pdl|::LIVE_ALL_MASK);
+
+    // 3. Worklist liveness fails closed with LIVE_ALL_MASK on OOB target and OOB edge span (propagating to preds).
+    mutable pc1: [u64; 1] = [0u64];
+    mutable po1: [u64; 2] = [0u64, 0u64];
+    mutable pt1: [u64; 1] = [0u64];
+    mutable wl1: [u64; 1] = [0u64];
+    mutable in_wl1: [bool; 1] = [false];
+    let _p1: u64 = |pdl|::solve_block_liveness_worklist(
+        @oob_target_rows[..],
+        @oob_targets[..],
+        @mutable in1[..],
+        @mutable out1[..],
+        @mutable pc1[..],
+        @mutable po1[..],
+        @mutable pt1[..],
+        @mutable wl1[..],
+        @mutable in_wl1[..]
+    );
+    require_true(out1[0u64] == |pdl|::LIVE_ALL_MASK && in1[0u64] == |pdl|::LIVE_ALL_MASK);
+
+    mutable pc2: [u64; 2] = [0u64, 0u64];
+    mutable po2: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable pt2: [u64; 1] = [0u64];
+    mutable wl2: [u64; 2] = [0u64, 0u64];
+    mutable in_wl2: [bool; 2] = [false, false];
+    let _p2: u64 = |pdl|::solve_block_liveness_worklist(
+        @oob_span_rows[..],
+        @edge_0_to_1[..],
+        @mutable in2[..],
+        @mutable out2[..],
+        @mutable pc2[..],
+        @mutable po2[..],
+        @mutable pt2[..],
+        @mutable wl2[..],
+        @mutable in_wl2[..]
+    );
+    require_true(out2[1u64] == |pdl|::LIVE_ALL_MASK && in2[1u64] == |pdl|::LIVE_ALL_MASK && out2[0u64] == |pdl|::LIVE_ALL_MASK && in2[0u64] == |pdl|::LIVE_ALL_MASK);
+}
+
+public machine test_aarch64_ldpstp_fail_closed_encoders_and_decoder()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. encode_ldp_stp rejects invalid class_kind, OOB registers, and load with rt1 == rt2 (stores may duplicate).
+    require_true(!|ldp|::encode_ldp_stp(true, |ldp|::PREG_NONE, 0u32, 1u32, 31u32, 0i64).some);
+    require_true(!|ldp|::encode_ldp_stp(false, 9u8, 0u32, 1u32, 31u32, 0i64).some);
+    require_true(!|ldp|::encode_ldp_stp(true, |ldp|::PREG_X, 32u32, 1u32, 31u32, 0i64).some);
+    require_true(!|ldp|::encode_ldp_stp(true, |ldp|::PREG_X, 0u32, 32u32, 31u32, 0i64).some);
+    require_true(!|ldp|::encode_ldp_stp(true, |ldp|::PREG_X, 0u32, 1u32, 32u32, 0i64).some);
+    require_true(!|ldp|::encode_ldp_stp(true, |ldp|::PREG_X, 3u32, 3u32, 31u32, 0i64).some);
+    require_true(|ldp|::encode_ldp_stp(false, |ldp|::PREG_X, 3u32, 3u32, 31u32, 0i64).some);
+
+    // 2. encode_post_index_single rejects invalid class_kind, OOB registers, and GPR writeback aliasing (SIMD may share number).
+    require_true(!|ldp|::encode_post_index_single(true, 9u8, 0u32, 1u32, 8i64).some);
+    require_true(!|ldp|::encode_post_index_single(true, |ldp|::SREG_X, 32u32, 1u32, 8i64).some);
+    require_true(!|ldp|::encode_post_index_single(true, |ldp|::SREG_X, 0u32, 32u32, 8i64).some);
+    require_true(!|ldp|::encode_post_index_single(true, |ldp|::SREG_X, 5u32, 5u32, 8i64).some);
+    require_true(!|ldp|::encode_post_index_single(false, |ldp|::SREG_W, 5u32, 5u32, 4i64).some);
+    require_true(|ldp|::encode_post_index_single(true, |ldp|::SREG_Q, 5u32, 5u32, 16i64).some);
+
+    // 3. encode_post_index_pair rejects invalid class_kind, OOB registers, load rt1 == rt2, and GPR writeback aliasing.
+    require_true(!|ldp|::encode_post_index_pair(true, |ldp|::PREG_NONE, 0u32, 1u32, 2u32, 16i64).some);
+    require_true(!|ldp|::encode_post_index_pair(false, 9u8, 0u32, 1u32, 2u32, 16i64).some);
+    require_true(!|ldp|::encode_post_index_pair(true, |ldp|::PREG_X, 32u32, 1u32, 2u32, 16i64).some);
+    require_true(!|ldp|::encode_post_index_pair(true, |ldp|::PREG_X, 0u32, 0u32, 2u32, 16i64).some);
+    require_true(!|ldp|::encode_post_index_pair(true, |ldp|::PREG_X, 2u32, 1u32, 2u32, 16i64).some);
+    require_true(!|ldp|::encode_post_index_pair(false, |ldp|::PREG_X, 0u32, 2u32, 2u32, 16i64).some);
+    require_true(|ldp|::encode_post_index_pair(true, |ldp|::PREG_Q, 2u32, 3u32, 2u32, 32i64).some);
+
+    // 4. decode_aarch64 treats unallocated 32-bit logical immediate (sf=0, N=1) and mov-wide (sf=0, hw>=2) as barriers.
+    let bad_log_imm32: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x1240_0000u32);
+    require_true(bad_log_imm32.is_barrier);
+    let ok_log_imm64: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x9240_0000u32);
+    require_true(!ok_log_imm64.is_barrier);
+    let bad_movz32_hw2: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x52c0_0020u32);
+    require_true(bad_movz32_hw2.is_barrier);
+    let ok_movz64_hw2: |ldp|::A64Decoded = |ldp|::decode_aarch64(0xd2c0_0020u32);
+    require_true(!ok_movz64_hw2.is_barrier);
+}
+
+public machine test_branch_relaxation_and_patching_fail_closed()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    let zero_inst: |br|::InstRow = |br|::InstRow {
+        inst_id: 1u64,
+        offset: 0u64,
+        byte_len: 1u64,
+        branch_kind: |br|::BRANCH_NONE,
+        target_block: 0u64,
+        fallthrough_block: 0u64,
+        target_offset: 0u64,
+        fallthrough_offset: 0u64,
+        displacement: 0i64
+    };
+    let zero_off: |br|::BlockOffsetEntry = |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 };
+
+    // 1. reflow_function rejects duplicate block IDs.
+    mutable dup_blocks: [|br|::BlockLayout; 2] = [
+        |br|::BlockLayout {
+            block_id: 10u64,
+            offset: 0u64,
+            byte_count: 1u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 10u64,
+            offset: 1u64,
+            byte_count: 1u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable two_insts: [|br|::InstRow; 2] = [zero_inst, zero_inst];
+    mutable two_offs: [|br|::BlockOffsetEntry; 2] = [zero_off, zero_off];
+    require_true(!|br|::reflow_function(@mutable dup_blocks[..], 2u64, @mutable two_insts[..], @mutable two_offs[..]).some);
+
+    // 2. reflow_function rejects unknown branch_kind (99u8).
+    mutable one_blk: [|br|::BlockLayout; 1] = [|br|::BlockLayout { block_id: 1u64, offset: 0u64, byte_count: 2u64, inst_start: 0u64, inst_len: 1u64 }];
+    mutable bad_kind_inst: [|br|::InstRow; 1] = [|br|::InstRow { inst_id: 1u64, offset: 0u64, byte_len: 2u64, branch_kind: 99u8, target_block: 1u64, fallthrough_block: 1u64, target_offset: 0u64, fallthrough_offset: 0u64, displacement: 0i64 }];
+    mutable one_off: [|br|::BlockOffsetEntry; 1] = [zero_off];
+    require_true(!|br|::reflow_function(@mutable one_blk[..], 1u64, @mutable bad_kind_inst[..], @mutable one_off[..]).some);
+
+    // 3. reflow_function rejects 2B short conditional branch whose displacement exceeds i8.
+    mutable short_oob_blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 2u64,
+            byte_count: 130u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 3u64,
+            offset: 132u64,
+            byte_count: 1u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable short_oob_insts: [|br|::InstRow; 3] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 3u64,
+            fallthrough_block: 2u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 2u64,
+            byte_len: 130u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        zero_inst
+    ];
+    mutable three_offs: [|br|::BlockOffsetEntry; 3] = [zero_off, zero_off, zero_off];
+    require_true(!|br|::reflow_function(@mutable short_oob_blocks[..], 3u64, @mutable short_oob_insts[..], @mutable three_offs[..]).some);
+
+    // 4. elide_fallthrough_jumps rejects out-of-bounds prev.inst_start with RELAX_ERR_OVERFLOW.
+    mutable oob_start_blocks: [|br|::BlockLayout; 2] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 0u64,
+            inst_start: 9u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 0u64,
+            byte_count: 1u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        }
+    ];
+    let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+        iterations: 4u64,
+        rule_evaluations: 16u64,
+        candidates: 16u64,
+        validation_steps: 16u64,
+        commits: 16u64
+    };
+    let elide_oob: |br|::RelaxOutcome = |br|::elide_fallthrough_jumps(
+        @mutable oob_start_blocks[..],
+        2u64,
+        @mutable two_insts[..],
+        @mutable two_offs[..],
+        budget
+    );
+    require_true(elide_oob.status == |br|::RELAX_ERR_OVERFLOW);
+
+    // 5. widen_and_patch_branches rejects unknown arch, duplicate block IDs, and OOB block spans.
+    mutable ep: [u64; 1] = [0u64];
+    let bad_arch: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        99u8,
+        @mutable one_blk[..],
+        1u64,
+        @mutable two_insts[..],
+        1u64,
+        @mutable ep[..],
+        0u64,
+        @mutable one_off[..]
+    );
+    require_true(bad_arch.status == |bp|::PATCH_UNSUPPORTED_ARCH);
+
+    let dup_patch: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable dup_blocks[..],
+        2u64,
+        @mutable two_insts[..],
+        2u64,
+        @mutable ep[..],
+        0u64,
+        @mutable two_offs[..]
+    );
+    require_true(dup_patch.status == |bp|::PATCH_DUPLICATE_BLOCK);
+
+    let oob_span_patch: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable oob_start_blocks[..],
+        2u64,
+        @mutable two_insts[..],
+        2u64,
+        @mutable ep[..],
+        0u64,
+        @mutable two_offs[..]
+    );
+    require_true(oob_span_patch.status == |bp|::PATCH_OVERFLOW);
+
+    // 6. widen_and_patch_branches rejects out-of-order widening insertion offsets.
+    mutable ooo_blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 200u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 3u64,
+            offset: 400u64,
+            byte_count: 1u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable ooo_insts: [|br|::InstRow; 3] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 200u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 3u64,
+            fallthrough_block: 3u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 3u64,
+            fallthrough_block: 1u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        zero_inst
+    ];
+    let ooo_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable ooo_blocks[..],
+        3u64,
+        @mutable ooo_insts[..],
+        3u64,
+        @mutable ep[..],
+        0u64,
+        @mutable three_offs[..]
+    );
+    require_true(ooo_res.status == |bp|::PATCH_OVERFLOW);
+
+    // 7. widen_and_patch_branches rejects out-of-range x86 2B jump and unaligned AArch64 jump.
+    mutable jmp_blocks: [|br|::BlockLayout; 2] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 140u64,
+            byte_count: 1u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable x86_short_jmp: [|br|::InstRow; 2] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 2u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        zero_inst
+    ];
+    let bad_x86_jmp: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable jmp_blocks[..],
+        2u64,
+        @mutable x86_short_jmp[..],
+        2u64,
+        @mutable ep[..],
+        0u64,
+        @mutable two_offs[..]
+    );
+    require_true(bad_x86_jmp.status == |bp|::PATCH_DISPLACEMENT_OVERFLOW);
+
+    mutable a64_jmp_blocks: [|br|::BlockLayout; 2] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 4u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 6u64,
+            byte_count: 4u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable a64_jmp: [|br|::InstRow; 2] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 4u64,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 2u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        zero_inst
+    ];
+    let bad_a64_jmp: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_AARCH64,
+        @mutable a64_jmp_blocks[..],
+        2u64,
+        @mutable a64_jmp[..],
+        2u64,
+        @mutable ep[..],
+        0u64,
+        @mutable two_offs[..]
+    );
+    require_true(bad_a64_jmp.status == |bp|::PATCH_DISPLACEMENT_OVERFLOW);
+}
+
+public machine test_branch_patching_threading_and_relaxation_fail_closed()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. AArch64 8-byte widened conditional (`b.<inv> #8; b target`) measures its 26-bit
+    // displacement from `row_offset + 4` (`[-134217728, 134217724]`, 4-byte aligned).
+    require_true(!|bp|::cond_branch_reaches(|tp|::ARCH_AARCH64, 134217728u64, 8u64, 0u64));
+    require_true(|bp|::cond_branch_reaches(|tp|::ARCH_AARCH64, 134217728u64, 8u64, 4u64));
+    require_true(|bp|::cond_branch_reaches(|tp|::ARCH_AARCH64, 0u64, 8u64, 134217728u64));
+    require_true(!|bp|::cond_branch_reaches(|tp|::ARCH_AARCH64, 0u64, 8u64, 134217732u64));
+
+    // 2. shift_offset_by_insertions rejects unsorted, duplicate, or non-monotonic insertion tables.
+    let good_ins: [|bp|::InsertionPoint; 2] = [
+        |bp|::InsertionPoint { position: 4u64, growth: 4u64, cumulative_growth: 4u64 },
+        |bp|::InsertionPoint { position: 12u64, growth: 4u64, cumulative_growth: 8u64 }
+    ];
+    require_true(|bp|::shift_offset_by_insertions(12u64, @good_ins[..], 2u64).some && |bp|::shift_offset_by_insertions(12u64, @good_ins[..], 2u64).value == 20u64);
+
+    let dup_ins: [|bp|::InsertionPoint; 2] = [
+        |bp|::InsertionPoint { position: 4u64, growth: 4u64, cumulative_growth: 4u64 },
+        |bp|::InsertionPoint { position: 4u64, growth: 4u64, cumulative_growth: 8u64 }
+    ];
+    require_true(!|bp|::shift_offset_by_insertions(12u64, @dup_ins[..], 2u64).some);
+
+    let dec_growth_ins: [|bp|::InsertionPoint; 2] = [
+        |bp|::InsertionPoint { position: 4u64, growth: 4u64, cumulative_growth: 8u64 },
+        |bp|::InsertionPoint { position: 12u64, growth: 4u64, cumulative_growth: 4u64 }
+    ];
+    require_true(!|bp|::shift_offset_by_insertions(12u64, @dec_growth_ins[..], 2u64).some);
+
+    // 3. Duplicate widening insertion positions fail closed with PATCH_OVERFLOW.
+    mutable dup_pos_blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_len: 2u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 2u64,
+            byte_count: 130u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 3u64,
+            offset: 132u64,
+            byte_count: 4u64,
+            inst_start: 3u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable dup_pos_insts: [|br|::InstRow; 4] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 3u64,
+            fallthrough_block: 2u64,
+            target_offset: 132u64,
+            fallthrough_offset: 2u64,
+            displacement: 130i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 3u64,
+            fallthrough_block: 2u64,
+            target_offset: 132u64,
+            fallthrough_offset: 2u64,
+            displacement: 130i64
+        },
+        |br|::InstRow {
+            inst_id: 3u64,
+            offset: 2u64,
+            byte_len: 130u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 4u64,
+            offset: 132u64,
+            byte_len: 4u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    mutable ep0: [u64; 1] = [0u64];
+    mutable off3: [|br|::BlockOffsetEntry; 3] = [
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 }
+    ];
+    let dup_pos_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable dup_pos_blocks[..],
+        3u64,
+        @mutable dup_pos_insts[..],
+        4u64,
+        @mutable ep0[..],
+        0u64,
+        @mutable off3[..]
+    );
+    require_true(dup_pos_res.status == |bp|::PATCH_OVERFLOW);
+
+    // 4. jump_threading: elided 0-byte fallthrough jump into relay stays unredirected;
+    // malformed elided jump, unknown branch kind, and OOB block spans fail with THREAD_OVERFLOW.
+    let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+        iterations: 1u64,
+        rule_evaluations: 10u64,
+        candidates: 10u64,
+        validation_steps: 10u64,
+        commits: 10u64
+    };
+    let elide_blocks: [|jt|::ThreadBlock; 3] = [
+        |jt|::ThreadBlock {
+            block_id: 1u64,
+            offset: 0u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 2u64,
+            offset: 0u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 3u64,
+            offset: 5u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable elide_insts: [|jt|::ThreadInst; 3] = [
+        |jt|::ThreadInst {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 0u64,
+            is_direct_x86_jump: false,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 2u64,
+            target_offset: 0u64,
+            displacement: 0i64,
+            reference_offset: 0u64,
+            is_short_form: false
+        },
+        |jt|::ThreadInst {
+            inst_id: 2u64,
+            offset: 0u64,
+            byte_len: 5u64,
+            is_direct_x86_jump: true,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 3u64,
+            target_offset: 5u64,
+            displacement: 0i64,
+            reference_offset: 5u64,
+            is_short_form: false
+        },
+        |jt|::ThreadInst {
+            inst_id: 3u64,
+            offset: 5u64,
+            byte_len: 1u64,
+            is_direct_x86_jump: false,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            target_offset: 0u64,
+            displacement: 0i64,
+            reference_offset: 0u64,
+            is_short_form: false
+        }
+    ];
+    mutable idx3: [|jt|::BlockIndexEntry; 3] = [
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 },
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 },
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 }
+    ];
+    let elide_ok: |jt|::ThreadOutcome = |jt|::thread_function_jumps(@elide_blocks[..], 3u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], budget);
+    require_true(elide_ok.status == |jt|::THREAD_OK && elide_ok.usage.commits == 0u64 && elide_insts[0u64].target_block == 2u64);
+
+    // Malformed elided jump (non-zero displacement) fails closed.
+    elide_insts[0u64].displacement = 4i64;
+    require_true(|jt|::thread_function_jumps(@elide_blocks[..], 3u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], budget).status == |jt|::THREAD_OVERFLOW);
+
+    // Unknown branch kind fails closed.
+    elide_insts[0u64].displacement = 0i64;
+    elide_insts[0u64].branch_kind = 99u8;
+    require_true(|jt|::thread_function_jumps(@elide_blocks[..], 3u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], budget).status == |jt|::THREAD_OVERFLOW);
+
+    // Out-of-bounds block span fails closed.
+    let oob_blocks: [|jt|::ThreadBlock; 1] = [|jt|::ThreadBlock { block_id: 1u64, offset: 0u64, inst_start: 2u64, inst_len: 5u64 }];
+    elide_insts[0u64].branch_kind = |br|::BRANCH_NONE;
+    require_true(|jt|::thread_function_jumps(@oob_blocks[..], 1u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], budget).status == |jt|::THREAD_OVERFLOW);
+
+    // 5. x86 reflow_function rejects bogus jump/conditional byte widths.
+    mutable bad_w_blocks: [|br|::BlockLayout; 2] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 3u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 3u64,
+            byte_count: 1u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable bad_w_insts: [|br|::InstRow; 2] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 3u64,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 2u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 3u64,
+            byte_len: 1u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    mutable off2: [|br|::BlockOffsetEntry; 2] = [
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 }
+    ];
+    require_true(!|br|::reflow_function(@mutable bad_w_blocks[..], 2u64, @mutable bad_w_insts[..], @mutable off2[..]).some);
+    bad_w_insts[0u64].byte_len = 5u64;
+    require_true(|br|::reflow_function(@mutable bad_w_blocks[..], 2u64, @mutable bad_w_insts[..], @mutable off2[..]).some);
+
+    // 6. ordinary_order rejects unknown terminator kinds.
+    let bad_term_blocks: [|oo|::OrderBlock; 1] = [|oo|::OrderBlock { block_id: 1u64, term_kind: 99u8, taken_or_jump_target: 0u64, fallthrough_target: 0u64 }];
+    mutable ord1: [u64; 1] = [0u64];
+    require_true(!|oo|::derive_block_order(@bad_term_blocks[..], 1u64, 1u64, false, @mutable ord1[..]));
+}
+
+public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. 36-block jump-threading trampoline chain (> MAX_THREAD_BLOCKS = 32):
+    // B0 (cond -> B1) -> B1 (jmp B2) -> ... -> B34 (jmp B35) -> B35 (non-trampoline at offset 350).
+    mutable tblocks: [|jt|::ThreadBlock; 36];
+    mutable tinsts: [|jt|::ThreadInst; 36];
+    mutable tindices: [|jt|::BlockIndexEntry; 36];
+    mutable texits: [|jt|::DestinationEntry; 36];
+    init_thread_chain(@mutable tblocks[..], @mutable tinsts[..], @mutable texits[..], 0u64);
+    let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+        iterations: 16u64,
+        rule_evaluations: 128u64,
+        candidates: 128u64,
+        validation_steps: 128u64,
+        commits: 128u64
+    };
+    let t_res: |jt|::ThreadOutcome = |jt|::thread_function_jumps_with_scratch(
+        @tblocks[..],
+        36u64,
+        @mutable tinsts[..],
+        36u64,
+        @mutable tindices[..],
+        @mutable texits[..],
+        budget
+    );
+    require_true(t_res.status == |jt|::THREAD_OK && tinsts[0u64].target_block == 35u64 && tinsts[0u64].target_offset == 350u64);
+    // Undersized exits scratch (32 < 36) fails closed with THREAD_TOO_MANY_BLOCKS.
+    mutable short_exits: [|jt|::DestinationEntry; 32];
+    let t_short: |jt|::ThreadOutcome = |jt|::thread_function_jumps_with_scratch(
+        @tblocks[..],
+        36u64,
+        @mutable tinsts[..],
+        36u64,
+        @mutable tindices[..],
+        @mutable short_exits[..],
+        budget
+    );
+    require_true(t_short.status == |jt|::THREAD_TOO_MANY_BLOCKS);
+
+    // 2. 34 short x86-64 conditional branches (> MAX_PATCH_INSERTIONS = 32), one per block B0..B33,
+    // all targeting far block B35 across a 500-byte padding block B34:
+    // Each 2-byte jcc widens to 6 bytes (+4 bytes), total growth = 34 * 4 = 136 bytes.
+    mutable pblocks: [|br|::BlockLayout; 36];
+    mutable pinsts: [|br|::InstRow; 34];
+    mutable poffsets: [|br|::BlockOffsetEntry; 36];
+    mutable pepilogues: [u64; 1] = [568u64];
+    mutable pinsertions: [|bp|::InsertionPoint; 34];
+    init_patch_case(@mutable pblocks[..], @mutable pinsts[..], @mutable pinsertions[..], 0u64);
+    let p_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches_with_scratch(
+        |tp|::ARCH_X86_64,
+        @mutable pblocks[..],
+        36u64,
+        @mutable pinsts[..],
+        34u64,
+        @mutable pepilogues[..],
+        1u64,
+        @mutable poffsets[..],
+        @mutable pinsertions[..]
+    );
+    require_true(p_res.status == |bp|::PATCH_OK && p_res.widened_count == 34u64 && p_res.total_growth == 136u64 && pblocks[35u64].offset == 704u64
+        && pepilogues[0u64] == 704u64 && pinsts[33u64].byte_len == 6u64);
+    // Undersized insertions scratch (32 < 34) fails closed with PATCH_DISPLACEMENT_OVERFLOW.
+    pepilogues[0u64] = 568u64;
+    init_patch_case(@mutable pblocks[..], @mutable pinsts[..], @mutable pinsertions[..], 0u64);
+    mutable short_ins: [|bp|::InsertionPoint; 32];
+    let p_short: |bp|::PatchOutcome = |bp|::widen_and_patch_branches_with_scratch(
+        |tp|::ARCH_X86_64,
+        @mutable pblocks[..],
+        36u64,
+        @mutable pinsts[..],
+        34u64,
+        @mutable pepilogues[..],
+        1u64,
+        @mutable poffsets[..],
+        @mutable short_ins[..]
+    );
+    require_true(p_short.status == |bp|::PATCH_DISPLACEMENT_OVERFLOW);
+
+    machine init_thread_chain(
+        blocks: @mutable [|jt|::ThreadBlock],
+        insts: @mutable [|jt|::ThreadInst],
+        exits: @mutable [|jt|::DestinationEntry],
+        i: u64
+    )
+        requires
+        blocks.length == 36u64 && insts.length == 36u64 && exits.length == 36u64 && i <= 36u64
+        terminates by 36u64 - i
+    {
+        transition i < 36u64 {
+            true -> {
+                blocks[i] = |jt|::ThreadBlock {
+                    block_id: i,
+                    offset: i * 10u64,
+                    inst_start: i,
+                    inst_len: 1u64
+                };
+                exits[i] = |jt|::DestinationEntry {
+                    state: |jt|::DEST_CYCLE,
+                    forward_idx: 99u64,
+                    end_block_id: 99u64,
+                    end_offset: 99u64
+                };
+                let bkind: u8 = match i == 0u64 {
+                    true -> |br|::BRANCH_CONDITIONAL,
+                    _ ->
+                        match i < 35u64 {
+                            true -> |br|::BRANCH_JUMP,
+                            _ -> |br|::BRANCH_NONE
+                        }
+                };
+                let tgt: u64 = match i < 35u64 {
+                    true -> i + 1u64,
+                    _ -> 0u64
+                };
+                insts[i] = |jt|::ThreadInst {
+                    inst_id: i,
+                    offset: i * 10u64,
+                    byte_len: 6u64,
+                    is_direct_x86_jump: i > 0u64 && i < 35u64,
+                    branch_kind: bkind,
+                    target_block: tgt,
+                    target_offset: tgt * 10u64,
+                    displacement: 4i64,
+                    reference_offset: 6u64,
+                    is_short_form: false
+                };
+                init_thread_chain(blocks, insts, exits, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+
+    machine init_patch_case(
+        blocks: @mutable [|br|::BlockLayout],
+        insts: @mutable [|br|::InstRow],
+        insertions: @mutable [|bp|::InsertionPoint],
+        i: u64
+    )
+        requires
+        blocks.length == 36u64 && insts.length == 34u64 && insertions.length == 34u64 && i <= 34u64
+        terminates by 34u64 - i
+    {
+        match i == 0u64 {
+            true -> {
+                blocks[34u64] = |br|::BlockLayout {
+                    block_id: 34u64,
+                    offset: 68u64,
+                    byte_count: 500u64,
+                    inst_start: 34u64,
+                    inst_len: 0u64
+                };
+                blocks[35u64] = |br|::BlockLayout {
+                    block_id: 35u64,
+                    offset: 568u64,
+                    byte_count: 4u64,
+                    inst_start: 34u64,
+                    inst_len: 0u64
+                };
+            },
+            _ -> {}
+        };
+        transition i < 34u64 {
+            true -> {
+                blocks[i] = |br|::BlockLayout {
+                    block_id: i,
+                    offset: i * 2u64,
+                    byte_count: 2u64,
+                    inst_start: i,
+                    inst_len: 1u64
+                };
+                insts[i] = |br|::InstRow {
+                    inst_id: i,
+                    offset: i * 2u64,
+                    byte_len: 2u64,
+                    branch_kind: |br|::BRANCH_CONDITIONAL,
+                    target_block: 35u64,
+                    fallthrough_block: i + 1u64,
+                    target_offset: 568u64,
+                    fallthrough_offset: i * 2u64 + 2u64,
+                    displacement: 0i64
+                };
+                insertions[i] = |bp|::InsertionPoint { position: 999u64, growth: 999u64, cumulative_growth: 999u64 };
+                init_patch_case(blocks, insts, insertions, i + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Mirrors `tests.rs::{fused_product_ends_carry_lifetime_but_preserves_its_inputs,
+// high_limb_carry_through_flag_preserving_bmi2}` and `x86_decode.rs` ADC/SBB + imm ALU checks (`#16751`).
+public machine test_x86_liveness_decode_and_bmi2_carry_fold()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. MUL/IMUL r64 (`[0x49, 0xf7, 0xe1|0xe9]`) reads RAX|r9, writes RAX|RDX|FLAGS;
+    //    DIV (`0xf1`) stays a barrier.
+    let mul_r9: [u8; 3] = [0x49u8, 0xf7u8, 0xe1u8];
+    let imul_r9: [u8; 3] = [0x49u8, 0xf7u8, 0xe9u8];
+    let div_r9: [u8; 3] = [0x49u8, 0xf7u8, 0xf1u8];
+    let d_mul: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_liveness(@mul_r9[..]);
+    let d_imul: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_liveness(@imul_r9[..]);
+    let d_div: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_liveness(@div_r9[..]);
+    require_true(!d_mul.is_barrier && d_mul.reads_gpr == (1u16 | (1u16 << 9u16)) && d_mul.writes_gpr == 5u16 && !d_mul.reads_flags && d_mul.writes_flags
+        && d_mul.latency == 4u16);
+    require_true(!d_imul.is_barrier && d_imul.reads_gpr == (1u16 | (1u16 << 9u16)) && d_imul.writes_gpr == 5u16 && !d_imul.reads_flags && d_imul.writes_flags
+        && d_imul.latency == 4u16);
+    require_true(d_div.is_barrier);
+
+    // 2. ADC/SBB r64,r64 (`0x11` / `0x19`) consume carry + write flags; 32-bit stays barrier.
+    let adc_r9_rdx: [u8; 3] = [0x4cu8, 0x11u8, 0xcau8];
+    let sbb_r10_rdx: [u8; 3] = [0x4cu8, 0x19u8, 0xd2u8];
+    let adc_32: [u8; 2] = [0x11u8, 0xcau8];
+    let d_adc: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@adc_r9_rdx[..]);
+    let d_sbb: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@sbb_r10_rdx[..]);
+    require_true(!d_adc.is_barrier && d_adc.reads_gpr == ((1u16 << 9u16) | (1u16 << 2u16)) && d_adc.writes_gpr == (1u16 << 2u16) && d_adc.reads_flags
+        && d_adc.writes_flags);
+    require_true(!d_sbb.is_barrier && d_sbb.reads_gpr == ((1u16 << 10u16) | (1u16 << 2u16)) && d_sbb.writes_gpr == (1u16 << 2u16) && d_sbb.reads_flags
+        && d_sbb.writes_flags);
+    require_true(|pdl|::decode_x86_64_insn(@adc_32[..]).is_barrier);
+
+    // 3. Immediate ALU (`0x83 /2` adc $0, rcx reads carry; `0x83 /0` add does not;
+    //    `0x83 /7` cmp writes only flags; `0xc1 /4` shl does not read carry; `0xc1 /2` rcl is barrier).
+    let adc_imm: [u8; 4] = [0x48u8, 0x83u8, 0xd1u8, 0u8];
+    let add_imm: [u8; 4] = [0x48u8, 0x83u8, 0xc1u8, 1u8];
+    let cmp_imm: [u8; 4] = [0x48u8, 0x83u8, 0xf9u8, 0u8];
+    let shl_imm: [u8; 4] = [0x48u8, 0xc1u8, 0xe1u8, 3u8];
+    let rcl_imm: [u8; 4] = [0x48u8, 0xc1u8, 0xd1u8, 1u8];
+    let d_adci: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@adc_imm[..]);
+    let d_addi: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@add_imm[..]);
+    let d_cmpi: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@cmp_imm[..]);
+    let d_shli: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@shl_imm[..]);
+    require_true(!d_adci.is_barrier && d_adci.reads_flags && d_adci.writes_flags && d_adci.writes_gpr == (1u16 << 1u16));
+    require_true(!d_addi.is_barrier && !d_addi.reads_flags && d_addi.writes_flags && d_addi.writes_gpr == (1u16 << 1u16));
+    require_true(!d_cmpi.is_barrier && !d_cmpi.reads_flags && d_cmpi.writes_flags && d_cmpi.writes_gpr == 0u16);
+    require_true(!d_shli.is_barrier && !d_shli.reads_flags && d_shli.writes_flags && d_shli.writes_gpr == (1u16 << 1u16));
+    require_true(|pdl|::decode_x86_64_insn(@rcl_imm[..]).is_barrier);
+
+    // 4. BMI2 register-only shift (`shrx r8, rax, r9`: `c4 62 bb f7 c8`) preserves flags,
+    //    and `decode_x86_64_liveness` + `fuse_carry_window` folds high-limb carry through it.
+    let shrx_bytes: [u8; 5] = [0xc4u8, 0x62u8, 0xbbu8, 0xf7u8, 0xc8u8];
+    let d_shrx: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_liveness(@shrx_bytes[..]);
+    require_true(!d_shrx.is_barrier && d_shrx.reads_gpr == ((1u16 << 8u16) | 1u16) && d_shrx.writes_gpr == (1u16 << 9u16) && !d_shrx.reads_flags
+        && !d_shrx.writes_flags);
+    // Scheduling decoder keeps VEX as a barrier while liveness sees through BMI2.
+    require_true(|pdl|::decode_x86_64_insn(@shrx_bytes[..]).is_barrier);
+
+    mutable rows: [|xp|::PeepholeSpanRow; 9] = [
+        make_carry_row(4u8, 0x41u8, 0x0fu8, 0x92u8, 0xc0u8, 0u8, 0u8),
+        make_carry_row(4u8, 0x45u8, 0x0fu8, 0xb6u8, 0xc0u8, 0u8, 0u8),
+        make_carry_row(4u8, 0x49u8, 0x8du8, 0x04u8, 0x02u8, 0u8, 0u8),
+        make_carry_row(4u8, 0x4au8, 0x8du8, 0x04u8, 0x00u8, 0u8, 0u8),
+        make_carry_row(4u8, 0x48u8, 0x89u8, 0x14u8, 0x24u8, 0u8, 0u8),
+        make_carry_row(5u8, 0x48u8, 0x89u8, 0x44u8, 0x24u8, 8u8, 0u8),
+        make_carry_row(6u8, 0x41u8, 0xb8u8, 64u8, 0u8, 0u8, 0u8),
+        make_carry_row(5u8, 0xc4u8, 0x62u8, 0xbbu8, 0xf7u8, 0xc8u8, 0u8),
+        make_carry_row(3u8, 0x48u8, 0x21u8, 0xc8u8, 0u8, 0u8, 0u8)
+    ];
+    mutable liv: [|xp|::CarryRowLiveness; 9];
+    decode_carry_liveness_rows(@rows[..], @mutable liv[..], 0u64);
+    require_true(|xp|::fuse_carry_window(@mutable rows[..], @liv[..], false, 0xffffu16));
+    require_true(rows[2u64].len == 3u8 && rows[2u64].bytes[0u64] == 0x4cu8 && rows[2u64].bytes[1u64] == 0x11u8 && rows[2u64].bytes[2u64] == 0xd0u8);
+
+    machine make_carry_row(
+        len: u8,
+        b0: u8,
+        b1: u8,
+        b2: u8,
+        b3: u8,
+        b4: u8,
+        b5: u8
+    ) -> |xp|::PeepholeSpanRow {
+        mutable bytes: [u8; 16];
+        bytes[0u64] = b0;
+        bytes[1u64] = b1;
+        bytes[2u64] = b2;
+        bytes[3u64] = b3;
+        bytes[4u64] = b4;
+        bytes[5u64] = b5;
+        |xp|::PeepholeSpanRow { len: len, bytes: bytes, is_vex_simd: false }
+    }
+
+    machine decode_carry_liveness_rows(
+        rows: @[|xp|::PeepholeSpanRow],
+        out: @mutable [|xp|::CarryRowLiveness],
+        idx: u64
+    )
+        requires idx <= rows.length && out.length >= rows.length
+        terminates by rows.length - idx
+    {
+        match idx >= rows.length {
+            true -> {},
+            false -> {
+                let row: |xp|::PeepholeSpanRow = rows[idx];
+                let rlen: u64 = match (row.len as u64) <= 16u64 {
+                    true -> row.len as u64,
+                    false -> 16u64
+                };
+                let d: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_liveness(@row.bytes[0u64..rlen]);
+                out[idx] = |xp|::CarryRowLiveness {
+                    is_barrier: d.is_barrier,
+                    reads_gpr: d.reads_gpr,
+                    writes_gpr: d.writes_gpr,
+                    reads_flags: d.reads_flags,
+                    writes_flags: d.writes_flags
+                };
+                decode_carry_liveness_rows(rows, out, idx + 1u64)
+            }
+        }
+    }
+}

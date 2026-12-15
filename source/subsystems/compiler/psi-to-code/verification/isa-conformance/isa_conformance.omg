@@ -1,0 +1,601 @@
+// 1:1 Omega port of core ISA conformance harness types, architecture/target
+// matrices, byte-stream mutation helpers, and shared machine-effect vocabulary
+// from `source-rust/subsystems/compiler/psi-to-code/tests/isa-conformance/src/lib.rs`.
+
+public const MAX_STREAM_BYTES: u64 = 32u64;
+public const MAX_REGISTER_VIEWS: u64 = 8u64;
+
+public const ARCH_X86_64: u8 = 1u8;
+public const ARCH_AARCH64: u8 = 2u8;
+
+public const TARGET_OS_LINUX: u8 = 1u8;
+public const TARGET_OS_MACOS: u8 = 2u8;
+public const TARGET_OS_WINDOWS: u8 = 3u8;
+
+public const TARGET_PROFILE_LINUX_X86_64: u8 = 1u8;
+public const TARGET_PROFILE_LINUX_ARM64: u8 = 2u8;
+public const TARGET_PROFILE_MACOS_ARM64: u8 = 3u8;
+public const TARGET_PROFILE_MACOS_X86_64: u8 = 4u8;
+public const TARGET_PROFILE_WINDOWS_X86_64: u8 = 5u8;
+public const TARGET_PROFILE_WINDOWS_ARM64: u8 = 6u8;
+
+public const ALTERNATIVE_FAMILY_LOAD8: u8 = 1u8;
+public const ALTERNATIVE_FAMILY_LOAD16: u8 = 2u8;
+public const ALTERNATIVE_FAMILY_NORMALIZED_FOREIGN_CALL: u8 = 3u8;
+public const ALTERNATIVE_FAMILY_FLOAT_RESULT_POLICY: u8 = 4u8;
+
+public const MEMORY_EFFECT_NONE_V1: u8 = 0u8;
+public const MEMORY_EFFECT_READ_POINTER_V1: u8 = 1u8;
+public const MEMORY_EFFECT_WRITE_POINTER_V1: u8 = 2u8;
+
+public const STACK_EFFECT_UNCHANGED_V1: u8 = 0u8;
+public const STACK_EFFECT_CALL_RETURN_ADDRESS_LIFECYCLE_V1: u8 = 1u8;
+
+public const TRAP_BEHAVIOR_NONE_V1: u8 = 0u8;
+public const TRAP_BEHAVIOR_MAY_ARCHITECTURAL_FAULT_V1: u8 = 1u8;
+
+public const CONTROL_EFFECT_FALLTHROUGH_V1: u8 = 0u8;
+public const CONTROL_EFFECT_SUPERVISOR_CALL_V1: u8 = 1u8;
+public const CONTROL_EFFECT_DIRECT_RELATIVE_CALL_V1: u8 = 2u8;
+
+public const CALL_EFFECT_NONE_V1: u8 = 0u8;
+public const CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1: u8 = 1u8;
+public const CALL_EFFECT_EXTERNAL_NORMAL_RETURN_V1: u8 = 2u8;
+
+public const SEMANTIC_KIND_PURE_VALUE: u8 = 0u8;
+public const SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL: u8 = 1u8;
+
+public const OPERAND_ACCESS_READ: u8 = 0u8;
+public const OPERAND_ACCESS_WRITE: u8 = 1u8;
+public const OPERAND_ACCESS_READ_WRITE: u8 = 2u8;
+
+public const CONSTRAINT_FAMILY_GENERAL: u8 = 0u8;
+public const CONSTRAINT_FAMILY_SYSTEM_CALL: u8 = 1u8;
+
+public const CONFORMANCE_OK: u32 = 0u32;
+
+public data ByteStream [copy] {
+    bytes: [u8; 32];
+    length: u64;
+}
+
+public data RegisterViewList [copy] {
+    views: [u16; 8];
+    count: u64;
+}
+
+public data MachineAlternativeKey [copy] {
+    family: u8;
+    variant: u16;
+}
+
+public data MachineEncodedMemoryEffect [copy] {
+    kind: u8;
+    pointer_operand: u8;
+    byte_count: u16;
+}
+
+public data MachineEncodedStackEffect [copy] {
+    kind: u8;
+    stack_pointer: u16;
+    return_address_byte_count: u16;
+}
+
+public data MachineEncodedEffects [copy] {
+    control: u8;
+    memory: MachineEncodedMemoryEffect;
+    stack: MachineEncodedStackEffect;
+    trap: u8;
+    implicit_unit_clobbers: RegisterViewList;
+}
+
+public data ConformanceVerdict [copy] {
+    passed: bool;
+    failure_code: u32;
+    failing_case_index: u64;
+    failing_byte_index: u64;
+    failing_bit_index: u8;
+    checked_cases: u64;
+    checked_mutations: u64;
+}
+
+public data ConformanceSuiteSummary [copy] {
+    architecture: u8;
+    target_profile: u8;
+    float_policy_verdict: ConformanceVerdict;
+    narrow_load_verdict: ConformanceVerdict;
+    system_call_verdict: ConformanceVerdict;
+    system_call_effects_verdict: ConformanceVerdict;
+    all_passed: bool;
+}
+
+public machine target_architecture(
+    target_profile: u8
+) -> u8
+    reaches none
+{
+    match target_profile == TARGET_PROFILE_LINUX_X86_64 || target_profile == TARGET_PROFILE_MACOS_X86_64 || target_profile == TARGET_PROFILE_WINDOWS_X86_64 {
+        true -> ARCH_X86_64,
+        false ->
+            match target_profile == TARGET_PROFILE_LINUX_ARM64 || target_profile == TARGET_PROFILE_MACOS_ARM64 || target_profile == TARGET_PROFILE_WINDOWS_ARM64 {
+                true -> ARCH_AARCH64,
+                false -> 0u8
+            }
+    }
+}
+
+public machine target_operating_system(
+    target_profile: u8
+) -> u8
+    reaches none
+{
+    match target_profile == TARGET_PROFILE_LINUX_X86_64 || target_profile == TARGET_PROFILE_LINUX_ARM64 {
+        true -> TARGET_OS_LINUX,
+        false ->
+            match target_profile == TARGET_PROFILE_MACOS_ARM64 || target_profile == TARGET_PROFILE_MACOS_X86_64 {
+                true -> TARGET_OS_MACOS,
+                false ->
+                    match target_profile == TARGET_PROFILE_WINDOWS_X86_64 || target_profile == TARGET_PROFILE_WINDOWS_ARM64 {
+                        true -> TARGET_OS_WINDOWS,
+                        false -> 0u8
+                    }
+            }
+    }
+}
+
+public machine target_supports_linux_system_call(
+    target_profile: u8
+) -> bool
+    reaches none
+{
+    target_operating_system(target_profile) == TARGET_OS_LINUX
+}
+
+public machine saturating_add_u64(
+    left: u64,
+    right: u64
+) -> u64
+    reaches none
+{
+    let maximum_u64: u64 = 18446744073709551615u64;
+    match right <= maximum_u64 - left {
+        true -> left + right,
+        false -> maximum_u64
+    }
+}
+
+public machine byte_stream_empty(
+) -> ByteStream
+    reaches none
+{
+    ByteStream {
+        bytes: [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        length: 0u64
+    }
+}
+
+public machine byte_stream_from_slice(
+    input: @[u8]
+) -> ByteStream
+    reaches none
+{
+    mutable output: ByteStream = byte_stream_empty();
+    let copy_length: u64 = match input.length <= MAX_STREAM_BYTES {
+        true -> input.length,
+        false -> MAX_STREAM_BYTES
+    };
+    copy_bytes(input, 0u64, copy_length, @mutable output);
+    output
+
+    machine copy_bytes(
+        source: @[u8],
+        byte_index: u64,
+        total_bytes: u64,
+        destination: @mutable ByteStream
+    )
+        reaches none
+        requires byte_index <= total_bytes && total_bytes <= source.length && total_bytes <= MAX_STREAM_BYTES
+        terminates by total_bytes - byte_index
+    {
+        match byte_index < total_bytes {
+            false -> {
+                destination.length = total_bytes;
+            },
+            true -> {
+                destination.bytes[byte_index] = source[byte_index];
+                copy_bytes(source, byte_index + 1u64, total_bytes, destination)
+            }
+        }
+    }
+}
+
+public machine byte_streams_equal(
+    left: ByteStream,
+    right: ByteStream
+) -> bool
+    reaches none
+{
+    match left.length == right.length && left.length <= MAX_STREAM_BYTES {
+        false -> false,
+        true -> compare_bytes(left, right, 0u64, left.length)
+    }
+
+    machine compare_bytes(
+        first: ByteStream,
+        second: ByteStream,
+        byte_index: u64,
+        total_bytes: u64
+    ) -> bool
+        reaches none
+        requires byte_index <= total_bytes && total_bytes <= MAX_STREAM_BYTES
+        terminates by total_bytes - byte_index
+    {
+        match byte_index < total_bytes {
+            false -> true,
+            true ->
+                match first.bytes[byte_index] == second.bytes[byte_index] {
+                    false -> false,
+                    true -> compare_bytes(first, second, byte_index + 1u64, total_bytes)
+                }
+        }
+    }
+}
+
+public machine single_bit_mask_u8(
+    bit_index: u8
+) -> u8
+    reaches none
+{
+    match bit_index == 0u8 {
+        true -> 1u8,
+        false ->
+            match bit_index == 1u8 {
+                true -> 2u8,
+                false ->
+                    match bit_index == 2u8 {
+                        true -> 4u8,
+                        false ->
+                            match bit_index == 3u8 {
+                                true -> 8u8,
+                                false ->
+                                    match bit_index == 4u8 {
+                                        true -> 16u8,
+                                        false ->
+                                            match bit_index == 5u8 {
+                                                true -> 32u8,
+                                                false ->
+                                                    match bit_index == 6u8 {
+                                                        true -> 64u8,
+                                                        false ->
+                                                            match bit_index == 7u8 {
+                                                                true -> 128u8,
+                                                                false -> 0u8
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine byte_stream_flip_bit(
+    stream: ByteStream,
+    byte_index: u64,
+    bit_index: u8
+) -> ByteStream
+    reaches none
+{
+    mutable mutated: ByteStream = stream;
+    match byte_index < mutated.length && byte_index < MAX_STREAM_BYTES {
+        true -> {
+            mutated.bytes[byte_index] = mutated.bytes[byte_index] ^ single_bit_mask_u8(bit_index);
+        },
+        false -> {}
+    };
+    mutated
+}
+
+public machine byte_stream_truncate(
+    stream: ByteStream,
+    new_length: u64
+) -> ByteStream
+    reaches none
+{
+    mutable truncated: ByteStream = stream;
+    match new_length <= truncated.length && new_length <= MAX_STREAM_BYTES {
+        true -> {
+            truncated.length = new_length;
+        },
+        false -> {}
+    };
+    truncated
+}
+
+public machine byte_stream_strip_first(
+    stream: ByteStream
+) -> ByteStream
+    reaches none
+{
+    mutable stripped: ByteStream = byte_stream_empty();
+    match stream.length > 0u64 && stream.length <= MAX_STREAM_BYTES {
+        false -> stripped,
+        true -> {
+            let remaining: u64 = stream.length - 1u64;
+            shift_left(stream, 0u64, remaining, @mutable stripped);
+            stripped
+        }
+    }
+
+    machine shift_left(
+        source: ByteStream,
+        write_index: u64,
+        total_bytes: u64,
+        destination: @mutable ByteStream
+    )
+        reaches none
+        requires write_index <= total_bytes && total_bytes < MAX_STREAM_BYTES
+        terminates by total_bytes - write_index
+    {
+        match write_index < total_bytes {
+            false -> {
+                destination.length = total_bytes;
+            },
+            true -> {
+                destination.bytes[write_index] = source.bytes[write_index + 1u64];
+                shift_left(source, write_index + 1u64, total_bytes, destination)
+            }
+        }
+    }
+}
+
+public machine byte_stream_append(
+    stream: ByteStream,
+    appended_byte: u8
+) -> ByteStream
+    reaches none
+{
+    mutable extended: ByteStream = stream;
+    match extended.length < MAX_STREAM_BYTES {
+        true -> {
+            let write_slot: u64 = extended.length;
+            extended.bytes[write_slot] = appended_byte;
+            extended.length = write_slot + 1u64;
+        },
+        false -> {}
+    };
+    extended
+}
+
+public machine register_view_list_empty(
+) -> RegisterViewList
+    reaches none
+{
+    RegisterViewList {
+        views: [0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16],
+        count: 0u64
+    }
+}
+
+public machine register_view_list_one(
+    first_view: u16
+) -> RegisterViewList
+    reaches none
+{
+    RegisterViewList {
+        views: [first_view, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16],
+        count: 1u64
+    }
+}
+
+public machine register_view_list_two(
+    first_view: u16,
+    second_view: u16
+) -> RegisterViewList
+    reaches none
+{
+    RegisterViewList {
+        views: [first_view, second_view, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16],
+        count: 2u64
+    }
+}
+
+public machine register_view_lists_equal(
+    left: RegisterViewList,
+    right: RegisterViewList
+) -> bool
+    reaches none
+{
+    match left.count == right.count && left.count <= MAX_REGISTER_VIEWS {
+        false -> false,
+        true -> compare_views(left, right, 0u64, left.count)
+    }
+
+    machine compare_views(
+        first: RegisterViewList,
+        second: RegisterViewList,
+        view_index: u64,
+        total_views: u64
+    ) -> bool
+        reaches none
+        requires view_index <= total_views && total_views <= MAX_REGISTER_VIEWS
+        terminates by total_views - view_index
+    {
+        match view_index < total_views {
+            false -> true,
+            true ->
+                match first.views[view_index] == second.views[view_index] {
+                    false -> false,
+                    true -> compare_views(first, second, view_index + 1u64, total_views)
+                }
+        }
+    }
+}
+
+public machine memory_effect_none(
+) -> MachineEncodedMemoryEffect
+    reaches none
+{
+    MachineEncodedMemoryEffect {
+        kind: MEMORY_EFFECT_NONE_V1,
+        pointer_operand: 0u8,
+        byte_count: 0u16
+    }
+}
+
+public machine memory_effect_read_pointer(
+    pointer_operand: u8,
+    byte_count: u16
+) -> MachineEncodedMemoryEffect
+    reaches none
+{
+    MachineEncodedMemoryEffect {
+        kind: MEMORY_EFFECT_READ_POINTER_V1,
+        pointer_operand: pointer_operand,
+        byte_count: byte_count
+    }
+}
+
+public machine memory_effects_equal(
+    left: MachineEncodedMemoryEffect,
+    right: MachineEncodedMemoryEffect
+) -> bool
+    reaches none
+{
+    left.kind == right.kind && left.pointer_operand == right.pointer_operand && left.byte_count == right.byte_count
+}
+
+public machine stack_effect_unchanged(
+) -> MachineEncodedStackEffect
+    reaches none
+{
+    MachineEncodedStackEffect {
+        kind: STACK_EFFECT_UNCHANGED_V1,
+        stack_pointer: 0u16,
+        return_address_byte_count: 0u16
+    }
+}
+
+public machine stack_effect_call_return(
+    stack_pointer: u16,
+    return_address_byte_count: u16
+) -> MachineEncodedStackEffect
+    reaches none
+{
+    MachineEncodedStackEffect {
+        kind: STACK_EFFECT_CALL_RETURN_ADDRESS_LIFECYCLE_V1,
+        stack_pointer: stack_pointer,
+        return_address_byte_count: return_address_byte_count
+    }
+}
+
+public machine stack_effects_equal(
+    left: MachineEncodedStackEffect,
+    right: MachineEncodedStackEffect
+) -> bool
+    reaches none
+{
+    left.kind == right.kind && left.stack_pointer == right.stack_pointer && left.return_address_byte_count == right.return_address_byte_count
+}
+
+public machine encoded_effects_equal(
+    left: MachineEncodedEffects,
+    right: MachineEncodedEffects
+) -> bool
+    reaches none
+{
+    left.control == right.control && memory_effects_equal(left.memory, right.memory) && stack_effects_equal(left.stack, right.stack) && left.trap == right.trap
+        && register_view_lists_equal(left.implicit_unit_clobbers, right.implicit_unit_clobbers)
+}
+
+public machine verdict_pass(
+    checked_cases: u64,
+    checked_mutations: u64
+) -> ConformanceVerdict
+    reaches none
+{
+    ConformanceVerdict {
+        passed: true,
+        failure_code: CONFORMANCE_OK,
+        failing_case_index: 0u64,
+        failing_byte_index: 0u64,
+        failing_bit_index: 0u8,
+        checked_cases: checked_cases,
+        checked_mutations: checked_mutations
+    }
+}
+
+public machine verdict_fail(
+    failure_code: u32,
+    failing_case_index: u64,
+    failing_byte_index: u64,
+    failing_bit_index: u8,
+    checked_cases: u64,
+    checked_mutations: u64
+) -> ConformanceVerdict
+    reaches none
+{
+    ConformanceVerdict {
+        passed: false,
+        failure_code: failure_code,
+        failing_case_index: failing_case_index,
+        failing_byte_index: failing_byte_index,
+        failing_bit_index: failing_bit_index,
+        checked_cases: checked_cases,
+        checked_mutations: checked_mutations
+    }
+}
+
+public machine summarize_conformance_suite(
+    target_profile: u8,
+    float_policy_verdict: ConformanceVerdict,
+    narrow_load_verdict: ConformanceVerdict,
+    system_call_verdict: ConformanceVerdict,
+    system_call_effects_verdict: ConformanceVerdict
+) -> ConformanceSuiteSummary
+    reaches none
+{
+    ConformanceSuiteSummary {
+        architecture: target_architecture(target_profile),
+        target_profile: target_profile,
+        float_policy_verdict: float_policy_verdict,
+        narrow_load_verdict: narrow_load_verdict,
+        system_call_verdict: system_call_verdict,
+        system_call_effects_verdict: system_call_effects_verdict,
+        all_passed: float_policy_verdict.passed && narrow_load_verdict.passed && system_call_verdict.passed && system_call_effects_verdict.passed
+    }
+}

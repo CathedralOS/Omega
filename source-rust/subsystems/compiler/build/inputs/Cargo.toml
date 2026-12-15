@@ -29,7 +29,7 @@ arena = { path = "../../../../foundation/arena" }
 symbols = { path = "../../foundation/declaration-identity" }
 source-compiler = { path = "../../source-to-psi" }
 platform-custody = { path = "../../../../foundation/filesystem" }
-target = { path = "../../psi-to-native/targets/target" }
+target = { path = "../../psi-to-code/targets/target" }
 semantic-vocabulary = { path = "../../foundation/semantic-records" }
 terminal-psi = { path = "../../psi" }
 diagnostics = { path = "../../../../foundation/diagnostics" }

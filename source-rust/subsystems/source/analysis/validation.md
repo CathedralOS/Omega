@@ -68,7 +68,7 @@ The other two checkouts were available locally and unchanged.
 | Game | `samples/programs/games/score_tracker` |
 | Compiler | `source/application` |
 | Interpreter | `source/subsystems/interpreter` |
-| Graph | `source/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-egraph` |
+| Graph | `source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-egraph` |
 | Membership | `source/subsystems/compiler/psi/semantics/membership-inputs` |
 | Dependency closure | `source/subsystems/package-manager/dependency-graph-closure` |
 | Allocation library | `source/library/allocation` |

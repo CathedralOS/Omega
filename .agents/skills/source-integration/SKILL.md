@@ -159,7 +159,7 @@ Record any scoped graph separately from a full product build.
    the first missing result to the producer that owns it. Name the input,
    output and next consumer. Compare with the corresponding
    [source](../../../source-rust/subsystems/compiler/source-to-psi/driver/driver.rs)
-   or [native](../../../source-rust/subsystems/compiler/psi-to-native/driver/driver.rs)
+   or [native](../../../source-rust/subsystems/compiler/psi-to-code/driver/driver.rs)
    driver in Rust. The [spec](../../../wiki/spec/) defines expected behavior.
 4. Prove the boundary by feeding the producer's result to the real consumer.
    For example, a publisher can reproduce its own byte length and hash while

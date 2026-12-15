@@ -247,7 +247,15 @@ public data SourceField [copy] {
     identity: u64;
 }
 
+// A direct integer field of the returned record must equal an immutable
+// input parameter. A zero parameter means no such obligation.
+public data ResultFieldIdentity [copy] {
+    parameter: u32;
+    position: u32;
+}
+
 public data LoweredProgram {
+    result_fields: [ResultFieldIdentity; MAX_LOWERED_MACHINES];
     // The ownership rule survives release of the declaring syntax page.
     affine_records: [bool; MAX_RECORD_SYMBOLS];
     records: [SourceRecord; MAX_RECORD_SYMBOLS];
@@ -317,6 +325,7 @@ public machine init_lowered_program(
     program.literal_count = 0;
     program.machine_count = 0u32;
     program.identity_count = 0;
+    program.result_fields = zero_value::<[ResultFieldIdentity; MAX_LOWERED_MACHINES]>();
     program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
     program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.field_bound_count = 0;

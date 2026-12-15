@@ -1,0 +1,1400 @@
+// Unit & parity tests for `source/subsystems/compiler/psi-to-code/targets/register-model/`.
+// Mirrors Rust tests from `tests.rs`, `preservation_storage.rs`, `constraint_catalog.rs`,
+// `reservation_profiles.rs`, and `register_model.rs`.
+
+use {wire}/digest_encoder.omg as dde;
+use {backend_target}/target_profile.omg as tp;
+use {backend_target}/aarch64_features.omg as af;
+use identities.omg as rmi;
+use register_vocabulary.omg as rv;
+use register_model.omg as rm;
+use reservation_profiles.omg as rp;
+use constraint_catalog.omg as cc;
+use preservation_storage.omg as ps;
+use derived_rows.omg as dr;
+
+public data RegModelTestBufs {
+    enc: |dde|::DomainDigestEncoder;
+    scratch: [u8; 4096];
+    flags: [bool; 64];
+    reserved_out: [u16; 64];
+}
+
+public trait RegisterModelTests {
+    machine run(
+        bufs: @mutable RegModelTestBufs
+    )
+        crashes? Trap;
+}
+
+public data RegModelTestFn = machine(bufs: @mutable RegModelTestBufs) crashes? Trap;
+
+public machine with_reg_model_bufs<const Test: RegModelTestFn>()
+    crashes? Trap
+{
+    mutable bufs: RegModelTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    ensures ok
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_vocabulary_and_physical_model_validation(
+    bufs: @mutable RegModelTestBufs
+)
+    satisfies RegisterModelTests::run
+    crashes? Trap
+{
+    // sort_dedup_u16 + binary search.
+    mutable raw: [u16; 6] = [5u16, 2u16, 5u16, 1u16, 2u16, 9u16];
+    let n: u64 = |rv|::sort_dedup_u16(@mutable raw[..], 6u64);
+    require_true(n == 4u64 && raw[0u64] == 1u16 && raw[1u64] == 2u16 && raw[2u64] == 5u16 && raw[3u64] == 9u16);
+    require_true(|rv|::u16_slice_is_strictly_sorted(@raw[0u64..4u64]));
+    require_true(|rv|::u16_slice_contains_sorted(@raw[0u64..4u64], 5u16));
+    require_true(!|rv|::u16_slice_contains_sorted(@raw[0u64..4u64], 3u16));
+
+    // Invalid SliceRange must fail closed in encode_string_range and encode_u16_range.
+    require_true(|rmi|::encode_string_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 2u64 }, "ab").ok);
+    require_true(!|rmi|::encode_string_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 2u64, end: 1u64 }, "ab").ok);
+    require_true(!|rmi|::encode_string_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 3u64 }, "ab").ok);
+    require_true(|rmi|::encode_u16_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 2u64 }, @raw[0u64..4u64]).ok);
+    require_true(!|rmi|::encode_u16_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 3u64, end: 1u64 }, @raw[0u64..4u64]).ok);
+    require_true(!|rmi|::encode_u16_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 5u64 }, @raw[0u64..4u64]).ok);
+
+    // Minimal valid physical model: 2 units (r0.lo, r0.hi), 2 views (r0=64b ExactView, e0=32b ZeroExtendsParent), 1 class (gpr), 1 convention, 1 reservation.
+    // name_pool: "r0.lor0.hir0e0gprtestres0"
+    let names: @[u8] = "r0.lor0.hir0e0gprtestres0";
+    let units: [|rv|::RegisterUnit; 2] = [
+        |rv|::RegisterUnit {
+            id: 0u16,
+            name: |rv|::slice_range(0u64, 5u64),
+            bits: 32u16,
+            kind: |rv|::UNIT_KIND_INTEGER_LANE
+        },
+        |rv|::RegisterUnit {
+            id: 1u16,
+            name: |rv|::slice_range(5u64, 5u64),
+            bits: 32u16,
+            kind: |rv|::UNIT_KIND_INTEGER_LANE
+        }
+    ];
+    let unit_pool: [u16; 2] = [0u16, 1u16];
+    let view_pool: [u16; 2] = [0u16, 1u16];
+    let views: [|rv|::RegisterView; 2] = [
+        |rv|::RegisterView {
+            id: 0u16,
+            name: |rv|::slice_range(10u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(0u64, 2u64),
+            write_units: |rv|::slice_range(0u64, 2u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: true
+        },
+        |rv|::RegisterView {
+            id: 1u16,
+            name: |rv|::slice_range(12u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(0u64, 1u64),
+            write_units: |rv|::slice_range(0u64, 2u64),
+            bits: 32u16,
+            write_semantics: |rv|::WRITE_SEM_ZERO_EXTENDS_PARENT,
+            allocatable: true
+        }
+    ];
+    let classes: [|rv|::RegisterClass; 1] = [|rv|::RegisterClass { id: 0u16, name: |rv|::slice_range(14u64, 3u64), views: |rv|::slice_range(0u64, 2u64) }];
+    let convs: [|rm|::PreservationConvention; 1] = [|rm|::PreservationConvention { name: |rv|::slice_range(17u64, 4u64), argument_views: |rv|::slice_range(0u64, 1u64), result_views: |rv|::slice_range(0u64, 1u64), caller_saved: |rv|::slice_range(0u64, 0u64), callee_saved: |rv|::slice_range(0u64, 2u64), fixed: |rv|::slice_range(0u64, 0u64), stack_alignment: 16u16, red_zone_bytes: 0u16 }];
+    let res: [|rm|::RegisterReservationOverlay; 1] = [|rm|::RegisterReservationOverlay { name: |rv|::slice_range(21u64, 4u64), reason: |rp|::RES_REASON_PLATFORM, units: |rv|::slice_range(0u64, 2u64) }];
+
+    let ok1: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    let zero: [u8; 32] = |af|::digest32_zero();
+    require_true(ok1.error == |rm|::REG_MODEL_OK && !|af|::digest32_eq(@ok1.identity, @zero));
+    require_true(|rv|::view_footprints_overlap(views[0u64], views[1u64], @unit_pool[..]));
+
+    // Rejects false ZeroExtendsParent when write_units == units.
+    mutable bad_views: [|rv|::RegisterView; 2] = views;
+    bad_views[1u64].write_units = |rv|::slice_range(0u64, 1u64);
+    let bad_ze: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @units[..],
+        @bad_views[..],
+        @classes[..],
+        @convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_ze.error == |rm|::REG_MODEL_ERR_WRITE_FOOTPRINT_MISMATCH && bad_ze.bad_id == 1u16);
+
+    // Rejects non-canonical unit IDs and overlapping convention partitions.
+    mutable bad_units: [|rv|::RegisterUnit; 2] = units;
+    bad_units[1u64].id = 2u16;
+    let bad_uid: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @bad_units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_uid.error == |rm|::REG_MODEL_ERR_NON_CANONICAL_UNIT_IDS);
+
+    mutable bad_convs: [|rm|::PreservationConvention; 1] = convs;
+    bad_convs[0u64].caller_saved = |rv|::slice_range(0u64, 1u64);
+    let bad_part: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @bad_convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_part.error == |rm|::REG_MODEL_ERR_CONVENTION_PARTITION_OVERLAP && bad_part.bad_id == 0u16);
+
+    // Unsorted unique argument_views passes via 256-bit bitset path; duplicate argument_views fails.
+    let view_pool_ext: [u16; 7] = [0u16, 1u16, 1u16, 0u16, 1u16, 0u16, 1u16];
+    mutable unsorted_arg_convs: [|rm|::PreservationConvention; 1] = convs;
+    unsorted_arg_convs[0u64].argument_views = |rv|::slice_range(2u64, 2u64);
+    let ok_unsorted_args: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @unsorted_arg_convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool_ext[..]
+    );
+    require_true(ok_unsorted_args.error == |rm|::REG_MODEL_OK);
+
+    unsorted_arg_convs[0u64].argument_views = |rv|::slice_range(4u64, 3u64);
+    let dup_args: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @unsorted_arg_convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool_ext[..]
+    );
+    require_true(dup_args.error == |rm|::REG_MODEL_ERR_NON_CANONICAL_VIEW_SET);
+
+    // Duplicate unit name is refused.
+    mutable dup_name_units: [|rv|::RegisterUnit; 2] = units;
+    dup_name_units[1u64].name = units[0u64].name;
+    let bad_dup_name: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @dup_name_units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_dup_name.error == |rm|::REG_MODEL_ERR_DUPLICATE_NAME);
+}
+
+machine test_reservation_profiles(
+    bufs: @mutable RegModelTestBufs
+)
+    satisfies RegisterModelTests::run
+    crashes? Trap
+{
+    let model_names: @[u8] = "alpha_resbeta_res";
+    let unit_pool: [u16; 3] = [2u16, 0u16, 2u16];
+    let model_res: [|rm|::RegisterReservationOverlay; 2] = [
+        |rm|::RegisterReservationOverlay {
+            name: |rv|::slice_range(0u64, 9u64),
+            reason: |rp|::RES_REASON_PLATFORM,
+            units: |rv|::slice_range(0u64, 1u64)
+        },
+        |rm|::RegisterReservationOverlay {
+            name: |rv|::slice_range(9u64, 8u64),
+            reason: |rp|::RES_REASON_BACKEND,
+            units: |rv|::slice_range(1u64, 2u64)
+        }
+    ];
+    let phys_id: [u8; 32] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8
+    ];
+    let active: [|rv|::SliceRange; 2] = [|rv|::slice_range(0u64, 9u64), |rv|::slice_range(9u64, 8u64)];
+    let ok: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "hosted",
+        @active[..],
+        model_names,
+        |tp|::target_linux_x64(),
+        |tp|::ARCH_X86_64,
+        @phys_id,
+        @model_res[..],
+        model_names,
+        @unit_pool[..]
+    );
+    require_true(ok.error == |rp|::RES_PROF_OK && ok.reserved_count == 2u64);
+    require_true(bufs.reserved_out[0u64] == 0u16 && bufs.reserved_out[1u64] == 2u16);
+
+    // Rejects architecture mismatch, unsorted overlays, and empty name.
+    let bad_arch: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "hosted",
+        @active[..],
+        model_names,
+        |tp|::target_linux_arm64(),
+        |tp|::ARCH_X86_64,
+        @phys_id,
+        @model_res[..],
+        model_names,
+        @unit_pool[..]
+    );
+    require_true(bad_arch.error == |rp|::RES_PROF_ERR_TARGET_ARCH_MISMATCH);
+
+    let unsorted: [|rv|::SliceRange; 2] = [|rv|::slice_range(9u64, 8u64), |rv|::slice_range(0u64, 9u64)];
+    let bad_ord: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "hosted",
+        @unsorted[..],
+        model_names,
+        |tp|::target_linux_x64(),
+        |tp|::ARCH_X86_64,
+        @phys_id,
+        @model_res[..],
+        model_names,
+        @unit_pool[..]
+    );
+    require_true(bad_ord.error == |rp|::RES_PROF_ERR_NON_CANONICAL_OVERLAY_NAMES);
+}
+
+machine test_constraint_catalog_validation(
+    bufs: @mutable RegModelTestBufs
+)
+    satisfies RegisterModelTests::run
+    crashes? Trap
+{
+    let views: [|rv|::RegisterView; 2] = [
+        |rv|::RegisterView {
+            id: 0u16,
+            name: |rv|::slice_range(0u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(0u64, 1u64),
+            write_units: |rv|::slice_range(0u64, 1u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: true
+        },
+        |rv|::RegisterView {
+            id: 1u16,
+            name: |rv|::slice_range(2u64, 2u64),
+            class_id: 1u16,
+            units: |rv|::slice_range(1u64, 1u64),
+            write_units: |rv|::slice_range(1u64, 1u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: false
+        }
+    ];
+    let classes: [|rv|::RegisterClass; 2] = [
+        |rv|::RegisterClass {
+            id: 0u16,
+            name: |rv|::slice_range(4u64, 3u64),
+            views: |rv|::slice_range(0u64, 1u64)
+        },
+        |rv|::RegisterClass {
+            id: 1u16,
+            name: |rv|::slice_range(7u64, 3u64),
+            views: |rv|::slice_range(1u64, 1u64)
+        }
+    ];
+    let view_pool: [u16; 2] = [0u16, 1u16];
+    let phys_id: [u8; 32] = [
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8,
+        3u8
+    ];
+
+    let req_keys: [|cc|::RegisterConstraintKey; 2] = [
+        |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INSTRUCTION, 1u32),
+        |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INSTRUCTION, 2u32)
+    ];
+    let ops: [|cc|::RegisterOperandConstraint; 2] = [
+        |cc|::RegisterOperandConstraint {
+            operand: 0u16,
+            access: |cc|::OP_ACCESS_USE,
+            class_id: 0u16,
+            has_fixed_view: false,
+            fixed_view: 0u16,
+            has_tied_to: false,
+            tied_to: 0u16,
+            early_clobber: false
+        },
+        |cc|::RegisterOperandConstraint {
+            operand: 1u16,
+            access: |cc|::OP_ACCESS_DEF,
+            class_id: 0u16,
+            has_fixed_view: false,
+            fixed_view: 0u16,
+            has_tied_to: true,
+            tied_to: 0u16,
+            early_clobber: true
+        }
+    ];
+    let unit_pool: [u16; 2] = [0u16, 1u16];
+    let rows: [|cc|::RegisterInstructionConstraint; 2] = [
+        |cc|::RegisterInstructionConstraint {
+            id: 0u16,
+            key: req_keys[0u64],
+            operands: |rv|::slice_range(0u64, 2u64),
+            implicit_uses: |rv|::slice_range(0u64, 0u64),
+            implicit_defs: |rv|::slice_range(0u64, 1u64),
+            clobbers: |rv|::slice_range(1u64, 1u64)
+        },
+        // Explicit register-free row.
+        |cc|::RegisterInstructionConstraint {
+            id: 1u16,
+            key: req_keys[1u64],
+            operands: |rv|::slice_range(0u64, 0u64),
+            implicit_uses: |rv|::slice_range(0u64, 0u64),
+            implicit_defs: |rv|::slice_range(0u64, 0u64),
+            clobbers: |rv|::slice_range(0u64, 0u64)
+        }
+    ];
+
+    let ok: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @phys_id,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        2u64,
+        @views[..],
+        @classes[..],
+        @view_pool[..],
+        @req_keys[..],
+        @rows[..],
+        @ops[..],
+        @unit_pool[..]
+    );
+    require_true(ok.error == |cc|::CCAT_OK);
+    require_true(|cc|::find_constraint_by_key_sorted(@rows[..], req_keys[1u64]) == 1u64);
+    require_true(|cc|::find_operand_sorted(@ops[..], 0u16) == 0u64);
+    require_true(|cc|::find_operand_sorted(@ops[..], 1u16) == 1u64);
+    require_true(|cc|::find_operand_sorted(@ops[..], 9u16) == 2u64);
+    mutable sparse_ops: [|cc|::RegisterOperandConstraint; 2] = ops;
+    sparse_ops[0u64].operand = 2u16;
+    sparse_ops[1u64].operand = 5u16;
+    require_true(|cc|::find_operand_sorted(@sparse_ops[..], 2u16) == 0u64);
+    require_true(|cc|::find_operand_sorted(@sparse_ops[..], 5u16) == 1u64);
+    require_true(|cc|::find_operand_sorted(@sparse_ops[..], 0u16) == 2u64);
+
+    // Sorted `find_row_matching_sorted` picks the earliest matching row in catalog order.
+    let fixed_ops: [|cc|::RegisterOperandConstraint; 2] = [
+        |cc|::RegisterOperandConstraint {
+            operand: 0u16,
+            access: |cc|::OP_ACCESS_USE,
+            class_id: 0u16,
+            has_fixed_view: true,
+            fixed_view: 0u16,
+            has_tied_to: false,
+            tied_to: 0u16,
+            early_clobber: false
+        },
+        |cc|::RegisterOperandConstraint {
+            operand: 0u16,
+            access: |cc|::OP_ACCESS_DEF,
+            class_id: 0u16,
+            has_fixed_view: true,
+            fixed_view: 0u16,
+            has_tied_to: false,
+            tied_to: 0u16,
+            early_clobber: false
+        }
+    ];
+    let match_rows: [|cc|::RegisterInstructionConstraint; 3] = [
+        |cc|::RegisterInstructionConstraint {
+            id: 0u16,
+            key: |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 1u32),
+            operands: |rv|::slice_range(0u64, 1u64),
+            implicit_uses: |rv|::slice_range(0u64, 0u64),
+            implicit_defs: |rv|::slice_range(0u64, 0u64),
+            clobbers: |rv|::slice_range(0u64, 0u64)
+        },
+        |cc|::RegisterInstructionConstraint {
+            id: 1u16,
+            key: |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 2u32),
+            operands: |rv|::slice_range(0u64, 1u64),
+            implicit_uses: |rv|::slice_range(0u64, 0u64),
+            implicit_defs: |rv|::slice_range(0u64, 0u64),
+            clobbers: |rv|::slice_range(0u64, 0u64)
+        },
+        |cc|::RegisterInstructionConstraint {
+            id: 2u16,
+            key: |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 3u32),
+            operands: |rv|::slice_range(1u64, 1u64),
+            implicit_uses: |rv|::slice_range(0u64, 0u64),
+            implicit_defs: |rv|::slice_range(0u64, 0u64),
+            clobbers: |rv|::slice_range(0u64, 0u64)
+        }
+    ];
+    let unsorted_query_keys: [|cc|::RegisterConstraintKey; 3] = [
+        |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 3u32),
+        |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 2u32),
+        |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 1u32)
+    ];
+    let query_views: [u16; 1] = [0u16];
+    let query_use_accesses: [u8; 1] = [|cc|::OP_ACCESS_USE];
+    let query_def_accesses: [u8; 1] = [|cc|::OP_ACCESS_DEF];
+    require_true(|cc|::find_row_matching_sorted(@match_rows[..], @fixed_ops[..], @unsorted_query_keys[..], @query_views[..], @query_use_accesses[..]) == 0u64);
+    require_true(|cc|::find_row_matching_sorted(@match_rows[..], @fixed_ops[..], @unsorted_query_keys[..], @query_views[..], @query_def_accesses[..]) == 2u64);
+    require_true(|cc|::find_row_matching_sorted(@match_rows[..], @fixed_ops[..], @unsorted_query_keys[0u64..0u64], @query_views[..], @query_use_accesses[..]) == 3u64);
+
+    // Rejects def-clobber overlap.
+    mutable bad_rows: [|cc|::RegisterInstructionConstraint; 2] = rows;
+    bad_rows[0u64].clobbers = |rv|::slice_range(0u64, 1u64);
+    let overlap: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @phys_id,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        2u64,
+        @views[..],
+        @classes[..],
+        @view_pool[..],
+        @req_keys[..],
+        @bad_rows[..],
+        @ops[..],
+        @unit_pool[..]
+    );
+    require_true(overlap.error == |cc|::CCAT_ERR_DEF_CLOBBER_OVERLAP && overlap.bad_detail == 0u16);
+
+    // Rejects unallocatable operand class when not fixed_view.
+    mutable bad_ops: [|cc|::RegisterOperandConstraint; 2] = ops;
+    bad_ops[0u64].class_id = 1u16;
+    let unalloc: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @phys_id,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        2u64,
+        @views[..],
+        @classes[..],
+        @view_pool[..],
+        @req_keys[..],
+        @rows[..],
+        @bad_ops[..],
+        @unit_pool[..]
+    );
+    require_true(unalloc.error == |cc|::CCAT_ERR_UNALLOCATABLE_OPERAND_CLASS);
+}
+
+machine test_preservation_storage_catalog(
+    bufs: @mutable RegModelTestBufs
+)
+    satisfies RegisterModelTests::run
+    crashes? Trap
+{
+    let names: @[u8] = "testr0";
+    let unit_pool: [u16; 2] = [0u16, 1u16];
+    let views: [|rv|::RegisterView; 1] = [|rv|::RegisterView { id: 0u16, name: |rv|::slice_range(4u64, 2u64), class_id: 0u16, units: |rv|::slice_range(0u64, 2u64), write_units: |rv|::slice_range(0u64, 2u64), bits: 64u16, write_semantics: |rv|::WRITE_SEM_EXACT_VIEW, allocatable: true }];
+    let convs: [|rm|::PreservationConvention; 1] = [|rm|::PreservationConvention { name: |rv|::slice_range(0u64, 4u64), argument_views: |rv|::slice_range(0u64, 1u64), result_views: |rv|::slice_range(0u64, 1u64), caller_saved: |rv|::slice_range(0u64, 0u64), callee_saved: |rv|::slice_range(0u64, 2u64), fixed: |rv|::slice_range(0u64, 0u64), stack_alignment: 16u16, red_zone_bytes: 0u16 }];
+    let phys_id: [u8; 32] = [
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8
+    ];
+    let groups: [|ps|::PreservationStorageGroup; 1] = [|ps|::PreservationStorageGroup { id: 0u16, name: |rv|::slice_range(4u64, 2u64), storage_view: 0u16, preserved_units: |rv|::slice_range(0u64, 2u64), size_bytes: 8u64, alignment_bytes: 8u64 }];
+
+    let ok: |ps|::PreservationStorageResult = |ps|::validate_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        @phys_id,
+        @phys_id,
+        "test",
+        @groups[..],
+        names,
+        @unit_pool[..],
+        2u64,
+        @views[..],
+        @convs[..],
+        names,
+        @unit_pool[..]
+    );
+    let zero: [u8; 32] = |af|::digest32_zero();
+    require_true(ok.error == |ps|::PRES_STOR_OK && !|af|::digest32_eq(@ok.identity, @zero));
+
+    // Rejects size mismatch and non-power-of-two alignment.
+    mutable bad_size: [|ps|::PreservationStorageGroup; 1] = groups;
+    bad_size[0u64].size_bytes = 4u64;
+    let r_size: |ps|::PreservationStorageResult = |ps|::validate_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        @phys_id,
+        @phys_id,
+        "test",
+        @bad_size[..],
+        names,
+        @unit_pool[..],
+        2u64,
+        @views[..],
+        @convs[..],
+        names,
+        @unit_pool[..]
+    );
+    require_true(r_size.error == |ps|::PRES_STOR_ERR_STORAGE_SIZE_MISMATCH);
+
+    mutable bad_align: [|ps|::PreservationStorageGroup; 1] = groups;
+    bad_align[0u64].alignment_bytes = 3u64;
+    let r_align: |ps|::PreservationStorageResult = |ps|::validate_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        @phys_id,
+        @phys_id,
+        "test",
+        @bad_align[..],
+        names,
+        @unit_pool[..],
+        2u64,
+        @views[..],
+        @convs[..],
+        names,
+        @unit_pool[..]
+    );
+    require_true(r_align.error == |ps|::PRES_STOR_ERR_INVALID_STORAGE_ALIGNMENT);
+}
+
+machine test_derived_rows_canonical_mismatch(
+    bufs: @mutable RegModelTestBufs
+)
+    satisfies RegisterModelTests::run
+    crashes? Trap
+{
+    require_true(bufs.scratch.length == 4096u64);
+    let key_a: |cc|::RegisterConstraintKey = |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INSTRUCTION, 10u32);
+    let key_b: |cc|::RegisterConstraintKey = |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INSTRUCTION, 20u32);
+    let key_extra: |cc|::RegisterConstraintKey = |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INSTRUCTION, 30u32);
+    let req: [|cc|::RegisterConstraintKey; 2] = [key_a, key_b];
+    let view0: |rv|::RegisterView = |rv|::RegisterView {
+        id: 0u16,
+        name: |rv|::slice_range(0u64, 2u64),
+        class_id: 0u16,
+        units: |rv|::slice_range(0u64, 1u64),
+        write_units: |rv|::slice_range(0u64, 1u64),
+        bits: 64u16,
+        write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+        allocatable: true
+    };
+    let ops_canon: [|cc|::RegisterOperandConstraint; 2] = [
+        |dr|::operand_fixed(0u16, |cc|::OP_ACCESS_USE, view0),
+        |dr|::operand_allocatable(1u16, |cc|::OP_ACCESS_DEF, 0u16)
+    ];
+    let units_canon: [u16; 2] = [0u16, 1u16];
+    let rows_canon: [|cc|::RegisterInstructionConstraint; 2] = [
+        |cc|::RegisterInstructionConstraint {
+            id: 0u16,
+            key: key_a,
+            operands: |rv|::slice_range(0u64, 2u64),
+            implicit_uses: |rv|::slice_range(0u64, 0u64),
+            implicit_defs: |rv|::slice_range(0u64, 1u64),
+            clobbers: |rv|::slice_range(1u64, 1u64)
+        },
+        |cc|::RegisterInstructionConstraint {
+            id: 1u16,
+            key: key_b,
+            operands: |rv|::slice_range(0u64, 0u64),
+            implicit_uses: |rv|::slice_range(0u64, 0u64),
+            implicit_defs: |rv|::slice_range(0u64, 0u64),
+            clobbers: |rv|::slice_range(0u64, 0u64)
+        }
+    ];
+
+    // Identical catalogs match with no mismatch.
+    let exact: |dr|::CanonicalRowMismatch = |dr|::canonical_row_mismatch(
+        @rows_canon[..],
+        @ops_canon[..],
+        @units_canon[..],
+        @req[..],
+        @rows_canon[..],
+        @ops_canon[..],
+        @units_canon[..]
+    );
+    require_true(!exact.has_mismatch);
+
+    // Missing required key is reported.
+    let missing: |dr|::CanonicalRowMismatch = |dr|::canonical_row_mismatch(
+        @rows_canon[0u64..1u64],
+        @ops_canon[..],
+        @units_canon[..],
+        @req[..],
+        @rows_canon[..],
+        @ops_canon[..],
+        @units_canon[..]
+    );
+    require_true(missing.has_mismatch);
+    require_true(|cc|::constraint_key_eq(missing.key, key_b));
+
+    // Differing operand on a required key is reported.
+    mutable ops_diff: [|cc|::RegisterOperandConstraint; 2] = ops_canon;
+    ops_diff[1u64].class_id = 2u16;
+    let diff: |dr|::CanonicalRowMismatch = |dr|::canonical_row_mismatch(
+        @rows_canon[..],
+        @ops_diff[..],
+        @units_canon[..],
+        @req[..],
+        @rows_canon[..],
+        @ops_canon[..],
+        @units_canon[..]
+    );
+    require_true(diff.has_mismatch);
+    require_true(|cc|::constraint_key_eq(diff.key, key_a));
+
+    // Unexpected extra row not in `canonical_required` is reported.
+    let rows_extra: [|cc|::RegisterInstructionConstraint; 3] = [
+        rows_canon[0u64],
+        rows_canon[1u64],
+        |cc|::RegisterInstructionConstraint {
+            id: 2u16,
+            key: key_extra,
+            operands: |rv|::slice_range(0u64, 0u64),
+            implicit_uses: |rv|::slice_range(0u64, 0u64),
+            implicit_defs: |rv|::slice_range(0u64, 0u64),
+            clobbers: |rv|::slice_range(0u64, 0u64)
+        }
+    ];
+    let unexpected: |dr|::CanonicalRowMismatch = |dr|::canonical_row_mismatch(
+        @rows_extra[..],
+        @ops_canon[..],
+        @units_canon[..],
+        @req[..],
+        @rows_canon[..],
+        @ops_canon[..],
+        @units_canon[..]
+    );
+    require_true(unexpected.has_mismatch);
+    require_true(|cc|::constraint_key_eq(unexpected.key, key_extra));
+}
+
+machine test_derived_rows_syscall_and_float_builders(
+    bufs: @mutable RegModelTestBufs
+)
+    satisfies RegisterModelTests::run
+    crashes? Trap
+{
+    require_true(bufs.scratch.length == 4096u64);
+    // Views: 0="r0"(u0), 1="r1"(u1), 2="r2"(u2), 3="r3"(u3), 4="r4"(u4), 5="r5"(u5),
+    //        6="rv"(u6), 7="ip"(u7), 8="f0"(u8).
+    let names: @[u8] = "r0r1r2r3r4r5rvipf0";
+    let model_units: [u16; 9] = [0u16, 1u16, 2u16, 3u16, 4u16, 5u16, 6u16, 7u16, 8u16];
+    let model_views: [|rv|::RegisterView; 9] = [
+        |rv|::RegisterView {
+            id: 0u16,
+            name: |rv|::slice_range(0u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(0u64, 1u64),
+            write_units: |rv|::slice_range(0u64, 1u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: true
+        },
+        |rv|::RegisterView {
+            id: 1u16,
+            name: |rv|::slice_range(2u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(1u64, 1u64),
+            write_units: |rv|::slice_range(1u64, 1u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: true
+        },
+        |rv|::RegisterView {
+            id: 2u16,
+            name: |rv|::slice_range(4u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(2u64, 1u64),
+            write_units: |rv|::slice_range(2u64, 1u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: true
+        },
+        |rv|::RegisterView {
+            id: 3u16,
+            name: |rv|::slice_range(6u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(3u64, 1u64),
+            write_units: |rv|::slice_range(3u64, 1u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: true
+        },
+        |rv|::RegisterView {
+            id: 4u16,
+            name: |rv|::slice_range(8u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(4u64, 1u64),
+            write_units: |rv|::slice_range(4u64, 1u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: true
+        },
+        |rv|::RegisterView {
+            id: 5u16,
+            name: |rv|::slice_range(10u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(5u64, 1u64),
+            write_units: |rv|::slice_range(5u64, 1u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: true
+        },
+        |rv|::RegisterView {
+            id: 6u16,
+            name: |rv|::slice_range(12u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(6u64, 1u64),
+            write_units: |rv|::slice_range(6u64, 1u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: true
+        },
+        |rv|::RegisterView {
+            id: 7u16,
+            name: |rv|::slice_range(14u64, 2u64),
+            class_id: 1u16,
+            units: |rv|::slice_range(7u64, 1u64),
+            write_units: |rv|::slice_range(7u64, 1u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: false
+        },
+        |rv|::RegisterView {
+            id: 8u16,
+            name: |rv|::slice_range(16u64, 2u64),
+            class_id: 2u16,
+            units: |rv|::slice_range(8u64, 1u64),
+            write_units: |rv|::slice_range(8u64, 1u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: true
+        }
+    ];
+
+    mutable out_rows: [|cc|::RegisterInstructionConstraint; 16];
+    mutable out_operands: [|cc|::RegisterOperandConstraint; 32];
+    mutable out_units: [u16; 32];
+
+    let clobber_ranges: [|rv|::SliceRange; 2] = [|rv|::slice_range(12u64, 2u64), |rv|::slice_range(4u64, 2u64)];
+    let syscall_roster: |dr|::SystemCallRoster = |dr|::SystemCallRoster {
+        argument_names: [
+            |rv|::slice_range(0u64, 2u64),
+            |rv|::slice_range(2u64, 2u64),
+            |rv|::slice_range(4u64, 2u64),
+            |rv|::slice_range(6u64, 2u64),
+            |rv|::slice_range(8u64, 2u64),
+            |rv|::slice_range(10u64, 2u64)
+        ],
+        result_name: |rv|::slice_range(12u64, 2u64),
+        clobber_names: |rv|::slice_range(0u64, 2u64),
+        instruction_pointer_name: |rv|::slice_range(14u64, 2u64)
+    };
+    let sys_keys: [|cc|::RegisterConstraintKey; 4] = [
+        |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 0u32),
+        |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 1u32),
+        |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 2u32),
+        |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_SYSTEM_CALL, 3u32)
+    ];
+
+    let cur0: |dr|::DerivedRowsCursor = |dr|::DerivedRowsCursor {
+        status: |dr|::DERIVED_OK,
+        row_count: 0u64,
+        operand_count: 0u64,
+        unit_count: 0u64
+    };
+    let cur1: |dr|::DerivedRowsCursor = |dr|::append_system_call_constraints(
+        @mutable out_rows[..],
+        @mutable out_operands[..],
+        @mutable out_units[..],
+        cur0,
+        @model_views[..],
+        names,
+        @model_units[..],
+        @sys_keys[..],
+        syscall_roster,
+        @clobber_ranges[..],
+        names
+    );
+    require_true(cur1.status == |dr|::DERIVED_OK);
+    require_true(cur1.row_count == 4u64);
+    // Position 0: 0 args, no return -> 0 operands, clobbers=[2, 6].
+    require_true(out_rows[0u64].operands.start <= out_rows[0u64].operands.end && out_rows[0u64].operands.end - out_rows[0u64].operands.start == 0u64);
+    require_true(out_rows[0u64].clobbers.start <= out_rows[0u64].clobbers.end && out_rows[0u64].clobbers.end - out_rows[0u64].clobbers.start == 2u64);
+    // Position 3: 1 arg (r0) + 1 Def (rv) -> 2 operands, clobbers=[2] (unit 6 stripped).
+    require_true(out_rows[3u64].operands.start <= out_rows[3u64].operands.end && out_rows[3u64].operands.end - out_rows[3u64].operands.start == 2u64);
+    require_true(out_rows[3u64].clobbers.start <= out_rows[3u64].clobbers.end && out_rows[3u64].clobbers.end - out_rows[3u64].clobbers.start == 1u64);
+    let pos3_clob_start: u64 = out_rows[3u64].clobbers.start;
+    require_true(pos3_clob_start < out_units.length && out_units[pos3_clob_start] == 2u16);
+
+    // Seed a base call row (clobbers=[6, 8]) and a base return row, then derive float scalar rows.
+    let base_call_key: |cc|::RegisterConstraintKey = |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_CALL, 0u32);
+    let base_ret_key: |cc|::RegisterConstraintKey = |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_RETURN, 0u32);
+    let float_call_key: |cc|::RegisterConstraintKey = |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_CALL, 1u32);
+    let mixed_int_key: |cc|::RegisterConstraintKey = |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_CALL, 2u32);
+    let float_ret_key: |cc|::RegisterConstraintKey = |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_RETURN, 1u32);
+    let base_clob_start: u64 = cur1.unit_count;
+    let base_op_start: u64 = cur1.operand_count;
+    let base_row_start: u64 = cur1.row_count;
+    transition base_clob_start <= 30u64 && base_op_start <= 31u64 && base_row_start <= 14u64 {
+        true -> {
+            out_units[base_clob_start] = 6u16;
+            out_units[base_clob_start + 1u64] = 8u16;
+            out_operands[base_op_start] = |dr|::operand_fixed(0u16, |cc|::OP_ACCESS_USE, model_views[0u64]);
+            out_rows[base_row_start] = |cc|::RegisterInstructionConstraint {
+                id: 0u16,
+                key: base_call_key,
+                operands: |rv|::SliceRange { start: base_op_start, end: base_op_start + 1u64 },
+                implicit_uses: |rv|::slice_range(0u64, 0u64),
+                implicit_defs: |rv|::slice_range(0u64, 0u64),
+                clobbers: |rv|::SliceRange { start: base_clob_start, end: base_clob_start + 2u64 }
+            };
+            out_rows[base_row_start + 1u64] = |cc|::RegisterInstructionConstraint {
+                id: 0u16,
+                key: base_ret_key,
+                operands: |rv|::slice_range(0u64, 0u64),
+                implicit_uses: |rv|::slice_range(0u64, 0u64),
+                implicit_defs: |rv|::slice_range(0u64, 0u64),
+                clobbers: |rv|::slice_range(0u64, 0u64)
+            };
+            let cur2: |dr|::DerivedRowsCursor = |dr|::DerivedRowsCursor {
+                status: |dr|::DERIVED_OK,
+                row_count: base_row_start + 2u64,
+                operand_count: base_op_start + 1u64,
+                unit_count: base_clob_start + 2u64
+            };
+            let key_pool: [|cc|::RegisterConstraintKey; 4] = [base_call_key, base_call_key, float_call_key, mixed_int_key];
+            let float_rosters: [|dr|::FloatScalarCallRoster; 1] = [|dr|::FloatScalarCallRoster { inputs: |rv|::slice_range(0u64, 1u64), mixed: |rv|::slice_range(1u64, 1u64), keys: |rv|::slice_range(2u64, 2u64), return_base: base_ret_key, return_key: float_ret_key }];
+            let cur3: |dr|::DerivedRowsCursor = |dr|::append_float_scalar_call_constraints(
+                @mutable out_rows[..],
+                @mutable out_operands[..],
+                @mutable out_units[..],
+                cur2,
+                @model_views[..],
+                names,
+                @model_units[..],
+                "f0",
+                "rv",
+                @float_rosters[..],
+                @key_pool[..]
+            );
+            require_true(cur3.status == |dr|::DERIVED_OK);
+            require_true(cur3.row_count == 9u64);
+            // Float call row (index 6): 2 operands (Use r0, Def f0), clobbers=[6] (unit 8 stripped).
+            require_true(|cc|::constraint_key_eq(out_rows[6u64].key, float_call_key));
+            require_true(out_rows[6u64].operands.start <= out_rows[6u64].operands.end && out_rows[6u64].operands.end - out_rows[6u64].operands.start == 2u64);
+            require_true(out_rows[6u64].clobbers.start <= out_rows[6u64].clobbers.end && out_rows[6u64].clobbers.end - out_rows[6u64].clobbers.start == 1u64);
+            let f_clob: u64 = out_rows[6u64].clobbers.start;
+            require_true(f_clob < out_units.length && out_units[f_clob] == 6u16);
+            // Mixed integer-result row (index 7): clobbers=[8] (unit 6 stripped).
+            require_true(|cc|::constraint_key_eq(out_rows[7u64].key, mixed_int_key));
+            let m_clob: u64 = out_rows[7u64].clobbers.start;
+            require_true(m_clob < out_units.length && out_units[m_clob] == 8u16);
+            // Float return row (index 8): 1 operand (Use f0).
+            require_true(|cc|::constraint_key_eq(out_rows[8u64].key, float_ret_key));
+            require_true(out_rows[8u64].operands.start <= out_rows[8u64].operands.end && out_rows[8u64].operands.end - out_rows[8u64].operands.start == 1u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_register_model_fail_closed(
+    bufs: @mutable RegModelTestBufs
+)
+    satisfies RegisterModelTests::run
+    crashes? Trap
+{
+    let names: @[u8] = "r0.lor0.hir0e0gprtestres0";
+    let units: [|rv|::RegisterUnit; 2] = [
+        |rv|::RegisterUnit {
+            id: 0u16,
+            name: |rv|::slice_range(0u64, 5u64),
+            bits: 32u16,
+            kind: |rv|::UNIT_KIND_INTEGER_LANE
+        },
+        |rv|::RegisterUnit {
+            id: 1u16,
+            name: |rv|::slice_range(5u64, 5u64),
+            bits: 32u16,
+            kind: |rv|::UNIT_KIND_INTEGER_LANE
+        }
+    ];
+    let unit_pool: [u16; 2] = [0u16, 1u16];
+    let view_pool: [u16; 2] = [0u16, 1u16];
+    let views: [|rv|::RegisterView; 2] = [
+        |rv|::RegisterView {
+            id: 0u16,
+            name: |rv|::slice_range(10u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(0u64, 2u64),
+            write_units: |rv|::slice_range(0u64, 2u64),
+            bits: 64u16,
+            write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
+            allocatable: true
+        },
+        |rv|::RegisterView {
+            id: 1u16,
+            name: |rv|::slice_range(12u64, 2u64),
+            class_id: 0u16,
+            units: |rv|::slice_range(0u64, 1u64),
+            write_units: |rv|::slice_range(0u64, 2u64),
+            bits: 32u16,
+            write_semantics: |rv|::WRITE_SEM_ZERO_EXTENDS_PARENT,
+            allocatable: true
+        }
+    ];
+    let classes: [|rv|::RegisterClass; 1] = [|rv|::RegisterClass { id: 0u16, name: |rv|::slice_range(14u64, 3u64), views: |rv|::slice_range(0u64, 2u64) }];
+    let convs: [|rm|::PreservationConvention; 1] = [|rm|::PreservationConvention { name: |rv|::slice_range(17u64, 4u64), argument_views: |rv|::slice_range(0u64, 1u64), result_views: |rv|::slice_range(0u64, 1u64), caller_saved: |rv|::slice_range(0u64, 0u64), callee_saved: |rv|::slice_range(0u64, 2u64), fixed: |rv|::slice_range(0u64, 0u64), stack_alignment: 16u16, red_zone_bytes: 0u16 }];
+    let res: [|rm|::RegisterReservationOverlay; 1] = [|rm|::RegisterReservationOverlay { name: |rv|::slice_range(21u64, 4u64), reason: |rp|::RES_REASON_PLATFORM, units: |rv|::slice_range(0u64, 2u64) }];
+
+    // Positive physical model.
+    let valid_model: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(valid_model.error == |rm|::REG_MODEL_OK);
+
+    // Negative physical model: unknown architecture, unit kind, write_semantics, reservation reason.
+    let bad_arch: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        99u8,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_arch.error == |rm|::REG_MODEL_ERR_INVALID_TAG);
+
+    mutable bad_kind_units: [|rv|::RegisterUnit; 2] = units;
+    bad_kind_units[1u64].kind = 99u8;
+    let bad_kind: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @bad_kind_units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_kind.error == |rm|::REG_MODEL_ERR_INVALID_TAG && bad_kind.bad_id == 1u16);
+
+    mutable bad_sem_views: [|rv|::RegisterView; 2] = views;
+    bad_sem_views[0u64].write_semantics = 99u8;
+    let bad_sem: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @units[..],
+        @bad_sem_views[..],
+        @classes[..],
+        @convs[..],
+        @res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_sem.error == |rm|::REG_MODEL_ERR_INVALID_TAG && bad_sem.bad_id == 0u16);
+
+    mutable bad_reason_res: [|rm|::RegisterReservationOverlay; 1] = res;
+    bad_reason_res[0u64].reason = 99u8;
+    let bad_reason: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        |tp|::ARCH_X86_64,
+        @units[..],
+        @views[..],
+        @classes[..],
+        @convs[..],
+        @bad_reason_res[..],
+        names,
+        @unit_pool[..],
+        @view_pool[..]
+    );
+    require_true(bad_reason.error == |rm|::REG_MODEL_ERR_INVALID_TAG);
+
+    // Constraint catalog: encode_constraint_key, invalid arch, invalid key family, invalid op access, out-of-bounds ops range.
+    require_true(|cc|::encode_constraint_key(@mutable bufs.scratch[..], 0u64, |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INSTRUCTION, 1u32)).ok);
+    require_true(!|cc|::encode_constraint_key(@mutable bufs.scratch[..], 0u64, |cc|::constraint_key(99u8, 1u32)).ok);
+
+    let req_ok: [|cc|::RegisterConstraintKey; 1] = [|cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_CALL, 0u32)];
+    let op_ok: [|cc|::RegisterOperandConstraint; 1] = [|cc|::RegisterOperandConstraint { operand: 0u16, access: |cc|::OP_ACCESS_USE, class_id: 0u16, has_fixed_view: true, fixed_view: 0u16, has_tied_to: false, tied_to: 0u16, early_clobber: false }];
+    let row_ok: [|cc|::RegisterInstructionConstraint; 1] = [|cc|::RegisterInstructionConstraint { id: 0u16, key: req_ok[0u64], operands: |rv|::slice_range(0u64, 1u64), implicit_uses: |rv|::slice_range(0u64, 0u64), implicit_defs: |rv|::slice_range(0u64, 0u64), clobbers: |rv|::slice_range(0u64, 0u64) }];
+    let empty_units: [u16; 0] = [];
+    let cc_valid: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @valid_model.identity,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        2u64,
+        @views[..],
+        @classes[..],
+        @view_pool[..],
+        @req_ok[..],
+        @row_ok[..],
+        @op_ok[..],
+        @empty_units[..]
+    );
+    require_true(cc_valid.error == |cc|::CCAT_OK);
+
+    // Matching invalid catalog_arch == model_arch == 99u8 must fail closed.
+    let cc_bad_arch: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @valid_model.identity,
+        99u8,
+        99u8,
+        2u64,
+        @views[..],
+        @classes[..],
+        @view_pool[..],
+        @req_ok[..],
+        @row_ok[..],
+        @op_ok[..],
+        @empty_units[..]
+    );
+    require_true(cc_bad_arch.error == |cc|::CCAT_ERR_ARCH_MISMATCH);
+
+    // Single-element invalid key.family must fail closed.
+    let req_bad_fam: [|cc|::RegisterConstraintKey; 1] = [|cc|::constraint_key(99u8, 0u32)];
+    mutable row_bad_fam: [|cc|::RegisterInstructionConstraint; 1] = row_ok;
+    row_bad_fam[0u64].key = req_bad_fam[0u64];
+    let cc_bad_fam: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @valid_model.identity,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        2u64,
+        @views[..],
+        @classes[..],
+        @view_pool[..],
+        @req_bad_fam[..],
+        @row_bad_fam[..],
+        @op_ok[..],
+        @empty_units[..]
+    );
+    require_true(cc_bad_fam.error == |cc|::CCAT_ERR_NON_CANONICAL_REQUIRED_KEYS);
+
+    // Invalid op.access == 99u8 must fail closed.
+    mutable op_bad_acc: [|cc|::RegisterOperandConstraint; 1] = op_ok;
+    op_bad_acc[0u64].access = 99u8;
+    let cc_bad_acc: |cc|::ConstraintCatalogResult = |cc|::validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @valid_model.identity,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        2u64,
+        @views[..],
+        @classes[..],
+        @view_pool[..],
+        @req_ok[..],
+        @row_ok[..],
+        @op_bad_acc[..],
+        @empty_units[..]
+    );
+    require_true(cc_bad_acc.error == |cc|::CCAT_ERR_NON_CANONICAL_OPERANDS);
+
+    // Direct identity encoder must fail closed on out-of-bounds operands SliceRange.
+    mutable row_oob_ops: [|cc|::RegisterInstructionConstraint; 1] = row_ok;
+    row_oob_ops[0u64].operands = |rv|::SliceRange { start: 0u64, end: 9u64 };
+    let cc_oob_id: |cc|::ConstraintCatalogResult = |cc|::compute_register_constraint_catalog_identity(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @valid_model.identity,
+        |tp|::ARCH_X86_64,
+        @req_ok[..],
+        @row_oob_ops[..],
+        @op_ok[..],
+        @empty_units[..]
+    );
+    require_true(cc_oob_id.error == |cc|::CCAT_ERR_BUFFER_TOO_SMALL);
+
+    // Reservation profile: rejects matching invalid arch, invalid object_format, and single out-of-bounds overlay range.
+    let active_ok: [|rv|::SliceRange; 1] = [|rv|::slice_range(0u64, 4u64)];
+    let active_oob: [|rv|::SliceRange; 1] = [|rv|::SliceRange { start: 0u64, end: 9u64 }];
+    let target_ok: |tp|::NativeTarget = |tp|::NativeTarget {
+        architecture: |tp|::ARCH_X86_64,
+        object_format: |tp|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let rp_valid: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "prof",
+        @active_ok[..],
+        "res0",
+        target_ok,
+        |tp|::ARCH_X86_64,
+        @valid_model.identity,
+        @res[..],
+        names,
+        @unit_pool[..]
+    );
+    require_true(rp_valid.error == |rp|::RES_PROF_OK);
+
+    let target_bad_arch: |tp|::NativeTarget = |tp|::NativeTarget {
+        architecture: 99u8,
+        object_format: |tp|::FMT_ELF,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let rp_bad_arch: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "prof",
+        @active_ok[..],
+        "res0",
+        target_bad_arch,
+        99u8,
+        @valid_model.identity,
+        @res[..],
+        names,
+        @unit_pool[..]
+    );
+    require_true(rp_bad_arch.error == |rp|::RES_PROF_ERR_TARGET_ARCH_MISMATCH);
+
+    let target_bad_fmt: |tp|::NativeTarget = |tp|::NativeTarget {
+        architecture: |tp|::ARCH_X86_64,
+        object_format: 99u8,
+        pointer_size: 8u64,
+        pointer_alignment: 8u64
+    };
+    let rp_bad_fmt: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "prof",
+        @active_ok[..],
+        "res0",
+        target_bad_fmt,
+        |tp|::ARCH_X86_64,
+        @valid_model.identity,
+        @res[..],
+        names,
+        @unit_pool[..]
+    );
+    require_true(rp_bad_fmt.error == |rp|::RES_PROF_ERR_TARGET_ARCH_MISMATCH);
+
+    let rp_oob: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.reserved_out[..],
+        "prof",
+        @active_oob[..],
+        "res0",
+        target_ok,
+        |tp|::ARCH_X86_64,
+        @valid_model.identity,
+        @res[..],
+        names,
+        @unit_pool[..]
+    );
+    require_true(rp_oob.error == |rp|::RES_PROF_ERR_NON_CANONICAL_OVERLAY_NAMES);
+
+    // Preservation storage: out-of-bounds group name SliceRange must fail as PRES_STOR_ERR_EMPTY_GROUP_NAME.
+    let ps_groups_oob: [|ps|::PreservationStorageGroup; 1] = [|ps|::PreservationStorageGroup { id: 0u16, name: |rv|::SliceRange { start: 0u64, end: 99u64 }, preserved_units: |rv|::slice_range(0u64, 2u64), storage_view: 0u16, size_bytes: 8u64, alignment_bytes: 8u64 }];
+    let ps_oob: |ps|::PreservationStorageResult = |ps|::validate_preservation_storage_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.scratch[..],
+        @mutable bufs.flags[..],
+        @valid_model.identity,
+        @valid_model.identity,
+        "test",
+        @ps_groups_oob[..],
+        "g0",
+        @unit_pool[..],
+        2u64,
+        @views[..],
+        @convs[..],
+        names,
+        @unit_pool[..]
+    );
+    require_true(ps_oob.error == |ps|::PRES_STOR_ERR_EMPTY_GROUP_NAME);
+}

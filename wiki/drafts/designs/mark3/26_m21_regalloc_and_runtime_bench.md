@@ -1,6 +1,6 @@
 # M21 Engineering Blueprint — Native Codegen Performance (Linear-Scan Register Allocator, Peephole/Tail-Loop Opts & Head-to-Head Runtime Benchmark)
 
-## 1. Compact Stack-Local `RegAllocPlan` (`source/subsystems/compiler/psi-to-native/regalloc.omg`, ~4.9 KiB)
+## 1. Compact Stack-Local `RegAllocPlan` (`source/subsystems/compiler/psi-to-code/regalloc.omg`, ~4.9 KiB)
 - Add zero fields to `FlatIR`, `CheckState`, `CfgStates`, `ProgramArena`, or `OutputBuffer`.
 - Run one O(N) live-interval scan (`val_def[512]`, `val_last_use[512]`): CFG/self-tail-call backedge extension (<= 8), scalar `Place` promotion (`place_reg[128]`), fused `cmp + branch` (`VF_FUSED_CMP`), foldable immediates (`VF_CONST_IMM` / `VF_FOLDED_ALL`), and linear-scan allocation spilling the furthest end point.
 - **x86-64 Pools:** Reserve `rax`/`rsp`/`rbp`. Win64: caller-saved `[r10, r11, r8, r9, rcx, rdx]`, callee-saved `[rbx, r12, r13, r14, r15, rsi, rdi]`; SysV64: caller-saved `[r10, r11, r8, r9, rsi, rdi, rcx, rdx]`, callee-saved `[rbx, r12..r15]`; FP/SIMD: `xmm0..xmm4` (Win64) / `xmm0..xmm6` (SysV64).

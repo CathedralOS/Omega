@@ -20,7 +20,7 @@
 - **`ProgramArena` (`source/subsystems/compiler/foundation/program.omg`):** Add 22 `CHK_*` codes, `TYK_OPAQUE`, `TYK_PTR`, `FLAG_ASM_BODY`, `FLAG_OPAQUE_INERT`, and 4 `dirty`-gated SoA tables (`ForeignBindTable`, `OpaqueTable`, `CallbackTable`, `ExternalRootTable`, ~9.8 KiB).
 - **`FlatIR` (`source/subsystems/compiler/foundation/flat_ir.omg`):** Add 18 opcodes (`OP_ASM_BEGIN..OP_PTR_MARSHAL`) with 0 array bloat (`has_m18_ops: u8`).
 - **Pass 1–3 (`source/subsystems/compiler/source-to-psi/`):** Add 0 bytes to `CfgStates` and 80 bytes to `CheckState` verifying asm, hardware materialization, interrupts, UEFI, FFI, opaques, callbacks, APs, and machine state.
-- **Pass 4 (`source/subsystems/compiler/psi-to-native/`):** Emit x86-64/ARM64 asm (0-byte `transition`), FP-control wrappers on DLL/table calls, callback thunks, UEFI PE32+ (`Subsystem = 10`, zero `.idata`, `.reloc`), and state-plan checks.
+- **Pass 4 (`source/subsystems/compiler/psi-to-code/`):** Emit x86-64/ARM64 asm (0-byte `transition`), FP-control wrappers on DLL/table calls, callback thunks, UEFI PE32+ (`Subsystem = 10`, zero `.idata`, `.reloc`), and state-plan checks.
 - **Interpreter (`source/subsystems/interpreter/psi_wire.omg`):** Support `encoding.md` tags (`35, 36, 119, 121, 126, 133..137, 145, 146`), `PSI_OUTCOME_HALTED = 5`, leaf-allocated `PsiTargetEnv`, failing closed on unsupported native DLL/table/syscall ops.
 
 ## 3. Test Plan (`source/application/m18_test.omg`, 12 Positive/Negative Twin Groups)

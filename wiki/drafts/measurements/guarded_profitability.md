@@ -2,7 +2,7 @@
 
 [Earlier measurements](guarded_range_sweep.md) found that removing a conditional
 move can help a dependent loop and hurt independent calls. This experiment
-tests a selection rule in an [Omega fixture](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/profitability/main.omg).
+tests a selection rule in an [Omega fixture](../../../source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/profitability/main.omg).
 The rule improved on stock but failed to beat always simplifying on both
 CPUs. Only feedback through the masked word showed consistent gains.
 The compiler defaults stay unchanged.
@@ -114,7 +114,7 @@ test group. It adds no work to the timed loops. This procedure measures
 execution time and does not estimate the compiler cost of extracting features.
 
 ```sh
-fixture=source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/profitability
+fixture=source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/profitability
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
 timeout 210 "$compiler" build --target linux_x86_64 --compare-tests --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir "$output" "$fixture/build.omg" </dev/null
 timeout 6 "$output/omega-program" </dev/null

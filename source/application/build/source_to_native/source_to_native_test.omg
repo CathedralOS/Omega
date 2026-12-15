@@ -1,0 +1,928 @@
+// End-to-end positive and negative twin tests compiling real Omega source text
+// through Stage 00-07 (`source-to-psi` canonical sealed `PSIART` v4) and
+// `psi-to-code/driver/canonical_native_pipeline` (Stages 00-04) into native
+// executable images.
+
+use {backend_target}/target_profile.omg as target_profile_mod;
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
+use source_to_native.omg as pipeline;
+use canonical_thirteen_stage.omg as canonical_thirteen;
+use application_image.omg as application;
+use {psi_verify}/verify.omg;
+use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/envelope.omg;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {psi_artifact_codec}/canonical_publish.omg as publisher;
+use {psi_artifact_codec}/entry_signatures.omg as signatures;
+use {psi_wire_service_schema_wire}/service_schema_wire.omg as service_wire;
+use entry_candidates.omg as installed;
+use {psi_artifact_codec}/tests/fixtures/entry/program.omg as entry_fixture;
+use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
+use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
+
+public data SourceToNativeTestBuffers {
+    workspace: |pipeline|::SourceToNativeWorkspace;
+    application_workspace: |application|::Workspace;
+    retained: |application|::SharedPsi;
+    image_output: [u8; 65536];
+}
+
+public data SourceToNativeTestFn = machine(buffers: @mutable SourceToNativeTestBuffers) crashes? Trap;
+
+public machine with_source_to_native_bufs<const Test: SourceToNativeTestFn>()
+    crashes? Trap
+{
+    mutable buffers: SourceToNativeTestBuffers;
+    Test(@mutable buffers);
+}
+
+public trait SourceToNativeTests {
+    machine run(
+        buffers: @mutable SourceToNativeTestBuffers
+    )
+        crashes? Trap;
+}
+
+machine require_ok(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_source_to_all_four_native_executables(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "const BASE: u64 = 10u64;\nconst BONUS: u64 = 32u64;\npublic machine main() -> u64 {\n    let total: u64 = BASE + BONUS;\n    total\n}\n";
+
+    // 1. Linux x86-64 ELF64 static executable.
+    let linux_x64: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(linux_x64.status == |pipeline|::STATUS_OK);
+    require_ok(linux_x64.psiart_byte_length > 0u64);
+    require_ok(linux_x64.entry_machine_id == 1u64);
+    require_ok(linux_x64.machine_count == 1u64);
+    require_ok(linux_x64.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(linux_x64.architecture == |target_profile_mod|::ARCH_X86_64);
+    require_ok(linux_x64.text_byte_length > 0u64);
+    require_ok(linux_x64.image_byte_length > 4096u64);
+    require_ok(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8 && buffers.image_output[3u64] == 70u8);
+
+    // 2. Linux ARM64 ELF64 static executable.
+    let linux_arm64: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(linux_arm64.status == |pipeline|::STATUS_OK);
+    require_ok(linux_arm64.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(linux_arm64.architecture == |target_profile_mod|::ARCH_AARCH64);
+    require_ok(linux_arm64.text_byte_length > 0u64);
+    require_ok(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8 && buffers.image_output[3u64] == 70u8);
+
+    // 3. Windows x86-64 PE64 executable.
+    let windows_x64: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(windows_x64.status == |pipeline|::STATUS_OK);
+    require_ok(windows_x64.object_format == |target_profile_mod|::FMT_COFF);
+    require_ok(windows_x64.architecture == |target_profile_mod|::ARCH_X86_64);
+    require_ok(windows_x64.text_byte_length > 0u64);
+    require_ok(buffers.image_output[0u64] == 77u8 && buffers.image_output[1u64] == 90u8);
+    require_ok(buffers.image_output[128u64] == 80u8 && buffers.image_output[129u64] == 69u8 && buffers.image_output[130u64] == 0u8 && buffers.image_output[131u64] == 0u8);
+
+    // 4. macOS ARM64 ad-hoc signed Mach-O executable.
+    let macos_arm64: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(macos_arm64.status == |pipeline|::STATUS_OK);
+    require_ok(macos_arm64.object_format == |target_profile_mod|::FMT_MACHO);
+    require_ok(macos_arm64.architecture == |target_profile_mod|::ARCH_AARCH64);
+    require_ok(macos_arm64.text_byte_length > 0u64);
+    require_ok(macos_arm64.image_byte_length > 16384u64);
+    require_ok(buffers.image_output[0u64] == 207u8 && buffers.image_output[1u64] == 250u8 && buffers.image_output[2u64] == 237u8 && buffers.image_output[3u64] == 254u8);
+}
+
+public machine test_source_with_scalar_operations_to_native(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public machine main() -> u64 {\n    let first: u64 = 19u64;\n    let second: u64 = 23u64;\n    first + second\n}\n";
+    let elf_res: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(elf_res.status == |pipeline|::STATUS_OK);
+    require_ok(elf_res.lowered_operation_count >= 3u64);
+    require_ok(elf_res.text_byte_length > 0u64);
+
+    let macho_res: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(macho_res.status == |pipeline|::STATUS_OK);
+    require_ok(macho_res.lowered_operation_count >= 3u64);
+    require_ok(macho_res.text_byte_length > 0u64);
+}
+
+public machine test_refuses_invalid_source_before_native_codegen(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let bad_type_source: @[u8] = "public machine main() -> u64 {\n    true\n}\n";
+    let bad_type_res: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        bad_type_source,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(bad_type_res.status == |pipeline|::STATUS_SOURCE_TO_PSI_FAILED);
+    require_ok(bad_type_res.image_byte_length == 0u64);
+
+    let bad_store_source: @[u8] = "public machine main() -> u64 {\n    let fixed: u64 = 1u64;\n    fixed = 2u64;\n    fixed\n}\n";
+    let bad_store_res: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        bad_store_source,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(bad_store_res.status == |pipeline|::STATUS_SOURCE_TO_PSI_FAILED);
+    require_ok(bad_store_res.image_byte_length == 0u64);
+}
+
+public machine test_refuses_unsupported_target_after_psi_publish(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public machine main() -> u64 {\n    42u64\n}\n";
+    let bad_target: |pipeline|::SourceToNativeResult = |pipeline|::compile_omega_source_to_native_executable(
+        source,
+        99u8,
+        @mutable buffers.workspace,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(bad_target.status == |pipeline|::STATUS_PSI_TO_NATIVE_FAILED);
+    require_ok(bad_target.psiart_byte_length > 0u64);
+    require_ok(bad_target.native_status == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
+    require_ok(bad_target.image_byte_length == 0u64);
+}
+
+// Each target supplies its own installed declaration, application, service
+// surface and physical digest. Calling requests are still test fixtures.
+machine prepare_saved_targets(
+    buffers: @mutable SourceToNativeTestBuffers
+) -> u64
+    crashes? Trap
+{
+    let source: @[u8] = "machine main() {}";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    let checked: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+        "main",
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @buffers.workspace.frontend,
+        @mutable buffers.application_workspace.publication,
+        @mutable buffers.retained.bytes[..]
+    );
+    require_ok(checked.ok && checked.entry_machine_id == 1);
+    mutable selected: |selection|::EntryContractSelection;
+    mutable suppliers: [u8; 12];
+    mutable sources: |seed|::EntryContractSeeds;
+    mutable source_bytes: [u8; 204800];
+    mutable candidates: |installed|::InstalledProjection;
+    let primary: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    let windows: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_WINDOWS_X64);
+    require_ok(|selection|::select_entry_slot(@mutable selected, primary, false) == |selection|::SEED_OK);
+    require_ok(|selection|::select_entry_slot(@mutable selected, windows, false) == |selection|::SEED_OK);
+    require_ok(|seed|::seed_entry_contracts(@selected, @suppliers, 91, 37, @mutable source_bytes[..], 1, @mutable sources) == |selection|::SEED_OK);
+    require_ok(|installed|::append_installed_target(
+        primary,
+        @sources,
+        @source_bytes[..],
+        1,
+        @mutable candidates,
+        @mutable buffers.application_workspace.publication.publication.input
+    ));
+    require_ok(|installed|::append_installed_target(
+        windows,
+        @sources,
+        @source_bytes[..],
+        1,
+        @mutable candidates,
+        @mutable buffers.application_workspace.publication.publication.input
+    ));
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schema_count == 2);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.entries[0].schema_index == 0);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.entries[1].schema_index == 1);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[0].surface.len == 4648);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[1].surface.len == 4567);
+    // Rust --emit-psi on an empty main. Both applications inherit the same storage entry.
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[0].entry_signatures.first.id == 1433601028826102168u64);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[0].entry_signatures.second.id == 15350951604359561639u64);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[1].entry_signatures.first.id == 1433601028826102168u64);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[1].entry_signatures.second.id == 4382190995507478815u64);
+    let linux_storage: |signatures|::Signature = buffers.application_workspace.publication.publication.input.interfaces.schemas[0].entry_signatures.first;
+    let linux_entry: |signatures|::Signature = buffers.application_workspace.publication.publication.input.interfaces.schemas[0].entry_signatures.second;
+    let windows_entry: |signatures|::Signature = buffers.application_workspace.publication.publication.input.interfaces.schemas[1].entry_signatures.second;
+    require_ok(linux_storage.parameter_count == 2 && linux_storage.result_type.len == 0);
+    require_ok(linux_storage.parameters[0].identity == 12740400836491786325u64 && linux_storage.parameters[1].identity == 5023087418127288592u64);
+    require_ok(linux_entry.parameter_count == 1 && linux_entry.parameters[0].identity == 17083278440202919985u64);
+    require_ok(matches_type(
+        @buffers.application_workspace.publication.publication.input.name_pool[..],
+        linux_entry.parameters[0].type_name,
+        "named(name(address))"
+    ));
+    require_ok(matches_type(@buffers.application_workspace.publication.publication.input.name_pool[..], linux_entry.result_type, "named(name(i32))"));
+    require_ok(windows_entry.parameter_count == 0 && matches_type(
+        @buffers.application_workspace.publication.publication.input.name_pool[..],
+        windows_entry.result_type,
+        "named(name(u32))"
+    ));
+    let name_length: u64 = buffers.application_workspace.publication.publication.input.name_len;
+    require_ok(!|installed|::append_installed_target(
+        primary,
+        @sources,
+        @source_bytes[..],
+        1,
+        @mutable candidates,
+        @mutable buffers.application_workspace.publication.publication.input
+    ));
+    require_ok(buffers.application_workspace.publication.publication.input.name_len == name_length && buffers.application_workspace.publication.publication.input.interfaces.entry_count == 2);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schema_count == 2);
+    checked.entry_machine_id
+}
+
+machine matches_type(
+    pool: @[u8],
+    span: |service_wire|::ByteSpan,
+    expected: @[u8]
+) -> bool {
+    transition span.start <= pool.length && span.len <= pool.length - span.start {
+        true -> |target_profile_mod|::bytes_eq(@pool[span.start..span.start + span.len], expected),
+        false -> false
+    }
+}
+
+machine publish_saved_targets(
+    buffers: @mutable SourceToNativeTestBuffers,
+    entry_machine_id: u64
+) -> |frontend|::ApplicationPublication
+    ensures result.written > 0
+    crashes? Trap
+{
+    let published: |publisher|::CanonicalPublishResult = |publisher|::publish_canonical_psiart_v4(
+        @buffers.application_workspace.publication.publication.input,
+        @mutable buffers.application_workspace.publication.publication.scratch,
+        @mutable buffers.application_workspace.artifact[..]
+    );
+    require_ok(published.ok && published.written > 0 && published.written <= buffers.application_workspace.artifact.length);
+    |frontend|::ApplicationPublication {
+        ok: published.ok,
+        written: published.written,
+        entry_machine_id: entry_machine_id,
+        fingerprint: published.fingerprint
+    }
+}
+
+public machine test_checked_saved_application_refusals(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let entry_machine_id: u64 = prepare_saved_targets(buffers);
+    let missing: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
+    require_ok(|application|::verify_portable_application(missing, |target_profile_mod|::PROFILE_LINUX_X64, @mutable buffers.application_workspace) in |application|::Outcome::MissingEntryContract);
+    require_ok(|entry_fixture|::add_installed_calling(@mutable buffers.application_workspace.publication.publication.input));
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.parameter_count == 1);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.parameters[0].identity == 17083278440202919985u64);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.abis[1].result_type != 0 && buffers.application_workspace.publication.publication.input.interfaces.calling.abis[2].result_type != 0);
+    let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    let published: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
+    mutable publication: |frontend|::ApplicationPublication = published;
+    publication.fingerprint[0] = published.fingerprint[0] ^ 1u8;
+    require_ok(|application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace) in |application|::Outcome::IdentityMismatch);
+    publication.fingerprint = published.fingerprint;
+    publication.written = published.written - 1;
+    require_ok(|application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace) in |application|::Outcome::PublicationFailed);
+}
+
+machine retain_saved_targets(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    crashes? Trap
+{
+    let entry_machine_id: u64 = prepare_saved_targets(buffers);
+    require_ok(|entry_fixture|::add_installed_calling(@mutable buffers.application_workspace.publication.publication.input));
+    let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    let publication: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
+    match |application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace) {
+        |application|::Outcome::Portable { length, manifest } ->
+            require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest)),
+        _ -> require_ok(false)
+    };
+    require_ok(buffers.retained.length == publication.written && buffers.retained.length <= buffers.retained.bytes.length);
+}
+
+machine retained_bytes(
+    retained: @|application|::SharedPsi
+) -> @[u8]
+    crashes? Trap
+{
+    let length: u64 = retained.length;
+    transition length > 0 && length <= retained.bytes.length {
+        true -> @retained.bytes[..length],
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_checked_saved_application_inspection(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    retain_saved_targets(buffers);
+    let bytes: @[u8] = retained_bytes(@buffers.retained);
+    require_ok(|application|::inspect_saved_application(bytes, buffers.retained.manifest, @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
+    buffers.image_output[0] = 33;
+    require_ok(|application|::emit_saved_application(
+        bytes,
+        buffers.retained.manifest,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::MissingEntryContract);
+    require_ok(buffers.image_output[0] == 33);
+}
+
+public machine test_checked_saved_application_targets(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    retain_saved_targets(buffers);
+    let bytes: @[u8] = retained_bytes(@buffers.retained);
+    require_ok(|application|::emit_saved_application(
+        bytes,
+        buffers.retained.manifest,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    require_ok(buffers.image_output[0] == 127 && buffers.image_output[1] == 69 && buffers.image_output[2] == 76 && buffers.image_output[3] == 70);
+    require_ok(|application|::emit_saved_application(
+        bytes,
+        buffers.retained.manifest,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    require_ok(buffers.image_output[0] == 77 && buffers.image_output[1] == 90);
+}
+
+public machine test_checked_application_batch_and_entry_refusals(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    let windows: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_WINDOWS_X64);
+    require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::check_default_application(@buffers.workspace.frontend, linux));
+    require_ok(|application|::check_default_application(@buffers.workspace.frontend, windows));
+    // A scalar publication alone is not a saved application. It lacks the
+    // toolchain-owned contract that both saved-program consumers require.
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        true,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..0]
+    ) in |application|::Outcome::MissingEntryContract);
+    require_ok(buffers.retained.length == 0);
+    mutable manifest: [u8; 32];
+    let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
+        "main",
+        linux.owner,
+        @buffers.workspace.frontend,
+        @mutable buffers.application_workspace.publication,
+        @mutable buffers.retained.bytes[..]
+    );
+    require_ok(published.ok && published.written > 0 && published.written <= buffers.retained.bytes.length);
+    let bytes: @[u8] = @buffers.retained.bytes[..published.written];
+    let expected: |envelope|::TerminalArtifactManifest = |verify|::compute_artifact_manifest(
+        bytes,
+        |closed|::default_load_limits(),
+        @mutable buffers.application_workspace.verification
+    );
+    require_ok(|application|::inspect_saved_application(@bytes[..0], manifest, @mutable buffers.application_workspace) in |application|::SavedInspection::Malformed);
+    require_ok(|application|::inspect_saved_application(bytes, manifest, @mutable buffers.application_workspace) in |application|::SavedInspection::ManifestMismatch);
+    require_ok(|application|::inspect_saved_application(bytes, expected.identity, @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
+    buffers.image_output[0] = 33;
+    require_ok(|application|::emit_saved_application(
+        bytes,
+        expected.identity,
+        linux.owner,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::MissingEntryContract);
+    require_ok(|application|::emit_saved_application(
+        @buffers.retained.bytes[..published.written],
+        manifest,
+        linux.owner,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::ManifestMismatch);
+    require_ok(buffers.image_output[0] == 33);
+    buffers.application_workspace.artifact[0] = 80;
+    require_ok(!|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 0, manifest));
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 1, manifest));
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 1, manifest));
+    require_ok(!buffers.retained.disagree);
+    buffers.application_workspace.artifact[0] = 0;
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 1, manifest));
+    require_ok(buffers.retained.disagree && buffers.retained.bytes[0] == 80);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    require_ok(buffers.image_output[0] == 127 && buffers.image_output[1] == 69);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        windows,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    require_ok(buffers.image_output[0] == 77 && buffers.image_output[1] == 90);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..1]
+    ) in |application|::Outcome::ImageBufferTooSmall);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        windows,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..1]
+    ) in |application|::Outcome::ImageBufferTooSmall);
+    require_ok(buffers.image_output[0] == 77 && buffers.image_output[1] == 90);
+
+    require_ok(|frontend|::parse_through_check_text("machine main() -> u64 { 1u64 }", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(!|application|::check_default_application(@buffers.workspace.frontend, linux));
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::PublicationFailed);
+    require_ok(|frontend|::parse_through_check_text("machine helper() {}", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::UnsupportedEntry);
+}
+
+machine require_signed_publication(
+    source: @[u8],
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    crashes? Trap
+{
+    let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+}
+
+public machine test_checked_signed_wrapping_shifts(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 64i8; value = value <<% 1u8; transition value < 0i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; value = value >>% 1u16; transition value == (0i8 -% 64i8) { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 1i8; value = value <<% (0i8 -% 1i8); transition value < 0i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 127i8; value = value >>% 8u8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i64 = 1i64; value = value <<% 63u32; value = value >>% 63u8; transition value == (0i64 -% 1i64) { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    let invalid: @[u8] = "machine main() crashes? Trap { mutable value: i8 = 64i8; value = value <<% false; transition value < 0i8 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(invalid, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::TypeRefused);
+}
+
+public machine test_checked_signed_integer_operations(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value +| 2i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value *| 2i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value & 3i8; transition value == 2i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value ^ 1i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 1i8; value = value | 2i8; transition value == 3i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 0i8; value = ~value; transition value < 0 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value; transition value == 126 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value + 1i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+    require_signed_publication(
+        "machine main() crashes? Trap { mutable value: i8 = 0i8; value = value - 1i8; value = value * 3i8; value = value + 2i8; transition value < 0i8 { true -> {}, false -> { crash Trap; } } }",
+        buffers
+    );
+}
+
+public machine test_checked_mixed_order_reaches_both_native_architectures(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine below(value: i8, limit: u64) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 0i8; value = value -% 1i8; transition below(value, 18446744073709551615u64) { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    let x86: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    let arm: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_ARM64);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        x86,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        arm,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+}
+
+public machine test_checked_signed_order_after_wrapping_update(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    let source: @[u8] = "machine below(value: i8, limit: i16) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, 0i16) { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    let invalid: @[u8] = "machine below(value: i8, limit: bool) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, false) { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(invalid, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::TypeRefused);
+}
+
+public machine test_checked_local_store_reaches_native_publication(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
+    let source: @[u8] = "machine main() crashes? Trap { mutable value: u64 = 7u64; value = value +% 35u64; transition value == 42u64 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    let immutable: @[u8] = "machine main() crashes? Trap { let value: u64 = 7u64; value = value +% 35u64; transition value == 42u64 { true -> {}, false -> { crash Trap; } } }";
+    match |frontend|::parse_through_check_text(immutable, @mutable buffers.workspace.frontend) {
+        |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> require_ok(refusal.kind == |frontend|::STAGE06_REFUSAL_IMMUTABLE_STORE),
+        _ -> require_ok(false)
+    };
+}
+
+public machine test_portable_batch_compares_the_complete_written_prefix(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let manifest: [u8; 32] = buffers.retained.manifest;
+    let length: u64 = 65537;
+    buffers.application_workspace.artifact[65536] = 91;
+    buffers.retained.bytes[65537] = 42;
+    require_ok(!|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, |application|::MAX_ARTIFACT_BYTES + 1, manifest));
+    require_ok(buffers.retained.length == 0);
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
+    require_ok(buffers.retained.bytes[65536] == 91 && buffers.retained.bytes[65537] == 42);
+
+    buffers.application_workspace.artifact[65537] = 12;
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
+    require_ok(!buffers.retained.disagree);
+    buffers.application_workspace.artifact[65536] = 90;
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, length, manifest));
+    require_ok(buffers.retained.disagree && buffers.retained.bytes[65536] == 91);
+}
+
+public machine test_thirteen_stage_canonical_source_to_native_pipeline(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public machine main() -> u64 {\n    let first: u64 = 19u64;\n    let second: u64 = 23u64;\n    first + second\n}\n";
+
+    // 1. Full 13-stage canonical compilation: Omega source -> Stages 00-07 PSIART v4 -> Stages 00-04 Linux x86-64 ELF64.
+    let linux_x64: |canonical_thirteen|::CanonicalThirteenStageResult = |canonical_thirteen|::compile_omega_source_via_canonical_thirteen_stages_with_buffers(
+        source,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.workspace.frontend,
+        @mutable buffers.workspace.canonical_publish,
+        @mutable buffers.workspace.psiart_bytes[..],
+        @mutable buffers.workspace.backend,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(linux_x64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
+    require_ok(linux_x64.psiart_byte_length > 0u64);
+    require_ok(linux_x64.abstract_operation_count >= 3u64);
+    require_ok(linux_x64.selected_instruction_count >= 3u64);
+    // Stage 02 folds `19 + 23` -> `MOV_IMM64 42` and eliminates dead constants via DCE.
+    require_ok(linux_x64.allocated_vreg_count >= 1u64);
+    require_ok(linux_x64.encoded_instruction_count >= 2u64);
+    require_ok(linux_x64.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8 && buffers.image_output[3u64] == 70u8);
+
+    // 2. Full 13-stage canonical compilation: exact same Omega source -> macOS ARM64 ad-hoc signed Mach-O.
+    let macos_arm64: |canonical_thirteen|::CanonicalThirteenStageResult = |canonical_thirteen|::compile_omega_source_via_canonical_thirteen_stages_with_buffers(
+        source,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable buffers.workspace.frontend,
+        @mutable buffers.workspace.canonical_publish,
+        @mutable buffers.workspace.psiart_bytes[..],
+        @mutable buffers.workspace.backend,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(macos_arm64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
+    require_ok(macos_arm64.object_format == |target_profile_mod|::FMT_MACHO);
+    require_ok(buffers.image_output[0u64] == 207u8 && buffers.image_output[1u64] == 250u8 && buffers.image_output[2u64] == 237u8 && buffers.image_output[3u64] == 254u8);
+
+    // 3. Negative twin: unsupported target profile fails closed at canonical native bridge decode.
+    let bad_target: |canonical_thirteen|::CanonicalThirteenStageResult = |canonical_thirteen|::compile_omega_source_via_canonical_thirteen_stages_with_buffers(
+        source,
+        255u8,
+        @mutable buffers.workspace.frontend,
+        @mutable buffers.workspace.canonical_publish,
+        @mutable buffers.workspace.psiart_bytes[..],
+        @mutable buffers.workspace.backend,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(bad_target.status == |canonical_thirteen|::THIRTEEN_STAGE_BACKEND_FAILED);
+    require_ok(bad_target.native_failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE);
+    require_ok(bad_target.native_status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE);
+    require_ok(bad_target.image_byte_length == 0u64);
+}
+
+public machine test_thirteen_stage_multifunction_call_and_match_all_six_targets(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine add_pair(left: u64, right: u64) -> u64 {\n    left +% right\n}\npublic machine main() -> u64 {\n    let sum: u64 = add_pair(19u64, 23u64);\n    match sum == 42u64 {\n        true -> sum,\n        false -> 0u64\n    }\n}\n";
+
+    let linux_x64: |canonical_thirteen|::CanonicalThirteenStageResult = |canonical_thirteen|::compile_omega_source_via_canonical_thirteen_stages_with_buffers(
+        source,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable buffers.workspace.frontend,
+        @mutable buffers.workspace.canonical_publish,
+        @mutable buffers.workspace.psiart_bytes[..],
+        @mutable buffers.workspace.backend,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(linux_x64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
+    require_ok(linux_x64.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[18u64] == 62u8);
+
+    let macos_x64: |canonical_thirteen|::CanonicalThirteenStageResult = |canonical_thirteen|::compile_omega_source_via_canonical_thirteen_stages_with_buffers(
+        source,
+        |target_profile_mod|::PROFILE_MACOS_X64,
+        @mutable buffers.workspace.frontend,
+        @mutable buffers.workspace.canonical_publish,
+        @mutable buffers.workspace.psiart_bytes[..],
+        @mutable buffers.workspace.backend,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(macos_x64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
+    require_ok(macos_x64.object_format == |target_profile_mod|::FMT_MACHO);
+    require_ok(buffers.image_output[0u64] == 207u8 && buffers.image_output[1u64] == 250u8 && buffers.image_output[4u64] == 7u8);
+
+    let windows_x64: |canonical_thirteen|::CanonicalThirteenStageResult = |canonical_thirteen|::compile_omega_source_via_canonical_thirteen_stages_with_buffers(
+        source,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable buffers.workspace.frontend,
+        @mutable buffers.workspace.canonical_publish,
+        @mutable buffers.workspace.psiart_bytes[..],
+        @mutable buffers.workspace.backend,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(windows_x64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
+    require_ok(windows_x64.object_format == |target_profile_mod|::FMT_COFF);
+    require_ok(buffers.image_output[0u64] == 77u8 && buffers.image_output[1u64] == 90u8);
+
+    let linux_arm64: |canonical_thirteen|::CanonicalThirteenStageResult = |canonical_thirteen|::compile_omega_source_via_canonical_thirteen_stages_with_buffers(
+        source,
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable buffers.workspace.frontend,
+        @mutable buffers.workspace.canonical_publish,
+        @mutable buffers.workspace.psiart_bytes[..],
+        @mutable buffers.workspace.backend,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(linux_arm64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
+    require_ok(linux_arm64.object_format == |target_profile_mod|::FMT_ELF);
+    require_ok(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[18u64] == 183u8);
+
+    let macos_arm64: |canonical_thirteen|::CanonicalThirteenStageResult = |canonical_thirteen|::compile_omega_source_via_canonical_thirteen_stages_with_buffers(
+        source,
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        @mutable buffers.workspace.frontend,
+        @mutable buffers.workspace.canonical_publish,
+        @mutable buffers.workspace.psiart_bytes[..],
+        @mutable buffers.workspace.backend,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(macos_arm64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
+    require_ok(macos_arm64.object_format == |target_profile_mod|::FMT_MACHO);
+    require_ok(buffers.image_output[0u64] == 207u8 && buffers.image_output[1u64] == 250u8 && buffers.image_output[4u64] == 12u8);
+
+    let windows_arm64: |canonical_thirteen|::CanonicalThirteenStageResult = |canonical_thirteen|::compile_omega_source_via_canonical_thirteen_stages_with_buffers(
+        source,
+        |target_profile_mod|::PROFILE_WINDOWS_ARM64,
+        @mutable buffers.workspace.frontend,
+        @mutable buffers.workspace.canonical_publish,
+        @mutable buffers.workspace.psiart_bytes[..],
+        @mutable buffers.workspace.backend,
+        @mutable buffers.image_output[..]
+    );
+    require_ok(windows_arm64.status == |canonical_thirteen|::THIRTEEN_STAGE_OK);
+    require_ok(windows_arm64.object_format == |target_profile_mod|::FMT_COFF);
+    require_ok(buffers.image_output[0u64] == 77u8 && buffers.image_output[1u64] == 90u8);
+}
+
+public machine test_checked_alpha_application(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
+    require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::check_default_application(@buffers.workspace.frontend, slot));
+    buffers.image_output[0] = 77;
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        slot,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..1]
+    ) in |application|::Outcome::ImageBufferTooSmall);
+    require_ok(buffers.image_output[0] == 77);
+    match |application|::emit_default_application(
+            @buffers.workspace.frontend,
+            slot,
+            false,
+            @mutable buffers.application_workspace,
+            @mutable buffers.image_output[..]
+        ) {
+        |application|::Outcome::Ready { length } -> {
+            // The first instruction of main follows two immediates, a call and halt.
+            require_ok(length == 42 && buffers.image_output[0] == 1 && buffers.image_output[20] == 19 && buffers.image_output[21] == 31);
+            require_ok(buffers.image_output[29] == 0 && buffers.image_output[30] == 0 && buffers.image_output[31] == 1 && buffers.image_output[41] == 20);
+        },
+        _ -> require_ok(false)
+    };
+    let source: @[u8] = "machine below(value: i8, limit: i16) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, 0i16) { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        slot,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+}
+
+public machine test_alpha_refuses_unsupported_operations_and_unbound_saved_psi(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SourceToNativeTests::run
+    crashes? Trap
+{
+    let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
+    let source: @[u8] = "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value +| 2i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    buffers.image_output[0] = 77;
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        slot,
+        false,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::UnsupportedAlpha);
+    require_ok(buffers.image_output[0] == 77);
+    retain_saved_targets(buffers);
+    require_ok(|application|::emit_saved_application(
+        retained_bytes(@buffers.retained),
+        buffers.retained.manifest,
+        slot.owner,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::MissingEntryContract);
+}

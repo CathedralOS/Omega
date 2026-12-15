@@ -5,7 +5,7 @@
 ## 1. Module Placement (`source/` Mirror Layout)
 - **New package `source/subsystems/package-manager/` (`omega_package_manager`):**
   - `build.omg`, `package_key.omg` (SHA-256 `PackageKeyIdentity`, 6 lineage families matching `compiler_request.md`), `lockfile.omg` (v4 LF parser/validator, stale-input check, control-state exclusion, assumed-binding refusal), `graph.omg` (requester-local graph, diamond dedup, conflict/cycle refusal, staged attenuation), `security.omg` (admitted transports; reject traversal, gitlinks, Windows `.bat`), `review.omg` (14-service critical catalog, audit view, `pending -> accept|reject` transaction).
-- **Build Ecosystem (`source/application/cli.omg` + `source/subsystems/compiler/psi-to-native/`):**
+- **Build Ecosystem (`source/application/cli.omg` + `source/subsystems/compiler/psi-to-code/`):**
   - Requirement test groups and `omega build --compare-tests` (native/Psi agreement).
   - Component cohorts with monotonic attenuation; linear W^X executable install; macOS GUI `.app/Contents/Info.plist` + `CS_CodeDirectory` ID matching.
   - Launch delegation, 16-bit `PhysicalAuthorityClass` containment, `Network` + 5 child services, `scoped_execution` (`RequiredOutput`, `artifact_only`), `configuration` (`index_expansion_terms`, 64 KiB ELF `PT_LOAD`, `PT_INTERP`), OCREQ v1 / OCOUT framing, empty-default `optimizations` with `--disable-optimization` rollback, pre-opt `behavior_exclusions`, `boundary_shapes`.

@@ -1,0 +1,69 @@
+// Resolve a source member and its published identity through the same
+// declaration slice for construction, membership and projection.
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {psi_artifact_codec}/canonical_publish.omg as codec;
+
+public data Roster [copy] {
+    valid: bool;
+    variant: u64;
+    source: u64;
+    published: u64;
+    count: u64;
+}
+
+public machine roster(
+    program: @|ir|::LoweredProgram,
+    input: @|codec|::CanonicalPublishInput,
+    owner: u32,
+    inst: |ir|::LoweredInst,
+    spec: |codec|::PublishedStructuralTypeSpec
+) -> Roster {
+    transition |ir|::record_for(program, owner) {
+        |ir|::SourceRecord::Fields { first, count } ->
+            Roster {
+                valid: (inst.op == |ir|::OP_FIELD_WRITE || ((inst.op == |ir|::OP_STRUCT_INIT || inst.op == |ir|::OP_FIELD_READ) && inst.imm_u64 == 0))
+                    && (count as u64) == spec.field_count && spec.case_count == 0,
+                source: first as u64,
+                published: spec.first_field,
+                count: count as u64,
+                ..
+            },
+        |ir|::SourceRecord::Cases { first, count } -> {
+            let start: u64 = first as u64;
+            let length: u64 = count as u64;
+            transition (inst.op == |ir|::OP_CASE_INIT || inst.op == |ir|::OP_CASE_TEST || inst.op == |ir|::OP_FIELD_READ) && inst.imm_u64 > 0
+                    && spec.case_count == length && start + length <= program.case_count && start + length <= program.cases.length {
+                true -> select_case(program, input, inst.imm_u64, start, spec.first_case, length),
+                false -> Roster { .. }
+            }
+        },
+        _ -> Roster { .. }
+    }
+
+    machine select_case(
+        program: @|ir|::LoweredProgram,
+        input: @|codec|::CanonicalPublishInput,
+        symbol: u64,
+        index: u64,
+        at: u64,
+        remaining: u64
+    ) -> Roster
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || index >= program.cases.length || at >= input.structural_case_count || at >= input.structural_cases.length -> Roster { .. },
+            (program.cases[index].symbol as u64) != symbol -> select_case(program, input, symbol, index + 1, at + 1, remaining - 1),
+            _ -> {
+                let source: |ir|::SourceCase = program.cases[index];
+                let selected: |codec|::PublishedStructuralCase = input.structural_cases[at];
+                Roster {
+                    valid: selected.id != 0 && selected.field_count == (source.count as u64),
+                    variant: selected.id,
+                    source: source.first as u64,
+                    published: selected.first_field,
+                    count: selected.field_count
+                }
+            }
+        }
+    }
+}

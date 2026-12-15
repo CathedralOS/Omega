@@ -9,7 +9,7 @@ of the application can establish an effect on runtime.
 ## What the rule measures
 
 The six hosted native targets use the same conventional record alignment
-rules. The analyzer asks the native [geometry owner](../../compiler/psi-to-native/targets/calling-conventions/src/terminal_layout.rs)
+rules. The analyzer asks the native [geometry owner](../../compiler/psi-to-code/targets/calling-conventions/src/terminal_layout.rs)
 for the shape and field placements of each ordinary Psi record
 (`StructuralRecordStorage::Packed`). Despite that internal name, fields are
 aligned individually. The per-invocation resolver uses the module's package

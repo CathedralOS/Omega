@@ -17,7 +17,7 @@
 - **`ProgramArena` (`source/subsystems/compiler/foundation/program.omg`):** Add 3 `dirty`-gated SoA tables (`ActivationPlanTable`, `ContentSchemaTable`, `EntryStackTable`, ~6.5 KiB), `ProviderTable` task-runtime fields, and 16 `CHK_*` codes.
 - **`FlatIR` (`source/subsystems/compiler/foundation/flat_ir.omg`):** Add 16 opcodes (`OP_PARK..OP_CARRIER_GROW`), 6 gate flags (`has_suspend..has_bounded_growth`), and a 16-entry crossing table (~320 B).
 - **Pass 1–3 (`source/subsystems/compiler/source-to-psi/`):** Add 0 bytes to `CfgStates` and < 2.5 KiB (O(active) reset) to `CheckState` to verify suspension loans/affinity, task plans, LIFO claims, `Run<Provider, Element>` custody, DMA roles, content conservation, bounded growth/input, and entry stacks.
-- **Pass 4 (`source/subsystems/compiler/psi-to-native/{emit,emit_arm64}.omg`):** Lower `Fixed`/`Split` frames, LIFO claim reserve/release, O(1) `Run` split/merge math, and `sfence`/`mfence`/`lfence` / `dmb` barriers.
+- **Pass 4 (`source/subsystems/compiler/psi-to-code/{emit,emit_arm64}.omg`):** Lower `Fixed`/`Split` frames, LIFO claim reserve/release, O(1) `Run` split/merge math, and `sfence`/`mfence`/`lfence` / `dmb` barriers.
 - **Interpreter (`source/subsystems/interpreter/psi_wire.omg`):** Support `encoding.md` tags `125..=130`, reject tag `1`, separate `PSI_OUTCOME_PARKED = 4` from `PAUSED = 2`, and leaf-allocate `PsiActivationPool`.
 
 ## 3. Test Plan (`source/application/omega/m17_test.omg`, Layer 10 — 10 Groups)

@@ -6,5 +6,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "compiler_psi_to_alpha" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-native/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-code/targets/target" }));
 }

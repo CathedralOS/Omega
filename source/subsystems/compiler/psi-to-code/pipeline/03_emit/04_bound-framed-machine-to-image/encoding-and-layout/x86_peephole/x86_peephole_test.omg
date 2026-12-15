@@ -1,0 +1,488 @@
+use x86_peephole.omg as xp;
+
+public trait X86PeepholeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_logic_test_and_mov_zero_peepholes()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // and rax, 0x7f (48 83 e0 7f)
+    let and_rax_imm8: [u8; 4] = [0x48u8, 0x83u8, 0xe0u8, 0x7fu8];
+    let m1: |xp|::RegMatch = |xp|::match_logic64_reg_dst(@and_rax_imm8[..]);
+    assert_true(m1.matched && m1.reg == 0u8);
+
+    // xor r9, r8 (4d 31 c1) -> dst r9 (reg 9)
+    let xor_r9_r8: [u8; 3] = [0x4du8, 0x31u8, 0xc1u8];
+    let m2: |xp|::RegMatch = |xp|::match_logic64_reg_dst(@xor_r9_r8[..]);
+    assert_true(m2.matched && m2.reg == 9u8);
+
+    // test r9, r9 (4d 85 c9)
+    let test_r9: [u8; 3] = [0x4du8, 0x85u8, 0xc9u8];
+    let t1: |xp|::RegMatch = |xp|::match_test_r64_self(@test_r9[..]);
+    assert_true(t1.matched && t1.reg == 9u8);
+
+    // test r9, r8 (4d 85 c1) -> mismatch
+    let test_mismatch: [u8; 3] = [0x4du8, 0x85u8, 0xc1u8];
+    assert_true(!|xp|::match_test_r64_self(@test_mismatch[..]).matched);
+
+    // mov eax, 0 (b8 00 00 00 00) -> xor eax, eax (31 c0)
+    let mov_eax_0: [u8; 5] = [0xb8u8, 0u8, 0u8, 0u8, 0u8];
+    let mz0: |xp|::RegMatch = |xp|::match_mov_r32_zero(@mov_eax_0[..]);
+    assert_true(mz0.matched && mz0.reg == 0u8);
+    let x0: |xp|::EncodedXorSelf = |xp|::encode_xor_r32_self(0u8);
+    assert_true(x0.len == 2u64 && x0.b0 == 0x31u8 && x0.b1 == 0xc0u8);
+
+    // mov r10d, 0 (41 ba 00 00 00 00) -> xor r10d, r10d (45 31 d2)
+    let mov_r10d_0: [u8; 6] = [0x41u8, 0xbau8, 0u8, 0u8, 0u8, 0u8];
+    let mz10: |xp|::RegMatch = |xp|::match_mov_r32_zero(@mov_r10d_0[..]);
+    assert_true(mz10.matched && mz10.reg == 10u8);
+    let x10: |xp|::EncodedXorSelf = |xp|::encode_xor_r32_self(10u8);
+    assert_true(x10.len == 3u64 && x10.b0 == 0x45u8 && x10.b1 == 0x31u8 && x10.b2 == 0xd2u8);
+}
+
+public machine test_sete_movzbl_and_linear_flags_cursor()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // sete al (0f 94 c0) -> flip to setne al (0f 95 c0)
+    mutable sete_al: [u8; 3] = [0x0fu8, 0x94u8, 0xc0u8];
+    let s0: |xp|::RegMatch = |xp|::match_sete_r8(@sete_al[..]);
+    assert_true(s0.matched && s0.reg == 0u8);
+    |xp|::flip_sete_to_setne(@mutable sete_al[..]);
+    assert_true(sete_al[1u64] == 0x95u8);
+
+    // sete ah (0f 94 c4) without REX must reject
+    let sete_ah: [u8; 3] = [0x0fu8, 0x94u8, 0xc4u8];
+    assert_true(!|xp|::match_sete_r8(@sete_ah[..]).matched);
+
+    // sete sil (40 0f 94 c6) with REX -> reg 6
+    let sete_sil: [u8; 4] = [0x40u8, 0x0fu8, 0x94u8, 0xc6u8];
+    let s6: |xp|::RegMatch = |xp|::match_sete_r8(@sete_sil[..]);
+    assert_true(s6.matched && s6.reg == 6u8);
+
+    // movzbl eax, al (0f b6 c0) and movzbl r8d, r8b (45 0f b6 c0)
+    let movzbl_al: [u8; 3] = [0x0fu8, 0xb6u8, 0xc0u8];
+    assert_true(|xp|::match_movzbl_same_reg(@movzbl_al[..], 0u8));
+    assert_true(!|xp|::match_movzbl_same_reg(@movzbl_al[..], 1u8));
+    let movzbl_r8: [u8; 4] = [0x45u8, 0x0fu8, 0xb6u8, 0xc0u8];
+    assert_true(|xp|::match_movzbl_same_reg(@movzbl_r8[..], 8u8));
+
+    let events: [u8; 5] = [
+        |xp|::FLAG_EVENT_NONE,
+        |xp|::FLAG_EVENT_NONE,
+        |xp|::FLAG_EVENT_WRITE,
+        |xp|::FLAG_EVENT_NONE,
+        |xp|::FLAG_EVENT_READ_OR_BARRIER
+    ];
+    let init: |xp|::FlagsLivenessCursor = |xp|::FlagsLivenessCursor {
+        valid: false,
+        scan_start: 0u64,
+        next_event: 0u64,
+        dead_before_event: false
+    };
+    let step0: |xp|::FlagsLivenessStep = |xp|::flags_dead_step(init, @events[..], 0u64, false);
+    assert_true(step0.dead && step0.cursor.next_event == 2u64);
+    let step1: |xp|::FlagsLivenessStep = |xp|::flags_dead_step(step0.cursor, @events[..], 1u64, false);
+    assert_true(step1.dead && step1.cursor.next_event == 2u64);
+    let step3: |xp|::FlagsLivenessStep = |xp|::flags_dead_step(step1.cursor, @events[..], 3u64, true);
+    assert_true(!step3.dead && step3.cursor.next_event == 4u64);
+}
+
+public machine test_fail_closed_x86_peephole()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // 1. encode_xor_r32_self rejects reg >= 16u8 with len == 0.
+    let bad_xor: |xp|::EncodedXorSelf = |xp|::encode_xor_r32_self(16u8);
+    assert_true(bad_xor.len == 0u64 && bad_xor.b0 == 0u8 && bad_xor.b1 == 0u8 && bad_xor.b2 == 0u8);
+
+    // 2. match_sete_r8 and match_test_r64_self normalize reg to 0 on mismatch.
+    let sete_ah: [u8; 3] = [0x0fu8, 0x94u8, 0xc4u8];
+    let bad_sete: |xp|::RegMatch = |xp|::match_sete_r8(@sete_ah[..]);
+    assert_true(!bad_sete.matched && bad_sete.reg == 0u8);
+    let test_mismatch: [u8; 3] = [0x4du8, 0x85u8, 0xc1u8];
+    let bad_test: |xp|::RegMatch = |xp|::match_test_r64_self(@test_mismatch[..]);
+    assert_true(!bad_test.matched && bad_test.reg == 0u8);
+
+    // 3. flip_sete_to_setne leaves non-sete bytes untouched.
+    mutable non_sete3: [u8; 3] = [0x48u8, 0x89u8, 0xc0u8];
+    |xp|::flip_sete_to_setne(@mutable non_sete3[..]);
+    assert_true(non_sete3[0u64] == 0x48u8 && non_sete3[1u64] == 0x89u8 && non_sete3[2u64] == 0xc0u8);
+    mutable non_sete4: [u8; 4] = [0x40u8, 0x0fu8, 0x95u8, 0xc0u8];
+    |xp|::flip_sete_to_setne(@mutable non_sete4[..]);
+    assert_true(non_sete4[2u64] == 0x95u8);
+
+    // 4. Unknown flag event tag (>= 3u8) is treated conservatively as live (dead == false).
+    let unknown_ev: [u8; 2] = [3u8, |xp|::FLAG_EVENT_WRITE];
+    let empty_cur: |xp|::FlagsLivenessCursor = |xp|::FlagsLivenessCursor {
+        valid: false,
+        scan_start: 0u64,
+        next_event: 0u64,
+        dead_before_event: false
+    };
+    let unk_step: |xp|::FlagsLivenessStep = |xp|::flags_dead_step(empty_cur, @unknown_ev[..], 0u64, true);
+    assert_true(!unk_step.dead && unk_step.cursor.next_event == 0u64);
+
+    // 5. Out-of-bounds cursor (next_event > events.length) is invalidated and rescanned.
+    let bad_cur: |xp|::FlagsLivenessCursor = |xp|::FlagsLivenessCursor {
+        valid: true,
+        scan_start: 0u64,
+        next_event: 99u64,
+        dead_before_event: true
+    };
+    let rescan: |xp|::FlagsLivenessStep = |xp|::flags_dead_step(bad_cur, @unknown_ev[..], 0u64, true);
+    assert_true(!rescan.dead && rescan.cursor.next_event == 0u64);
+
+    // 6. match_conditional_self_move64 matches only canonical 64-bit register self-CMOVcc.
+    let cmove_rax_self: [u8; 4] = [0x48u8, 0x0fu8, 0x44u8, 0xc0u8];
+    let cmovg_r15_self: [u8; 4] = [0x4du8, 0x0fu8, 0x4fu8, 0xffu8];
+    let cmovo_rcx_self: [u8; 4] = [0x48u8, 0x0fu8, 0x40u8, 0xc9u8];
+    assert_true(|xp|::match_conditional_self_move64(@cmove_rax_self[..]));
+    assert_true(|xp|::match_conditional_self_move64(@cmovg_r15_self[..]));
+    assert_true(|xp|::match_conditional_self_move64(@cmovo_rcx_self[..]));
+
+    // Distinct regs, mismatched REX.R/REX.B, 32-bit, memory operand, non-CMOV opcode, wrong length fail closed.
+    let cmove_rax_rcx: [u8; 4] = [0x48u8, 0x0fu8, 0x44u8, 0xc1u8];
+    let cmove_rax_r8: [u8; 4] = [0x49u8, 0x0fu8, 0x44u8, 0xc0u8];
+    let cmove_r8_rax: [u8; 4] = [0x4cu8, 0x0fu8, 0x44u8, 0xc0u8];
+    let cmove_eax_self: [u8; 3] = [0x0fu8, 0x44u8, 0xc0u8];
+    let cmove_rax_mem: [u8; 4] = [0x48u8, 0x0fu8, 0x44u8, 0x00u8];
+    let non_cmov: [u8; 4] = [0x48u8, 0x0fu8, 0x50u8, 0xc0u8];
+    assert_true(!|xp|::match_conditional_self_move64(@cmove_rax_rcx[..]));
+    assert_true(!|xp|::match_conditional_self_move64(@cmove_rax_r8[..]));
+    assert_true(!|xp|::match_conditional_self_move64(@cmove_r8_rax[..]));
+    assert_true(!|xp|::match_conditional_self_move64(@cmove_eax_self[..]));
+    assert_true(!|xp|::match_conditional_self_move64(@cmove_rax_mem[..]));
+    assert_true(!|xp|::match_conditional_self_move64(@non_cmov[..]));
+}
+
+machine make_row(
+    len: u8,
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8,
+    b4: u8,
+    b5: u8,
+    is_vex_simd: bool
+) -> |xp|::PeepholeSpanRow {
+    mutable bytes: [u8; 16];
+    bytes[0u64] = b0;
+    bytes[1u64] = b1;
+    bytes[2u64] = b2;
+    bytes[3u64] = b3;
+    bytes[4u64] = b4;
+    bytes[5u64] = b5;
+    |xp|::PeepholeSpanRow { len: len, bytes: bytes, is_vex_simd: is_vex_simd }
+}
+
+public machine test_avx_stack_lane_forwarding_and_split_reload()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // 1. Direct forwarding (#17400) + disjoint destination copy (#17461):
+    //   lea rax, [rsp+0x20]         (48 8d 44 24 20)
+    //   lea rcx, [rsp+0x60]         (48 8d 4c 24 60)   -- disjoint [0x60..0x80) vs [0x20..0x60)
+    //   vmovups [rsp+0x20], xmm1    (c5 f8 11 4c 24 20)
+    //   vmovups [rsp+0x30], xmm2    (c5 f8 11 54 24 30)
+    //   vmovups [rsp+0x40], xmm3    (c5 f8 11 5c 24 40)
+    //   vmovups [rsp+0x50], xmm4    (c5 f8 11 64 24 50)
+    //   vmovups ymm5, [rax+0x00]    (c5 fc 10 28)       -> vinsertf128 ymm5, ymm1, xmm2, 1
+    //   vmovups [rcx+0x00], ymm5    (c5 fc 11 29)       -- disjoint wide store!
+    //   vmovups ymm6, [rax+0x20]    (c5 fc 10 70 20)    -> vinsertf128 ymm6, ymm3, xmm4, 1
+    mutable rows: [|xp|::PeepholeSpanRow; 9] = [
+        make_row(5u8, 0x48u8, 0x8du8, 0x44u8, 0x24u8, 0x20u8, 0u8, false),
+        make_row(5u8, 0x48u8, 0x8du8, 0x4cu8, 0x24u8, 0x60u8, 0u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x4cu8, 0x24u8, 0x20u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x54u8, 0x24u8, 0x30u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x5cu8, 0x24u8, 0x40u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x64u8, 0x24u8, 0x50u8, false),
+        make_row(4u8, 0xc5u8, 0xfcu8, 0x10u8, 0x28u8, 0u8, 0u8, false),
+        make_row(4u8, 0xc5u8, 0xfcu8, 0x11u8, 0x29u8, 0u8, 0u8, false),
+        make_row(5u8, 0xc5u8, 0xfcu8, 0x10u8, 0x70u8, 0x20u8, 0u8, false)
+    ];
+    assert_true(|xp|::forward_stack_lanes_window(@mutable rows[..]));
+    let exp1: |xp|::EncodedInsn16 = |xp|::encode_vinsertf128_reg(5u8, 1u8, 2u8);
+    let exp2: |xp|::EncodedInsn16 = |xp|::encode_vinsertf128_reg(6u8, 3u8, 4u8);
+    assert_true(rows[6u64].len == 6u8 && rows[6u64].bytes[0u64] == exp1.bytes[0u64] && rows[6u64].bytes[3u64] == 0x18u8 && rows[6u64].bytes[4u64] == exp1.bytes[4u64]
+        && rows[6u64].bytes[5u64] == 1u8);
+    assert_true(rows[8u64].len == 6u8 && rows[8u64].bytes[3u64] == 0x18u8 && rows[8u64].bytes[4u64] == exp2.bytes[4u64] && rows[8u64].bytes[5u64] == 1u8);
+
+    // 2. Potentially aliasing unknown-base store splits second reload into 16B VMOVUPS + VINSERTF128 (#17499):
+    //   vmovups [rdx], ymm5 (c5 fc 11 2a) -- unknown base rdx sets may_alias=true
+    //   vmovups ymm6, [rax+0x20] (c5 fc 10 70 20) -> split into [rax+0x20] + [rax+0x30]
+    mutable alias_rows: [|xp|::PeepholeSpanRow; 8] = [
+        make_row(5u8, 0x48u8, 0x8du8, 0x44u8, 0x24u8, 0x20u8, 0u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x4cu8, 0x24u8, 0x20u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x54u8, 0x24u8, 0x30u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x5cu8, 0x24u8, 0x40u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x64u8, 0x24u8, 0x50u8, false),
+        make_row(4u8, 0xc5u8, 0xfcu8, 0x10u8, 0x28u8, 0u8, 0u8, false),
+        make_row(4u8, 0xc5u8, 0xfcu8, 0x11u8, 0x2au8, 0u8, 0u8, false),
+        make_row(5u8, 0xc5u8, 0xfcu8, 0x10u8, 0x70u8, 0x20u8, 0u8, false)
+    ];
+    assert_true(|xp|::forward_stack_lanes_window(@mutable alias_rows[..]));
+    // First reload became 6-byte register VINSERTF128; second became 12-byte split (5B VMOVUPS xmm6 + 7B VINSERTF128 ymm6,[rax+0x30],1).
+    assert_true(alias_rows[5u64].len == 6u8);
+    assert_true(alias_rows[7u64].len == 12u8 && alias_rows[7u64].bytes[0u64] == 0xc5u8 && alias_rows[7u64].bytes[1u64] == 0xf8u8 && alias_rows[7u64].bytes[4u64] == 0x20u8
+        && alias_rows[7u64].bytes[10u64] == 0x30u8 && alias_rows[7u64].bytes[11u64] == 1u8);
+
+    // 3. Negative twins: overlapping destination store stops forwarding; disp8 overflow (>111) refuses split.
+    let overflow_load: [u8; 5] = [0xc5u8, 0xfcu8, 0x10u8, 0x70u8, 0x78u8];
+    assert_true(|xp|::encode_split_lane_reload(@overflow_load[..]).len == 0u8);
+
+    mutable overlap_rows: [|xp|::PeepholeSpanRow; 9] = [
+        make_row(5u8, 0x48u8, 0x8du8, 0x44u8, 0x24u8, 0x20u8, 0u8, false),
+        make_row(5u8, 0x48u8, 0x8du8, 0x4cu8, 0x24u8, 0x5fu8, 0u8, false), // 1-byte overlap with [0x20..0x60)
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x4cu8, 0x24u8, 0x20u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x54u8, 0x24u8, 0x30u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x5cu8, 0x24u8, 0x40u8, false),
+        make_row(6u8, 0xc5u8, 0xf8u8, 0x11u8, 0x64u8, 0x24u8, 0x50u8, false),
+        make_row(4u8, 0xc5u8, 0xfcu8, 0x10u8, 0x28u8, 0u8, 0u8, false),
+        make_row(4u8, 0xc5u8, 0xfcu8, 0x11u8, 0x29u8, 0u8, 0u8, false),
+        make_row(5u8, 0xc5u8, 0xfcu8, 0x10u8, 0x70u8, 0x20u8, 0u8, false)
+    ];
+    assert_true(|xp|::forward_stack_lanes_window(@mutable overlap_rows[..]));
+    // First reload was forwarded, second reload was preserved untouched due to overlapping store!
+    assert_true(overlap_rows[6u64].len == 6u8);
+    assert_true(overlap_rows[8u64].len == 5u8 && overlap_rows[8u64].bytes[2u64] == 0x10u8);
+}
+
+// Mirrors `tests.rs::x86_folds_same_width_loads_into_integer_multiply` (`#16580`)
+// plus Rule C `test` and `add` load-folding checks.
+public machine test_rule_c_load_folding_into_alu_cmp_and_imul()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // 1. r14 = [rsp+32]; r13 *= r14 (live = r13 only) -> 4c 0f af 6c 24 20.
+    let load_r14: [u8; 5] = [0x4cu8, 0x8bu8, 0x74u8, 0x24u8, 0x20u8];
+    let mul_r13_r14: [u8; 4] = [0x4du8, 0x0fu8, 0xafu8, 0xeeu8];
+    let f1: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_r13_r14[..], 1u16 << 13u16);
+    assert_true(f1.len == 6u8 && f1.bytes[0u64] == 0x4cu8 && f1.bytes[1u64] == 0x0fu8 && f1.bytes[2u64] == 0xafu8 && f1.bytes[3u64] == 0x6cu8
+        && f1.bytes[4u64] == 0x24u8 && f1.bytes[5u64] == 0x20u8);
+
+    // 2. Immediate IMUL replaces its own input even when r14 is live after -> 4c 6b 74 24 20 ed.
+    let imul_imm8: [u8; 4] = [0x4du8, 0x6bu8, 0xf6u8, 0xedu8];
+    let f2: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @imul_imm8[..], 1u16 << 14u16);
+    assert_true(f2.len == 6u8 && f2.bytes[0u64] == 0x4cu8 && f2.bytes[1u64] == 0x6bu8 && f2.bytes[2u64] == 0x74u8 && f2.bytes[3u64] == 0x24u8
+        && f2.bytes[4u64] == 0x20u8 && f2.bytes[5u64] == 0xedu8);
+
+    // 3. 32-bit load with extended address registers + 32-bit immediate IMUL -> 43 69 14 88 01 02 03 04.
+    let load_eax_ext: [u8; 4] = [0x43u8, 0x8bu8, 0x04u8, 0x88u8];
+    let imul_imm32: [u8; 6] = [0x69u8, 0xd0u8, 1u8, 2u8, 3u8, 4u8];
+    let f3: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_eax_ext[..], @imul_imm32[..], 1u16 << 2u16);
+    assert_true(f3.len == 8u8 && f3.bytes[0u64] == 0x43u8 && f3.bytes[1u64] == 0x69u8 && f3.bytes[2u64] == 0x14u8 && f3.bytes[3u64] == 0x88u8
+        && f3.bytes[4u64] == 1u8 && f3.bytes[5u64] == 2u8 && f3.bytes[6u64] == 3u8 && f3.bytes[7u64] == 4u8);
+
+    // 4. Negative twins from #16580:
+    //    (a) loaded register escapes (live = 0xffff)
+    assert_true(|xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_r13_r14[..], 0xffffu16).len == 0u8);
+    //    (b) square reads destination (`imul r14, r14`)
+    let mul_sq: [u8; 4] = [0x4du8, 0x0fu8, 0xafu8, 0xf6u8];
+    assert_true(|xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_sq[..], 0u16).len == 0u8);
+    //    (c) different operand widths (64-bit load vs 32-bit imul)
+    let mul_w32: [u8; 4] = [0x45u8, 0x0fu8, 0xafu8, 0xeeu8];
+    assert_true(|xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_w32[..], 0u16).len == 0u8);
+    //    (d) load feeds left/destination operand (`imul r14, r13`)
+    let mul_left: [u8; 4] = [0x4du8, 0x0fu8, 0xafu8, 0xf5u8];
+    assert_true(|xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @mul_left[..], 0u16).len == 0u8);
+
+    // 5. Rule C `test %r14, %r14` -> `cmp $0, [rsp+32]` and `add %r14, %r13` -> `add [rsp+32], %r13`.
+    let test_r14: [u8; 3] = [0x4du8, 0x85u8, 0xf6u8];
+    let f_test: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @test_r14[..], 0u16);
+    assert_true(f_test.len == 6u8 && f_test.bytes[0u64] == 0x48u8 && f_test.bytes[1u64] == 0x83u8 && f_test.bytes[2u64] == 0x7cu8 && f_test.bytes[3u64] == 0x24u8
+        && f_test.bytes[4u64] == 0x20u8 && f_test.bytes[5u64] == 0x00u8);
+    let add_r14_r13: [u8; 3] = [0x4du8, 0x01u8, 0xf5u8];
+    let f_add: |xp|::EncodedInsn16 = |xp|::fold_mov_into_alu_or_cmp_pair(@load_r14[..], @add_r14_r13[..], 1u16 << 13u16);
+    assert_true(f_add.len == 5u8 && f_add.bytes[0u64] == 0x4cu8 && f_add.bytes[1u64] == 0x03u8 && f_add.bytes[2u64] == 0x6cu8 && f_add.bytes[3u64] == 0x24u8
+        && f_add.bytes[4u64] == 0x20u8);
+}
+
+machine make_liveness(
+    is_barrier: bool,
+    reads_gpr: u16,
+    writes_gpr: u16,
+    reads_flags: bool,
+    writes_flags: bool
+) -> |xp|::CarryRowLiveness {
+    |xp|::CarryRowLiveness {
+        is_barrier: is_barrier,
+        reads_gpr: reads_gpr,
+        writes_gpr: writes_gpr,
+        reads_flags: reads_flags,
+        writes_flags: writes_flags
+    }
+}
+
+machine check_three_addr_case(
+    dst: u8,
+    exp0: u8,
+    exp1: u8,
+    exp2: u8
+)
+    requires dst < 8u8
+    crashes? Trap
+{
+    let modrm_k: u8 = (dst * 8u8) | 4u8;
+    mutable rows: [|xp|::PeepholeSpanRow; 3] = [
+        make_row(6u8, 0x0fu8, 0x92u8, 0xc0u8, 0x0fu8, 0xb6u8, 0xc0u8, false),
+        make_row(4u8, 0x48u8, 0x8du8, 0x0cu8, 0x1au8, 0u8, 0u8, false), // rcx = rdx + rbx
+        make_row(4u8, 0x48u8, 0x8du8, modrm_k, 0x01u8, 0u8, 0u8, false) // dst = rcx + rax
+    ];
+    let liv: [|xp|::CarryRowLiveness; 3] = [
+        make_liveness(true, 0u16, 0u16, true, false),
+        make_liveness(false, (1u16 << 2u16) | (1u16 << 3u16), 1u16 << 1u16, false, false),
+        make_liveness(false, (1u16 << 1u16) | 1u16, 1u16 << (dst as u16), false, false)
+    ];
+    assert_true(!|xp|::fuse_carry_window(@mutable rows[..], @liv[..], false, 0u16));
+    match dst != 1u8 {
+        true -> assert_true(!|xp|::fuse_carry_window(@mutable rows[..], @liv[..], true, 2u16)),
+        false -> {}
+    };
+    match dst != 0u8 {
+        true -> assert_true(!|xp|::fuse_carry_window(@mutable rows[..], @liv[..], true, 1u16)),
+        false -> {}
+    };
+    assert_true(|xp|::fuse_carry_window(@mutable rows[..], @liv[..], true, 1u16 << (dst as u16)));
+    assert_true(rows[0u64].len == 0u8);
+    match dst == 2u8 || dst == 3u8 {
+        true -> assert_true(rows[1u64].len == 0u8),
+        false ->
+            assert_true(rows[1u64].len == 3u8 && rows[1u64].bytes[0u64] == 0x48u8 && rows[1u64].bytes[1u64] == 0x89u8 && rows[1u64].bytes[2u64] == (0xd0u8 | dst))
+    };
+    assert_true(rows[2u64].len == 3u8 && rows[2u64].bytes[0u64] == exp0 && rows[2u64].bytes[1u64] == exp1 && rows[2u64].bytes[2u64] == exp2);
+}
+
+// Mirrors `tests.rs::{carry_fold_observes_flags_aliases_and_live_temporaries,
+// carry_survives_independent_spill_traffic_only,
+// carry_into_distinct_high_sum_respects_liveness_and_aliasing}` (`#16751`).
+public machine test_high_limb_carry_folding()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // 1. Two-step ADC: setc al; movzbl al, eax; lea rdx,[rdx+r9]; lea rax,[rdx+rax]
+    mutable adc_rows: [|xp|::PeepholeSpanRow; 4] = [
+        make_row(3u8, 0x0fu8, 0x92u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x0fu8, 0xb6u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(4u8, 0x4au8, 0x8du8, 0x14u8, 0x0au8, 0u8, 0u8, false),
+        make_row(4u8, 0x48u8, 0x8du8, 0x04u8, 0x02u8, 0u8, 0u8, false)
+    ];
+    let adc_liv: [|xp|::CarryRowLiveness; 4] = [
+        make_liveness(true, 0u16, 0u16, true, false),
+        make_liveness(true, 0u16, 0u16, false, false),
+        make_liveness(false, (1u16 << 2u16) | (1u16 << 9u16), 1u16 << 2u16, false, false),
+        make_liveness(false, (1u16 << 2u16) | 1u16, 1u16, false, false)
+    ];
+    assert_true(!|xp|::fuse_carry_window(@mutable adc_rows[..], @adc_liv[..], false, 0u16));
+    assert_true(!|xp|::fuse_carry_window(@mutable adc_rows[..], @adc_liv[..], true, 1u16 << 2u16));
+    assert_true(|xp|::fuse_carry_window(@mutable adc_rows[..], @adc_liv[..], true, 1u16));
+    assert_true(adc_rows[0u64].len == 0u8 && adc_rows[1u64].len == 0u8);
+    assert_true(adc_rows[2u64].len == 3u8 && adc_rows[2u64].bytes[0u64] == 0x4cu8 && adc_rows[2u64].bytes[1u64] == 0x11u8 && adc_rows[2u64].bytes[2u64] == 0xcau8);
+    assert_true(adc_rows[3u64].len == 3u8 && adc_rows[3u64].bytes[0u64] == 0x48u8 && adc_rows[3u64].bytes[1u64] == 0x89u8 && adc_rows[3u64].bytes[2u64] == 0xd0u8);
+
+    // 2. Fused setc+movzbl two-step SBB: rejects live carry tmp & aliased subtrahend.
+    mutable sbb_rows: [|xp|::PeepholeSpanRow; 3] = [
+        make_row(6u8, 0x0fu8, 0x92u8, 0xc0u8, 0x0fu8, 0xb6u8, 0xc0u8, false),
+        make_row(3u8, 0x49u8, 0x2bu8, 0xd2u8, 0u8, 0u8, 0u8, false), // sub r10, rdx
+        make_row(3u8, 0x48u8, 0x2bu8, 0xd0u8, 0u8, 0u8, 0u8, false) // sub rax, rdx
+    ];
+    let sbb_liv: [|xp|::CarryRowLiveness; 3] = [
+        make_liveness(true, 0u16, 0u16, true, false),
+        make_liveness(false, (1u16 << 2u16) | (1u16 << 10u16), 1u16 << 2u16, false, true),
+        make_liveness(false, (1u16 << 2u16) | 1u16, 1u16 << 2u16, false, true)
+    ];
+    assert_true(!|xp|::fuse_carry_window(@mutable sbb_rows[..], @sbb_liv[..], true, 1u16));
+    // Aliasing subtrahend == carry tmp (`sub rax, rdx` in slot 1) triggers single-operand check,
+    // which is rejected if live_at_end keeps rax live; here with live=0 wait: in Rust test
+    // r[1] = [0x48, 0x2b, 0xd0] (`sub rax, rdx`) would match single_sub when tmp == 0, EXCEPT
+    // slot 2 reads rax! So carry_is_gpr_dead_from(j+1, tmp=0) sees reads_gpr bit 0 at slot 2 -> false!
+    sbb_rows[1u64] = make_row(3u8, 0x48u8, 0x2bu8, 0xd0u8, 0u8, 0u8, 0u8, false);
+    assert_true(!|xp|::fuse_carry_window(@mutable sbb_rows[..], @sbb_liv[..], true, 0u16));
+    sbb_rows[1u64] = make_row(3u8, 0x49u8, 0x2bu8, 0xd2u8, 0u8, 0u8, 0u8, false);
+    assert_true(|xp|::fuse_carry_window(@mutable sbb_rows[..], @sbb_liv[..], true, 0u16));
+    assert_true(sbb_rows[0u64].len == 0u8 && sbb_rows[2u64].len == 0u8);
+    assert_true(sbb_rows[1u64].len == 3u8 && sbb_rows[1u64].bytes[0u64] == 0x4cu8 && sbb_rows[1u64].bytes[1u64] == 0x19u8 && sbb_rows[1u64].bytes[2u64] == 0xd2u8);
+
+    // 3. Single-operand zero-high-operand carry increment (`adc $0, dst`) and decrement (`sbb $0, dst`).
+    mutable single_add: [|xp|::PeepholeSpanRow; 2] = [
+        make_row(6u8, 0x0fu8, 0x92u8, 0xc0u8, 0x0fu8, 0xb6u8, 0xc0u8, false),
+        make_row(4u8, 0x48u8, 0x8du8, 0x0cu8, 0x02u8, 0u8, 0u8, false) // lea rcx, [rdx + rax]
+    ];
+    let single_liv: [|xp|::CarryRowLiveness; 2] = [
+        make_liveness(true, 0u16, 0u16, true, false),
+        make_liveness(false, (1u16 << 2u16) | 1u16, 1u16 << 1u16, false, false)
+    ];
+    assert_true(|xp|::fuse_carry_window(@mutable single_add[..], @single_liv[..], true, 1u16 << 1u16));
+    // rows[0] becomes `mov rdx, rcx` (`48 89 d1`), rows[1] becomes `adc $0, rcx` (`48 83 d1 00`).
+    assert_true(single_add[0u64].len == 3u8 && single_add[0u64].bytes[0u64] == 0x48u8 && single_add[0u64].bytes[1u64] == 0x89u8 && single_add[0u64].bytes[2u64] == 0xd1u8);
+    assert_true(single_add[1u64].len == 4u8 && single_add[1u64].bytes[0u64] == 0x48u8 && single_add[1u64].bytes[1u64] == 0x83u8 && single_add[1u64].bytes[2u64] == 0xd1u8
+        && single_add[1u64].bytes[3u64] == 0x00u8);
+
+    // 4. Adjacent three-address LEA into distinct dst (all 5 dst cases from #16751).
+    check_three_addr_case(0u8, 0x48u8, 0x11u8, 0xd8u8);
+    check_three_addr_case(1u8, 0x48u8, 0x11u8, 0xd9u8);
+    check_three_addr_case(2u8, 0x48u8, 0x11u8, 0xdau8);
+    check_three_addr_case(3u8, 0x48u8, 0x11u8, 0xd3u8);
+    check_three_addr_case(6u8, 0x48u8, 0x11u8, 0xdeu8);
+
+    // 5. Carry survives independent spill traffic only (all 5 rejection cases + positive case).
+    mutable spill_rows: [|xp|::PeepholeSpanRow; 6] = [
+        make_row(3u8, 0x0fu8, 0x92u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(3u8, 0x0fu8, 0xb6u8, 0xc0u8, 0u8, 0u8, 0u8, false),
+        make_row(4u8, 0x48u8, 0x8bu8, 0x14u8, 0x24u8, 0u8, 0u8, false), // mov rdx, [rsp]
+        make_row(4u8, 0x4au8, 0x8du8, 0x14u8, 0x0au8, 0u8, 0u8, false), // lea rdx, [rdx+r9]
+        make_row(4u8, 0x4cu8, 0x89u8, 0x14u8, 0x24u8, 0u8, 0u8, false), // mov [rsp], r10
+        make_row(4u8, 0x48u8, 0x8du8, 0x04u8, 0x02u8, 0u8, 0u8, false) // lea rax, [rdx+rax]
+    ];
+    mutable spill_liv: [|xp|::CarryRowLiveness; 6] = [
+        make_liveness(true, 0u16, 0u16, true, false),
+        make_liveness(true, 0u16, 0u16, false, false),
+        make_liveness(false, 1u16 << 4u16, 1u16 << 2u16, false, false),
+        make_liveness(false, (1u16 << 2u16) | (1u16 << 9u16), 1u16 << 2u16, false, false),
+        make_liveness(false, (1u16 << 4u16) | (1u16 << 10u16), 0u16, false, false),
+        make_liveness(false, (1u16 << 2u16) | 1u16, 1u16, false, false)
+    ];
+    // (a) flag-clobbering add rcx, rbx
+    spill_rows[4u64] = make_row(3u8, 0x48u8, 0x01u8, 0xcbu8, 0u8, 0u8, 0u8, false);
+    spill_liv[4u64] = make_liveness(false, (1u16 << 1u16) | (1u16 << 3u16), 1u16 << 3u16, false, true);
+    assert_true(!|xp|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
+    // (b) store of carry tmp rax
+    spill_rows[4u64] = make_row(4u8, 0x48u8, 0x89u8, 0x04u8, 0x24u8, 0u8, 0u8, false);
+    spill_liv[4u64] = make_liveness(false, (1u16 << 4u16) | 1u16, 0u16, false, false);
+    assert_true(!|xp|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
+    // (c) store of intermediate h (rdx)
+    spill_rows[4u64] = make_row(4u8, 0x48u8, 0x89u8, 0x14u8, 0x24u8, 0u8, 0u8, false);
+    spill_liv[4u64] = make_liveness(false, (1u16 << 4u16) | (1u16 << 2u16), 0u16, false, false);
+    assert_true(!|xp|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
+    // (d) reload overwriting intermediate h (rdx)
+    spill_rows[4u64] = make_row(4u8, 0x48u8, 0x8bu8, 0x14u8, 0x24u8, 0u8, 0u8, false);
+    spill_liv[4u64] = make_liveness(false, 1u16 << 4u16, 1u16 << 2u16, false, false);
+    assert_true(!|xp|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
+    // (e) unknown barrier (ud2)
+    spill_rows[4u64] = make_row(2u8, 0x0fu8, 0x0bu8, 0u8, 0u8, 0u8, 0u8, false);
+    spill_liv[4u64] = make_liveness(true, 0u16, 0u16, false, false);
+    assert_true(!|xp|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
+    // Positive: unrelated store of r10 passes!
+    spill_rows[4u64] = make_row(4u8, 0x4cu8, 0x89u8, 0x14u8, 0x24u8, 0u8, 0u8, false);
+    spill_liv[4u64] = make_liveness(false, (1u16 << 4u16) | (1u16 << 10u16), 0u16, false, false);
+    assert_true(|xp|::fuse_carry_window(@mutable spill_rows[..], @spill_liv[..], true, 1u16));
+    assert_true(spill_rows[3u64].len == 3u8 && spill_rows[3u64].bytes[0u64] == 0x4cu8 && spill_rows[3u64].bytes[1u64] == 0x11u8 && spill_rows[3u64].bytes[2u64] == 0xcau8);
+    assert_true(spill_rows[2u64].len == 4u8 && spill_rows[2u64].bytes[1u64] == 0x8bu8);
+    assert_true(spill_rows[4u64].len == 4u8 && spill_rows[4u64].bytes[0u64] == 0x4cu8 && spill_rows[4u64].bytes[1u64] == 0x89u8);
+}

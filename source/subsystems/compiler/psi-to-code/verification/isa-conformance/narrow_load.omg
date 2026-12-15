@@ -1,0 +1,1002 @@
+// 1:1 Omega port of 8-bit and 16-bit zero-extending pointer load conformance
+// (`Load8` and `Load16`) across `isa-aarch64` and `isa-x86_64` from
+// `source-rust/subsystems/compiler/psi-to-code/tests/isa-conformance/src/narrow_load.rs`.
+
+use isa_conformance.omg as harness;
+
+public const SELECTED_KIND_LOAD8: u8 = 1u8;
+public const SELECTED_KIND_LOAD16: u8 = 2u8;
+
+public const MAX_NARROW_BASES: u64 = 8u64;
+public const MAX_NARROW_OFFSETS: u64 = 8u64;
+public const MAX_INVALID_VIEWS: u64 = 8u64;
+public const MAX_INVALID_OFFSETS: u64 = 8u64;
+
+public const NARROW_LOAD_ERR_ENCODE_FAILED: u32 = 2001u32;
+public const NARROW_LOAD_ERR_FOOTPRINT_MISMATCH: u32 = 2002u32;
+public const NARROW_LOAD_ERR_REPLAY_MISMATCH: u32 = 2003u32;
+public const NARROW_LOAD_ERR_BIT_FLIP_ACCEPTED: u32 = 2004u32;
+public const NARROW_LOAD_ERR_TRUNCATION_ACCEPTED: u32 = 2005u32;
+public const NARROW_LOAD_ERR_APPENDED_ACCEPTED: u32 = 2006u32;
+public const NARROW_LOAD_ERR_OPERAND_SUB_ACCEPTED: u32 = 2007u32;
+public const NARROW_LOAD_ERR_NEIGHBOUR_DISP_ACCEPTED: u32 = 2008u32;
+public const NARROW_LOAD_ERR_OTHER_WIDTH_ACCEPTED: u32 = 2009u32;
+public const NARROW_LOAD_ERR_UNDECLARED_VARIANT_ACCEPTED: u32 = 2010u32;
+public const NARROW_LOAD_ERR_SHORT_OPERANDS_ACCEPTED: u32 = 2011u32;
+public const NARROW_LOAD_ERR_ALIAS_ENCODE_REFUSED: u32 = 2012u32;
+public const NARROW_LOAD_ERR_EXACT_STREAM_MISMATCH: u32 = 2013u32;
+public const NARROW_LOAD_ERR_SIGNED_OPCODE_ACCEPTED: u32 = 2014u32;
+public const NARROW_LOAD_ERR_INVALID_VIEW_ADMITTED: u32 = 2015u32;
+public const NARROW_LOAD_ERR_INVALID_OFFSET_ADMITTED: u32 = 2016u32;
+public const NARROW_LOAD_ERR_ROSTER_CAPACITY: u32 = 2017u32;
+
+public data SelectedLoadKind [copy] {
+    kind: u8;
+    byte_offset: u32;
+}
+
+public data NarrowLoadFootprint [copy] {
+    ok: bool;
+    stream: |harness|::ByteStream;
+    register_reads: |harness|::RegisterViewList;
+    register_writes: |harness|::RegisterViewList;
+    memory: |harness|::MachineEncodedMemoryEffect;
+    stack: |harness|::MachineEncodedStackEffect;
+    trap: u8;
+    flags_untouched: bool;
+}
+
+public data NarrowLoadRoster [copy] {
+    base_count: u64;
+    bases: [u16; 8];
+    destination: u16;
+    offsets_width1_count: u64;
+    offsets_width1: [u32; 8];
+    offsets_width2_count: u64;
+    offsets_width2: [u32; 8];
+}
+
+public data InvalidOffsetSpec [copy] {
+    width: u16;
+    byte_offset: u32;
+}
+
+public data NarrowLoadExact [copy] {
+    base_operand: u16;
+    destination_operand: u16;
+    expected_width1: |harness|::ByteStream;
+    expected_width2: |harness|::ByteStream;
+    signed_opcode_index: u64;
+    signed_opcode_width1: u8;
+    signed_opcode_width2: u8;
+    invalid_view_count: u64;
+    invalid_views: [u16; 8];
+    invalid_offset_count: u64;
+    invalid_offsets: [InvalidOffsetSpec; 8];
+}
+
+public machine family_for_width(
+    width: u16
+) -> u8
+    reaches none
+{
+    match width == 1u16 {
+        true -> |harness|::ALTERNATIVE_FAMILY_LOAD8,
+        false -> |harness|::ALTERNATIVE_FAMILY_LOAD16
+    }
+}
+
+public machine load_kind_for_width(
+    width: u16,
+    byte_offset: u32
+) -> SelectedLoadKind
+    reaches none
+{
+    match width == 1u16 {
+        true -> SelectedLoadKind { kind: SELECTED_KIND_LOAD8, byte_offset: byte_offset },
+        false -> SelectedLoadKind { kind: SELECTED_KIND_LOAD16, byte_offset: byte_offset }
+    }
+}
+
+public machine footprint_invalid(
+) -> NarrowLoadFootprint
+    reaches none
+{
+    NarrowLoadFootprint {
+        ok: false,
+        stream: |harness|::byte_stream_empty(),
+        register_reads: |harness|::register_view_list_empty(),
+        register_writes: |harness|::register_view_list_empty(),
+        memory: |harness|::memory_effect_none(),
+        stack: |harness|::stack_effect_unchanged(),
+        trap: |harness|::TRAP_BEHAVIOR_NONE_V1,
+        flags_untouched: false
+    }
+}
+
+public machine footprints_equal(
+    left: NarrowLoadFootprint,
+    right: NarrowLoadFootprint
+) -> bool
+    reaches none
+{
+    left.ok == right.ok && |harness|::byte_streams_equal(left.stream, right.stream) && |harness|::register_view_lists_equal(
+        left.register_reads,
+        right.register_reads
+    ) && |harness|::register_view_lists_equal(left.register_writes, right.register_writes) && |harness|::memory_effects_equal(left.memory, right.memory)
+        && |harness|::stack_effects_equal(left.stack, right.stack) && left.trap == right.trap && left.flags_untouched == right.flags_untouched
+}
+
+// Encode zero-extending narrow loads for AArch64 (`LDRB`/`LDRH`) and x86_64
+// (`MOVZX r32, byte/word ptr [r64 + disp]`), rejecting invalid views,
+// misaligned/out-of-range offsets, mismatched kinds, and undeclared variants.
+public machine encode_narrow_load(
+    architecture: u8,
+    kind: SelectedLoadKind,
+    alternative: |harness|::MachineAlternativeKey,
+    operands: |harness|::RegisterViewList,
+    displacement: i64
+) -> NarrowLoadFootprint
+    reaches none
+{
+    let width: u16 = match kind.kind == SELECTED_KIND_LOAD8 {
+        true -> 1u16,
+        false -> 2u16
+    };
+    let expected_family: u8 = family_for_width(width);
+    let header_ok: bool = (kind.kind == SELECTED_KIND_LOAD8 || kind.kind == SELECTED_KIND_LOAD16) && alternative.family == expected_family && alternative.variant == 0u16
+        && operands.count == 2u64 && displacement >= 0i64 && (displacement as u64) == (kind.byte_offset as u64);
+    match header_ok {
+        false -> footprint_invalid(),
+        true -> {
+            let base: u16 = operands.views[0u64];
+            let destination: u16 = operands.views[1u64];
+            match architecture == |harness|::ARCH_AARCH64 {
+                true -> encode_aarch64_narrow_load(width, base, destination, kind.byte_offset),
+                false ->
+                    match architecture == |harness|::ARCH_X86_64 {
+                        true -> encode_x86_64_narrow_load(width, base, destination, kind.byte_offset),
+                        false -> footprint_invalid()
+                    }
+            }
+        }
+    }
+
+    machine encode_aarch64_narrow_load(
+        width: u16,
+        base: u16,
+        destination: u16,
+        byte_offset: u32
+    ) -> NarrowLoadFootprint
+        reaches none
+    {
+        // Canonical AArch64 GPR64 views: x0..=x28 (0..=28). sp(31), w*(100+), d*(200+) refused.
+        let views_valid: bool = base <= 28u16 && destination <= 28u16;
+        let offset_valid: bool = match width == 1u16 {
+            true -> byte_offset <= 4095u32,
+            false -> (byte_offset & 1u32) == 0u32 && byte_offset <= 8190u32
+        };
+        match views_valid && offset_valid {
+            false -> footprint_invalid(),
+            true -> {
+                let imm12: u32 = match width == 1u16 {
+                    true -> byte_offset,
+                    false -> byte_offset / 2u32
+                };
+                let opcode_top: u32 = match width == 1u16 {
+                    true -> 960495616u32, // 0x3940_0000 LDRB Wt, [Xn, #imm12]
+                    false -> 2034237440u32 // 0x7940_0000 LDRH Wt, [Xn, #imm12*2]
+                };
+                let shifted_imm: u32 = (imm12 & 4095u32) * 1024u32;
+                let shifted_base: u32 = ((base as u32) & 31u32) * 32u32;
+                let dest_bits: u32 = (destination as u32) & 31u32;
+                let word: u32 = opcode_top | shifted_imm | shifted_base | dest_bits;
+
+                mutable stream: |harness|::ByteStream = |harness|::byte_stream_empty();
+                stream.bytes[0u64] = (word & 255u32) as u8;
+                stream.bytes[1u64] = ((word / 256u32) & 255u32) as u8;
+                stream.bytes[2u64] = ((word / 65536u32) & 255u32) as u8;
+                stream.bytes[3u64] = ((word / 16777216u32) & 255u32) as u8;
+                stream.length = 4u64;
+
+                NarrowLoadFootprint {
+                    ok: true,
+                    stream: stream,
+                    register_reads: |harness|::register_view_list_one(base),
+                    register_writes: |harness|::register_view_list_one(destination),
+                    memory: |harness|::memory_effect_read_pointer(0u8, width),
+                    stack: |harness|::stack_effect_unchanged(),
+                    trap: |harness|::TRAP_BEHAVIOR_MAY_ARCHITECTURAL_FAULT_V1,
+                    flags_untouched: true
+                }
+            }
+        }
+    }
+
+    machine encode_x86_64_narrow_load(
+        width: u16,
+        base: u16,
+        destination: u16,
+        byte_offset: u32
+    ) -> NarrowLoadFootprint
+        reaches none
+    {
+        // Canonical x86_64 GPR64 views: 0..=15 excluding rsp(4).
+        let views_valid: bool = base <= 15u16 && base != 4u16 && destination <= 15u16 && destination != 4u16;
+        let offset_valid: bool = byte_offset <= 2147483647u32;
+        match views_valid && offset_valid {
+            false -> footprint_invalid(),
+            true -> {
+                mutable stream: |harness|::ByteStream = |harness|::byte_stream_empty();
+                let need_rex: bool = base >= 8u16 || destination >= 8u16;
+                let rex_r: u8 = match destination >= 8u16 {
+                    true -> 4u8,
+                    false -> 0u8
+                };
+                let rex_b: u8 = match base >= 8u16 {
+                    true -> 1u8,
+                    false -> 0u8
+                };
+                let opcode_second: u8 = match width == 1u16 {
+                    true -> 182u8, // 0xb6 MOVZX r32, r/m8
+                    false -> 183u8 // 0xb7 MOVZX r32, r/m16
+                };
+                let rm_bits: u8 = (base & 7u16) as u8;
+                let reg_bits: u8 = (destination & 7u16) as u8;
+                let use_disp0: bool = byte_offset == 0u32 && rm_bits != 5u8;
+                let mod_bits: u8 = match use_disp0 {
+                    true -> 0u8,
+                    false -> 128u8
+                };
+                let modrm: u8 = mod_bits | (reg_bits * 8u8) | rm_bits;
+                let need_sib: bool = rm_bits == 4u8;
+
+                let cursor: u64 = match need_rex {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                match need_rex {
+                    true -> {
+                        stream.bytes[0u64] = 64u8 | rex_r | rex_b;
+                    },
+                    false -> {}
+                };
+                stream.bytes[cursor] = 15u8; // 0x0f
+                stream.bytes[cursor + 1u64] = opcode_second;
+                stream.bytes[cursor + 2u64] = modrm;
+                let disp_cursor: u64 = match need_sib {
+                    true -> {
+                        stream.bytes[cursor + 3u64] = 36u8; // 0x24 SIB: scale=1, index=none(4), base=4(+REX.B=r12)
+                        cursor + 4u64
+                    },
+                    false -> cursor + 3u64
+                };
+                match use_disp0 {
+                    true -> {
+                        stream.length = disp_cursor;
+                    },
+                    false -> {
+                        stream.bytes[disp_cursor] = (byte_offset & 255u32) as u8;
+                        stream.bytes[disp_cursor + 1u64] = ((byte_offset / 256u32) & 255u32) as u8;
+                        stream.bytes[disp_cursor + 2u64] = ((byte_offset / 65536u32) & 255u32) as u8;
+                        stream.bytes[disp_cursor + 3u64] = ((byte_offset / 16777216u32) & 255u32) as u8;
+                        stream.length = disp_cursor + 4u64;
+                    }
+                };
+
+                NarrowLoadFootprint {
+                    ok: true,
+                    stream: stream,
+                    register_reads: |harness|::register_view_list_one(base),
+                    register_writes: |harness|::register_view_list_one(destination),
+                    memory: |harness|::memory_effect_read_pointer(0u8, width),
+                    stack: |harness|::stack_effect_unchanged(),
+                    trap: |harness|::TRAP_BEHAVIOR_MAY_ARCHITECTURAL_FAULT_V1,
+                    flags_untouched: true
+                }
+            }
+        }
+    }
+}
+
+public machine validate_narrow_load(
+    architecture: u8,
+    kind: SelectedLoadKind,
+    alternative: |harness|::MachineAlternativeKey,
+    operands: |harness|::RegisterViewList,
+    displacement: i64,
+    stream: |harness|::ByteStream
+) -> NarrowLoadFootprint
+    reaches none
+{
+    let expected: NarrowLoadFootprint = encode_narrow_load(architecture, kind, alternative, operands, displacement);
+    match expected.ok && |harness|::byte_streams_equal(expected.stream, stream) {
+        true -> expected,
+        false -> footprint_invalid()
+    }
+}
+
+// 1:1 port of `narrow_load::conformance`.
+public machine run_narrow_load_conformance(
+    architecture: u8,
+    roster: NarrowLoadRoster,
+    exact: NarrowLoadExact
+) -> |harness|::ConformanceVerdict
+    reaches none
+{
+    match architecture != |harness|::ARCH_AARCH64 && architecture != |harness|::ARCH_X86_64 {
+        true -> |harness|::verdict_fail(NARROW_LOAD_ERR_ENCODE_FAILED, 0u64, 0u64, 0u8, 0u64, 0u64),
+        false ->
+            match roster.base_count > MAX_NARROW_BASES || roster.offsets_width1_count > MAX_NARROW_OFFSETS || roster.offsets_width2_count > MAX_NARROW_OFFSETS
+                    || exact.invalid_view_count > MAX_INVALID_VIEWS || exact.invalid_offset_count > MAX_INVALID_OFFSETS {
+                true -> |harness|::verdict_fail(NARROW_LOAD_ERR_ROSTER_CAPACITY, 0u64, 0u64, 0u8, 0u64, 0u64),
+                false -> {
+                    let width1_verdict: |harness|::ConformanceVerdict = check_width_offsets(architecture, 1u16, roster, 0u64, 0u64, 0u64);
+                    match width1_verdict.passed {
+                        false -> width1_verdict,
+                        true -> {
+                            let width2_verdict: |harness|::ConformanceVerdict = check_width_offsets(
+                                architecture,
+                                2u16,
+                                roster,
+                                0u64,
+                                width1_verdict.checked_cases,
+                                width1_verdict.checked_mutations
+                            );
+                            match width2_verdict.passed {
+                                false -> width2_verdict,
+                                true -> check_exact_and_invalid(architecture, exact, width2_verdict.checked_cases, width2_verdict.checked_mutations)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine check_width_offsets(
+        target_arch: u8,
+        width: u16,
+        target_roster: NarrowLoadRoster,
+        offset_index: u64,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires offset_index <= MAX_NARROW_OFFSETS
+        terminates by MAX_NARROW_OFFSETS - offset_index
+    {
+        let offset_count: u64 = match width == 1u16 {
+            true -> target_roster.offsets_width1_count,
+            false -> target_roster.offsets_width2_count
+        };
+        match offset_index < offset_count && offset_index < MAX_NARROW_OFFSETS {
+            false -> |harness|::verdict_pass(checked_cases, checked_mutations),
+            true -> {
+                let byte_offset: u32 = match width == 1u16 {
+                    true -> target_roster.offsets_width1[offset_index],
+                    false -> target_roster.offsets_width2[offset_index]
+                };
+                let bases_verdict: |harness|::ConformanceVerdict = check_bases_for_offset(
+                    target_arch,
+                    width,
+                    byte_offset,
+                    target_roster,
+                    0u64,
+                    checked_cases,
+                    checked_mutations
+                );
+                match bases_verdict.passed {
+                    false -> bases_verdict,
+                    true ->
+                        check_width_offsets(
+                            target_arch,
+                            width,
+                            target_roster,
+                            offset_index + 1u64,
+                            bases_verdict.checked_cases,
+                            bases_verdict.checked_mutations
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_bases_for_offset(
+        target_arch: u8,
+        width: u16,
+        byte_offset: u32,
+        target_roster: NarrowLoadRoster,
+        base_index: u64,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires base_index <= MAX_NARROW_BASES
+        terminates by MAX_NARROW_BASES - base_index
+    {
+        match base_index < target_roster.base_count && base_index < MAX_NARROW_BASES {
+            false -> |harness|::verdict_pass(checked_cases, checked_mutations),
+            true -> {
+                let base: u16 = target_roster.bases[base_index];
+                let destination: u16 = target_roster.destination;
+                let family: u8 = family_for_width(width);
+                let alternative: |harness|::MachineAlternativeKey = |harness|::MachineAlternativeKey { family: family, variant: 0u16 };
+                let kind: SelectedLoadKind = load_kind_for_width(width, byte_offset);
+                let displacement: i64 = byte_offset as i64;
+                let operands: |harness|::RegisterViewList = |harness|::register_view_list_two(base, destination);
+
+                let encoded: NarrowLoadFootprint = encode_narrow_load(target_arch, kind, alternative, operands, displacement);
+                match encoded.ok {
+                    false -> |harness|::verdict_fail(NARROW_LOAD_ERR_ENCODE_FAILED, base_index, 0u64, 0u8, checked_cases, checked_mutations),
+                    true -> {
+                        let expected_footprint: NarrowLoadFootprint = NarrowLoadFootprint {
+                            ok: true,
+                            stream: encoded.stream,
+                            register_reads: |harness|::register_view_list_one(base),
+                            register_writes: |harness|::register_view_list_one(destination),
+                            memory: |harness|::memory_effect_read_pointer(0u8, width),
+                            stack: |harness|::stack_effect_unchanged(),
+                            trap: |harness|::TRAP_BEHAVIOR_MAY_ARCHITECTURAL_FAULT_V1,
+                            flags_untouched: true
+                        };
+                        match footprints_equal(encoded, expected_footprint) {
+                            false -> |harness|::verdict_fail(NARROW_LOAD_ERR_FOOTPRINT_MISMATCH, base_index, 0u64, 0u8, checked_cases, checked_mutations),
+                            true -> {
+                                let validated: NarrowLoadFootprint = validate_narrow_load(
+                                    target_arch,
+                                    kind,
+                                    alternative,
+                                    operands,
+                                    displacement,
+                                    encoded.stream
+                                );
+                                match footprints_equal(validated, encoded) {
+                                    false -> |harness|::verdict_fail(NARROW_LOAD_ERR_REPLAY_MISMATCH, base_index, 0u64, 0u8, checked_cases, checked_mutations),
+                                    true -> {
+                                        let mut_verdict: |harness|::ConformanceVerdict = check_encoded_mutations(
+                                            target_arch,
+                                            width,
+                                            byte_offset,
+                                            base,
+                                            destination,
+                                            base_index,
+                                            kind,
+                                            alternative,
+                                            operands,
+                                            displacement,
+                                            encoded.stream,
+                                            checked_cases,
+                                            checked_mutations
+                                        );
+                                        match mut_verdict.passed {
+                                            false -> mut_verdict,
+                                            true ->
+                                                check_bases_for_offset(
+                                                    target_arch,
+                                                    width,
+                                                    byte_offset,
+                                                    target_roster,
+                                                    base_index + 1u64,
+                                                    |harness|::saturating_add_u64(mut_verdict.checked_cases, 1u64),
+                                                    mut_verdict.checked_mutations
+                                                )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_encoded_mutations(
+        target_arch: u8,
+        width: u16,
+        byte_offset: u32,
+        base: u16,
+        destination: u16,
+        case_index: u64,
+        kind: SelectedLoadKind,
+        alternative: |harness|::MachineAlternativeKey,
+        operands: |harness|::RegisterViewList,
+        displacement: i64,
+        stream: |harness|::ByteStream,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires displacement >= 0i64 && displacement <= 4294967295i64
+    {
+        match stream.length <= |harness|::MAX_STREAM_BYTES {
+            false -> |harness|::verdict_fail(NARROW_LOAD_ERR_ENCODE_FAILED, case_index, 0u64, 0u8, checked_cases, checked_mutations),
+            true -> {
+                let bit_verdict: |harness|::ConformanceVerdict = check_bit_flips_bytes(
+                    target_arch,
+                    kind,
+                    alternative,
+                    operands,
+                    displacement,
+                    stream,
+                    case_index,
+                    0u64,
+                    stream.length,
+                    checked_cases,
+                    checked_mutations
+                );
+                match bit_verdict.passed {
+                    false -> bit_verdict,
+                    true -> {
+                        let trunc_verdict: |harness|::ConformanceVerdict = check_truncations(
+                            target_arch,
+                            kind,
+                            alternative,
+                            operands,
+                            displacement,
+                            stream,
+                            case_index,
+                            0u64,
+                            stream.length,
+                            bit_verdict.checked_cases,
+                            bit_verdict.checked_mutations
+                        );
+                        match trunc_verdict.passed {
+                            false -> trunc_verdict,
+                            true -> {
+                                // Appended 0x90 NOP rejected
+                                let appended: |harness|::ByteStream = |harness|::byte_stream_append(stream, 144u8);
+                                match validate_narrow_load(target_arch, kind, alternative, operands, displacement, appended).ok {
+                                    true ->
+                                        |harness|::verdict_fail(
+                                            NARROW_LOAD_ERR_APPENDED_ACCEPTED,
+                                            case_index,
+                                            stream.length,
+                                            0u8,
+                                            trunc_verdict.checked_cases,
+                                            trunc_verdict.checked_mutations
+                                        ),
+                                    false -> {
+                                        // Substituted operands [dest, base], [dest, dest], [base, base] rejected
+                                        let sub_swapped: bool = validate_narrow_load(
+                                            target_arch,
+                                            kind,
+                                            alternative,
+                                            |harness|::register_view_list_two(destination, base),
+                                            displacement,
+                                            stream
+                                        ).ok;
+                                        let sub_dest_dest: bool = validate_narrow_load(
+                                            target_arch,
+                                            kind,
+                                            alternative,
+                                            |harness|::register_view_list_two(destination, destination),
+                                            displacement,
+                                            stream
+                                        ).ok;
+                                        let sub_base_base: bool = validate_narrow_load(
+                                            target_arch,
+                                            kind,
+                                            alternative,
+                                            |harness|::register_view_list_two(base, base),
+                                            displacement,
+                                            stream
+                                        ).ok;
+                                        match sub_swapped || sub_dest_dest || sub_base_base {
+                                            true ->
+                                                |harness|::verdict_fail(
+                                                    NARROW_LOAD_ERR_OPERAND_SUB_ACCEPTED,
+                                                    case_index,
+                                                    0u64,
+                                                    0u8,
+                                                    trunc_verdict.checked_cases,
+                                                    trunc_verdict.checked_mutations
+                                                ),
+                                            false -> {
+                                                // Neighbour displacements displacement + 1 and displacement + width rejected
+                                                let neighbour_one_ok: bool = validate_narrow_load(
+                                                    target_arch,
+                                                    kind,
+                                                    alternative,
+                                                    operands,
+                                                    displacement + 1i64,
+                                                    stream
+                                                ).ok;
+                                                let neighbour_width_ok: bool = validate_narrow_load(
+                                                    target_arch,
+                                                    kind,
+                                                    alternative,
+                                                    operands,
+                                                    displacement + (width as i64),
+                                                    stream
+                                                ).ok;
+                                                match neighbour_one_ok || neighbour_width_ok {
+                                                    true ->
+                                                        |harness|::verdict_fail(
+                                                            NARROW_LOAD_ERR_NEIGHBOUR_DISP_ACCEPTED,
+                                                            case_index,
+                                                            0u64,
+                                                            0u8,
+                                                            trunc_verdict.checked_cases,
+                                                            trunc_verdict.checked_mutations
+                                                        ),
+                                                    false -> {
+                                                        // Other width's kind rejected
+                                                        let other_width: u16 = match width == 1u16 {
+                                                            true -> 2u16,
+                                                            false -> 1u16
+                                                        };
+                                                        let other_kind: SelectedLoadKind = load_kind_for_width(other_width, byte_offset);
+                                                        match validate_narrow_load(target_arch, other_kind, alternative, operands, displacement, stream).ok {
+                                                            true ->
+                                                                |harness|::verdict_fail(
+                                                                    NARROW_LOAD_ERR_OTHER_WIDTH_ACCEPTED,
+                                                                    case_index,
+                                                                    0u64,
+                                                                    0u8,
+                                                                    trunc_verdict.checked_cases,
+                                                                    trunc_verdict.checked_mutations
+                                                                ),
+                                                            false -> {
+                                                                // Undeclared variant 1 rejected
+                                                                let bad_variant: |harness|::MachineAlternativeKey = |harness|::MachineAlternativeKey {
+                                                                    family: alternative.family,
+                                                                    variant: 1u16
+                                                                };
+                                                                match validate_narrow_load(target_arch, kind, bad_variant, operands, displacement, stream).ok {
+                                                                    true ->
+                                                                        |harness|::verdict_fail(
+                                                                            NARROW_LOAD_ERR_UNDECLARED_VARIANT_ACCEPTED,
+                                                                            case_index,
+                                                                            0u64,
+                                                                            0u8,
+                                                                            trunc_verdict.checked_cases,
+                                                                            trunc_verdict.checked_mutations
+                                                                        ),
+                                                                    false -> {
+                                                                        // Shorter operand list [base] rejected
+                                                                        match validate_narrow_load(
+                                                                                target_arch,
+                                                                                kind,
+                                                                                alternative,
+                                                                                |harness|::register_view_list_one(base),
+                                                                                displacement,
+                                                                                stream
+                                                                            ).ok {
+                                                                            true ->
+                                                                                |harness|::verdict_fail(
+                                                                                    NARROW_LOAD_ERR_SHORT_OPERANDS_ACCEPTED,
+                                                                                    case_index,
+                                                                                    0u64,
+                                                                                    0u8,
+                                                                                    trunc_verdict.checked_cases,
+                                                                                    trunc_verdict.checked_mutations
+                                                                                ),
+                                                                            false -> {
+                                                                                // Same-register encode [base, base] must succeed
+                                                                                match encode_narrow_load(
+                                                                                        target_arch,
+                                                                                        kind,
+                                                                                        alternative,
+                                                                                        |harness|::register_view_list_two(base, base),
+                                                                                        displacement
+                                                                                    ).ok {
+                                                                                    false ->
+                                                                                        |harness|::verdict_fail(
+                                                                                            NARROW_LOAD_ERR_ALIAS_ENCODE_REFUSED,
+                                                                                            case_index,
+                                                                                            0u64,
+                                                                                            0u8,
+                                                                                            trunc_verdict.checked_cases,
+                                                                                            trunc_verdict.checked_mutations
+                                                                                        ),
+                                                                                    true ->
+                                                                                        |harness|::verdict_pass(
+                                                                                            trunc_verdict.checked_cases,
+                                                                                            |harness|::saturating_add_u64(trunc_verdict.checked_mutations, 9u64)
+                                                                                        )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_bit_flips_bytes(
+        target_arch: u8,
+        kind: SelectedLoadKind,
+        alternative: |harness|::MachineAlternativeKey,
+        operands: |harness|::RegisterViewList,
+        displacement: i64,
+        stream: |harness|::ByteStream,
+        case_index: u64,
+        byte_index: u64,
+        stream_length: u64,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires byte_index <= stream_length && stream_length <= |harness|::MAX_STREAM_BYTES
+        terminates by stream_length - byte_index
+    {
+        match byte_index < stream_length {
+            false -> |harness|::verdict_pass(checked_cases, checked_mutations),
+            true -> {
+                let byte_verdict: |harness|::ConformanceVerdict = check_bit_flips_bits(
+                    target_arch,
+                    kind,
+                    alternative,
+                    operands,
+                    displacement,
+                    stream,
+                    case_index,
+                    byte_index,
+                    0u8,
+                    checked_cases,
+                    checked_mutations
+                );
+                match byte_verdict.passed {
+                    false -> byte_verdict,
+                    true ->
+                        check_bit_flips_bytes(
+                            target_arch,
+                            kind,
+                            alternative,
+                            operands,
+                            displacement,
+                            stream,
+                            case_index,
+                            byte_index + 1u64,
+                            stream_length,
+                            byte_verdict.checked_cases,
+                            byte_verdict.checked_mutations
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_bit_flips_bits(
+        target_arch: u8,
+        kind: SelectedLoadKind,
+        alternative: |harness|::MachineAlternativeKey,
+        operands: |harness|::RegisterViewList,
+        displacement: i64,
+        stream: |harness|::ByteStream,
+        case_index: u64,
+        byte_index: u64,
+        bit_index: u8,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires bit_index <= 8u8
+        terminates by 8u8 - bit_index
+    {
+        match bit_index < 8u8 {
+            false -> |harness|::verdict_pass(checked_cases, checked_mutations),
+            true -> {
+                let flipped: |harness|::ByteStream = |harness|::byte_stream_flip_bit(stream, byte_index, bit_index);
+                match validate_narrow_load(target_arch, kind, alternative, operands, displacement, flipped).ok {
+                    true -> |harness|::verdict_fail(NARROW_LOAD_ERR_BIT_FLIP_ACCEPTED, case_index, byte_index, bit_index, checked_cases, checked_mutations),
+                    false ->
+                        check_bit_flips_bits(
+                            target_arch,
+                            kind,
+                            alternative,
+                            operands,
+                            displacement,
+                            stream,
+                            case_index,
+                            byte_index,
+                            bit_index + 1u8,
+                            checked_cases,
+                            |harness|::saturating_add_u64(checked_mutations, 1u64)
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_truncations(
+        target_arch: u8,
+        kind: SelectedLoadKind,
+        alternative: |harness|::MachineAlternativeKey,
+        operands: |harness|::RegisterViewList,
+        displacement: i64,
+        stream: |harness|::ByteStream,
+        case_index: u64,
+        prefix_length: u64,
+        stream_length: u64,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires prefix_length <= stream_length && stream_length <= |harness|::MAX_STREAM_BYTES
+        terminates by stream_length - prefix_length
+    {
+        match prefix_length < stream_length {
+            false -> |harness|::verdict_pass(checked_cases, checked_mutations),
+            true -> {
+                let truncated: |harness|::ByteStream = |harness|::byte_stream_truncate(stream, prefix_length);
+                match validate_narrow_load(target_arch, kind, alternative, operands, displacement, truncated).ok {
+                    true -> |harness|::verdict_fail(NARROW_LOAD_ERR_TRUNCATION_ACCEPTED, case_index, prefix_length, 0u8, checked_cases, checked_mutations),
+                    false ->
+                        check_truncations(
+                            target_arch,
+                            kind,
+                            alternative,
+                            operands,
+                            displacement,
+                            stream,
+                            case_index,
+                            prefix_length + 1u64,
+                            stream_length,
+                            checked_cases,
+                            |harness|::saturating_add_u64(checked_mutations, 1u64)
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_exact_and_invalid(
+        target_arch: u8,
+        spec: NarrowLoadExact,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+    {
+        let exact_w1: |harness|::ConformanceVerdict = check_one_exact_width(target_arch, 1u16, spec, checked_cases, checked_mutations);
+        match exact_w1.passed {
+            false -> exact_w1,
+            true -> {
+                let exact_w2: |harness|::ConformanceVerdict = check_one_exact_width(target_arch, 2u16, spec, exact_w1.checked_cases, exact_w1.checked_mutations);
+                match exact_w2.passed {
+                    false -> exact_w2,
+                    true -> check_invalid_offsets(target_arch, spec, 0u64, exact_w2.checked_cases, exact_w2.checked_mutations)
+                }
+            }
+        }
+    }
+
+    machine check_one_exact_width(
+        target_arch: u8,
+        width: u16,
+        spec: NarrowLoadExact,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+    {
+        let operands: |harness|::RegisterViewList = |harness|::register_view_list_two(spec.base_operand, spec.destination_operand);
+        let alternative: |harness|::MachineAlternativeKey = |harness|::MachineAlternativeKey { family: family_for_width(width), variant: 0u16 };
+        let kind: SelectedLoadKind = load_kind_for_width(width, 0u32);
+        let expected_stream: |harness|::ByteStream = match width == 1u16 {
+            true -> spec.expected_width1,
+            false -> spec.expected_width2
+        };
+        let encoded: NarrowLoadFootprint = encode_narrow_load(target_arch, kind, alternative, operands, 0i64);
+        match encoded.ok && |harness|::byte_streams_equal(encoded.stream, expected_stream) {
+            false -> |harness|::verdict_fail(NARROW_LOAD_ERR_EXACT_STREAM_MISMATCH, width as u64, 0u64, 0u8, checked_cases, checked_mutations),
+            true -> {
+                mutable signed_stream: |harness|::ByteStream = expected_stream;
+                let signed_byte: u8 = match width == 1u16 {
+                    true -> spec.signed_opcode_width1,
+                    false -> spec.signed_opcode_width2
+                };
+                match spec.signed_opcode_index < signed_stream.length && spec.signed_opcode_index < |harness|::MAX_STREAM_BYTES {
+                    true -> {
+                        signed_stream.bytes[spec.signed_opcode_index] = signed_byte;
+                    },
+                    false -> {}
+                };
+                match validate_narrow_load(target_arch, kind, alternative, operands, 0i64, signed_stream).ok {
+                    true ->
+                        |harness|::verdict_fail(
+                            NARROW_LOAD_ERR_SIGNED_OPCODE_ACCEPTED,
+                            width as u64,
+                            spec.signed_opcode_index,
+                            0u8,
+                            checked_cases,
+                            checked_mutations
+                        ),
+                    false ->
+                        check_invalid_views(
+                            target_arch,
+                            kind,
+                            alternative,
+                            spec,
+                            0u64,
+                            |harness|::saturating_add_u64(checked_cases, 1u64),
+                            |harness|::saturating_add_u64(checked_mutations, 1u64)
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_invalid_views(
+        target_arch: u8,
+        kind: SelectedLoadKind,
+        alternative: |harness|::MachineAlternativeKey,
+        spec: NarrowLoadExact,
+        view_index: u64,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires view_index <= MAX_INVALID_VIEWS
+        terminates by MAX_INVALID_VIEWS - view_index
+    {
+        match view_index < spec.invalid_view_count && view_index < MAX_INVALID_VIEWS {
+            false -> |harness|::verdict_pass(checked_cases, checked_mutations),
+            true -> {
+                let bad_view: u16 = spec.invalid_views[view_index];
+                let bad_first: bool = encode_narrow_load(
+                    target_arch,
+                    kind,
+                    alternative,
+                    |harness|::register_view_list_two(bad_view, spec.destination_operand),
+                    0i64
+                ).ok;
+                let bad_second: bool = encode_narrow_load(target_arch, kind, alternative, |harness|::register_view_list_two(spec.base_operand, bad_view), 0i64).ok;
+                match bad_first || bad_second {
+                    true -> |harness|::verdict_fail(NARROW_LOAD_ERR_INVALID_VIEW_ADMITTED, view_index, 0u64, 0u8, checked_cases, checked_mutations),
+                    false ->
+                        check_invalid_views(
+                            target_arch,
+                            kind,
+                            alternative,
+                            spec,
+                            view_index + 1u64,
+                            checked_cases,
+                            |harness|::saturating_add_u64(checked_mutations, 2u64)
+                        )
+                }
+            }
+        }
+    }
+
+    machine check_invalid_offsets(
+        target_arch: u8,
+        spec: NarrowLoadExact,
+        offset_index: u64,
+        checked_cases: u64,
+        checked_mutations: u64
+    ) -> |harness|::ConformanceVerdict
+        reaches none
+        requires offset_index <= MAX_INVALID_OFFSETS
+        terminates by MAX_INVALID_OFFSETS - offset_index
+    {
+        match offset_index < spec.invalid_offset_count && offset_index < MAX_INVALID_OFFSETS {
+            false -> |harness|::verdict_pass(checked_cases, checked_mutations),
+            true -> {
+                let entry: InvalidOffsetSpec = spec.invalid_offsets[offset_index];
+                let kind: SelectedLoadKind = load_kind_for_width(entry.width, entry.byte_offset);
+                let alternative: |harness|::MachineAlternativeKey = |harness|::MachineAlternativeKey { family: family_for_width(entry.width), variant: 0u16 };
+                let operands: |harness|::RegisterViewList = |harness|::register_view_list_two(spec.base_operand, spec.destination_operand);
+                match encode_narrow_load(target_arch, kind, alternative, operands, entry.byte_offset as i64).ok {
+                    true -> |harness|::verdict_fail(NARROW_LOAD_ERR_INVALID_OFFSET_ADMITTED, offset_index, 0u64, 0u8, checked_cases, checked_mutations),
+                    false ->
+                        check_invalid_offsets(target_arch, spec, offset_index + 1u64, checked_cases, |harness|::saturating_add_u64(checked_mutations, 1u64))
+                }
+            }
+        }
+    }
+}

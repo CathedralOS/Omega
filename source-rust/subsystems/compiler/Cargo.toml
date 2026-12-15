@@ -15,16 +15,16 @@ source-provenance = { path = "foundation/source-provenance" }
 symbols = { path = "foundation/declaration-identity" }
 build-providers = { path = "build/providers" }
 review-evidence = { path = "../package-manager/review/evidence" }
-provider-correspondence = { path = "psi-to-native/verification/provider-correspondence" }
+provider-correspondence = { path = "psi-to-code/verification/provider-correspondence" }
 psi-entry-memory = { path = "psi/execution-inputs/entry-memory" }
 diagnostics = { path = "../../foundation/diagnostics" }
-component-description = { path = "psi-to-native/verification/component-description" }
-native-compiler = { path = "psi-to-native" }
+component-description = { path = "psi-to-code/verification/component-description" }
+native-compiler = { path = "psi-to-code" }
 package-compilation = { path = "build/inputs" }
 product-publication = { path = "build/publication" }
 semantic-vocabulary = { path = "foundation/semantic-records" }
 source-compiler = { path = "source-to-psi" }
-target = { path = "psi-to-native/targets/target" }
+target = { path = "psi-to-code/targets/target" }
 terminal-psi = { path = "psi" }
 psi-authorization = { path = "psi/artifact/authorization" }
 
@@ -32,25 +32,25 @@ psi-authorization = { path = "psi/artifact/authorization" }
 terminal-codec = { path = "psi/artifact/codec" }
 terminal-runtime = { path = "../interpreter/host" }
 terminal-work = { path = "psi/semantics/work" }
-operation-evidence = { path = "psi-to-native/representations/operation-evidence" }
-optimization-unit = { path = "psi-to-native/representations/abstract-operations/optimization-unit" }
-abstract-operations = { path = "psi-to-native/representations/abstract-operations" }
-optimization-core = { path = "psi-to-native/representations/optimization-records" }
+operation-evidence = { path = "psi-to-code/representations/operation-evidence" }
+optimization-unit = { path = "psi-to-code/representations/abstract-operations/optimization-unit" }
+abstract-operations = { path = "psi-to-code/representations/abstract-operations" }
+optimization-core = { path = "psi-to-code/representations/optimization-records" }
 optimization = { path = "psi/artifact/optimization-selections" }
-published-object-verification = { path = "psi-to-native/verification/published-objects" }
+published-object-verification = { path = "psi-to-code/verification/published-objects" }
 project-build = { path = "build" }
 package-manager = { path = "../package-manager" }
 platform-custody = { path = "../../foundation/filesystem" }
 build-model = { path = "build/model" }
-native-artifact = { path = "psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
-provider-realization = { package = "admitted-native-inputs-to-abstract-operations", path = "psi-to-native/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations", features = ["test-support"] }
-provider-admission = { path = "psi-to-native/verification/provider-admission" }
-native-behavior-exclusions = { path = "psi-to-native/verification/behavior-exclusions" }
-boundary-applications = { path = "psi-to-native/representations/operation-evidence/boundary-applications" }
-target-lowering = { package = "abstract-operations-to-target-operations", path = "psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering" }
-instruction-selection = { package = "target-operations-to-selected-instructions", path = "psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection" }
-selected-rewrites = { package = "selected-instructions-to-selected-instructions", path = "psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions" }
-register-allocation = { package = "selected-instructions-to-bound-framed-machine", path = "psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine" }
-entry-planning = { path = "psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning" }
-placement = { package = "selected-form-encoding-to-resolved-layout", path = "psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout" }
+native-artifact = { path = "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
+provider-realization = { package = "admitted-native-inputs-to-abstract-operations", path = "psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations", features = ["test-support"] }
+provider-admission = { path = "psi-to-code/verification/provider-admission" }
+native-behavior-exclusions = { path = "psi-to-code/verification/behavior-exclusions" }
+boundary-applications = { path = "psi-to-code/representations/operation-evidence/boundary-applications" }
+target-lowering = { package = "abstract-operations-to-target-operations", path = "psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering" }
+instruction-selection = { package = "target-operations-to-selected-instructions", path = "psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection" }
+selected-rewrites = { package = "selected-instructions-to-selected-instructions", path = "psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions" }
+register-allocation = { package = "selected-instructions-to-bound-framed-machine", path = "psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine" }
+entry-planning = { path = "psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/entry-planning" }
+placement = { package = "selected-form-encoding-to-resolved-layout", path = "psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout" }
 syntax-trees = { path = "source-to-psi/representations/syntax-trees" }

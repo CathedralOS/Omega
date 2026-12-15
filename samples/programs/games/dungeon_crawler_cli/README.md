@@ -43,7 +43,7 @@ What it is trying to prove:
 The October runs below exercised closed stdin and help/exit on macOS ARM64 and
 Windows x86_64. The authored Build binds `entry_start` on five hosted targets.
 Check each output against its transcript as well as its exit status.
-[Build](build.omg) · [Native compiler](../../../../source-rust/subsystems/compiler/psi-to-native/README.md) · [Release criteria](../../../../wiki/drafts/reference/rust_compiler_completion.md)
+[Build](build.omg) · [Native compiler](../../../../source-rust/subsystems/compiler/psi-to-code/README.md) · [Release criteria](../../../../wiki/drafts/reference/rust_compiler_completion.md)
 
 The intended interactive path accepts commands at a live terminal. The closed-
 stdin acceptance case instead reaches EOF at the first prompt and should exit

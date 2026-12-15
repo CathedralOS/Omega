@@ -1,0 +1,217 @@
+// Canonical Stage 04 `native-artifact` validation and admission pipeline
+// mirroring `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/src/lib.rs`.
+// Composes ABI validation, artifact emission coverage, foreign-call span checks,
+// internal/fragment custody, operator application relocations, physical
+// originals uniqueness, provider port custody, provider replay stack checks,
+// and component product/receipt validation across all 9 modular sub-packages.
+
+use {native_artifact_abi_and_artifact_validation}/abi_and_artifact_validation.omg as abi_val;
+use {native_artifact_emission_and_identity}/artifact_emission_and_identity.omg as emit_id;
+use {native_artifact_foreign_calls}/foreign_calls.omg as fcalls;
+use {native_artifact_internal_and_fragment_custody}/internal_and_fragment_custody.omg as frag_cust;
+use {native_artifact_operator_applications}/operator_applications.omg as op_app;
+use {native_artifact_physical_hashing_and_projection}/physical_hashing_and_projection.omg as phys_proj;
+use {native_artifact_provider_custody}/provider_custody.omg as prov_cust;
+use {native_artifact_provider_replay_and_scope}/provider_replay_and_scope.omg as prov_replay;
+use {native_artifact_provisions_and_fragments}/provisions_and_fragments.omg as prov_frag;
+
+public const ARTIFACT_OK: u64 = 0u64;
+public const ARTIFACT_ERR_ABI_MISMATCH: u64 = 1u64;
+public const ARTIFACT_ERR_FOREIGN_SPAN: u64 = 2u64;
+public const ARTIFACT_ERR_INTERNAL_CALL_CUSTODY: u64 = 3u64;
+public const ARTIFACT_ERR_OPERATOR_RELOC: u64 = 4u64;
+public const ARTIFACT_ERR_DUPLICATE_ORIGINAL: u64 = 5u64;
+public const ARTIFACT_ERR_PROVIDER_PORT_WRITE: u64 = 6u64;
+public const ARTIFACT_ERR_PROVIDER_STACK: u64 = 7u64;
+public const ARTIFACT_ERR_COMPONENT_BODY: u64 = 8u64;
+
+public data NativeArtifactAdmissionResult [copy] {
+    status: u64;
+    scope_requires_coverage: bool;
+    foreign_span_covered: bool;
+    internal_call_present: bool;
+}
+
+public machine admit_and_validate_native_artifact(
+    declared_attachment: u64,
+    retained_attachment: u64,
+    declared_scalars: @[|abi_val|::ScalarParamRow],
+    retained_scalars: @[|abi_val|::ScalarParamRow],
+    has_scalar_result: bool,
+    declared_result: |abi_val|::ScalarParamRow,
+    retained_result: |abi_val|::ScalarParamRow,
+    declared_structurals: @[|abi_val|::StructuralParamRow],
+    retained_structurals: @[|abi_val|::StructuralParamRow],
+    scope_tag: u8,
+    foreign_spans: @[|fcalls|::ByteSpan],
+    foreign_offset: u64,
+    foreign_count: u64,
+    owner_kind: u64,
+    owner_id: u64,
+    unit_calls: @[|frag_cust|::CallStackOwnerRow],
+    scalar_calls: @[|frag_cust|::CallStackOwnerRow],
+    expected_callee: u64,
+    emitted_callee: u64,
+    call_byte_count: u64,
+    architecture: u64,
+    caller_symbol: u64,
+    callee_symbol: u64,
+    operation_id: u64,
+    object_offset: u64,
+    object_end: u64,
+    relocation: |op_app|::RelocationRecord,
+    original_ids: @[u64],
+    port_write_bytes: @[u8],
+    expected_port: u16,
+    expected_port_value: u8,
+    selected_requirement_id: u64,
+    exec_plan_report_id: u64,
+    contrib_requirement_id: u64,
+    contrib_plan_report_id: u64,
+    contrib_plan_digest: u64,
+    selected_plans: @[|prov_replay|::SelectedPlanSummary],
+    image_psi: u64,
+    selection_provider: u64,
+    image_entry: u64,
+    selection_candidate: u64,
+    image_target: u32,
+    application_target: u32
+) -> NativeArtifactAdmissionResult {
+    let abi_ok: bool = |abi_val|::matches_terminal_machine_abi(
+        declared_attachment,
+        retained_attachment,
+        declared_scalars,
+        retained_scalars,
+        has_scalar_result,
+        declared_result,
+        retained_result,
+        declared_structurals,
+        retained_structurals
+    );
+    let needs_cov: bool = |emit_id|::scope_requires_coverage(scope_tag);
+    match abi_ok {
+        false ->
+            NativeArtifactAdmissionResult {
+                status: ARTIFACT_ERR_ABI_MISMATCH,
+                scope_requires_coverage: needs_cov,
+                foreign_span_covered: false,
+                internal_call_present: false
+            },
+        true -> {
+            let span_ok: bool = |fcalls|::intervals_contain_span(foreign_spans, foreign_offset, foreign_count);
+            match span_ok {
+                false ->
+                    NativeArtifactAdmissionResult {
+                        status: ARTIFACT_ERR_FOREIGN_SPAN,
+                        scope_requires_coverage: needs_cov,
+                        foreign_span_covered: false,
+                        internal_call_present: false
+                    },
+                true -> {
+                    let call_present: bool = |frag_cust|::boundary_internal_call_exists(owner_kind, owner_id, unit_calls, scalar_calls);
+                    match call_present {
+                        false ->
+                            NativeArtifactAdmissionResult {
+                                status: ARTIFACT_ERR_INTERNAL_CALL_CUSTODY,
+                                scope_requires_coverage: needs_cov,
+                                foreign_span_covered: true,
+                                internal_call_present: false
+                            },
+                        true -> {
+                            let reloc_ok: bool = |op_app|::validate_checked_call_relocation(
+                                expected_callee,
+                                emitted_callee,
+                                call_byte_count,
+                                architecture,
+                                caller_symbol,
+                                callee_symbol,
+                                operation_id,
+                                object_offset,
+                                object_end,
+                                relocation
+                            );
+                            match reloc_ok {
+                                false ->
+                                    NativeArtifactAdmissionResult {
+                                        status: ARTIFACT_ERR_OPERATOR_RELOC,
+                                        scope_requires_coverage: needs_cov,
+                                        foreign_span_covered: true,
+                                        internal_call_present: true
+                                    },
+                                true -> {
+                                    let uniq_err: u8 = |phys_proj|::validate_originals_unique(original_ids);
+                                    match uniq_err == |phys_proj|::ERR_OK {
+                                        false ->
+                                            NativeArtifactAdmissionResult {
+                                                status: ARTIFACT_ERR_DUPLICATE_ORIGINAL,
+                                                scope_requires_coverage: needs_cov,
+                                                foreign_span_covered: true,
+                                                internal_call_present: true
+                                            },
+                                        true -> {
+                                            let port_ok: bool = |prov_cust|::decode_immediate_port_write_4(port_write_bytes, expected_port, expected_port_value);
+                                            match port_ok {
+                                                false ->
+                                                    NativeArtifactAdmissionResult {
+                                                        status: ARTIFACT_ERR_PROVIDER_PORT_WRITE,
+                                                        scope_requires_coverage: needs_cov,
+                                                        foreign_span_covered: true,
+                                                        internal_call_present: true
+                                                    },
+                                                true -> {
+                                                    let stack_ok: bool = |prov_replay|::validate_foreign_stack_contribution(
+                                                        selected_requirement_id,
+                                                        exec_plan_report_id,
+                                                        contrib_requirement_id,
+                                                        contrib_plan_report_id,
+                                                        contrib_plan_digest,
+                                                        selected_plans
+                                                    );
+                                                    match stack_ok {
+                                                        false ->
+                                                            NativeArtifactAdmissionResult {
+                                                                status: ARTIFACT_ERR_PROVIDER_STACK,
+                                                                scope_requires_coverage: needs_cov,
+                                                                foreign_span_covered: true,
+                                                                internal_call_present: true
+                                                            },
+                                                        true -> {
+                                                            let body_err: u8 = |prov_frag|::validate_component_product_body(
+                                                                image_psi,
+                                                                selection_provider,
+                                                                image_entry,
+                                                                selection_candidate,
+                                                                image_target,
+                                                                application_target
+                                                            );
+                                                            match body_err == |prov_frag|::ERR_OK {
+                                                                false ->
+                                                                    NativeArtifactAdmissionResult {
+                                                                        status: ARTIFACT_ERR_COMPONENT_BODY,
+                                                                        scope_requires_coverage: needs_cov,
+                                                                        foreign_span_covered: true,
+                                                                        internal_call_present: true
+                                                                    },
+                                                                true ->
+                                                                    NativeArtifactAdmissionResult {
+                                                                        status: ARTIFACT_OK,
+                                                                        scope_requires_coverage: needs_cov,
+                                                                        foreign_span_covered: true,
+                                                                        internal_call_present: true
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

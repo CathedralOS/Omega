@@ -1,0 +1,2169 @@
+// Local x86-64 post-allocation peephole matchers, encoders, and linear RFLAGS liveness.
+// 1:1 port of encoding-and-layout/src/post_alloc_opt/x86_peephole.rs.
+
+public const FLAG_EVENT_NONE: u8 = 0u8;
+public const FLAG_EVENT_WRITE: u8 = 1u8;
+public const FLAG_EVENT_READ_OR_BARRIER: u8 = 2u8;
+
+public data RegMatch [copy] {
+    matched: bool;
+    reg: u8;
+}
+
+public data EncodedXorSelf [copy] {
+    len: u64;
+    b0: u8;
+    b1: u8;
+    b2: u8;
+}
+
+public data FlagsLivenessCursor [copy] {
+    valid: bool;
+    scan_start: u64;
+    next_event: u64;
+    dead_before_event: bool;
+}
+
+public data FlagsLivenessStep [copy] {
+    dead: bool;
+    cursor: FlagsLivenessCursor;
+}
+
+public machine match_logic64_reg_dst(
+    bytes: @[u8]
+) -> RegMatch {
+    match bytes.length < 3u64 {
+        true -> RegMatch { matched: false, reg: 0u8 },
+        false -> {
+            let rex: u8 = bytes[0u64];
+            let modrm: u8 = bytes[2u64];
+            match (rex & 0xfau8) == 0x48u8 && (modrm & 0xc0u8) == 0xc0u8 {
+                false -> RegMatch { matched: false, reg: 0u8 },
+                true -> {
+                    let op: u8 = bytes[1u64];
+                    let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
+                    let rex_b: u8 = (rex & 1u8) << 3u8;
+                    let subop: u8 = (modrm >> 3u8) & 7u8;
+                    let is_logic_imm: bool = rex_r == 0u8 && ((op == 0x83u8 && bytes.length == 4u64) || (op == 0x81u8 && bytes.length == 7u64));
+                    match is_logic_imm && (subop == 1u8 || subop == 4u8 || subop == 6u8) {
+                        true -> RegMatch { matched: true, reg: (modrm & 7u8) | rex_b },
+                        false ->
+                            match bytes.length == 3u64 && (op == 0x21u8 || op == 0x09u8 || op == 0x31u8) {
+                                true -> RegMatch { matched: true, reg: (modrm & 7u8) | rex_b },
+                                false ->
+                                    match bytes.length == 3u64 && (op == 0x23u8 || op == 0x0bu8 || op == 0x33u8) {
+                                        true -> RegMatch { matched: true, reg: subop | rex_r },
+                                        false -> RegMatch { matched: false, reg: 0u8 }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine match_test_r64_self(
+    bytes: @[u8]
+) -> RegMatch {
+    match bytes.length == 3u64 {
+        false -> RegMatch { matched: false, reg: 0u8 },
+        true -> {
+            let rex: u8 = bytes[0u64];
+            let modrm: u8 = bytes[2u64];
+            match (rex & 0xfau8) == 0x48u8 && bytes[1u64] == 0x85u8 && (modrm & 0xc0u8) == 0xc0u8 {
+                false -> RegMatch { matched: false, reg: 0u8 },
+                true -> {
+                    let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
+                    let rex_b: u8 = (rex & 1u8) << 3u8;
+                    let reg: u8 = ((modrm >> 3u8) & 7u8) | rex_r;
+                    let rm: u8 = (modrm & 7u8) | rex_b;
+                    match reg == rm {
+                        true -> RegMatch { matched: true, reg: reg },
+                        false -> RegMatch { matched: false, reg: 0u8 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine match_mov_r32_zero(
+    bytes: @[u8]
+) -> RegMatch {
+    match bytes.length == 5u64 {
+        true -> {
+            let op: u8 = bytes[0u64];
+            let ok: bool = op >= 0xb8u8 && op <= 0xbfu8 && (bytes[1u64] | bytes[2u64] | bytes[3u64] | bytes[4u64]) == 0u8;
+            match ok {
+                true -> RegMatch { matched: true, reg: op - 0xb8u8 },
+                false -> RegMatch { matched: false, reg: 0u8 }
+            }
+        },
+        false ->
+            match bytes.length == 6u64 {
+                true -> {
+                    let op: u8 = bytes[1u64];
+                    let ok: bool = bytes[0u64] == 0x41u8 && op >= 0xb8u8 && op <= 0xbfu8 && (bytes[2u64] | bytes[3u64] | bytes[4u64] | bytes[5u64]) == 0u8;
+                    match ok {
+                        true -> RegMatch { matched: true, reg: 8u8 + (op - 0xb8u8) },
+                        false -> RegMatch { matched: false, reg: 0u8 }
+                    }
+                },
+                false -> RegMatch { matched: false, reg: 0u8 }
+            }
+    }
+}
+
+public machine encode_xor_r32_self(
+    reg: u8
+) -> EncodedXorSelf {
+    match reg >= 16u8 {
+        true -> EncodedXorSelf { len: 0u64, b0: 0u8, b1: 0u8, b2: 0u8 },
+        false -> {
+            let low: u8 = reg & 7u8;
+            let modrm: u8 = 0xc0u8 | (low << 3u8) | low;
+            match reg >= 8u8 {
+                true -> EncodedXorSelf { len: 3u64, b0: 0x45u8, b1: 0x31u8, b2: modrm },
+                false -> EncodedXorSelf { len: 2u64, b0: 0x31u8, b1: modrm, b2: 0u8 }
+            }
+        }
+    }
+}
+
+public machine match_setcc_r8(
+    bytes: @[u8],
+    opcode: u8
+) -> RegMatch {
+    match bytes.length == 3u64 {
+        true -> {
+            let modrm: u8 = bytes[2u64];
+            let reg: u8 = modrm & 7u8;
+            let ok: bool = bytes[0u64] == 0x0fu8 && bytes[1u64] == opcode && (modrm & 0xfcu8) == 0xc0u8;
+            match ok {
+                true -> RegMatch { matched: true, reg: reg },
+                false -> RegMatch { matched: false, reg: 0u8 }
+            }
+        },
+        false ->
+            match bytes.length == 4u64 {
+                true -> {
+                    let rex: u8 = bytes[0u64];
+                    let modrm: u8 = bytes[3u64];
+                    let rex_b: u8 = (rex & 1u8) * 8u8;
+                    let reg: u8 = (modrm & 7u8) | rex_b;
+                    let ok: bool = (rex & 0xfeu8) == 0x40u8 && bytes[1u64] == 0x0fu8 && bytes[2u64] == opcode && (modrm & 0xf8u8) == 0xc0u8;
+                    match ok {
+                        true -> RegMatch { matched: true, reg: reg },
+                        false -> RegMatch { matched: false, reg: 0u8 }
+                    }
+                },
+                false -> RegMatch { matched: false, reg: 0u8 }
+            }
+    }
+}
+
+public machine match_sete_r8(
+    bytes: @[u8]
+) -> RegMatch {
+    match_setcc_r8(bytes, 0x94u8)
+}
+
+public machine flip_sete_to_setne(
+    bytes: @mutable [u8]
+) {
+    match match_sete_r8(@bytes[..]).matched {
+        false -> {},
+        true ->
+            match bytes.length == 3u64 {
+                true -> {
+                    bytes[1u64] = 0x95u8;
+                },
+                false ->
+                    match bytes.length == 4u64 {
+                        true -> {
+                            bytes[2u64] = 0x95u8;
+                        },
+                        false -> {}
+                    }
+            }
+    }
+}
+
+// CMOVcc preserves flags. A full-width register self move also preserves
+// the destination for either condition. A 32-bit destination zero-extends
+// and a memory source can fault even when the condition is false.
+// 1:1 port of `x86_peephole.rs::is_conditional_self_move64`.
+public machine match_conditional_self_move64(
+    bytes: @[u8]
+) -> bool {
+    match bytes.length == 4u64 {
+        false -> false,
+        true -> {
+            let rex: u8 = bytes[0u64];
+            let op: u8 = bytes[2u64];
+            let modrm: u8 = bytes[3u64];
+            (rex == 0x48u8 || rex == 0x4du8) && bytes[1u64] == 0x0fu8 && op >= 0x40u8 && op <= 0x4fu8 && (modrm >> 6u8) == 3u8 && ((modrm >> 3u8) & 7u8) == (modrm & 7u8)
+        }
+    }
+}
+
+public machine match_movzbl_same_reg(
+    bytes: @[u8],
+    target: u8
+) -> bool {
+    match bytes.length == 3u64 {
+        true -> {
+            let m: u8 = bytes[2u64];
+            target < 4u8 && bytes[0u64] == 0x0fu8 && bytes[1u64] == 0xb6u8 && (m & 0xc0u8) == 0xc0u8 && ((m >> 3u8) & 7u8) == target && (m & 7u8) == target
+        },
+        false ->
+            match bytes.length == 4u64 {
+                true -> {
+                    let rex: u8 = bytes[0u64];
+                    let m: u8 = bytes[3u64];
+                    match (rex & 0xfau8) == 0x40u8 && bytes[1u64] == 0x0fu8 && bytes[2u64] == 0xb6u8 && (m & 0xc0u8) == 0xc0u8 {
+                        false -> false,
+                        true -> {
+                            let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
+                            let rex_b: u8 = (rex & 1u8) << 3u8;
+                            let reg: u8 = ((m >> 3u8) & 7u8) | rex_r;
+                            let rm: u8 = (m & 7u8) | rex_b;
+                            reg == target && rm == target
+                        }
+                    }
+                },
+                false -> false
+            }
+    }
+}
+
+machine scan_flags_event_loop(
+    events: @[u8],
+    scan_start: u64,
+    index: u64,
+    flags_dead_at_end: bool
+) -> FlagsLivenessStep
+    requires scan_start <= index && index <= events.length
+    terminates by events.length - index
+{
+    match index >= events.length {
+        true ->
+            FlagsLivenessStep {
+                dead: flags_dead_at_end,
+                cursor: FlagsLivenessCursor {
+                    valid: true,
+                    scan_start: scan_start,
+                    next_event: events.length,
+                    dead_before_event: flags_dead_at_end
+                }
+            },
+        false -> {
+            let ev: u8 = events[index];
+            match ev == FLAG_EVENT_NONE {
+                true -> scan_flags_event_loop(events, scan_start, index + 1u64, flags_dead_at_end),
+                false ->
+                    match ev == FLAG_EVENT_WRITE {
+                        true ->
+                            FlagsLivenessStep {
+                                dead: true,
+                                cursor: FlagsLivenessCursor {
+                                    valid: true,
+                                    scan_start: scan_start,
+                                    next_event: index,
+                                    dead_before_event: true
+                                }
+                            },
+                        false ->
+                            FlagsLivenessStep {
+                                dead: false,
+                                cursor: FlagsLivenessCursor {
+                                    valid: true,
+                                    scan_start: scan_start,
+                                    next_event: index,
+                                    dead_before_event: false
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine flags_dead_step(
+    cursor: FlagsLivenessCursor,
+    events: @[u8],
+    start: u64,
+    flags_dead_at_end: bool
+) -> FlagsLivenessStep
+    requires start <= events.length
+{
+    match cursor.valid && cursor.scan_start <= cursor.next_event && cursor.next_event <= events.length && start >= cursor.scan_start && start <= cursor.next_event {
+        true -> FlagsLivenessStep { dead: cursor.dead_before_event, cursor: cursor },
+        false -> scan_flags_event_loop(events, start, start, flags_dead_at_end)
+    }
+}
+
+// AVX stack-lane reload forwarding (`#17400`, `#17461`) and split 16-byte reload
+// (`#17499`) mirroring `encoding-and-layout/src/post_alloc_opt/x86_peephole.rs`.
+public const VMOVE_NONE: u8 = 0u8;
+public const VMOVE_STORE_LANE: u8 = 1u8;
+public const VMOVE_STORE_WIDE: u8 = 2u8;
+public const VMOVE_LOAD_WIDE: u8 = 3u8;
+
+public data VexPrefix [copy] {
+    r: u8;
+    x: u8;
+    b: u8;
+    map: u8;
+    w: u8;
+    vvvv: u8;
+    l: u8;
+    pp: u8;
+    opcode: u8;
+    modrm_idx: u64;
+}
+
+public data VexPrefixResult [copy] {
+    valid: bool;
+    vex: VexPrefix;
+}
+
+public data MemAddr [copy] {
+    rex_x: u8;
+    rex_b: u8;
+    mod_bits: u8;
+    rm_low: u8;
+    has_sib: bool;
+    sib: u8;
+    disp_len: u8;
+    disp0: u8;
+    disp1: u8;
+    disp2: u8;
+    disp3: u8;
+}
+
+public data MemAddrResult [copy] {
+    valid: bool;
+    reg_low: u8;
+    addr: MemAddr;
+    end_idx: u64;
+}
+
+public data BaseOffsetResult [copy] {
+    valid: bool;
+    base: u8;
+    offset: i64;
+}
+
+public data LeaBaseOffsetResult [copy] {
+    matched: bool;
+    dst: u8;
+    base: u8;
+    offset: i64;
+}
+
+public data VectorMoveMatch [copy] {
+    kind: u8;
+    base: u8;
+    offset: i64;
+    reg: u8;
+}
+
+public data EncodedInsn16 [copy] {
+    len: u8;
+    bytes: [u8; 16];
+}
+
+public data PeepholeSpanRow [copy] {
+    len: u8;
+    bytes: [u8; 16];
+    is_vex_simd: bool;
+}
+
+machine empty_vex(
+) -> VexPrefix {
+    VexPrefix {
+        r: 0u8,
+        x: 0u8,
+        b: 0u8,
+        map: 0u8,
+        w: 0u8,
+        vvvv: 0u8,
+        l: 0u8,
+        pp: 0u8,
+        opcode: 0u8,
+        modrm_idx: 0u64
+    }
+}
+
+machine empty_mem_addr(
+) -> MemAddr {
+    MemAddr {
+        rex_x: 0u8,
+        rex_b: 0u8,
+        mod_bits: 0u8,
+        rm_low: 0u8,
+        has_sib: false,
+        sib: 0u8,
+        disp_len: 0u8,
+        disp0: 0u8,
+        disp1: 0u8,
+        disp2: 0u8,
+        disp3: 0u8
+    }
+}
+
+public machine parse_vex_prefix(
+    bytes: @[u8]
+) -> VexPrefixResult {
+    match bytes.length == 0u64 {
+        true -> VexPrefixResult { valid: false, vex: empty_vex() },
+        false -> {
+            let lead: u8 = bytes[0u64];
+            match lead == 0xc5u8 {
+                true ->
+                    match bytes.length < 4u64 {
+                        true -> VexPrefixResult { valid: false, vex: empty_vex() },
+                        false -> {
+                            let b1: u8 = bytes[1u64];
+                            VexPrefixResult {
+                                valid: true,
+                                vex: VexPrefix {
+                                    r: ((b1 >> 7u8) & 1u8) ^ 1u8,
+                                    x: 0u8,
+                                    b: 0u8,
+                                    map: 1u8,
+                                    w: 0u8,
+                                    vvvv: ((b1 >> 3u8) & 0x0fu8) ^ 0x0fu8,
+                                    l: (b1 >> 2u8) & 1u8,
+                                    pp: b1 & 3u8,
+                                    opcode: bytes[2u64],
+                                    modrm_idx: 3u64
+                                }
+                            }
+                        }
+                    },
+                false ->
+                    match lead == 0xc4u8 && bytes.length >= 5u64 {
+                        false -> VexPrefixResult { valid: false, vex: empty_vex() },
+                        true -> {
+                            let b1: u8 = bytes[1u64];
+                            let b2: u8 = bytes[2u64];
+                            let map: u8 = b1 & 0x1fu8;
+                            match map >= 1u8 && map <= 3u8 {
+                                false -> VexPrefixResult { valid: false, vex: empty_vex() },
+                                true ->
+                                    VexPrefixResult {
+                                        valid: true,
+                                        vex: VexPrefix {
+                                            r: ((b1 >> 7u8) & 1u8) ^ 1u8,
+                                            x: ((b1 >> 6u8) & 1u8) ^ 1u8,
+                                            b: ((b1 >> 5u8) & 1u8) ^ 1u8,
+                                            map: map,
+                                            w: (b2 >> 7u8) & 1u8,
+                                            vvvv: ((b2 >> 3u8) & 0x0fu8) ^ 0x0fu8,
+                                            l: (b2 >> 2u8) & 1u8,
+                                            pp: b2 & 3u8,
+                                            opcode: bytes[3u64],
+                                            modrm_idx: 4u64
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine emit_vex_prefix_into(
+    vex: VexPrefix,
+    out: @mutable [u8; 16],
+    pos: u64
+) -> u64
+    requires pos <= 12u64
+    ensures result <= 16u64
+{
+    let r_bit: u8 = match (vex.r & 1u8) == 0u8 {
+        true -> 128u8,
+        false -> 0u8
+    };
+    let inv_vvvv_val: u8 = ((vex.vvvv & 0x0fu8) ^ 0x0fu8) & 0x0fu8;
+    let vvvv_bits: u8 = inv_vvvv_val * 8u8;
+    let l_bit: u8 = match (vex.l & 1u8) == 1u8 {
+        true -> 4u8,
+        false -> 0u8
+    };
+    let pp_bits: u8 = vex.pp & 3u8;
+    match vex.map == 1u8 && vex.w == 0u8 && vex.x == 0u8 && vex.b == 0u8 {
+        true -> {
+            out[pos] = 0xc5u8;
+            out[pos + 1u64] = r_bit | vvvv_bits | l_bit | pp_bits;
+            out[pos + 2u64] = vex.opcode;
+            pos + 3u64
+        },
+        false -> {
+            let x_bit: u8 = match (vex.x & 1u8) == 0u8 {
+                true -> 64u8,
+                false -> 0u8
+            };
+            let b_bit: u8 = match (vex.b & 1u8) == 0u8 {
+                true -> 32u8,
+                false -> 0u8
+            };
+            let w_bit: u8 = match (vex.w & 1u8) == 1u8 {
+                true -> 128u8,
+                false -> 0u8
+            };
+            out[pos] = 0xc4u8;
+            out[pos + 1u64] = r_bit | x_bit | b_bit | (vex.map & 0x1fu8);
+            out[pos + 2u64] = w_bit | vvvv_bits | l_bit | pp_bits;
+            out[pos + 3u64] = vex.opcode;
+            pos + 4u64
+        }
+    }
+}
+
+public machine parse_mem_addr(
+    bytes: @[u8],
+    modrm_idx: u64,
+    rex_x: u8,
+    rex_b: u8
+) -> MemAddrResult {
+    match modrm_idx >= bytes.length {
+        true -> MemAddrResult {
+                valid: false,
+                reg_low: 0u8,
+                addr: empty_mem_addr(),
+                end_idx: 0u64
+            },
+        false -> {
+            let modrm: u8 = bytes[modrm_idx];
+            let mod_bits: u8 = modrm >> 6u8;
+            let reg_low: u8 = (modrm >> 3u8) & 7u8;
+            let rm_low: u8 = modrm & 7u8;
+            match mod_bits == 3u8 || (mod_bits == 0u8 && rm_low == 5u8) {
+                true -> MemAddrResult {
+                        valid: false,
+                        reg_low: 0u8,
+                        addr: empty_mem_addr(),
+                        end_idx: 0u64
+                    },
+                false -> {
+                    let after_modrm: u64 = modrm_idx + 1u64;
+                    match rm_low == 4u8 {
+                        true ->
+                            match after_modrm >= bytes.length {
+                                true -> MemAddrResult {
+                                        valid: false,
+                                        reg_low: 0u8,
+                                        addr: empty_mem_addr(),
+                                        end_idx: 0u64
+                                    },
+                                false -> {
+                                    let sib_byte: u8 = bytes[after_modrm];
+                                    let base_low: u8 = sib_byte & 7u8;
+                                    let disp_len: u8 = match mod_bits {
+                                        0u8 ->
+                                            match base_low == 5u8 {
+                                                true -> 4u8,
+                                                false -> 0u8
+                                            },
+                                        1u8 -> 1u8,
+                                        _ -> 4u8
+                                    };
+                                    finish_mem_addr(bytes, after_modrm + 1u64, reg_low, rex_x, rex_b, mod_bits, rm_low, true, sib_byte, disp_len)
+                                }
+                            },
+                        false -> {
+                            let disp_len: u8 = match mod_bits {
+                                0u8 -> 0u8,
+                                1u8 -> 1u8,
+                                _ -> 4u8
+                            };
+                            finish_mem_addr(bytes, after_modrm, reg_low, rex_x, rex_b, mod_bits, rm_low, false, 0u8, disp_len)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_mem_addr(
+        buf: @[u8],
+        disp_idx: u64,
+        reg_low: u8,
+        rx: u8,
+        rb: u8,
+        mb: u8,
+        rm: u8,
+        has_sib: bool,
+        sib_byte: u8,
+        dl: u8
+    ) -> MemAddrResult {
+        let dl_u64: u64 = dl as u64;
+        match disp_idx > buf.length || dl_u64 > buf.length - disp_idx {
+            true -> MemAddrResult {
+                    valid: false,
+                    reg_low: 0u8,
+                    addr: empty_mem_addr(),
+                    end_idx: 0u64
+                },
+            false -> {
+                let has_d0: bool = dl_u64 >= 1u64 && disp_idx < buf.length;
+                let has_d4: bool = dl_u64 >= 4u64 && buf.length >= 4u64 && disp_idx <= buf.length - 4u64;
+                let d0: u8 = match has_d0 {
+                    true -> buf[disp_idx],
+                    false -> 0u8
+                };
+                let d1: u8 = match has_d4 {
+                    true -> buf[disp_idx + 1u64],
+                    false -> 0u8
+                };
+                let d2: u8 = match has_d4 {
+                    true -> buf[disp_idx + 2u64],
+                    false -> 0u8
+                };
+                let d3: u8 = match has_d4 {
+                    true -> buf[disp_idx + 3u64],
+                    false -> 0u8
+                };
+                MemAddrResult {
+                    valid: true,
+                    reg_low: reg_low,
+                    addr: MemAddr {
+                        rex_x: rx & 1u8,
+                        rex_b: rb & 1u8,
+                        mod_bits: mb,
+                        rm_low: rm,
+                        has_sib: has_sib,
+                        sib: sib_byte,
+                        disp_len: dl,
+                        disp0: d0,
+                        disp1: d1,
+                        disp2: d2,
+                        disp3: d3
+                    },
+                    end_idx: disp_idx + dl_u64
+                }
+            }
+        }
+    }
+}
+
+machine emit_mem_addr_into(
+    addr: MemAddr,
+    reg_low: u8,
+    out: @mutable [u8; 16],
+    pos: u64
+) -> u64
+    requires pos <= 10u64
+    ensures result <= 16u64
+{
+    let mod_hi: u8 = (addr.mod_bits & 3u8) * 64u8;
+    let reg_mid: u8 = (reg_low & 7u8) * 8u8;
+    out[pos] = mod_hi | reg_mid | (addr.rm_low & 7u8);
+    let p1: u64 = match addr.has_sib {
+        true -> {
+            out[pos + 1u64] = addr.sib;
+            pos + 2u64
+        },
+        false -> pos + 1u64
+    };
+    match addr.disp_len == 1u8 {
+        true -> {
+            out[p1] = addr.disp0;
+            p1 + 1u64
+        },
+        false ->
+            match addr.disp_len == 4u8 {
+                true -> {
+                    out[p1] = addr.disp0;
+                    out[p1 + 1u64] = addr.disp1;
+                    out[p1 + 2u64] = addr.disp2;
+                    out[p1 + 3u64] = addr.disp3;
+                    p1 + 4u64
+                },
+                false -> p1
+            }
+    }
+}
+
+machine sign_extend_u8_to_i64(
+    b: u8
+) -> i64
+    ensures result >= -128i64 && result <= 127i64
+{
+    let raw: i64 = b as i64;
+    match b >= 128u8 {
+        true -> raw - 256i64,
+        false -> raw
+    }
+}
+
+machine sign_extend_u32_le_to_i64(
+    b0: u8,
+    b1: u8,
+    b2: u8,
+    b3: u8
+) -> i64 {
+    let uval: i64 = (b0 as i64) + ((b1 as i64) * 256i64) + ((b2 as i64) * 65536i64) + ((b3 as i64) * 16777216i64);
+    match b3 >= 128u8 {
+        true -> uval - 4294967296i64,
+        false -> uval
+    }
+}
+
+public machine mem_addr_base_and_offset(
+    addr: MemAddr
+) -> BaseOffsetResult {
+    let sib_ok: bool = !addr.has_sib || addr.sib == 0x24u8;
+    match addr.rex_x != 0u8 || !sib_ok {
+        true -> BaseOffsetResult { valid: false, base: 0u8, offset: 0i64 },
+        false -> {
+            let base: u8 = (addr.rm_low & 7u8) | ((addr.rex_b & 1u8) * 8u8);
+            match addr.disp_len == 0u8 {
+                true -> BaseOffsetResult { valid: true, base: base, offset: 0i64 },
+                false ->
+                    match addr.disp_len == 1u8 {
+                        true -> BaseOffsetResult {
+                                valid: true,
+                                base: base,
+                                offset: sign_extend_u8_to_i64(addr.disp0)
+                            },
+                        false ->
+                            match addr.disp_len == 4u8 {
+                                true ->
+                                    BaseOffsetResult {
+                                        valid: true,
+                                        base: base,
+                                        offset: sign_extend_u32_le_to_i64(addr.disp0, addr.disp1, addr.disp2, addr.disp3)
+                                    },
+                                false -> BaseOffsetResult { valid: false, base: 0u8, offset: 0i64 }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine match_lea64_base_offset(
+    bytes: @[u8]
+) -> LeaBaseOffsetResult {
+    match bytes.length < 3u64 {
+        true -> LeaBaseOffsetResult { matched: false, dst: 0u8, base: 0u8, offset: 0i64 },
+        false -> {
+            let rex: u8 = bytes[0u64];
+            match (rex & 0xf8u8) != 0x48u8 || bytes[1u64] != 0x8du8 {
+                true -> LeaBaseOffsetResult { matched: false, dst: 0u8, base: 0u8, offset: 0i64 },
+                false -> {
+                    let rex_r: u8 = (rex >> 2u8) & 1u8;
+                    let rex_x: u8 = (rex >> 1u8) & 1u8;
+                    let rex_b: u8 = rex & 1u8;
+                    let parsed: MemAddrResult = parse_mem_addr(bytes, 2u64, rex_x, rex_b);
+                    match !parsed.valid || parsed.end_idx != bytes.length {
+                        true -> LeaBaseOffsetResult { matched: false, dst: 0u8, base: 0u8, offset: 0i64 },
+                        false -> {
+                            let bo: BaseOffsetResult = mem_addr_base_and_offset(parsed.addr);
+                            match !bo.valid {
+                                true -> LeaBaseOffsetResult { matched: false, dst: 0u8, base: 0u8, offset: 0i64 },
+                                false -> LeaBaseOffsetResult {
+                                        matched: true,
+                                        dst: parsed.reg_low | (rex_r << 3u8),
+                                        base: bo.base,
+                                        offset: bo.offset
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine match_vector_move(
+    bytes: @[u8]
+) -> VectorMoveMatch {
+    let vp: VexPrefixResult = parse_vex_prefix(bytes);
+    match !vp.valid || vp.vex.map != 1u8 || vp.vex.pp != 0u8 || vp.vex.vvvv != 0u8 {
+        true -> VectorMoveMatch { kind: VMOVE_NONE, base: 0u8, offset: 0i64, reg: 0u8 },
+        false -> {
+            let parsed: MemAddrResult = parse_mem_addr(bytes, vp.vex.modrm_idx, vp.vex.x, vp.vex.b);
+            match !parsed.valid || parsed.end_idx != bytes.length {
+                true -> VectorMoveMatch { kind: VMOVE_NONE, base: 0u8, offset: 0i64, reg: 0u8 },
+                false -> {
+                    let bo: BaseOffsetResult = mem_addr_base_and_offset(parsed.addr);
+                    match !bo.valid {
+                        true -> VectorMoveMatch { kind: VMOVE_NONE, base: 0u8, offset: 0i64, reg: 0u8 },
+                        false -> {
+                            let reg: u8 = (parsed.reg_low & 7u8) | ((vp.vex.r & 1u8) * 8u8);
+                            let kind: u8 = match vp.vex.opcode == 0x11u8 && vp.vex.l == 0u8 {
+                                true -> VMOVE_STORE_LANE,
+                                false ->
+                                    match vp.vex.opcode == 0x11u8 && vp.vex.l == 1u8 {
+                                        true -> VMOVE_STORE_WIDE,
+                                        false ->
+                                            match vp.vex.opcode == 0x10u8 && vp.vex.l == 1u8 {
+                                                true -> VMOVE_LOAD_WIDE,
+                                                false -> VMOVE_NONE
+                                            }
+                                    }
+                            };
+                            VectorMoveMatch { kind: kind, base: bo.base, offset: bo.offset, reg: reg }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `insert_high_lane` (`#17400`): encodes `VINSERTF128 ymm_dst, ymm_low, xmm_high, 1`.
+public machine encode_vinsertf128_reg(
+    dst: u8,
+    low: u8,
+    high: u8
+) -> EncodedInsn16 {
+    mutable out: [u8; 16];
+    match dst >= 16u8 || low >= 16u8 || high >= 16u8 {
+        true -> EncodedInsn16 { len: 0u8, bytes: out },
+        false -> {
+            let vex: VexPrefix = VexPrefix {
+                r: dst >> 3u8,
+                x: 0u8,
+                b: high >> 3u8,
+                map: 3u8,
+                w: 0u8,
+                vvvv: low,
+                l: 1u8,
+                pp: 1u8,
+                opcode: 0x18u8,
+                modrm_idx: 4u64
+            };
+            let p1: u64 = emit_vex_prefix_into(vex, @mutable out, 0u64);
+            match p1 <= 14u64 {
+                true -> {
+                    out[p1] = 0xc0u8 | ((dst & 7u8) << 3u8) | (high & 7u8);
+                    out[p1 + 1u64] = 1u8;
+                    EncodedInsn16 { len: (p1 + 2u64) as u8, bytes: out }
+                },
+                false -> EncodedInsn16 { len: 0u8, bytes: out }
+            }
+        }
+    }
+}
+
+// Mirrors `split_lane_reload` (`#17499`): splits an unaligned 256-bit `VMOVUPS ymm, [base+disp8]`
+// into `VMOVUPS xmm, [base+disp8]` + `VINSERTF128 ymm, ymm, [base+disp8+16], 1` when `disp8 + 16`
+// fits in a signed 8-bit displacement.
+public machine encode_split_lane_reload(
+    bytes: @[u8]
+) -> EncodedInsn16 {
+    mutable out: [u8; 16];
+    let vp: VexPrefixResult = parse_vex_prefix(bytes);
+    match !vp.valid {
+        true -> EncodedInsn16 { len: 0u8, bytes: out },
+        false -> {
+            let parsed: MemAddrResult = parse_mem_addr(bytes, vp.vex.modrm_idx, vp.vex.x, vp.vex.b);
+            match !parsed.valid || parsed.addr.disp_len != 1u8 {
+                true -> EncodedInsn16 { len: 0u8, bytes: out },
+                false -> {
+                    let disp_i64: i64 = sign_extend_u8_to_i64(parsed.addr.disp0);
+                    match disp_i64 > 111i64 {
+                        true -> EncodedInsn16 { len: 0u8, bytes: out },
+                        false -> {
+                            let upper_i64: i64 = disp_i64 + 16i64;
+                            let upper_u8: u8 = match upper_i64 < 0i64 {
+                                true -> (upper_i64 + 256i64) as u8,
+                                false -> upper_i64 as u8
+                            };
+                            let low_vex: VexPrefix = VexPrefix {
+                                r: vp.vex.r,
+                                x: vp.vex.x,
+                                b: vp.vex.b,
+                                map: vp.vex.map,
+                                w: vp.vex.w,
+                                vvvv: vp.vex.vvvv,
+                                l: 0u8,
+                                pp: vp.vex.pp,
+                                opcode: vp.vex.opcode,
+                                modrm_idx: vp.vex.modrm_idx
+                            };
+                            let p1: u64 = emit_vex_prefix_into(low_vex, @mutable out, 0u64);
+                            match p1 > 10u64 {
+                                true -> EncodedInsn16 { len: 0u8, bytes: out },
+                                false -> {
+                                    let p2: u64 = emit_mem_addr_into(parsed.addr, parsed.reg_low, @mutable out, p1);
+                                    match p2 > 9u64 {
+                                        true -> EncodedInsn16 { len: 0u8, bytes: out },
+                                        false -> {
+                                            let high_vex: VexPrefix = VexPrefix {
+                                                r: vp.vex.r,
+                                                x: vp.vex.x,
+                                                b: vp.vex.b,
+                                                map: 3u8,
+                                                w: 0u8,
+                                                vvvv: (parsed.reg_low & 7u8) | ((vp.vex.r & 1u8) * 8u8),
+                                                l: 1u8,
+                                                pp: 1u8,
+                                                opcode: 0x18u8,
+                                                modrm_idx: 4u64
+                                            };
+                                            let p3: u64 = emit_vex_prefix_into(high_vex, @mutable out, p2);
+                                            match p3 > 10u64 {
+                                                true -> EncodedInsn16 { len: 0u8, bytes: out },
+                                                false -> {
+                                                    let upper_addr: MemAddr = MemAddr {
+                                                        rex_x: parsed.addr.rex_x,
+                                                        rex_b: parsed.addr.rex_b,
+                                                        mod_bits: parsed.addr.mod_bits,
+                                                        rm_low: parsed.addr.rm_low,
+                                                        has_sib: parsed.addr.has_sib,
+                                                        sib: parsed.addr.sib,
+                                                        disp_len: 1u8,
+                                                        disp0: upper_u8,
+                                                        disp1: 0u8,
+                                                        disp2: 0u8,
+                                                        disp3: 0u8
+                                                    };
+                                                    let p4: u64 = emit_mem_addr_into(upper_addr, parsed.reg_low, @mutable out, p3);
+                                                    match p4 < 16u64 {
+                                                        true -> {
+                                                            out[p4] = 1u8;
+                                                            EncodedInsn16 { len: (p4 + 1u64) as u8, bytes: out }
+                                                        },
+                                                        false -> EncodedInsn16 { len: 0u8, bytes: out }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_forward_lanes_loop(
+    rows: @mutable [PeepholeSpanRow],
+    lea_idx: u64,
+    pos: u64,
+    ptr: u8,
+    start: i64,
+    has_output: bool,
+    output_reg: u8,
+    output_offset: i64,
+    lanes: @mutable [u8; 16],
+    count: u64,
+    overwritten: u16,
+    may_alias: bool,
+    changed: bool
+) -> bool
+    requires lea_idx < rows.length
+    requires pos <= rows.length
+    requires pos > lea_idx
+    requires count <= 16u64
+    requires start >= 0i64 && start <= 4611686018427387903i64
+    terminates by rows.length - pos
+{
+    match pos >= rows.length {
+        true -> changed,
+        false -> {
+            let row: PeepholeSpanRow = rows[pos];
+            let rlen: u64 = match (row.len as u64) <= 16u64 {
+                true -> row.len as u64,
+                false -> 16u64
+            };
+            let vm: VectorMoveMatch = match_vector_move(@row.bytes[0u64..rlen]);
+            let expected_store_off: i64 = start + ((count as i64) * 16i64);
+            match vm.kind == VMOVE_STORE_LANE && vm.base == 4u8 && overwritten == 0u16 && count < 16u64 && vm.offset == expected_store_off {
+                true -> {
+                    lanes[count] = vm.reg;
+                    scan_forward_lanes_loop(
+                        rows,
+                        lea_idx,
+                        pos + 1u64,
+                        ptr,
+                        start,
+                        has_output,
+                        output_reg,
+                        output_offset,
+                        lanes,
+                        count + 1u64,
+                        overwritten,
+                        may_alias,
+                        changed
+                    )
+                },
+                false ->
+                    match vm.kind == VMOVE_STORE_WIDE && overwritten != 0u16 {
+                        true ->
+                            match !has_output || output_reg != vm.base {
+                                true ->
+                                    scan_forward_lanes_loop(
+                                        rows,
+                                        lea_idx,
+                                        pos + 1u64,
+                                        ptr,
+                                        start,
+                                        has_output,
+                                        output_reg,
+                                        output_offset,
+                                        lanes,
+                                        count,
+                                        overwritten,
+                                        true,
+                                        changed
+                                    ),
+                                false -> {
+                                    let safe_sum: bool = (output_offset >= -2305843009213693952i64 && output_offset <= 2305843009213693951i64)
+                                        && (vm.offset >= -2305843009213693952i64 && vm.offset <= 2305843009213693951i64);
+                                    match !safe_sum {
+                                        true -> changed,
+                                        false -> {
+                                            let write_addr: i64 = output_offset + vm.offset;
+                                            let src_end: i64 = start + ((count as i64) * 16i64);
+                                            let overlaps: bool = write_addr < src_end && (write_addr + 32i64) > start;
+                                            match overlaps {
+                                                true -> changed,
+                                                false ->
+                                                    scan_forward_lanes_loop(
+                                                        rows,
+                                                        lea_idx,
+                                                        pos + 1u64,
+                                                        ptr,
+                                                        start,
+                                                        has_output,
+                                                        output_reg,
+                                                        output_offset,
+                                                        lanes,
+                                                        count,
+                                                        overwritten,
+                                                        may_alias,
+                                                        changed
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                        false ->
+                            match vm.kind == VMOVE_LOAD_WIDE && vm.base == ptr && vm.offset >= 0i64 && (vm.offset % 16i64) == 0i64 {
+                                true -> {
+                                    let lane: u64 = (vm.offset / 16i64) as u64;
+                                    match lane >= 15u64 {
+                                        true -> changed,
+                                        false -> {
+                                            let next_lane: u64 = lane + 1u64;
+                                            match next_lane >= count || next_lane >= 16u64 {
+                                                true -> changed,
+                                                false ->
+                                                    match may_alias {
+                                                        true -> {
+                                                            let split: EncodedInsn16 = encode_split_lane_reload(@row.bytes[0u64..rlen]);
+                                                            match split.len > 0u8 {
+                                                                true -> {
+                                                                    rows[pos] = PeepholeSpanRow { len: split.len, bytes: split.bytes, is_vex_simd: false };
+                                                                    true
+                                                                },
+                                                                false -> changed
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let low: u8 = lanes[lane];
+                                                            let high: u8 = lanes[next_lane];
+                                                            let regs_ok: bool = low < 16u8 && high < 16u8 && vm.reg < 16u8;
+                                                            match !regs_ok {
+                                                                true -> changed,
+                                                                false -> {
+                                                                    let mask: u16 = (1u16 << (low as u16)) | (1u16 << (high as u16));
+                                                                    match (overwritten & mask) != 0u16 {
+                                                                        true -> changed,
+                                                                        false -> {
+                                                                            let enc: EncodedInsn16 = encode_vinsertf128_reg(vm.reg, low, high);
+                                                                            match enc.len == 0u8 {
+                                                                                true -> changed,
+                                                                                false -> {
+                                                                                    rows[pos] = PeepholeSpanRow {
+                                                                                        len: enc.len,
+                                                                                        bytes: enc.bytes,
+                                                                                        is_vex_simd: false
+                                                                                    };
+                                                                                    let next_ov: u16 = overwritten | (1u16 << (vm.reg as u16));
+                                                                                    scan_forward_lanes_loop(
+                                                                                        rows,
+                                                                                        lea_idx,
+                                                                                        pos + 1u64,
+                                                                                        ptr,
+                                                                                        start,
+                                                                                        has_output,
+                                                                                        output_reg,
+                                                                                        output_offset,
+                                                                                        lanes,
+                                                                                        count,
+                                                                                        next_ov,
+                                                                                        may_alias,
+                                                                                        true
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    match count == 0u64 && (pos - lea_idx) <= 12u64 {
+                                        false -> changed,
+                                        true -> {
+                                            let lea2: LeaBaseOffsetResult = match_lea64_base_offset(@row.bytes[0u64..rlen]);
+                                            match lea2.matched && lea2.base == 4u8 && lea2.dst != 4u8 && lea2.dst != ptr {
+                                                true ->
+                                                    scan_forward_lanes_loop(
+                                                        rows,
+                                                        lea_idx,
+                                                        pos + 1u64,
+                                                        ptr,
+                                                        start,
+                                                        true,
+                                                        lea2.dst,
+                                                        lea2.offset,
+                                                        lanes,
+                                                        count,
+                                                        overwritten,
+                                                        may_alias,
+                                                        changed
+                                                    ),
+                                                false ->
+                                                    match row.is_vex_simd {
+                                                        true ->
+                                                            scan_forward_lanes_loop(
+                                                                rows,
+                                                                lea_idx,
+                                                                pos + 1u64,
+                                                                ptr,
+                                                                start,
+                                                                has_output,
+                                                                output_reg,
+                                                                output_offset,
+                                                                lanes,
+                                                                count,
+                                                                overwritten,
+                                                                may_alias,
+                                                                changed
+                                                            ),
+                                                        false -> changed
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine forward_stack_lanes_rev_loop(
+    rows: @mutable [PeepholeSpanRow],
+    rem: u64,
+    any_changed: bool
+) -> bool
+    requires rem <= rows.length
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> any_changed,
+        false -> {
+            let idx: u64 = rem - 1u64;
+            let row: PeepholeSpanRow = rows[idx];
+            let rlen: u64 = match (row.len as u64) <= 16u64 {
+                true -> row.len as u64,
+                false -> 16u64
+            };
+            let lea: LeaBaseOffsetResult = match_lea64_base_offset(@row.bytes[0u64..rlen]);
+            let step_changed: bool = match lea.matched && lea.base == 4u8 && lea.dst != 4u8 && lea.offset >= 0i64 && lea.offset <= 4611686018427387903i64 {
+                false -> false,
+                true -> {
+                    mutable lanes: [u8; 16];
+                    scan_forward_lanes_loop(rows, idx, idx + 1u64, lea.dst, lea.offset, false, 0u8, 0i64, @mutable lanes, 0u64, 0u16, false, false)
+                }
+            };
+            forward_stack_lanes_rev_loop(rows, idx, any_changed || step_changed)
+        }
+    }
+}
+
+// Mirrors `x86_peephole.rs::forward_stack_lanes` (`#17400`, `#17461`, `#17499`):
+// walks stack LEAs backwards, forwards adjacent 128-bit XMM stack stores directly
+// into 256-bit YMM reloads via `VINSERTF128` across provably disjoint destination
+// copies, and splits potentially aliased wide reloads into matching 16-byte accesses.
+public machine forward_stack_lanes_window(
+    rows: @mutable [PeepholeSpanRow]
+) -> bool {
+    let total: u64 = rows.length;
+    forward_stack_lanes_rev_loop(rows, total, false)
+}
+
+// =========================================================================
+// Rule C load folding: `mov mem, %tmp; test/cmp/add/or/and/sub/xor/imul` ->
+// `op mem, %dst` (`x86_peephole.rs::match_mov_mem_to_gpr` &
+// `try_fold_mov_into_alu_or_cmp`, including `#16580` 2-op & immediate IMUL).
+// =========================================================================
+
+public data GprMemLoadResult [copy] {
+    matched: bool;
+    dst: u8;
+    is_64: bool;
+    addr: MemAddr;
+}
+
+// Mirrors `x86_peephole.rs::match_mov_mem_to_gpr`.
+public machine match_mov_mem_to_gpr(
+    bytes: @[u8]
+) -> GprMemLoadResult {
+    match bytes.length < 2u64 {
+        true -> GprMemLoadResult {
+                matched: false,
+                dst: 0u8,
+                is_64: false,
+                addr: empty_mem_addr()
+            },
+        false -> {
+            let has_rex: bool = (bytes[0u64] & 0xf0u8) == 0x40u8;
+            let rex: u8 = match has_rex {
+                true -> bytes[0u64],
+                false -> 0u8
+            };
+            let op_idx: u64 = match has_rex {
+                true -> 1u64,
+                false -> 0u64
+            };
+            match op_idx >= bytes.length || bytes[op_idx] != 0x8bu8 {
+                true -> GprMemLoadResult {
+                        matched: false,
+                        dst: 0u8,
+                        is_64: false,
+                        addr: empty_mem_addr()
+                    },
+                false -> {
+                    let is_64: bool = (rex & 0x08u8) != 0u8;
+                    let rex_r: u8 = (rex >> 2u8) & 1u8;
+                    let rex_x: u8 = (rex >> 1u8) & 1u8;
+                    let rex_b: u8 = rex & 1u8;
+                    let parsed: MemAddrResult = parse_mem_addr(bytes, op_idx + 1u64, rex_x, rex_b);
+                    match !parsed.valid || parsed.end_idx != bytes.length {
+                        true -> GprMemLoadResult {
+                                matched: false,
+                                dst: 0u8,
+                                is_64: false,
+                                addr: empty_mem_addr()
+                            },
+                        false -> GprMemLoadResult {
+                                matched: true,
+                                dst: (parsed.reg_low & 7u8) | ((rex_r & 1u8) * 8u8),
+                                is_64: is_64,
+                                addr: parsed.addr
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data RuleCSelect [copy] {
+    matched: bool;
+    new_op: u8;
+    new_reg: u8;
+}
+
+machine select_rule_c_op(
+    op: u8,
+    lhs: u8,
+    rhs: u8,
+    load_dst: u8
+) -> RuleCSelect {
+    match op == 0x39u8 || op == 0x3bu8 {
+        true ->
+            match lhs == rhs {
+                true -> RuleCSelect { matched: false, new_op: 0u8, new_reg: 0u8 },
+                false ->
+                    match rhs == load_dst {
+                        true -> RuleCSelect { matched: true, new_op: 0x3bu8, new_reg: lhs },
+                        false ->
+                            match lhs == load_dst {
+                                true -> RuleCSelect { matched: true, new_op: 0x39u8, new_reg: rhs },
+                                false -> RuleCSelect { matched: false, new_op: 0u8, new_reg: 0u8 }
+                            }
+                    }
+            },
+        false ->
+            // Immediate IMUL overwrites its destination, so it may replace its own input register (#16580).
+            match (op == 0x69u8 || op == 0x6bu8) && rhs == load_dst {
+                true -> RuleCSelect { matched: true, new_op: op, new_reg: lhs },
+                false ->
+                    // Two-operand IMUL and ALU ops read their destination, so lhs must differ from load_dst.
+                    match rhs != load_dst || lhs == load_dst {
+                        true -> RuleCSelect { matched: false, new_op: 0u8, new_reg: 0u8 },
+                        false ->
+                            match op == 0x0fu8 {
+                                true -> RuleCSelect { matched: true, new_op: 0x0fu8, new_reg: lhs },
+                                false ->
+                                    match op == 0x01u8 || op == 0x03u8 {
+                                        true -> RuleCSelect { matched: true, new_op: 0x03u8, new_reg: lhs },
+                                        false ->
+                                            match op == 0x09u8 || op == 0x0bu8 {
+                                                true -> RuleCSelect { matched: true, new_op: 0x0bu8, new_reg: lhs },
+                                                false ->
+                                                    match op == 0x21u8 || op == 0x23u8 {
+                                                        true -> RuleCSelect { matched: true, new_op: 0x23u8, new_reg: lhs },
+                                                        false ->
+                                                            match op == 0x29u8 || op == 0x2bu8 {
+                                                                true -> RuleCSelect { matched: true, new_op: 0x2bu8, new_reg: lhs },
+                                                                false ->
+                                                                    match op == 0x31u8 || op == 0x33u8 {
+                                                                        true -> RuleCSelect { matched: true, new_op: 0x33u8, new_reg: lhs },
+                                                                        false -> RuleCSelect { matched: false, new_op: 0u8, new_reg: 0u8 }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors `x86_peephole.rs::try_fold_mov_into_alu_or_cmp` (`#16580`).
+public machine try_fold_mov_into_alu_or_cmp(
+    load: GprMemLoadResult,
+    bytes: @[u8],
+    dst_dead_after: bool
+) -> EncodedInsn16 {
+    mutable out: [u8; 16];
+    match !load.matched || bytes.length < 2u64 {
+        true -> EncodedInsn16 { len: 0u8, bytes: out },
+        false -> {
+            let has_rex: bool = (bytes[0u64] & 0xf0u8) == 0x40u8;
+            let rex: u8 = match has_rex {
+                true -> bytes[0u64],
+                false -> 0u8
+            };
+            let op_idx: u64 = match has_rex {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let is_64: bool = (rex & 0x08u8) != 0u8;
+            match is_64 != load.is_64 || op_idx >= bytes.length {
+                true -> EncodedInsn16 { len: 0u8, bytes: out },
+                false -> {
+                    let op: u8 = bytes[op_idx];
+                    let after_op: u64 = op_idx + 1u64;
+                    let is_two_byte_imul: bool = op == 0x0fu8 && after_op < bytes.length && bytes[after_op] == 0xafu8;
+                    match op == 0x0fu8 && !is_two_byte_imul {
+                        true -> EncodedInsn16 { len: 0u8, bytes: out },
+                        false -> {
+                            let modrm_idx: u64 = match is_two_byte_imul {
+                                true -> after_op + 1u64,
+                                false -> after_op
+                            };
+                            let imm_len: u64 = match op == 0x6bu8 {
+                                true -> 1u64,
+                                false ->
+                                    match op == 0x69u8 {
+                                        true -> 4u64,
+                                        false -> 0u64
+                                    }
+                            };
+                            match modrm_idx >= bytes.length || bytes.length - modrm_idx != 1u64 + imm_len {
+                                true -> EncodedInsn16 { len: 0u8, bytes: out },
+                                false -> {
+                                    let modrm: u8 = bytes[modrm_idx];
+                                    match (modrm >> 6u8) != 3u8 {
+                                        true -> EncodedInsn16 { len: 0u8, bytes: out },
+                                        false -> {
+                                            let rex_r: u8 = (rex >> 2u8) & 1u8;
+                                            let rex_b: u8 = rex & 1u8;
+                                            let reg: u8 = ((modrm >> 3u8) & 7u8) | ((rex_r & 1u8) * 8u8);
+                                            let rm: u8 = (modrm & 7u8) | ((rex_b & 1u8) * 8u8);
+                                            let rex_w_bit: u8 = match load.is_64 {
+                                                true -> 8u8,
+                                                false -> 0u8
+                                            };
+                                            // `mov mem, %tmp; test %tmp, %tmp` -> `cmp $0, mem` (`0x83 /7 0x00`).
+                                            match op == 0x85u8 && reg == load.dst && rm == load.dst {
+                                                true ->
+                                                    match !dst_dead_after {
+                                                        true -> EncodedInsn16 { len: 0u8, bytes: out },
+                                                        false -> {
+                                                            let new_rex: u8 = 0x40u8 | rex_w_bit | ((load.addr.rex_x & 1u8) * 2u8) | (load.addr.rex_b & 1u8);
+                                                            let p1: u64 = match new_rex != 0x40u8 {
+                                                                true -> {
+                                                                    out[0u64] = new_rex;
+                                                                    1u64
+                                                                },
+                                                                false -> 0u64
+                                                            };
+                                                            out[p1] = 0x83u8;
+                                                            let p2: u64 = emit_mem_addr_into(load.addr, 7u8, @mutable out, p1 + 1u64);
+                                                            match p2 < 16u64 {
+                                                                true -> {
+                                                                    out[p2] = 0x00u8;
+                                                                    EncodedInsn16 { len: (p2 + 1u64) as u8, bytes: out }
+                                                                },
+                                                                false -> EncodedInsn16 { len: 0u8, bytes: out }
+                                                            }
+                                                        }
+                                                    },
+                                                false -> {
+                                                    let is_rm_dst: bool = op == 0x01u8 || op == 0x09u8 || op == 0x21u8 || op == 0x29u8 || op == 0x31u8
+                                                        || op == 0x39u8;
+                                                    let is_reg_dst: bool = op == 0x03u8 || op == 0x0bu8 || op == 0x23u8 || op == 0x2bu8 || op == 0x33u8
+                                                        || op == 0x3bu8 || op == 0x0fu8 || op == 0x69u8 || op == 0x6bu8;
+                                                    match !is_rm_dst && !is_reg_dst {
+                                                        true -> EncodedInsn16 { len: 0u8, bytes: out },
+                                                        false -> {
+                                                            let lhs: u8 = match is_rm_dst {
+                                                                true -> rm,
+                                                                false -> reg
+                                                            };
+                                                            let rhs: u8 = match is_rm_dst {
+                                                                true -> reg,
+                                                                false -> rm
+                                                            };
+                                                            let sel: RuleCSelect = select_rule_c_op(op, lhs, rhs, load.dst);
+                                                            let replaces_load: bool = imm_len != 0u64 && sel.new_reg == load.dst;
+                                                            match !sel.matched || (!replaces_load && !dst_dead_after) {
+                                                                true -> EncodedInsn16 { len: 0u8, bytes: out },
+                                                                false -> {
+                                                                    let new_rex_r: u8 = (sel.new_reg >> 3u8) & 1u8;
+                                                                    let new_rex: u8 = 0x40u8 | rex_w_bit | ((new_rex_r & 1u8) * 4u8) | ((load.addr.rex_x & 1u8) * 2u8) | (load.addr.rex_b & 1u8);
+                                                                    let p1: u64 = match new_rex != 0x40u8 {
+                                                                        true -> {
+                                                                            out[0u64] = new_rex;
+                                                                            1u64
+                                                                        },
+                                                                        false -> 0u64
+                                                                    };
+                                                                    out[p1] = sel.new_op;
+                                                                    let p2: u64 = match sel.new_op == 0x0fu8 {
+                                                                        true -> {
+                                                                            out[p1 + 1u64] = 0xafu8;
+                                                                            p1 + 2u64
+                                                                        },
+                                                                        false -> p1 + 1u64
+                                                                    };
+                                                                    let p3: u64 = emit_mem_addr_into(load.addr, sel.new_reg & 7u8, @mutable out, p2);
+                                                                    let imm_start: u64 = modrm_idx + 1u64;
+                                                                    match imm_len == 0u64 {
+                                                                        true -> EncodedInsn16 { len: p3 as u8, bytes: out },
+                                                                        false ->
+                                                                            match imm_len == 1u64 && p3 < 16u64 && imm_start < bytes.length {
+                                                                                true -> {
+                                                                                    out[p3] = bytes[imm_start];
+                                                                                    EncodedInsn16 { len: (p3 + 1u64) as u8, bytes: out }
+                                                                                },
+                                                                                false ->
+                                                                                    match imm_len == 4u64 && p3 <= 12u64 && bytes.length >= 4u64
+                                                                                            && imm_start <= bytes.length - 4u64 {
+                                                                                        true -> {
+                                                                                            out[p3] = bytes[imm_start];
+                                                                                            out[p3 + 1u64] = bytes[imm_start + 1u64];
+                                                                                            out[p3 + 2u64] = bytes[imm_start + 2u64];
+                                                                                            out[p3 + 3u64] = bytes[imm_start + 3u64];
+                                                                                            EncodedInsn16 { len: (p3 + 4u64) as u8, bytes: out }
+                                                                                        },
+                                                                                        false -> EncodedInsn16 { len: 0u8, bytes: out }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine fold_mov_into_alu_or_cmp_pair(
+    load_bytes: @[u8],
+    consumer_bytes: @[u8],
+    live_gpr_after: u16
+) -> EncodedInsn16 {
+    let load: GprMemLoadResult = match_mov_mem_to_gpr(load_bytes);
+    let dst_dead_after: bool = load.matched && load.dst != 4u8 && load.dst < 16u8 && (live_gpr_after & (1u16 << (load.dst as u16))) == 0u16;
+    try_fold_mov_into_alu_or_cmp(load, consumer_bytes, dst_dead_after)
+}
+
+// =========================================================================
+// High-limb carry folding (`#16751`):
+// `setc tmp; movzbl tmp, tmp; [independent spills/reloads]; lea/sub ...` ->
+// `adc`/`sbb` (single-operand `$0`, adjacent three-address LEA into `dst`,
+// and two-step `adc`/`sbb` across independent spill traffic).
+// 1:1 port of `x86_peephole.rs::{fuse_carry, carry_consumer, sum, sub_regs}`.
+// =========================================================================
+
+public data RegPairMatch [copy] {
+    matched: bool;
+    src: u8;
+    dst: u8;
+}
+
+public data SumLeaMatch [copy] {
+    matched: bool;
+    dst: u8;
+    base: u8;
+    index: u8;
+}
+
+public data CarryRowLiveness [copy] {
+    is_barrier: bool;
+    reads_gpr: u16;
+    writes_gpr: u16;
+    reads_flags: bool;
+    writes_flags: bool;
+}
+
+public machine match_mov_r64_r64(
+    bytes: @[u8]
+) -> RegPairMatch {
+    match bytes.length != 3u64 {
+        true -> RegPairMatch { matched: false, src: 0u8, dst: 0u8 },
+        false -> {
+            let rex: u8 = bytes[0u64];
+            let op: u8 = bytes[1u64];
+            let modrm: u8 = bytes[2u64];
+            match (rex & 0xfau8) != 0x48u8 || (modrm >> 6u8) != 3u8 {
+                true -> RegPairMatch { matched: false, src: 0u8, dst: 0u8 },
+                false -> {
+                    let reg: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) * 8u8);
+                    let rm: u8 = (modrm & 7u8) | ((rex & 1u8) * 8u8);
+                    match op == 0x89u8 {
+                        true -> RegPairMatch { matched: true, src: reg, dst: rm },
+                        false ->
+                            match op == 0x8bu8 {
+                                true -> RegPairMatch { matched: true, src: rm, dst: reg },
+                                false -> RegPairMatch { matched: false, src: 0u8, dst: 0u8 }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `x86_peephole.rs::sub_regs`: returns `(subtrahend, dst)` for
+// `REX.W sub r64, r64` (`0x29` / `0x2b`).
+public machine match_sub_r64_r64(
+    bytes: @[u8]
+) -> RegPairMatch {
+    match bytes.length != 3u64 {
+        true -> RegPairMatch { matched: false, src: 0u8, dst: 0u8 },
+        false -> {
+            let op: u8 = bytes[1u64];
+            match op == 0x29u8 || op == 0x2bu8 {
+                false -> RegPairMatch { matched: false, src: 0u8, dst: 0u8 },
+                true -> {
+                    let mov_op: u8 = match op == 0x29u8 {
+                        true -> 0x89u8,
+                        false -> 0x8bu8
+                    };
+                    let tmp: [u8; 3] = [bytes[0u64], mov_op, bytes[2u64]];
+                    match_mov_r64_r64(@tmp[..])
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `x86_peephole.rs::sum`: matches `lea dst, [base + index]` with
+// scale 1, zero displacement, non-RSP index, and no disp32-only base (`mod=0, base=5`).
+public machine match_sum_lea(
+    bytes: @[u8]
+) -> SumLeaMatch {
+    match bytes.length < 3u64 {
+        true -> SumLeaMatch { matched: false, dst: 0u8, base: 0u8, index: 0u8 },
+        false -> {
+            let rex: u8 = bytes[0u64];
+            match (rex & 0xf8u8) != 0x48u8 || bytes[1u64] != 0x8du8 {
+                true -> SumLeaMatch { matched: false, dst: 0u8, base: 0u8, index: 0u8 },
+                false -> {
+                    let rex_r: u8 = (rex >> 2u8) & 1u8;
+                    let rex_x: u8 = (rex >> 1u8) & 1u8;
+                    let rex_b: u8 = rex & 1u8;
+                    let parsed: MemAddrResult = parse_mem_addr(bytes, 2u64, rex_x, rex_b);
+                    match !parsed.valid || parsed.end_idx != bytes.length || !parsed.addr.has_sib {
+                        true -> SumLeaMatch { matched: false, dst: 0u8, base: 0u8, index: 0u8 },
+                        false -> {
+                            let sib: u8 = parsed.addr.sib;
+                            let index: u8 = ((sib >> 3u8) & 7u8) | ((parsed.addr.rex_x & 1u8) * 8u8);
+                            let base: u8 = (sib & 7u8) | ((parsed.addr.rex_b & 1u8) * 8u8);
+                            let zero_disp: bool = parsed.addr.disp0 == 0u8 && parsed.addr.disp1 == 0u8 && parsed.addr.disp2 == 0u8 && parsed.addr.disp3 == 0u8;
+                            match (sib >> 6u8) != 0u8 || index == 4u8 || !zero_disp || (parsed.addr.mod_bits == 0u8 && (sib & 7u8) == 5u8) {
+                                true -> SumLeaMatch { matched: false, dst: 0u8, base: 0u8, index: 0u8 },
+                                false -> SumLeaMatch {
+                                        matched: true,
+                                        dst: (parsed.reg_low & 7u8) | ((rex_r & 1u8) * 8u8),
+                                        base: base,
+                                        index: index
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine encode_alu_r64_r64(
+    op: u8,
+    src: u8,
+    dst: u8
+) -> EncodedInsn16 {
+    mutable out: [u8; 16];
+    let rex: u8 = 0x48u8 | (((src >> 3u8) & 1u8) * 4u8) | ((dst >> 3u8) & 1u8);
+    let modrm: u8 = 0xc0u8 | ((src & 7u8) * 8u8) | (dst & 7u8);
+    out[0u64] = rex;
+    out[1u64] = op;
+    out[2u64] = modrm;
+    EncodedInsn16 { len: 3u8, bytes: out }
+}
+
+public machine encode_mov_r64_r64(
+    src: u8,
+    dst: u8
+) -> EncodedInsn16 {
+    encode_alu_r64_r64(0x89u8, src, dst)
+}
+
+public machine encode_carry_imm0(
+    opcode: u8,
+    dst: u8
+) -> EncodedInsn16 {
+    mutable out: [u8; 16];
+    out[0u64] = 0x48u8 | ((dst >> 3u8) & 1u8);
+    out[1u64] = 0x83u8;
+    out[2u64] = opcode | (dst & 7u8);
+    out[3u64] = 0u8;
+    EncodedInsn16 { len: 4u8, bytes: out }
+}
+
+machine carry_empty_row(
+) -> PeepholeSpanRow {
+    mutable out: [u8; 16];
+    PeepholeSpanRow { len: 0u8, bytes: out, is_vex_simd: false }
+}
+
+machine carry_row_from_encoded(
+    enc: EncodedInsn16
+) -> PeepholeSpanRow {
+    PeepholeSpanRow { len: enc.len, bytes: enc.bytes, is_vex_simd: false }
+}
+
+machine carry_row_len(
+    row: PeepholeSpanRow
+) -> u64
+    ensures result <= 16u64
+{
+    match (row.len as u64) <= 16u64 {
+        true -> row.len as u64,
+        false -> 16u64
+    }
+}
+
+machine carry_gpr_bit(
+    reg: u8
+) -> u16 {
+    match reg < 16u8 {
+        true -> 1u16 << (reg as u16),
+        false -> 0u16
+    }
+}
+
+machine carry_next_non_empty(
+    rows: @[PeepholeSpanRow],
+    idx: u64
+) -> u64
+    requires idx <= rows.length
+    ensures result >= idx && result <= rows.length
+    terminates by rows.length - idx
+{
+    match idx >= rows.length {
+        true -> rows.length,
+        false ->
+            match rows[idx].len != 0u8 {
+                true -> idx,
+                false -> carry_next_non_empty(rows, idx + 1u64)
+            }
+    }
+}
+
+machine carry_is_gpr_dead_from(
+    rows: @[PeepholeSpanRow],
+    liveness: @[CarryRowLiveness],
+    idx: u64,
+    reg_bit: u16,
+    live_at_end: u16
+) -> bool
+    requires idx <= rows.length && liveness.length >= rows.length
+    terminates by rows.length - idx
+{
+    match idx >= rows.length {
+        true -> (live_at_end & reg_bit) == 0u16,
+        false ->
+            match rows[idx].len == 0u8 {
+                true -> carry_is_gpr_dead_from(rows, liveness, idx + 1u64, reg_bit, live_at_end),
+                false -> {
+                    let d: CarryRowLiveness = liveness[idx];
+                    match d.is_barrier || (d.reads_gpr & reg_bit) != 0u16 {
+                        true -> false,
+                        false ->
+                            match (d.writes_gpr & reg_bit) != 0u16 {
+                                true -> true,
+                                false -> carry_is_gpr_dead_from(rows, liveness, idx + 1u64, reg_bit, live_at_end)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine carry_is_flags_dead_from(
+    rows: @[PeepholeSpanRow],
+    liveness: @[CarryRowLiveness],
+    idx: u64,
+    flags_dead_at_end: bool
+) -> bool
+    requires idx <= rows.length && liveness.length >= rows.length
+    terminates by rows.length - idx
+{
+    match idx >= rows.length {
+        true -> flags_dead_at_end,
+        false ->
+            match rows[idx].len == 0u8 {
+                true -> carry_is_flags_dead_from(rows, liveness, idx + 1u64, flags_dead_at_end),
+                false -> {
+                    let d: CarryRowLiveness = liveness[idx];
+                    match d.is_barrier || d.reads_flags {
+                        true -> false,
+                        false ->
+                            match d.writes_flags {
+                                true -> true,
+                                false -> carry_is_flags_dead_from(rows, liveness, idx + 1u64, flags_dead_at_end)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors `x86_peephole.rs::carry_consumer`: bounded 12-row forward scan
+// through unrelated reloads/stores; stops at barriers, flag accesses, or
+// reads/writes of `tmp`.
+machine carry_find_consumer(
+    rows: @[PeepholeSpanRow],
+    liveness: @[CarryRowLiveness],
+    idx: u64,
+    tmp_bit: u16,
+    rem_steps: u64
+) -> u64
+    requires idx <= rows.length && liveness.length >= rows.length
+    ensures result >= idx && result <= rows.length
+    terminates by rem_steps
+{
+    match rem_steps == 0u64 || idx >= rows.length {
+        true -> rows.length,
+        false -> {
+            let row: PeepholeSpanRow = rows[idx];
+            match row.len == 0u8 {
+                true -> carry_find_consumer(rows, liveness, idx + 1u64, tmp_bit, rem_steps - 1u64),
+                false -> {
+                    let rlen: u64 = carry_row_len(row);
+                    let is_candidate: bool = match_sum_lea(@row.bytes[0u64..rlen]).matched || match_sub_r64_r64(@row.bytes[0u64..rlen]).matched;
+                    match is_candidate {
+                        true -> idx,
+                        false -> {
+                            let d: CarryRowLiveness = liveness[idx];
+                            let blocked: bool = d.is_barrier || d.reads_flags || d.writes_flags || ((d.reads_gpr | d.writes_gpr) & tmp_bit) != 0u16;
+                            match blocked {
+                                true -> rows.length,
+                                false -> carry_find_consumer(rows, liveness, idx + 1u64, tmp_bit, rem_steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine carry_range_touches_reg(
+    rows: @[PeepholeSpanRow],
+    liveness: @[CarryRowLiveness],
+    idx: u64,
+    end_idx: u64,
+    reg_bit: u16
+) -> bool
+    requires idx <= end_idx && end_idx <= rows.length && liveness.length >= rows.length
+    terminates by end_idx - idx
+{
+    match idx >= end_idx {
+        true -> false,
+        false ->
+            match rows[idx].len == 0u8 {
+                true -> carry_range_touches_reg(rows, liveness, idx + 1u64, end_idx, reg_bit),
+                false -> {
+                    let d: CarryRowLiveness = liveness[idx];
+                    match d.is_barrier || ((d.reads_gpr | d.writes_gpr) & reg_bit) != 0u16 {
+                        true -> true,
+                        false -> carry_range_touches_reg(rows, liveness, idx + 1u64, end_idx, reg_bit)
+                    }
+                }
+            }
+    }
+}
+
+data CarryPairMatch [copy] {
+    matched: bool;
+    op: u8;
+    h: u8;
+    x: u8;
+    dst: u8;
+}
+
+machine try_fuse_carry_at(
+    rows: @mutable [PeepholeSpanRow],
+    liveness: @[CarryRowLiveness],
+    i: u64,
+    flags_dead: bool,
+    live_gpr_at_end: u16
+) -> bool
+    requires i < rows.length && liveness.length >= rows.length
+{
+    let row_i: PeepholeSpanRow = rows[i];
+    let rlen_i: u64 = carry_row_len(row_i);
+    match rlen_i < 3u64 {
+        true -> false,
+        false -> {
+            let n: u64 = match row_i.bytes[0u64] == 0x0fu8 {
+                true -> 3u64,
+                false -> 4u64
+            };
+            match rlen_i < n {
+                true -> false,
+                false -> {
+                    let setc: RegMatch = match_setcc_r8(@row_i.bytes[0u64..n], 0x92u8);
+                    match !setc.matched {
+                        true -> false,
+                        false -> {
+                            let tmp: u8 = setc.reg;
+                            let z: u64 = match rlen_i == n {
+                                true -> {
+                                    let nz: u64 = carry_next_non_empty(@rows[..], i + 1u64);
+                                    match nz < rows.length {
+                                        true -> {
+                                            let rz: PeepholeSpanRow = rows[nz];
+                                            let zlen: u64 = carry_row_len(rz);
+                                            match match_movzbl_same_reg(@rz.bytes[0u64..zlen], tmp) {
+                                                true -> nz,
+                                                false -> rows.length
+                                            }
+                                        },
+                                        false -> rows.length
+                                    }
+                                },
+                                false ->
+                                    match match_movzbl_same_reg(@row_i.bytes[n..rlen_i], tmp) {
+                                        true -> i,
+                                        false -> rows.length
+                                    }
+                            };
+                            match z >= rows.length {
+                                true -> false,
+                                false -> {
+                                    let first: u64 = carry_next_non_empty(@rows[..], z + 1u64);
+                                    match first >= rows.length {
+                                        true -> false,
+                                        false -> {
+                                            let tmp_bit: u16 = carry_gpr_bit(tmp);
+                                            let j: u64 = carry_find_consumer(@rows[..], liveness, first, tmp_bit, 12u64);
+                                            match j >= rows.length {
+                                                true -> false,
+                                                false -> {
+                                                    let row_j: PeepholeSpanRow = rows[j];
+                                                    let rlen_j: u64 = carry_row_len(row_j);
+                                                    let sum_j: SumLeaMatch = match_sum_lea(@row_j.bytes[0u64..rlen_j]);
+                                                    let sub_j: RegPairMatch = match_sub_r64_r64(@row_j.bytes[0u64..rlen_j]);
+                                                    let is_single_add: bool = sum_j.matched && (sum_j.base == tmp || sum_j.index == tmp);
+                                                    let is_single_sub: bool = !is_single_add && sub_j.matched && sub_j.src == tmp;
+                                                    let single_ok: bool = match is_single_add || is_single_sub {
+                                                        false -> false,
+                                                        true -> {
+                                                            let s_dst: u8 = match is_single_add {
+                                                                true -> sum_j.dst,
+                                                                false -> sub_j.dst
+                                                            };
+                                                            let s_src: u8 = match is_single_add {
+                                                                true ->
+                                                                    match sum_j.base == tmp {
+                                                                        true -> sum_j.index,
+                                                                        false -> sum_j.base
+                                                                    },
+                                                                false -> sub_j.dst
+                                                            };
+                                                            let s_opcode: u8 = match is_single_add {
+                                                                true -> 0xd0u8,
+                                                                false -> 0xd8u8
+                                                            };
+                                                            let can_single: bool = (s_src == s_dst || first == j) && s_src != tmp && s_src != 4u8
+                                                                && s_dst != 4u8 && tmp != 4u8 && (s_dst == tmp || carry_is_gpr_dead_from(
+                                                                @rows[..],
+                                                                liveness,
+                                                                j + 1u64,
+                                                                tmp_bit,
+                                                                live_gpr_at_end
+                                                            )) && carry_is_flags_dead_from(@rows[..], liveness, j + 1u64, flags_dead);
+                                                            match can_single {
+                                                                false -> false,
+                                                                true -> {
+                                                                    rows[i] = carry_empty_row();
+                                                                    rows[z] = match s_src == s_dst {
+                                                                        true -> carry_empty_row(),
+                                                                        false -> carry_row_from_encoded(encode_mov_r64_r64(s_src, s_dst))
+                                                                    };
+                                                                    rows[j] = carry_row_from_encoded(encode_carry_imm0(s_opcode, s_dst));
+                                                                    true
+                                                                }
+                                                            }
+                                                        }
+                                                    };
+                                                    match single_ok {
+                                                        true -> true,
+                                                        false -> {
+                                                            let k: u64 = carry_find_consumer(@rows[..], liveness, j + 1u64, tmp_bit, 12u64);
+                                                            match k >= rows.length {
+                                                                true -> false,
+                                                                false -> {
+                                                                    let row_k: PeepholeSpanRow = rows[k];
+                                                                    let rlen_k: u64 = carry_row_len(row_k);
+                                                                    let sum_k: SumLeaMatch = match_sum_lea(@row_k.bytes[0u64..rlen_k]);
+                                                                    let sub_k: RegPairMatch = match_sub_r64_r64(@row_k.bytes[0u64..rlen_k]);
+                                                                    let sum_pair_match: bool = sum_j.matched && sum_k.matched && ((sum_k.base == sum_j.dst
+                                                                        && sum_k.index == tmp) || (sum_k.base == tmp && sum_k.index == sum_j.dst));
+                                                                    let three_addr_done: bool = match sum_pair_match {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            let h3: u8 = sum_j.dst;
+                                                                            let l3: u8 = sum_j.base;
+                                                                            let r3: u8 = sum_j.index;
+                                                                            let dst3: u8 = sum_k.dst;
+                                                                            let h3_bit: u16 = carry_gpr_bit(h3);
+                                                                            let can_three_addr: bool = h3 != l3 && h3 != r3 && tmp != 4u8 && h3 != 4u8
+                                                                                && l3 != 4u8 && r3 != 4u8 && dst3 != 4u8 && h3 != tmp && l3 != tmp
+                                                                                && r3 != tmp && carry_next_non_empty(@rows[..], j + 1u64) == k
+                                                                                && (dst3 == tmp || carry_is_gpr_dead_from(
+                                                                                @rows[..],
+                                                                                liveness,
+                                                                                k + 1u64,
+                                                                                tmp_bit,
+                                                                                live_gpr_at_end
+                                                                            )) && (dst3 == h3 || carry_is_gpr_dead_from(
+                                                                                @rows[..],
+                                                                                liveness,
+                                                                                k + 1u64,
+                                                                                h3_bit,
+                                                                                live_gpr_at_end
+                                                                            )) && carry_is_flags_dead_from(@rows[..], liveness, k + 1u64, flags_dead);
+                                                                            match can_three_addr {
+                                                                                false -> false,
+                                                                                true -> {
+                                                                                    let base3: u8 = match dst3 == r3 {
+                                                                                        true -> r3,
+                                                                                        false -> l3
+                                                                                    };
+                                                                                    let addend3: u8 = match dst3 == r3 {
+                                                                                        true -> l3,
+                                                                                        false -> r3
+                                                                                    };
+                                                                                    rows[i] = carry_empty_row();
+                                                                                    rows[z] = carry_empty_row();
+                                                                                    rows[j] = match base3 == dst3 {
+                                                                                        true -> carry_empty_row(),
+                                                                                        false -> carry_row_from_encoded(encode_mov_r64_r64(base3, dst3))
+                                                                                    };
+                                                                                    rows[k] = carry_row_from_encoded(encode_alu_r64_r64(0x11u8, addend3, dst3));
+                                                                                    true
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    };
+                                                                    match three_addr_done {
+                                                                        true -> true,
+                                                                        false -> {
+                                                                            let pair: CarryPairMatch = match sum_pair_match {
+                                                                                true ->
+                                                                                    match sum_j.base == sum_j.dst {
+                                                                                        true ->
+                                                                                            CarryPairMatch {
+                                                                                                matched: true,
+                                                                                                op: 0x11u8,
+                                                                                                h: sum_j.dst,
+                                                                                                x: sum_j.index,
+                                                                                                dst: sum_k.dst
+                                                                                            },
+                                                                                        false ->
+                                                                                            match sum_j.index == sum_j.dst {
+                                                                                                true ->
+                                                                                                    CarryPairMatch {
+                                                                                                        matched: true,
+                                                                                                        op: 0x11u8,
+                                                                                                        h: sum_j.dst,
+                                                                                                        x: sum_j.base,
+                                                                                                        dst: sum_k.dst
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    CarryPairMatch {
+                                                                                                        matched: false,
+                                                                                                        op: 0u8,
+                                                                                                        h: 0u8,
+                                                                                                        x: 0u8,
+                                                                                                        dst: 0u8
+                                                                                                    }
+                                                                                            }
+                                                                                    },
+                                                                                false ->
+                                                                                    match sub_j.matched && sub_k.matched && sub_k.dst == sub_j.dst
+                                                                                            && sub_k.src == tmp {
+                                                                                        true ->
+                                                                                            CarryPairMatch {
+                                                                                                matched: true,
+                                                                                                op: 0x19u8,
+                                                                                                h: sub_j.dst,
+                                                                                                x: sub_j.src,
+                                                                                                dst: sub_j.dst
+                                                                                            },
+                                                                                        false ->
+                                                                                            CarryPairMatch { matched: false, op: 0u8, h: 0u8, x: 0u8, dst: 0u8 }
+                                                                                    }
+                                                                            };
+                                                                            match !pair.matched {
+                                                                                true -> false,
+                                                                                false -> {
+                                                                                    let h_bit: u16 = carry_gpr_bit(pair.h);
+                                                                                    let touched_mid: bool = carry_range_touches_reg(
+                                                                                        @rows[..],
+                                                                                        liveness,
+                                                                                        j + 1u64,
+                                                                                        k,
+                                                                                        h_bit
+                                                                                    );
+                                                                                    let can_two_step: bool = !touched_mid && tmp != 4u8 && pair.h != 4u8
+                                                                                        && pair.x != 4u8 && pair.dst != 4u8 && tmp != pair.h && tmp != pair.x
+                                                                                        && (pair.dst == tmp || carry_is_gpr_dead_from(
+                                                                                        @rows[..],
+                                                                                        liveness,
+                                                                                        k + 1u64,
+                                                                                        tmp_bit,
+                                                                                        live_gpr_at_end
+                                                                                    )) && (pair.dst == pair.h || carry_is_gpr_dead_from(
+                                                                                        @rows[..],
+                                                                                        liveness,
+                                                                                        k + 1u64,
+                                                                                        h_bit,
+                                                                                        live_gpr_at_end
+                                                                                    )) && carry_is_flags_dead_from(@rows[..], liveness, k + 1u64, flags_dead);
+                                                                                    match can_two_step {
+                                                                                        false -> false,
+                                                                                        true -> {
+                                                                                            rows[i] = carry_empty_row();
+                                                                                            rows[z] = carry_empty_row();
+                                                                                            rows[j] = carry_row_from_encoded(encode_alu_r64_r64(
+                                                                                                pair.op,
+                                                                                                pair.x,
+                                                                                                pair.h
+                                                                                            ));
+                                                                                            rows[k] = match pair.dst == pair.h {
+                                                                                                true -> carry_empty_row(),
+                                                                                                false ->
+                                                                                                    carry_row_from_encoded(encode_mov_r64_r64(pair.h, pair.dst))
+                                                                                            };
+                                                                                            true
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fuse_carry_window_loop(
+    rows: @mutable [PeepholeSpanRow],
+    liveness: @[CarryRowLiveness],
+    idx: u64,
+    flags_dead: bool,
+    live_gpr_at_end: u16,
+    any_changed: bool
+) -> bool
+    requires idx <= rows.length && liveness.length >= rows.length
+    terminates by rows.length - idx
+{
+    match idx >= rows.length {
+        true -> any_changed,
+        false -> {
+            let step: bool = try_fuse_carry_at(rows, liveness, idx, flags_dead, live_gpr_at_end);
+            fuse_carry_window_loop(rows, liveness, idx + 1u64, flags_dead, live_gpr_at_end, any_changed || step)
+        }
+    }
+}
+
+public machine fuse_carry_window(
+    rows: @mutable [PeepholeSpanRow],
+    liveness: @[CarryRowLiveness],
+    flags_dead: bool,
+    live_gpr_at_end: u16
+) -> bool
+    requires liveness.length >= rows.length
+{
+    fuse_carry_window_loop(rows, liveness, 0u64, flags_dead, live_gpr_at_end, false)
+}

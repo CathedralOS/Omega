@@ -1,0 +1,64 @@
+use {psi_to_native_representations}/psi_to_native_representations.omg as ptn_sub_00;
+use {backend_target_layout}/boundary_values.omg as ptn_sub_01;
+use {backend_register_environment}/register_environment.omg as ptn_sub_02;
+use {backend_runtime_abi}/borrowed_storage.omg as ptn_sub_03;
+use {backend_x86_64_encoding}/crypto.omg as ptn_sub_04;
+use {psi_to_native_verification}/psi_to_native_verification.omg as ptn_sub_05;
+use {backend_isa_aarch64}/byte_loops_and_ieee_float.omg as ptn_sub_06;
+use {backend_isa_x86_64}/branch_forms_encoding.omg as ptn_sub_07;
+use {backend_wasm}/atomics_and_memory64.omg as ptn_sub_08;
+use {encoding_admission_jump_threading}/jump_threading.omg as ptn_sub_09;
+use {frame_admission}/frame_admission.omg as ptn_sub_10;
+use {image_macho}/code_signature.omg as ptn_sub_11;
+use {image_pe}/emit_pe.omg as ptn_sub_12;
+use {native_image_elf}/dynamic_executable.omg as ptn_sub_13;
+
+public const PTN_SUB_ENVELOPE_OK: u64 = 0u64;
+
+public data PsiToNativeEnvelopeResult [copy] {
+    status: u64;
+    checked_subpackages: u64;
+}
+
+machine touch_u32(
+    value: u32
+) -> u32 {
+    value
+}
+machine touch_u64(
+    value: u64
+) -> u64 {
+    value
+}
+machine touch_u8(
+    value: u8
+) -> u8 {
+    value
+}
+
+public machine validate_psi_to_code_envelope(
+    enabled: bool
+) -> PsiToNativeEnvelopeResult {
+    transition !enabled {
+        true -> {
+            PsiToNativeEnvelopeResult { status: 1u64, checked_subpackages: 0u64 }
+        },
+        false -> {
+            _ = touch_u64(|ptn_sub_00|::REPR_OK);
+            _ = touch_u64(|ptn_sub_01|::BOUNDARY_VALUE_SHAPE_CAPACITY);
+            _ = touch_u8(|ptn_sub_02|::FRAME_ABI_SYSTEM_V_AMD64);
+            _ = touch_u8(|ptn_sub_03|::PATH_SEG_FIELD);
+            _ = touch_u8(|ptn_sub_04|::CRYPTO_AES_ENCRYPT_ROUND);
+            _ = touch_u64(|ptn_sub_05|::VER_OK);
+            _ = touch_u8(|ptn_sub_06|::SCAN_NON_EMPTY);
+            _ = touch_u8(|ptn_sub_07|::FAMILY_CONDITIONAL_BRANCH_NONZERO);
+            _ = touch_u32(|ptn_sub_08|::GLOBAL_STACK_POINTER);
+            _ = touch_u32(|ptn_sub_09|::OK);
+            _ = touch_u8(|ptn_sub_10|::FA_OK);
+            _ = touch_u64(|ptn_sub_11|::CODE_DIRECTORY_HEADER_SIZE);
+            _ = touch_u8(|ptn_sub_12|::PE_KIND_EXECUTABLE);
+            _ = touch_u8(|ptn_sub_13|::DYN_EMIT_OK);
+            PsiToNativeEnvelopeResult { status: PTN_SUB_ENVELOPE_OK, checked_subpackages: 14u64 }
+        }
+    }
+}

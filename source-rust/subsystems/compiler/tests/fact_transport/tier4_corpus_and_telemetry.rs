@@ -277,7 +277,7 @@ fn tier4_native_fact_transport_packet_checksum_loop() {
 
 fn fact_probe_manifest(workload: &str) -> std::path::PathBuf {
     repo_root().join(concat!(
-        "source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/",
+        "source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/",
         "02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/"
     )).join(workload).join("build.omg")
 }

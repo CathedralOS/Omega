@@ -1,0 +1,13 @@
+use {omega}/build/dependency.omg;
+use project_build_and_compile_flags_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "project_build_and_compile_flags" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/diagnostics" }));
+    _ = builder.tests.group::<|tests|::ProjectBuildAndCompileFlagsTests::run>();
+}

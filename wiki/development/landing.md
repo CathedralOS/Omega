@@ -128,7 +128,7 @@ Keep roughly one draft PR per track instead of creating empty stubs that rot as
 | `track:1` | `source-to-psi` stages `05`–`06`, `psi/ir` | Lowered-form checker, ownership/loans, range contracts, termination, negative twins |
 | `track:2` | `source-to-psi` stages `01`–`03`, `source/library/`, `.omg` sweeps | Surface declarations, generics, static machines, operator/policy migrations |
 | `track:3` | `compiler/build`, `package-manager`, `compile_time_invocations`, `interpreter` | Early evaluation, Build capabilities/imports, embedding, entry roots, owned activations |
-| `track:4` | `psi-to-native`, `targets/`, `image-*`, native host runs | Provider handoff, calling plans/ABI, address exposure, native/Psi qualification |
+| `track:4` | `psi-to-code`, `targets/`, `image-*`, native host runs | Provider handoff, calling plans/ABI, address exposure, native/Psi qualification |
 
 Run host-pinned checks (Windows GUI, `windows_arm64` native runs) on matching
 hosts.

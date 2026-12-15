@@ -15,6 +15,7 @@ public data Branch [copy] {
     positive: u64;
     negative: u64;
     op: u8;
+    case_test: u32;
     left: Operand;
     right: Operand;
 }
@@ -165,13 +166,21 @@ machine comparison(
                         false -> comparison(program, typed, verdict, inner.value, yes, no)
                     }
                 },
+                op == |ir|::OP_CASE_TEST -> Branch {
+                        positive: yes,
+                        negative: no,
+                        op: op,
+                        case_test: condition as u32,
+                        ..
+                    },
                 op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE ->
                     Branch {
                         positive: yes,
                         negative: no,
                         op: op,
                         left: operand(program, typed, verdict, test.arg_a),
-                        right: operand(program, typed, verdict, test.arg_b)
+                        right: operand(program, typed, verdict, test.arg_b),
+                        ..
                     },
                 _ -> Branch { .. }
             }
@@ -257,6 +266,61 @@ public machine has_block(
 ) -> bool {
     let word: u64 = slot >> 6u64;
     word < set.words.length && (set.words[word] & (1u64 << (slot & 63u64))) != 0
+}
+
+// A positive edge proves the case of this exact SSA subject. Do not
+// reuse it on another load or through a mutable alias.
+public machine payload_test(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    branches: @[Branch],
+    positive: @BlockSet,
+    read: |ir|::LoweredInst
+) -> u32 {
+    let subject: u64 = read.arg_a as u64;
+    transition {
+        read.imm_u64 == 0 || subject == 0 || subject > program.insts.length -> 0,
+        _ -> {
+            let base: |ir|::LoweredInst = program.insts[subject - 1];
+            let local: u64 = base.arg_a as u64;
+            transition {
+                base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> 0,
+                local == 0 || local > program.locals.length || program.locals[local - 1].is_mutable -> 0,
+                |types|::type_kind(@typed.pool, base.type_id) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, base.type_id) != |types|::REF_ACCESS_SHARED ->
+                    0,
+                _ -> find(program, branches, positive, read, positive.limit)
+            }
+        }
+    }
+
+    machine find(
+        program: @|ir|::LoweredProgram,
+        branches: @[Branch],
+        positive: @BlockSet,
+        read: |ir|::LoweredInst,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || remaining > branches.length -> 0,
+            _ -> {
+                let index: u64 = remaining - 1;
+                let test: u32 = branches[index].case_test;
+                let slot: u64 = (test as u64) -| 1;
+                transition {
+                    test == 0 || slot >= program.insts.length || !has_block(positive, index) -> find(program, branches, positive, read, index),
+                    _ -> {
+                        let guard: |ir|::LoweredInst = program.insts[slot];
+                        match guard.arg_a == read.arg_a && guard.imm_u64 == read.imm_u64 {
+                            true -> test,
+                            false -> find(program, branches, positive, read, index)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine intersect(

@@ -364,7 +364,7 @@ For the reviewed Linux x86-64 console, use a proofs revision containing `PsiCons
   cd "$PROOFS/soundness/synchronization"
   timeout 60 lean -DwarningAsError=true --run PsiConstructionAdapterCheck.lean \
     "$OMEGA_LIBRARY_ROOT/system/build.omg" \
-    "$OMEGA/source-rust/subsystems/compiler/psi-to-native/targets/runtime-abi/src/descriptor_io.rs" </dev/null
+    "$OMEGA/source-rust/subsystems/compiler/psi-to-code/targets/runtime-abi/src/descriptor_io.rs" </dev/null
 )
 ```
 

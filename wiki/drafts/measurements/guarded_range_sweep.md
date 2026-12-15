@@ -7,7 +7,7 @@ This report and fixture leave production behavior unchanged.
 
 ## Test design
 
-The [fixture](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/range_sweep/main.omg)
+The [fixture](../../../source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/range_sweep/main.omg)
 contains nine groups of three functions. Every group has a guarded return,
 a direct implementation and a control that increases the cutoff by one.
 On the low path, `word < 2^k` forces `word >> k` to zero. For a nonzero
@@ -121,7 +121,7 @@ For each two-way batch alternate the execution order within pairs.
 For three-way runs cycle through all six orders four times.
 
 ```sh
-fixture=source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/range_sweep
+fixture=source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/range_sweep
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
 export CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_PROFILE_TEST_OPT_LEVEL=0
 timeout 1300 mbx build --locked -p omega --bin omega </dev/null
@@ -144,10 +144,10 @@ the emitted calls for each image. Do not assume offsets are stable.
 <summary>Experimental compiler patch for the measurement revision</summary>
 
 ```diff
-diff --git a/source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/if_convert.rs b/source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/if_convert.rs
+diff --git a/source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/if_convert.rs b/source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/if_convert.rs
 index e6d4d0ac9d5..9c5ece16ce5 100644
---- a/source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/if_convert.rs
-+++ b/source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/if_convert.rs
+--- a/source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/if_convert.rs
++++ b/source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/if_convert.rs
 @@ -1433,27 +1433,34 @@ fn return_source_on_path(
          })
      };

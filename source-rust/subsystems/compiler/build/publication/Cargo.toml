@@ -8,15 +8,15 @@ version.workspace = true
 path = "publication.rs"
 
 [dependencies]
-native-artifact = { path = "../../psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
+native-artifact = { path = "../../psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact" }
 platform-custody = { path = "../../../../foundation/filesystem" }
-published-runtime-input = { path = "../../psi-to-native/verification/runtime-publication" }
-target = { path = "../../psi-to-native/targets/target" }
+published-runtime-input = { path = "../../psi-to-code/verification/runtime-publication" }
+target = { path = "../../psi-to-code/targets/target" }
 terminal-codec = { path = "../../psi/artifact/codec" }
 psi-authorization = { path = "../../psi/artifact/authorization" }
-target-bound-proposal = { path = "../../psi-to-native/representations/target-bound-program/proposal" }
+target-bound-proposal = { path = "../../psi-to-code/representations/target-bound-program/proposal" }
 
 [dev-dependencies]
-image = { path = "../../psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image" }
-image-macho = { path = "../../psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho" }
-native-object = { path = "../../psi-to-native/representations/object-file" }
+image = { path = "../../psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image" }
+image-macho = { path = "../../psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-macho" }
+native-object = { path = "../../psi-to-code/representations/object-file" }

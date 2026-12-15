@@ -259,7 +259,7 @@ arguments.
 At revision `e500217a3254`,
 [the source entry checker](../../../source-rust/subsystems/compiler/source-to-psi/driver/compile_product/entry_shapes.rs)
 and the
-[native signature checker](../../../source-rust/subsystems/compiler/psi-to-native/representations/program-entry-contracts/entry_signature.rs)
+[native signature checker](../../../source-rust/subsystems/compiler/psi-to-code/representations/program-entry-contracts/entry_signature.rs)
 only distinguish parameterless entries from image-plus-storage entries. To
 generalize, derive visible parameters from the selected entry declaration and
 supply each at launch while preserving the parameterless hosted entry. Changing

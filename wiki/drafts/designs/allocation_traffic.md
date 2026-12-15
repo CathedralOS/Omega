@@ -37,7 +37,7 @@ Use a fresh `OMEGA_ALLOCATION_DIR` per build. Within an output body, `machine` i
 
 The allocator can discard a better emitted score before the driver sees it.
 On base `05a3a342f595` with the measurement changes above, I built all eight
-subsets of the three recovery rules for [masked search](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/tests/fixtures/allocation_recovery/positive/masked_cut_9/build.omg).
+subsets of the three recovery rules for [masked search](../../../source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/tests/fixtures/allocation_recovery/positive/masked_cut_9/build.omg).
 All eight executables exited zero. The rows group byte-identical images.
 A denotes `AdvancedSpillRecovery`, R denotes `RematerializationAlternatives`
 and S denotes `SimultaneousObstructionCoverage`.
@@ -52,7 +52,7 @@ and S denotes `SimultaneousObstructionCoverage`.
 Spill bytes sum the final traffic rows with zero unresolved addresses.
 The weighted values describe machine 1, the only spilling machine. The
 ordinary values come from the paired ordinary probes. The [emitted
-score](../../../source-rust/subsystems/compiler/psi-to-native/optimization_inventory.md) weights spans,
+score](../../../source-rust/subsystems/compiler/psi-to-code/optimization_inventory.md) weights spans,
 loads, stores and critical path by 4, 2, 4 and 1 respectively.
 
 With all three rules, the candidate trial scored A at 96 bytes and 407
@@ -77,7 +77,7 @@ omitted rule. Use a fresh cache and output directory each time.
 ```sh
 export CARGO_PROFILE_DEV_OPT_LEVEL=0
 timeout 900 mbx build --locked -p omega --bin omega -p selected-instructions-to-bound-framed-machine --features selected-instructions-to-bound-framed-machine/allocation-research </dev/null
-fixture=source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/tests/fixtures/allocation_recovery/positive/masked_cut_9/build.omg
+fixture=source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/tests/fixtures/allocation_recovery/positive/masked_cut_9/build.omg
 run_dir=$(mktemp -d)
 export OMEGA_LIBRARY_ROOT="$PWD/source/library" OMEGA_CACHE_DIR="$run_dir/cache"
 OMEGA_ALLOCATION_DIR="$run_dir" timeout 150 "${CARGO_TARGET_DIR:-target}/debug/omega" build --target linux_x86_64 --timings-tsv --build-dir "$run_dir/out" "$fixture" </dev/null 2>"$run_dir/stderr"
@@ -114,7 +114,7 @@ pairs ran faster. Its timing is inconclusive. These samples cover native
 emission in development builds only. They do not establish a release
 speedup, an end-to-end build speedup or a change in application latency.
 
-For the second fixture, copy [delayed reduction](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/pressure_order/positive/delayed/build.omg)
+For the second fixture, copy [delayed reduction](../../../source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/pressure_order/positive/delayed/build.omg)
 and its adjacent `main.omg` to a temporary directory. Add
 `Optimizations::enable(@mutable builder.optimizations, Optimization::AdvancedSpillRecovery);`
 before `Optimizations::emit_report`. Run the capture command above with
@@ -143,4 +143,4 @@ For example, `W7 R42 R7` needs one store and two reads under immediate write-thr
 
 `windows` counts nonempty windows. `unsupported_windows` counts windows longer than 256 requests. Only solved windows contribute to `model_stores`, `model_reloads`, `opt_stores` and `opt_reloads`. Multiply the difference in total transfers by eight for the modeled byte gap. `gaps.csv` records every strict improvement with a replayable request stream, using the spill slot's register ID after each W or R. These are opportunities in a projection. Only an independent build and execution comparison can demonstrate a saving in the final program.
 
-Run `mbx test -p selected-instructions-to-bound-framed-machine --features allocation-research --lib traffic::` with a bounded timeout and closed stdin. The [regression fixture](../../../source-rust/subsystems/compiler/psi-to-native/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/tests/fixtures/allocation_traffic/positive/dirty_bypass/gaps.csv) uses the same format as the captured window archive.
+Run `mbx test -p selected-instructions-to-bound-framed-machine --features allocation-research --lib traffic::` with a bounded timeout and closed stdin. The [regression fixture](../../../source-rust/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/tests/fixtures/allocation_traffic/positive/dirty_bypass/gaps.csv) uses the same format as the captured window archive.

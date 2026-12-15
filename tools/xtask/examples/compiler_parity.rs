@@ -117,8 +117,11 @@ fn main() {
                 result.status.success()
             } else {
                 result.status.code() == Some(1)
-                    && (diagnostic.contains("cannot prove ensures contract")
-                        || diagnostic.contains("CHECK_REFUSAL_POSTCONDITION"))
+                    && if index == 0 {
+                        diagnostic.contains("cannot prove ensures contract")
+                    } else {
+                        diagnostic.contains("CHECK_REFUSAL_POSTCONDITION")
+                    }
             };
             if !ok {
                 failures += 1;

@@ -861,6 +861,16 @@ machine path_has_prefix_loop(
     }
 }
 
+// path_append stops at the last representable segment. A copy must
+// never collapse two distinct leaves onto that truncated prefix.
+machine fits_at_destination(
+    path: PathKey,
+    source: PathKey,
+    destination: PathKey
+) -> bool {
+    (destination.len as u64) + ((path.len as u64) -| (source.len as u64)) <= MAX_PATH_DEPTH
+}
+
 machine path_append_suffix_loop(
     dst_base: PathKey,
     full: PathKey,
@@ -897,10 +907,167 @@ machine copy_subtree_cells_loop(
                 true -> {
                     let plen: u64 = src_prefix.len as u64;
                     let new_path: PathKey = path_append_suffix_loop(dst_prefix, cell.path, plen);
-                    match cell_set(vm, dst_root, new_path, cell.val) {
+                    match fits_at_destination(cell.path, src_prefix, dst_prefix) && cell_set(vm, dst_root, new_path, cell.val) {
                         false -> false,
                         true -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, idx + 1u64, orig_count)
                     }
+                }
+            }
+        }
+    }
+}
+
+// StoreStructuralField replaces the selected subtree. A case change can
+// leave fields that have no counterpart in the new payload. Retire those
+// rows before copying, without disturbing siblings or the borrowed bytes.
+public machine store_payload(
+    vm: @mutable InterpreterState,
+    src_root: u64,
+    src_prefix: PathKey,
+    dst_root: u64,
+    dst_prefix: PathKey,
+    replace: bool
+) -> bool {
+    transition {
+        src_root == 0 || dst_root == 0 || (src_prefix.len as u64) > MAX_PATH_DEPTH || (dst_prefix.len as u64) > MAX_PATH_DEPTH -> false,
+        src_root == dst_root && path_equal(src_prefix, dst_prefix) -> replace,
+        src_root == dst_root && (has_prefix(src_prefix, dst_prefix) || has_prefix(dst_prefix, src_prefix)) -> false,
+        vm.cell_count > MAX_LEAF_CELLS || vm.case_count > MAX_CASE_CELLS || vm.byte_field_count > MAX_BYTE_FIELDS -> false,
+        _ -> {
+            let cells: u64 = vm.cell_count;
+            let cases: u64 = vm.case_count;
+            let views: u64 = vm.byte_field_count;
+            prepare_cells(vm, dst_root, dst_prefix, replace, 0, 0, cells) && prepare_cases(vm, dst_root, dst_prefix, replace, 0, 0, cases) && prepare_views(
+                vm,
+                dst_root,
+                dst_prefix,
+                replace,
+                0,
+                0,
+                views
+            ) && copy_payload(vm, src_root, src_prefix, dst_root, dst_prefix)
+        }
+    }
+}
+
+machine has_prefix(
+    path: PathKey,
+    prefix: PathKey
+) -> bool {
+    path.len >= prefix.len && path_has_prefix_loop(path, prefix, 0)
+}
+
+machine prepare_cells(
+    vm: @mutable InterpreterState,
+    root: u64,
+    prefix: PathKey,
+    replace: bool,
+    cursor: u64,
+    kept: u64,
+    count: u64
+) -> bool
+    requires kept <= cursor && cursor <= count && count <= MAX_LEAF_CELLS
+    terminates by count - cursor
+{
+    transition cursor >= count {
+        true -> {
+            vm.cell_count = kept;
+            true
+        },
+        false -> {
+            let row: LeafCell = vm.cells[cursor];
+            transition row.root_id == root && has_prefix(row.path, prefix) {
+                true ->
+                    match replace {
+                        false -> false,
+                        true -> prepare_cells(vm, root, prefix, replace, cursor + 1, kept, count)
+                    },
+                false -> {
+                    match kept < cursor {
+                        true -> {
+                            vm.cells[kept] = row;
+                        },
+                        false -> {}
+                    };
+                    prepare_cells(vm, root, prefix, replace, cursor + 1, kept + 1, count)
+                }
+            }
+        }
+    }
+}
+
+machine prepare_cases(
+    vm: @mutable InterpreterState,
+    root: u64,
+    prefix: PathKey,
+    replace: bool,
+    cursor: u64,
+    kept: u64,
+    count: u64
+) -> bool
+    requires kept <= cursor && cursor <= count && count <= MAX_CASE_CELLS
+    terminates by count - cursor
+{
+    transition cursor >= count {
+        true -> {
+            vm.case_count = kept;
+            true
+        },
+        false -> {
+            let row: CaseCell = vm.cases[cursor];
+            transition row.root_id == root && has_prefix(row.path, prefix) {
+                true ->
+                    match replace {
+                        false -> false,
+                        true -> prepare_cases(vm, root, prefix, replace, cursor + 1, kept, count)
+                    },
+                false -> {
+                    match kept < cursor {
+                        true -> {
+                            vm.cases[kept] = row;
+                        },
+                        false -> {}
+                    };
+                    prepare_cases(vm, root, prefix, replace, cursor + 1, kept + 1, count)
+                }
+            }
+        }
+    }
+}
+
+machine prepare_views(
+    vm: @mutable InterpreterState,
+    root: u64,
+    prefix: PathKey,
+    replace: bool,
+    cursor: u64,
+    kept: u64,
+    count: u64
+) -> bool
+    requires kept <= cursor && cursor <= count && count <= MAX_BYTE_FIELDS
+    terminates by count - cursor
+{
+    transition cursor >= count {
+        true -> {
+            vm.byte_field_count = kept;
+            true
+        },
+        false -> {
+            let row: ByteFieldCell = vm.byte_fields[cursor];
+            transition row.root_id == root && has_prefix(row.path, prefix) {
+                true ->
+                    match replace {
+                        false -> false,
+                        true -> prepare_views(vm, root, prefix, replace, cursor + 1, kept, count)
+                    },
+                false -> {
+                    match kept < cursor {
+                        true -> {
+                            vm.byte_fields[kept] = row;
+                        },
+                        false -> {}
+                    };
+                    prepare_views(vm, root, prefix, replace, cursor + 1, kept + 1, count)
                 }
             }
         }
@@ -982,7 +1149,7 @@ machine copy_subtree_cases_loop(
                 true -> {
                     let plen: u64 = src_prefix.len as u64;
                     let new_path: PathKey = path_append_suffix_loop(dst_prefix, entry.path, plen);
-                    match case_set(vm, dst_root, new_path, entry.case_id) {
+                    match fits_at_destination(entry.path, src_prefix, dst_prefix) && case_set(vm, dst_root, new_path, entry.case_id) {
                         false -> false,
                         true -> copy_subtree_cases_loop(vm, src_root, src_prefix, dst_root, dst_prefix, idx + 1u64, orig_count)
                     }
@@ -2531,7 +2698,7 @@ machine copy_subtree_byte_fields_loop(
                 true -> {
                     let prefix_length: u64 = src_prefix.len as u64;
                     let target_path: PathKey = path_append_suffix_loop(dst_prefix, entry.path, prefix_length);
-                    match byte_field_set(vm, dst_root, target_path, entry.binding) {
+                    match fits_at_destination(entry.path, src_prefix, dst_prefix) && byte_field_set(vm, dst_root, target_path, entry.binding) {
                         false -> false,
                         true -> copy_subtree_byte_fields_loop(vm, src_root, src_prefix, dst_root, dst_prefix, cursor + 1u64, original_count)
                     }

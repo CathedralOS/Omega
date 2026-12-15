@@ -12,13 +12,13 @@ test-support = ["dep:native-compiler", "native-compiler/test-support", "dep:targ
 path = "native_sponsor.rs"
 
 [dependencies]
-native-compiler = { path = "../../../compiler/psi-to-native", optional = true }
-target = { path = "../../../compiler/psi-to-native/targets/target", optional = true }
+native-compiler = { path = "../../../compiler/psi-to-code", optional = true }
+target = { path = "../../../compiler/psi-to-code/targets/target", optional = true }
 bounded-process = { path = "../../../../foundation/bounded-process" }
-calling-conventions = { path = "../../../compiler/psi-to-native/targets/calling-conventions" }
-image-emission = { path = "../../../compiler/psi-to-native/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission" }
+calling-conventions = { path = "../../../compiler/psi-to-code/targets/calling-conventions" }
+image-emission = { path = "../../../compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-emission" }
 native-provider-runtime = { path = "../native-worker" }
 
 [dev-dependencies]
-native-compiler = { path = "../../../compiler/psi-to-native", features = ["test-support"] }
-target = { path = "../../../compiler/psi-to-native/targets/target" }
+native-compiler = { path = "../../../compiler/psi-to-code", features = ["test-support"] }
+target = { path = "../../../compiler/psi-to-code/targets/target" }
