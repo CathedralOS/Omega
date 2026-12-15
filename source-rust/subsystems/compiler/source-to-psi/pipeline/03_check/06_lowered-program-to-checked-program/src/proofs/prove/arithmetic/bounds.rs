@@ -1425,6 +1425,25 @@ impl<'a> Prover<'a> {
             }
         };
         let mut best = self.definition(axiom, subject, integer, expression, direction);
+        // Independent operand bounds can overlap even when the operands are
+        // strictly ordered. Keep 0 < result as a literal lower bound so later
+        // operations can use it just like a strict comparison in the source.
+        if direction == Direction::Lower
+            && matches!(expression, ScalarTerm::ExactIntegerSubtract { .. })
+        {
+            let zero = BoundLiteral::from(integer.zero());
+            if let Some(one) = zero.stepped(integer, direction)
+                && best
+                    .as_ref()
+                    .is_none_or(|bound| direction.prefers(one.compare(integer, &bound.literal)))
+                && let Some(origin) = zero.scalar(integer)
+                && let Some(proof) =
+                    self.positive_difference(&Proposition::LessThan(origin, subject.clone()))
+            {
+                let lower = finish_order_bound(subject, integer, direction, proof, zero, Some(one));
+                merge(&mut best, lower);
+            }
+        }
         if !is_bare_scalar(expression) {
             let landed = (|| {
                 let expr_bound = self.landed_expression_bound(expression, integer, direction)?;
