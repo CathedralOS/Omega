@@ -684,3 +684,120 @@ public machine test_pair_memory_aliasing_and_bounds_fail_closed(
     require_true(!|pm|::pair_kind_is_enabled(99u8, all_caps));
     require_true(|pm|::pair_kind_is_enabled(|pm|::PAIR_PACKED_STORE128, all_caps));
 }
+
+public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fail_closed(
+    bufs: @mutable TestBufs
+)
+    satisfies PairMemoryTests::run
+    crashes? Trap
+{
+    _ = clear_bufs(bufs);
+    // 72 vregs (> 64) and 70 reverse-ordered insts (> 64):
+    // insts[69] seeds v0 = (local slot 1, offset 8); insts[0..69] derive v69 <- ... <- v0 (+8 each => v69 offset 560).
+    mutable insts: [|pm|::InstRec; 70];
+    fill_reverse_local_insts(@mutable insts[..], 0u64);
+    insts[69u64] = |pm|::InstRec {
+        id: 70u32,
+        kind: |pm|::IK_FRAME_ADDRESS,
+        op0: 0u32,
+        op1: |pm|::NONE_U32,
+        op2: |pm|::NONE_U32,
+        op_count: 1u8,
+        op0_reads: 0u8,
+        op0_writes: 1u8,
+        op1_reads: 0u8,
+        op1_writes: 0u8,
+        byte_offset: 8u32,
+        access_width: 0u32,
+        slot_kind: |pm|::SLOT_LOCAL,
+        slot_id: 1u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    let non_escaping: [u8; 2] = [0u8, 1u8];
+    mutable multi_def: [u8; 72];
+    multi_def[71u64] = 1u8;
+    mutable global_kind: [u8; 72];
+    mutable global_id: [u32; 72];
+    mutable global_off: [u32; 72];
+    mutable worklist: [u64; 72];
+    mutable edge_counts: [u64; 72];
+    edge_counts[0u64] = 99u64;
+    mutable edge_offsets: [u64; 73];
+    mutable write_cursors: [u64; 72];
+    mutable edge_dsts: [u64; 70];
+    mutable edge_deltas: [u32; 70];
+
+    require_true(|pp|::collect_global_non_escaping_local_ptrs_with_scratch(
+        @insts[..],
+        70u64,
+        @non_escaping[..],
+        @multi_def[..],
+        @mutable global_kind[..],
+        @mutable global_id[..],
+        @mutable global_off[..],
+        @mutable worklist[..],
+        @mutable edge_counts[..],
+        @mutable edge_offsets[..],
+        @mutable write_cursors[..],
+        @mutable edge_dsts[..],
+        @mutable edge_deltas[..]
+    ));
+    require_true(global_kind[0u64] == |pm|::SLOT_LOCAL && global_id[0u64] == 1u32 && global_off[0u64] == 8u32);
+    require_true(global_kind[69u64] == |pm|::SLOT_LOCAL && global_id[69u64] == 1u32 && global_off[69u64] == 560u32);
+    require_true(global_kind[71u64] == |pm|::SLOT_NONE);
+
+    // Undersized scratch fails closed (returns false and leaves outputs cleared).
+    mutable tiny_wl: [u64; 4];
+    require_true(!|pp|::collect_global_non_escaping_local_ptrs_with_scratch(
+        @insts[..],
+        70u64,
+        @non_escaping[..],
+        @multi_def[..],
+        @mutable global_kind[..],
+        @mutable global_id[..],
+        @mutable global_off[..],
+        @mutable tiny_wl[..],
+        @mutable edge_counts[..],
+        @mutable edge_offsets[..],
+        @mutable write_cursors[..],
+        @mutable edge_dsts[..],
+        @mutable edge_deltas[..]
+    ));
+    require_true(global_kind[0u64] == |pm|::SLOT_NONE && global_kind[69u64] == |pm|::SLOT_NONE);
+
+    machine fill_reverse_local_insts(
+        buf: @mutable [|pm|::InstRec],
+        i: u64
+    )
+        requires buf.length == 70u64 && i <= 69u64
+        terminates by 69u64 - i
+    {
+        transition i < 69u64 {
+            false -> {},
+            true -> {
+                let src: u64 = 68u64 - i;
+                buf[i] = |pm|::InstRec {
+                    id: (i + 1u64) as u32,
+                    kind: |pm|::IK_ADDRESS_OFFSET,
+                    op0: src as u32,
+                    op1: (src + 1u64) as u32,
+                    op2: |pm|::NONE_U32,
+                    op_count: 2u8,
+                    op0_reads: 1u8,
+                    op0_writes: 0u8,
+                    op1_reads: 0u8,
+                    op1_writes: 1u8,
+                    byte_offset: 8u32,
+                    access_width: 0u32,
+                    slot_kind: |pm|::SLOT_NONE,
+                    slot_id: 0u32,
+                    is_protected: 0u8,
+                    has_disqualifying_attr: 0u8
+                };
+                fill_reverse_local_insts(buf, i + 1u64)
+            }
+        }
+    }
+}
+
