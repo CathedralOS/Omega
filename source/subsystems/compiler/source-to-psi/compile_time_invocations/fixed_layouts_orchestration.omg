@@ -1,0 +1,445 @@
+// Fixed-layout inventory, schema construction, placement callback closure,
+// bit-span disjointness, recast storage traversal, and alignment/tag/depth
+// validation.
+// Composes four canonical subpackages:
+//   - compiler_compile_time_fixed_layouts_inventory
+//   - compiler_compile_time_fixed_layouts_schema
+//   - compiler_compile_time_fixed_layouts_placements
+//   - compiler_compile_time_fixed_layouts_recasts
+
+use {compiler_compile_time_fixed_layouts_inventory}/fixed_layouts_inventory.omg as layout_inv_pkg;
+use {compiler_compile_time_fixed_layouts_schema}/schema.omg as layout_schema_pkg;
+use {compiler_compile_time_fixed_layouts_placements}/placements.omg as layout_place_pkg;
+use {compiler_compile_time_fixed_layouts_recasts}/recasts.omg as layout_recast_pkg;
+use refusals.omg as ref;
+
+public const MAX_REFLECTION_DEPTH_CAP: u64 = 64u64;
+
+public data FixedLayoutGeometryContract [copy] {
+    record_size: u64;
+    record_alignment: u64;
+    is_tagged_sum: bool;
+    tag_offset: u64;
+    tag_width_bytes: u64;
+    case_count: u64;
+    reflection_depth: u64;
+    max_reflection_depth: u64;
+    expected_layout_identity: u64;
+    expected_semantic_identity: u64;
+    install_target_id: u32;
+    bit_container_offset: u64;
+    bit_container_width: u64;
+    bit_fragment_width: u64;
+}
+
+public data FixedLayoutsPipelineOutcome [copy] {
+    refusal: |ref|::CtiRefusal;
+    install_status: u8;
+    schema_field_count: u64;
+    schema_case_count: u64;
+    matched_site_count: u64;
+    closed_group_count: u64;
+    closed_plan_count: u64;
+    schema_recast_count: u64;
+    walker_recast_count: u64;
+}
+
+machine empty_layouts_outcome(
+    refusal: |ref|::CtiRefusal
+) -> FixedLayoutsPipelineOutcome
+    reaches none
+{
+    FixedLayoutsPipelineOutcome {
+        refusal: refusal,
+        install_status: 0u8,
+        schema_field_count: 0u64,
+        schema_case_count: 0u64,
+        matched_site_count: 0u64,
+        closed_group_count: 0u64,
+        closed_plan_count: 0u64,
+        schema_recast_count: 0u64,
+        walker_recast_count: 0u64
+    }
+}
+
+public machine is_power_of_two_u64(
+    alignment: u64
+) -> bool
+    ensures !result || alignment > 0u64
+    reaches none
+{
+    transition alignment == 0u64 {
+        true -> false,
+        false -> (alignment & (alignment - 1u64)) == 0u64
+    }
+}
+
+machine tag_width_capacity_sufficient(
+    tag_width_bytes: u64,
+    case_count: u64
+) -> bool
+    reaches none
+{
+    transition tag_width_bytes {
+        1u64 -> case_count <= 256u64,
+        2u64 -> case_count <= 65536u64,
+        4u64 -> case_count <= 4294967296u64,
+        8u64 -> true,
+        _ -> false
+    }
+}
+
+machine validate_geometry_contract(
+    contract: FixedLayoutGeometryContract
+) -> |ref|::CtiRefusal
+    reaches none
+{
+    // 1. Reflection depth bound (must not exceed configured cap or canonical DEPTH_LIMIT = 64).
+    transition contract.reflection_depth > contract.max_reflection_depth || contract.max_reflection_depth > MAX_REFLECTION_DEPTH_CAP {
+        true -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_REFLECTION_DEPTH_EXCEEDED, 0u8, contract.reflection_depth),
+        false -> {
+            // 2. Record alignment must be a non-zero power of two and divide record_size.
+            transition contract.record_alignment > 0u64 && is_power_of_two_u64(contract.record_alignment) {
+                false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_ALIGNMENT_INVALID, 1u8, contract.record_alignment),
+                true -> {
+                    transition (contract.record_size % contract.record_alignment) == 0u64 {
+                        false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_ALIGNMENT_INVALID, 2u8, contract.record_size),
+                        true -> {
+                            // 3. For tagged sums, validate tag width (1/2/4/8), alignment, bounds, and case count capacity.
+                            transition contract.is_tagged_sum {
+                                false -> |ref|::refusal_ok(),
+                                true -> {
+                                    let valid_width: bool = contract.tag_width_bytes == 1u64 || contract.tag_width_bytes == 2u64 || contract.tag_width_bytes == 4u64
+                                        || contract.tag_width_bytes == 8u64;
+                                    transition contract.tag_width_bytes > 0u64 && valid_width {
+                                        false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_TAG_INVALID, 1u8, contract.tag_width_bytes),
+                                        true -> {
+                                            let aligned_tag: bool = (contract.tag_offset % contract.tag_width_bytes) == 0u64;
+                                            let in_bounds: bool = contract.tag_offset <= contract.record_size && contract.tag_width_bytes <= contract.record_size - contract.tag_offset;
+                                            let fits_cases: bool = tag_width_capacity_sufficient(contract.tag_width_bytes, contract.case_count);
+                                            transition aligned_tag && in_bounds && fits_cases {
+                                                false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_TAG_INVALID, 2u8, contract.tag_offset),
+                                                true -> |ref|::refusal_ok()
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_schema_field_alignments(
+    fields: @[|layout_schema_pkg|::CheckedSchemaField],
+    field_index: u64,
+    field_count: u64,
+    record_alignment: u64
+) -> |ref|::CtiRefusal
+    requires field_index <= field_count && field_count <= fields.length
+    terminates by field_count - field_index
+    reaches none
+{
+    transition field_index < field_count {
+        false -> |ref|::refusal_ok(),
+        true -> {
+            let field_align: u64 = fields[field_index].align;
+            transition is_power_of_two_u64(field_align) && field_align <= record_alignment {
+                false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_ALIGNMENT_INVALID, 3u8, field_index),
+                true -> check_schema_field_alignments(fields, field_index + 1u64, field_count, record_alignment)
+            }
+        }
+    }
+}
+
+machine copy_bit_spans(
+    source_spans: @[|layout_place_pkg|::BitSpanRow],
+    destination_spans: @mutable [|layout_place_pkg|::BitSpanRow; 32],
+    span_index: u64,
+    span_count: u64
+)
+    requires span_index <= span_count && span_count <= source_spans.length && span_count <= 32u64
+    terminates by span_count - span_index
+    reaches none
+{
+    transition span_index < span_count {
+        false -> {},
+        true -> {
+            destination_spans[span_index] = source_spans[span_index];
+            copy_bit_spans(source_spans, destination_spans, span_index + 1u64, span_count)
+        }
+    }
+}
+
+// Execute end-to-end fixed-layout geometry contract checks, inventory scope
+// facts & target installation, checked schema encoding, placement callback
+// closure & bit-span disjointness, and recast storage agreement.
+public machine orchestrate_fixed_layouts(
+    geometry_contract: FixedLayoutGeometryContract,
+    constrained_nodes: @[|layout_inv_pkg|::ConstrainedTypeNode],
+    target_scopes: @[|layout_inv_pkg|::TargetScopeRow],
+    existing_layouts: @[|layout_inv_pkg|::ExistingLayoutRow],
+    installed_targets: @[u32],
+    schema_input_fields: @[|layout_schema_pkg|::InputSchemaField],
+    schema_input_cases: @[|layout_schema_pkg|::InputSchemaCase],
+    schema_case_payload_fields: @[|layout_schema_pkg|::InputSchemaField],
+    schema_case_retired: @[u64],
+    schema_top_retired: @[u64],
+    emitted_calls: @[|layout_place_pkg|::EmittedCallRow],
+    source_calls: @[|layout_place_pkg|::SourceCallRow],
+    raw_field_plan: |layout_place_pkg|::RawFieldPlanInput,
+    placement_receipts: @[|layout_place_pkg|::ReceiptRow],
+    bit_spans: @[|layout_place_pkg|::BitSpanRow],
+    schema_recast_nodes: @[|layout_schema_pkg|::TypeRefNode],
+    schema_recast_members: @[|layout_schema_pkg|::DataMemberRef],
+    schema_recast_root: u64,
+    walker_recast_nodes: @[|layout_recast_pkg|::TypeRefNode],
+    walker_recast_members: @[|layout_recast_pkg|::MemberField],
+    walker_recast_root: u32
+) -> FixedLayoutsPipelineOutcome
+    reaches none
+{
+    // 1. Validate alignment, tagged-sum tag, and reflection depth contracts.
+    let geom_refusal: |ref|::CtiRefusal = validate_geometry_contract(geometry_contract);
+    transition |ref|::refusal_is_ok(geom_refusal) {
+        false -> empty_layouts_outcome(geom_refusal),
+        true -> {
+            // 2. Validate target scope facts and target layout installation policy.
+            _ = |layout_inv_pkg|::has_access_policy_domain(constrained_nodes, 0u64);
+            let scope_status: u8 = |layout_inv_pkg|::validate_scope_facts(target_scopes);
+            transition scope_status == |layout_inv_pkg|::SCOPE_OK {
+                false -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_SCOPE_FACTS_INVALID, scope_status, 0u64)),
+                true -> {
+                    _ = |layout_inv_pkg|::any_scope_requests_geometry(target_scopes);
+                    let install_decision: |layout_inv_pkg|::InstallDecision = |layout_inv_pkg|::select_target_layout_install(
+                        existing_layouts,
+                        installed_targets,
+                        geometry_contract.expected_layout_identity,
+                        geometry_contract.install_target_id
+                    );
+                    transition install_decision.status == |layout_inv_pkg|::INSTALL_NEW || install_decision.status == |layout_inv_pkg|::INSTALL_EXTEND {
+                        false ->
+                            empty_layouts_outcome(|ref|::refusal_with_detail(
+                                |ref|::CTI_ERR_LAYOUT_INSTALL_CONFLICT,
+                                install_decision.status,
+                                install_decision.layout_index
+                            )),
+                        true -> {
+                            // 3. Build checked fixed-layout schema and verify field alignments.
+                            mutable out_fields: [|layout_schema_pkg|::CheckedSchemaField; 64] = zero_value::<[|layout_schema_pkg|::CheckedSchemaField; 64]>();
+                            mutable out_field_retirements: [u64; 64] = zero_value::<[u64; 64]>();
+                            mutable out_case_headers: [|layout_schema_pkg|::CheckedSchemaCaseHeader; 32] = zero_value::<[|layout_schema_pkg|::CheckedSchemaCaseHeader; 32]>();
+                            mutable out_case_payloads: [|layout_schema_pkg|::CheckedSchemaField; 1024] = zero_value::<[|layout_schema_pkg|::CheckedSchemaField; 1024]>();
+                            mutable out_case_retirements: [u64; 1024] = zero_value::<[u64; 1024]>();
+                            mutable out_top_case_retirements: [u64; 32] = zero_value::<[u64; 32]>();
+                            let schema_summary: |layout_schema_pkg|::CheckedSchemaSummary = |layout_schema_pkg|::build_checked_schema(
+                                schema_input_fields,
+                                schema_input_cases,
+                                schema_case_payload_fields,
+                                schema_case_retired,
+                                schema_top_retired,
+                                @mutable out_fields[..],
+                                @mutable out_field_retirements[..],
+                                @mutable out_case_headers[..],
+                                @mutable out_case_payloads[..],
+                                @mutable out_case_retirements[..],
+                                @mutable out_top_case_retirements[..]
+                            );
+                            transition schema_summary.status == |layout_schema_pkg|::SCHEMA_OK && schema_summary.field_count <= 64u64 {
+                                false ->
+                                    empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_SCHEMA_BUILD_FAILED, schema_summary.status, 0u64)),
+                                true -> {
+                                    let field_align_refusal: |ref|::CtiRefusal = check_schema_field_alignments(
+                                        @out_fields[..],
+                                        0u64,
+                                        schema_summary.field_count,
+                                        geometry_contract.record_alignment
+                                    );
+                                    transition |ref|::refusal_is_ok(field_align_refusal) {
+                                        false -> empty_layouts_outcome(field_align_refusal),
+                                        true ->
+                                            orchestrate_placements_and_recasts(
+                                                geometry_contract,
+                                                install_decision.status,
+                                                schema_summary.field_count,
+                                                schema_summary.case_count,
+                                                emitted_calls,
+                                                source_calls,
+                                                raw_field_plan,
+                                                placement_receipts,
+                                                bit_spans,
+                                                schema_recast_nodes,
+                                                schema_recast_members,
+                                                schema_recast_root,
+                                                walker_recast_nodes,
+                                                walker_recast_members,
+                                                walker_recast_root
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine orchestrate_placements_and_recasts(
+    geometry_contract: FixedLayoutGeometryContract,
+    install_status: u8,
+    schema_field_count: u64,
+    schema_case_count: u64,
+    emitted_calls: @[|layout_place_pkg|::EmittedCallRow],
+    source_calls: @[|layout_place_pkg|::SourceCallRow],
+    raw_field_plan: |layout_place_pkg|::RawFieldPlanInput,
+    placement_receipts: @[|layout_place_pkg|::ReceiptRow],
+    bit_spans: @[|layout_place_pkg|::BitSpanRow],
+    schema_recast_nodes: @[|layout_schema_pkg|::TypeRefNode],
+    schema_recast_members: @[|layout_schema_pkg|::DataMemberRef],
+    schema_recast_root: u64,
+    walker_recast_nodes: @[|layout_recast_pkg|::TypeRefNode],
+    walker_recast_members: @[|layout_recast_pkg|::MemberField],
+    walker_recast_root: u32
+) -> FixedLayoutsPipelineOutcome
+    reaches none
+{
+    // 4. Match placement sites, decode field plan, group & close receipts, and verify bit-container & disjointness.
+    mutable matched_sites: [|layout_place_pkg|::MatchedSiteRow; 16] = zero_value::<[|layout_place_pkg|::MatchedSiteRow; 16]>();
+    let match_outcome: |layout_place_pkg|::MatchSitesOutcome = |layout_place_pkg|::match_executed_sites(emitted_calls, source_calls, @mutable matched_sites[..]);
+    transition match_outcome.error == |layout_place_pkg|::CALLBACK_OK {
+        false -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_PLACEMENT_SITE_FAILED, match_outcome.error, 0u64)),
+        true -> {
+            let decode_outcome: |layout_place_pkg|::DecodePlanOutcome = |layout_place_pkg|::decode_field_plan(raw_field_plan);
+            transition decode_outcome.error == |layout_place_pkg|::CALLBACK_OK {
+                false -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_PLACEMENT_PLAN_FAILED, decode_outcome.error, 0u64)),
+                true -> {
+                    mutable closed_groups: [|layout_place_pkg|::ClosedSlotGroup; 16] = zero_value::<[|layout_place_pkg|::ClosedSlotGroup; 16]>();
+                    mutable closed_plans: [|layout_place_pkg|::FieldLayoutPlan; 32] = zero_value::<[|layout_place_pkg|::FieldLayoutPlan; 32]>();
+                    let close_outcome: |layout_place_pkg|::CloseReceiptsOutcome = |layout_place_pkg|::group_and_close_receipts(
+                        placement_receipts,
+                        geometry_contract.expected_layout_identity,
+                        geometry_contract.expected_semantic_identity,
+                        @mutable closed_groups[..],
+                        @mutable closed_plans[..]
+                    );
+                    transition close_outcome.error == |layout_place_pkg|::CALLBACK_OK {
+                        false -> empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_PLACEMENT_RECEIPT_FAILED, close_outcome.error, 0u64)),
+                        true -> {
+                            let container_status: u8 = |layout_place_pkg|::validate_bit_fragment_container(
+                                geometry_contract.bit_container_offset,
+                                geometry_contract.bit_container_width,
+                                geometry_contract.bit_fragment_width,
+                                geometry_contract.record_size
+                            );
+                            transition container_status == |layout_place_pkg|::CALLBACK_OK {
+                                false ->
+                                    empty_layouts_outcome(|ref|::refusal_with_detail(
+                                        |ref|::CTI_ERR_LAYOUT_PLACEMENT_CONTAINER_INVALID,
+                                        container_status,
+                                        geometry_contract.bit_container_offset
+                                    )),
+                                true -> {
+                                    transition bit_spans.length <= 32u64 {
+                                        false ->
+                                            empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP, 1u8, bit_spans.length)),
+                                        true -> {
+                                            mutable working_spans: [|layout_place_pkg|::BitSpanRow; 32] = zero_value::<[|layout_place_pkg|::BitSpanRow; 32]>();
+                                            copy_bit_spans(bit_spans, @mutable working_spans, 0u64, bit_spans.length);
+                                            let span_status: u8 = |layout_place_pkg|::validate_bit_span_disjointness(
+                                                @mutable working_spans[..],
+                                                bit_spans.length
+                                            );
+                                            transition span_status == |layout_place_pkg|::CALLBACK_OK {
+                                                false ->
+                                                    empty_layouts_outcome(|ref|::refusal_with_detail(
+                                                        |ref|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP,
+                                                        span_status,
+                                                        bit_spans.length
+                                                    )),
+                                                true -> {
+                                                    // 5. Cross-check recast storage collection between schema walker and recast walker.
+                                                    mutable schema_pending: [u64; 32] = zero_value::<[u64; 32]>();
+                                                    mutable schema_visited: [|layout_schema_pkg|::VisitedTypeKey; 32] = zero_value::<[|layout_schema_pkg|::VisitedTypeKey; 32]>();
+                                                    mutable schema_storage: [u64; 32] = zero_value::<[u64; 32]>();
+                                                    let schema_recast: |layout_schema_pkg|::RecastStorageOutcome = |layout_schema_pkg|::collect_recast_storage(
+                                                        schema_recast_nodes,
+                                                        schema_recast_members,
+                                                        schema_recast_root,
+                                                        @mutable schema_pending[..],
+                                                        @mutable schema_visited[..],
+                                                        @mutable schema_storage[..]
+                                                    );
+                                                    transition schema_recast.ok {
+                                                        false ->
+                                                            empty_layouts_outcome(|ref|::refusal_with_detail(
+                                                                |ref|::CTI_ERR_LAYOUT_RECAST_COLLECT_FAILED,
+                                                                1u8,
+                                                                schema_recast.count
+                                                            )),
+                                                        true -> {
+                                                            let unconstrained_root: u32 = |layout_recast_pkg|::unconstrained_type_ref(
+                                                                walker_recast_nodes,
+                                                                walker_recast_root
+                                                            );
+                                                            mutable walker_visited: [u8; 32] = zero_value::<[u8; 32]>();
+                                                            mutable walker_pending: [u32; 32] = zero_value::<[u32; 32]>();
+                                                            mutable walker_storage: [u32; 32] = zero_value::<[u32; 32]>();
+                                                            let walker_recast: |layout_recast_pkg|::RecastOutcome = |layout_recast_pkg|::collect_recast_storage(
+                                                                walker_recast_nodes,
+                                                                walker_recast_members,
+                                                                unconstrained_root,
+                                                                @mutable walker_visited[..],
+                                                                @mutable walker_pending[..],
+                                                                @mutable walker_storage[..]
+                                                            );
+                                                            transition walker_recast.status == |layout_recast_pkg|::RECAST_OK {
+                                                                false ->
+                                                                    empty_layouts_outcome(|ref|::refusal_with_detail(
+                                                                        |ref|::CTI_ERR_LAYOUT_RECAST_COLLECT_FAILED,
+                                                                        walker_recast.status,
+                                                                        walker_recast.count
+                                                                    )),
+                                                                true -> {
+                                                                    transition schema_recast.count == walker_recast.count {
+                                                                        false ->
+                                                                            empty_layouts_outcome(|ref|::refusal_with_detail(
+                                                                                |ref|::CTI_ERR_LAYOUT_RECAST_MISMATCH,
+                                                                                0u8,
+                                                                                walker_recast.count
+                                                                            )),
+                                                                        true -> {
+                                                                            FixedLayoutsPipelineOutcome {
+                                                                                refusal: |ref|::refusal_ok(),
+                                                                                install_status: install_status,
+                                                                                schema_field_count: schema_field_count,
+                                                                                schema_case_count: schema_case_count,
+                                                                                matched_site_count: match_outcome.site_count,
+                                                                                closed_group_count: close_outcome.group_count,
+                                                                                closed_plan_count: close_outcome.plan_count,
+                                                                                schema_recast_count: schema_recast.count,
+                                                                                walker_recast_count: walker_recast.count
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

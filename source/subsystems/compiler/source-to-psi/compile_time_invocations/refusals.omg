@@ -1,0 +1,101 @@
+// Canonical fail-closed refusal codes and structured refusal records for
+// compile-time invocation, constant evaluation, and fixed-layout orchestration.
+
+public const CTI_OK: u64 = 0u64;
+
+// Demand ordering, frontier, specialized scope, and domain access plan refusals.
+public const CTI_ERR_DEMAND_ORDER_BUILD: u64 = 100u64;
+public const CTI_ERR_DEMAND_CYCLE_SELF: u64 = 101u64;
+public const CTI_ERR_DEMAND_CYCLE_MULTI: u64 = 102u64;
+public const CTI_ERR_DEMAND_ROUND_LIMIT: u64 = 103u64;
+public const CTI_ERR_DEMAND_CAPACITY: u64 = 104u64;
+public const CTI_ERR_FRONTIER_UNEVALUATED_CONST: u64 = 105u64;
+public const CTI_ERR_FRONTIER_RECORDED_WORK: u64 = 106u64;
+public const CTI_ERR_FRONTIER_AUTHORITY_NOT_REJOINED: u64 = 107u64;
+public const CTI_ERR_TYPED_INVOCATION_REFUSED: u64 = 108u64;
+public const CTI_ERR_SPECIALIZED_SCOPE_FOREIGN_ENTRY: u64 = 109u64;
+public const CTI_ERR_SPECIALIZED_SCOPE_CAPACITY: u64 = 110u64;
+public const CTI_ERR_DOMAIN_SCOPE_INCOMPATIBLE: u64 = 111u64;
+public const CTI_ERR_DOMAIN_SUBJECT_SCHEMA: u64 = 112u64;
+public const CTI_ERR_DOMAIN_ROUTE_UNAUTHENTICATED: u64 = 113u64;
+public const CTI_ERR_CANDIDATES_CAPACITY: u64 = 114u64;
+
+// Constant carrier, provider, initializer, and receipt validation refusals.
+public const CTI_ERR_CONST_CARRIER_UNSUPPORTED: u64 = 200u64;
+public const CTI_ERR_CONST_ARGUMENT_UNADMITTED: u64 = 201u64;
+public const CTI_ERR_CONST_EXTENT_UNSUPPORTED: u64 = 202u64;
+public const CTI_ERR_CONST_PROVIDER_NO_TARGETS: u64 = 203u64;
+public const CTI_ERR_CONST_PROVIDER_UNAUTHORIZED: u64 = 204u64;
+public const CTI_ERR_CONST_PROVIDER_DISAGREEMENT: u64 = 205u64;
+public const CTI_ERR_CONST_PROVIDER_MISSING: u64 = 206u64;
+public const CTI_ERR_CONST_INIT_MISSING_ENTRY: u64 = 207u64;
+public const CTI_ERR_CONST_INIT_SCOPE_CONFLICT: u64 = 208u64;
+public const CTI_ERR_CONST_INIT_DEPLOYMENT_MISMATCH: u64 = 209u64;
+public const CTI_ERR_CONST_INIT_OVERFLOW: u64 = 210u64;
+public const CTI_ERR_CONST_RECEIPT_INVALID: u64 = 211u64;
+public const CTI_ERR_CONST_PROVIDER_FILTER_FAILED: u64 = 212u64;
+
+// Compile-time call selection, argument, schema, program, round, and execution refusals.
+public const CTI_ERR_CALL_SOURCE_CONSENT_DENIED: u64 = 300u64;
+public const CTI_ERR_CALL_SELECTION_FAILED: u64 = 301u64;
+public const CTI_ERR_CALL_CALLER_POSITION_NON_UNIQUE: u64 = 302u64;
+public const CTI_ERR_CALL_TYPED_PREP_FAILED: u64 = 303u64;
+public const CTI_ERR_CALL_ARGUMENT_FIELD_FAILED: u64 = 304u64;
+public const CTI_ERR_CALL_ARGUMENT_CASE_FAILED: u64 = 305u64;
+public const CTI_ERR_CALL_ARGUMENT_NON_LITERAL: u64 = 306u64;
+public const CTI_ERR_CALL_ARRAY_RUN_CAPACITY: u64 = 307u64;
+public const CTI_ERR_CALL_SCHEMA_INPUT_REFUSED: u64 = 308u64;
+public const CTI_ERR_CALL_PROGRAM_PLAN_FAILED: u64 = 309u64;
+public const CTI_ERR_CALL_PROGRAM_ACCEPT_FAILED: u64 = 310u64;
+public const CTI_ERR_CALL_ROUND_POLICY_FAILED: u64 = 311u64;
+public const CTI_ERR_CALL_ROUND_UNCHECKED: u64 = 312u64;
+public const CTI_ERR_CALL_ROUND_DEPTH_EXCEEDED: u64 = 313u64;
+public const CTI_ERR_CALL_EXECUTION_ADMIT_FAILED: u64 = 314u64;
+public const CTI_ERR_CALL_EXECUTION_DISPATCH_FAILED: u64 = 315u64;
+public const CTI_ERR_CALL_SCALAR_MERGE_FAILED: u64 = 316u64;
+
+// Fixed-layout inventory, schema, placements, recasts, and reflection refusals.
+public const CTI_ERR_LAYOUT_REFLECTION_DEPTH_EXCEEDED: u64 = 400u64;
+public const CTI_ERR_LAYOUT_ALIGNMENT_INVALID: u64 = 401u64;
+public const CTI_ERR_LAYOUT_TAG_INVALID: u64 = 402u64;
+public const CTI_ERR_LAYOUT_SCOPE_FACTS_INVALID: u64 = 403u64;
+public const CTI_ERR_LAYOUT_INSTALL_CONFLICT: u64 = 404u64;
+public const CTI_ERR_LAYOUT_SCHEMA_BUILD_FAILED: u64 = 405u64;
+public const CTI_ERR_LAYOUT_PLACEMENT_SITE_FAILED: u64 = 406u64;
+public const CTI_ERR_LAYOUT_PLACEMENT_PLAN_FAILED: u64 = 407u64;
+public const CTI_ERR_LAYOUT_PLACEMENT_RECEIPT_FAILED: u64 = 408u64;
+public const CTI_ERR_LAYOUT_PLACEMENT_CONTAINER_INVALID: u64 = 409u64;
+public const CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP: u64 = 410u64;
+public const CTI_ERR_LAYOUT_RECAST_COLLECT_FAILED: u64 = 411u64;
+public const CTI_ERR_LAYOUT_RECAST_MISMATCH: u64 = 412u64;
+
+public data CtiRefusal [copy] {
+    code: u64;
+    detail: u8;
+    offending_index: u64;
+}
+
+public machine refusal_ok(
+) -> CtiRefusal
+    reaches none
+{
+    CtiRefusal { code: CTI_OK, detail: 0u8, offending_index: 0u64 }
+}
+
+public machine refusal_with_detail(
+    code: u64,
+    detail: u8,
+    offending_index: u64
+) -> CtiRefusal
+    reaches none
+{
+    CtiRefusal { code: code, detail: detail, offending_index: offending_index }
+}
+
+public machine refusal_is_ok(
+    refusal: CtiRefusal
+) -> bool
+    reaches none
+{
+    refusal.code == CTI_OK
+}

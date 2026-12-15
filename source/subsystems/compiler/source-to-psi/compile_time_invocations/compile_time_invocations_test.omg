@@ -1,4 +1,35 @@
-use compile_time_invocations.omg as pkg;
+// Comprehensive positive and negative-twin tests for canonical CTFE,
+// constant demand-order evaluation, and fixed-layout reflection orchestration
+// across all 20 wired canonical subpackages.
+
+use compile_time_invocations.omg as cti;
+use refusals.omg as ref;
+use demand_and_frontier.omg as demand_stage;
+use constants_orchestration.omg as constants_stage;
+use calls_orchestration.omg as calls_stage;
+use fixed_layouts_orchestration.omg as layouts_stage;
+
+use {compiler_compile_time_demand_order}/demand_order.omg as demand_order_pkg;
+use {compiler_compile_time_demanded_values}/demanded_values.omg as demanded_values_pkg;
+use {source_to_psi_demands_and_frontier}/demands.omg as frontier_demands_pkg;
+use {source_to_psi_demands_and_frontier}/frontier.omg as frontier_pkg;
+use {source_to_psi_domain_access_plans}/reflection.omg as domain_reflect_pkg;
+use {compiler_compile_time_candidates_and_scopes}/candidates_and_scopes.omg as candidates_pkg;
+use {compiler_compile_time_constants_arguments}/constants_arguments.omg as const_args_pkg;
+use {compiler_compile_time_constants_initializers}/initializers.omg as const_init_pkg;
+use {compiler_compile_time_constants_providers}/providers.omg as const_prov_pkg;
+use {compiler_compile_time_constants_validation}/constants_validation.omg as const_val_pkg;
+use {compiler_compile_time_calls_source_selection}/source_selection.omg as source_sel_pkg;
+use {compiler_compile_time_calls_typed_call}/typed_call.omg as typed_call_pkg;
+use {compiler_compile_time_calls_arguments}/arguments.omg as call_args_pkg;
+use {compiler_compile_time_calls_schema_input}/schema_input.omg as schema_input_pkg;
+use {compiler_compile_time_calls_program}/calls_program.omg as calls_prog_pkg;
+use {compiler_compile_time_calls_round_callers}/round_callers.omg as round_callers_pkg;
+use {compiler_compile_time_calls_execution}/execution.omg as calls_exec_pkg;
+use {compiler_compile_time_fixed_layouts_inventory}/fixed_layouts_inventory.omg as layout_inv_pkg;
+use {compiler_compile_time_fixed_layouts_schema}/schema.omg as layout_schema_pkg;
+use {compiler_compile_time_fixed_layouts_placements}/placements.omg as layout_place_pkg;
+use {compiler_compile_time_fixed_layouts_recasts}/recasts.omg as layout_recast_pkg;
 
 public trait CompileTimeInvocationsTests {
     machine run()
@@ -6,11 +37,12 @@ public trait CompileTimeInvocationsTests {
 }
 
 machine require_ok(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
+    ensures condition
 {
-    transition cond {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -18,18 +50,1686 @@ machine require_ok(
     }
 }
 
+machine order_sym(
+    arena_index: u32
+) -> |demand_order_pkg|::SymbolKey
+    reaches none
+{
+    |demand_order_pkg|::SymbolKey { arena_index: arena_index, generation: 1u32 }
+}
+
 public machine test_compile_time_invocations_envelope()
     satisfies CompileTimeInvocationsTests::run
     crashes? Trap
 {
-    let ok_res: |pkg|::EnvelopeResult = |pkg|::validate_envelope(1u8, 1u8);
-    require_ok(ok_res.status == |pkg|::ENVELOPE_OK);
-    require_ok(ok_res.gate_ok);
-    require_ok(ok_res.checked_subpackages == 21u64);
-    require_ok(|pkg|::compile_time_invocations_ready());
+    let ok_result: |cti|::EnvelopeResult = |cti|::validate_envelope(|domain_reflect_pkg|::DEPENDENCY_SCOPE_BUILD, |domain_reflect_pkg|::DEPENDENCY_SCOPE_BUILD);
+    require_ok(ok_result.status == |cti|::ENVELOPE_OK);
+    require_ok(ok_result.gate_ok);
+    require_ok(ok_result.checked_subpackages == |cti|::WIRED_SUBPACKAGE_COUNT);
+    require_ok(|cti|::compile_time_invocations_ready());
 
-    // Negative twin: invalid gate inputs must be refused.
-    let bad_res: |pkg|::EnvelopeResult = |pkg|::validate_envelope(1u8, 2u8);
-    require_ok(bad_res.status == |pkg|::ENVELOPE_ERR_GATE);
-    require_ok(!bad_res.gate_ok);
+    // Negative twin: incompatible Build/Product dependency scope must fail closed.
+    let bad_result: |cti|::EnvelopeResult = |cti|::validate_envelope(
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_BUILD,
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT
+    );
+    require_ok(bad_result.status == |cti|::ENVELOPE_ERR_GATE);
+    require_ok(!bad_result.gate_ok);
+    require_ok(bad_result.checked_subpackages == 0u64);
+}
+
+public machine test_demand_order_frontier_and_domain_reflection_twins()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    // Acyclic 2-round demand graph: value 0 (holder sym 0) depends on value 1 (holder sym 1).
+    let acyclic_rows: [|demanded_values_pkg|::SymbolDependencyRow; 2] = [
+        |demanded_values_pkg|::SymbolDependencyRow {
+            valid: true,
+            refusal_target: order_sym(0u32),
+            edge_start: 0u64,
+            edge_len: 1u64,
+            only_described_start: 0u64,
+            only_described_len: 0u64
+        },
+        |demanded_values_pkg|::SymbolDependencyRow {
+            valid: true,
+            refusal_target: order_sym(1u32),
+            edge_start: 0u64,
+            edge_len: 0u64,
+            only_described_start: 0u64,
+            only_described_len: 0u64
+        }
+    ];
+    let acyclic_edges: [|demand_order_pkg|::SymbolKey; 1] = [order_sym(1u32)];
+    let no_described: [|demand_order_pkg|::SymbolKey; 0] = [];
+    let reach_roots: [|demand_order_pkg|::SymbolKey; 1] = [order_sym(0u32)];
+    let kinds: [|demanded_values_pkg|::DemandedKindSpec; 1] = [|demanded_values_pkg|::DemandedKindSpec { value_count: 2u64, waits_for_itself: false, serves_recorded_requests: false }];
+    let specs: [|demanded_values_pkg|::DemandedValueSpec; 2] = [
+        |demanded_values_pkg|::DemandedValueSpec {
+            holder_start: 0u64,
+            holder_len: 1u64,
+            root_start: 0u64,
+            root_len: 1u64,
+            has_planned_call: false,
+            planned_call_id: 0u32,
+            has_source_span: true,
+            source_span_id: 10u32
+        },
+        |demanded_values_pkg|::DemandedValueSpec {
+            holder_start: 1u64,
+            holder_len: 1u64,
+            root_start: 1u64,
+            root_len: 1u64,
+            has_planned_call: false,
+            planned_call_id: 0u32,
+            has_source_span: true,
+            source_span_id: 11u32
+        }
+    ];
+    let holders: [|demand_order_pkg|::SymbolKey; 2] = [order_sym(0u32), order_sym(1u32)];
+    let roots: [|demand_order_pkg|::SymbolKey; 2] = [order_sym(0u32), order_sym(1u32)];
+
+    let empty_work: |frontier_pkg|::RecordedWorkSummary = |frontier_pkg|::recorded_work_summary_empty();
+    let const_symbol: |frontier_demands_pkg|::SymbolKey = |frontier_demands_pkg|::SymbolKey { arena_index: 5u32, generation: 1u32 };
+    let eval_entry_symbol: |frontier_demands_pkg|::SymbolKey = |frontier_demands_pkg|::SymbolKey { arena_index: 6u32, generation: 1u32 };
+    let clean_constants: [|frontier_pkg|::ConstDeclarationRow; 1] = [|frontier_pkg|::ConstDeclarationRow { symbol: const_symbol, has_evaluated_value: true, has_valid_evaluation_entry: true, evaluation_entry_symbol: eval_entry_symbol }];
+    let use_span: |frontier_demands_pkg|::SourceSpan = |frontier_demands_pkg|::SourceSpan { source_id: 1u64, start_offset: 12u64, end_offset: 20u64 };
+    let use_sites: [|frontier_pkg|::ConstantUseSite; 1] = [|frontier_pkg|::ConstantUseSite { enclosing_declaration: |frontier_demands_pkg|::SymbolKey { arena_index: 7u32, generation: 1u32 }, constant_symbol: const_symbol, has_valid_expression_span: true, expression_span: use_span }];
+    let no_designated: [|frontier_pkg|::DesignatedTypeArgumentRow; 0] = [];
+    let auth_scope: |frontier_pkg|::DeclarationAuthorityScope = |frontier_pkg|::declaration_authority_scope_empty();
+    let rejoined_continuations: [|frontier_pkg|::PreCheckEvaluationState; 1] = [|frontier_pkg|::pre_check_from_parts(true, auth_scope, false)];
+    let requester_row: |frontier_pkg|::SymbolSpanRow = |frontier_pkg|::SymbolSpanRow {
+        symbol: |frontier_demands_pkg|::SymbolKey { arena_index: 2u32, generation: 1u32 },
+        span: use_span
+    };
+
+    let candidate_machines: [|candidates_pkg|::MachineDesc; 1] = [|candidates_pkg|::MachineDesc { symbol: 40u32, is_reflect_callable: true, state_start: 0u32, state_count: 1u32 }];
+    let candidate_states: [u32; 1] = [41u32];
+    let candidate_defs: [|candidates_pkg|::DataDefDesc; 1] = [|candidates_pkg|::DataDefDesc { symbol: 50u32, is_layout_storage_data: true, has_generic_instance: false, instance_is_generic: false, instance_base_symbol: 0u32 }];
+    let candidate_trefs: [|candidates_pkg|::TypeRefDesc; 1] = [|candidates_pkg|::TypeRefDesc { kind: |candidates_pkg|::TREF_GENERIC, inner_ref: 0u32, symbol: 50u32, lifetime_arg_count: 0u32 }];
+    let valid_spec_entries: [|candidates_pkg|::SpecializedEntryDesc; 1] = [|candidates_pkg|::SpecializedEntryDesc { in_source: true, template_symbol: 10u32, closed_symbol: 11u32 }];
+    let no_providers: [|candidates_pkg|::ProviderSelectionDesc; 0] = [];
+    let no_captures: [|candidates_pkg|::CapturedAppDesc; 0] = [];
+    let no_captured_insts: [u32; 0] = [];
+    let initial_scope: [u32; 1] = [10u32];
+
+    let route_bytes: [u8; 6] = [112u8, 111u8, 108u8, 105u8, 99u8, 121u8];
+    let id_span: |domain_reflect_pkg|::ByteSpan = |domain_reflect_pkg|::make_byte_span(0u64, 6u64);
+    let callable_desc: |domain_reflect_pkg|::CallableDescription = |domain_reflect_pkg|::CallableDescription {
+        is_requirement: false,
+        declaration_identity: id_span,
+        applied_callable_identity: id_span,
+        source_revision: id_span
+    };
+    let domain_sym: |domain_reflect_pkg|::SymbolKey = |domain_reflect_pkg|::make_symbol_key(8u32, 1u32);
+    let descriptions: [|domain_reflect_pkg|::Description; 1] = [|domain_reflect_pkg|::Description { scope: |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT, route: |domain_reflect_pkg|::route_exact_machine(domain_sym), callable: callable_desc }];
+    let subject_input: |domain_reflect_pkg|::SubjectSchemaInput = |domain_reflect_pkg|::SubjectSchemaInput {
+        domain_symbol: domain_sym,
+        has_data_application_symbol: true,
+        data_application_symbol: domain_sym,
+        has_fallback_subject: false,
+        fallback_subject_symbol: |domain_reflect_pkg|::invalid_symbol_key(),
+        graph_constructed: true,
+        runtime_image: id_span,
+        has_revision: true,
+        revision: id_span,
+        has_schema_identity: true,
+        schema_identity: id_span,
+        storage_field_name: id_span
+    };
+
+    // Positive twin: acyclic 2-round demand schedule settles cleanly with authenticated route.
+    let ok_outcome: |demand_stage|::DemandFrontierOutcome = |demand_stage|::orchestrate_demand_and_frontier(
+        @acyclic_rows[..],
+        @acyclic_edges[..],
+        @no_described[..],
+        @reach_roots[..],
+        @kinds[..],
+        @specs[..],
+        @holders[..],
+        @roots[..],
+        4u64,
+        empty_work,
+        @clean_constants[..],
+        @use_sites[..],
+        @no_designated[..],
+        @rejoined_continuations[..],
+        requester_row,
+        true,
+        @candidate_machines[..],
+        @candidate_states[..],
+        @candidate_defs[..],
+        @candidate_trefs[..],
+        @valid_spec_entries[..],
+        @no_providers[..],
+        @no_captures[..],
+        @no_captured_insts[..],
+        @initial_scope[..],
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        subject_input,
+        @descriptions[..],
+        @route_bytes[..],
+        callable_desc,
+        @route_bytes[..]
+    );
+    require_ok(|ref|::refusal_is_ok(ok_outcome.refusal));
+    require_ok(ok_outcome.demand_rounds == 2u64);
+    require_ok(ok_outcome.settled_values == 2u64);
+    require_ok(ok_outcome.source_reach_count == 2u64);
+    require_ok(ok_outcome.reflect_target_count == 2u64);
+    require_ok(ok_outcome.layout_candidate_count == 1u64);
+    require_ok(ok_outcome.propagated_scope_entries == 2u64);
+    require_ok(ok_outcome.authenticated_route_kind == |domain_reflect_pkg|::ROUTE_KIND_EXACT_MACHINE);
+
+    // Negative twin 1: multi-node cyclic demand graph (0 -> 1 -> 0) must fail closed.
+    let cyclic_rows: [|demanded_values_pkg|::SymbolDependencyRow; 2] = [
+        acyclic_rows[0u64],
+        |demanded_values_pkg|::SymbolDependencyRow {
+            valid: true,
+            refusal_target: order_sym(1u32),
+            edge_start: 1u64,
+            edge_len: 1u64,
+            only_described_start: 0u64,
+            only_described_len: 0u64
+        }
+    ];
+    let cyclic_edges: [|demand_order_pkg|::SymbolKey; 2] = [order_sym(1u32), order_sym(0u32)];
+    let cycle_outcome: |demand_stage|::DemandFrontierOutcome = |demand_stage|::orchestrate_demand_and_frontier(
+        @cyclic_rows[..],
+        @cyclic_edges[..],
+        @no_described[..],
+        @reach_roots[..],
+        @kinds[..],
+        @specs[..],
+        @holders[..],
+        @roots[..],
+        4u64,
+        empty_work,
+        @clean_constants[..],
+        @use_sites[..],
+        @no_designated[..],
+        @rejoined_continuations[..],
+        requester_row,
+        true,
+        @candidate_machines[..],
+        @candidate_states[..],
+        @candidate_defs[..],
+        @candidate_trefs[..],
+        @valid_spec_entries[..],
+        @no_providers[..],
+        @no_captures[..],
+        @no_captured_insts[..],
+        @initial_scope[..],
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        subject_input,
+        @descriptions[..],
+        @route_bytes[..],
+        callable_desc,
+        @route_bytes[..]
+    );
+    require_ok(cycle_outcome.refusal.code == |ref|::CTI_ERR_DEMAND_CYCLE_MULTI);
+
+    // Negative twin 2: self-cycle demand graph must fail closed with CTI_ERR_DEMAND_CYCLE_SELF.
+    let self_kinds: [|demanded_values_pkg|::DemandedKindSpec; 1] = [|demanded_values_pkg|::DemandedKindSpec { value_count: 1u64, waits_for_itself: true, serves_recorded_requests: false }];
+    let self_rows: [|demanded_values_pkg|::SymbolDependencyRow; 1] = [|demanded_values_pkg|::SymbolDependencyRow { valid: true, refusal_target: order_sym(0u32), edge_start: 0u64, edge_len: 1u64, only_described_start: 0u64, only_described_len: 0u64 }];
+    let self_edges: [|demand_order_pkg|::SymbolKey; 1] = [order_sym(0u32)];
+    let self_outcome: |demand_stage|::DemandFrontierOutcome = |demand_stage|::orchestrate_demand_and_frontier(
+        @self_rows[..],
+        @self_edges[..],
+        @no_described[..],
+        @reach_roots[..],
+        @self_kinds[..],
+        @specs[0u64..1u64],
+        @holders[0u64..1u64],
+        @roots[0u64..1u64],
+        4u64,
+        empty_work,
+        @clean_constants[..],
+        @use_sites[..],
+        @no_designated[..],
+        @rejoined_continuations[..],
+        requester_row,
+        true,
+        @candidate_machines[..],
+        @candidate_states[..],
+        @candidate_defs[..],
+        @candidate_trefs[..],
+        @valid_spec_entries[..],
+        @no_providers[..],
+        @no_captures[..],
+        @no_captured_insts[..],
+        @initial_scope[..],
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        subject_input,
+        @descriptions[..],
+        @route_bytes[..],
+        callable_desc,
+        @route_bytes[..]
+    );
+    require_ok(self_outcome.refusal.code == |ref|::CTI_ERR_DEMAND_CYCLE_SELF);
+
+    // Negative twin 3: round-limit exceeded (2 rounds required, max_rounds = 1).
+    let round_limit_outcome: |demand_stage|::DemandFrontierOutcome = |demand_stage|::orchestrate_demand_and_frontier(
+        @acyclic_rows[..],
+        @acyclic_edges[..],
+        @no_described[..],
+        @reach_roots[..],
+        @kinds[..],
+        @specs[..],
+        @holders[..],
+        @roots[..],
+        1u64,
+        empty_work,
+        @clean_constants[..],
+        @use_sites[..],
+        @no_designated[..],
+        @rejoined_continuations[..],
+        requester_row,
+        true,
+        @candidate_machines[..],
+        @candidate_states[..],
+        @candidate_defs[..],
+        @candidate_trefs[..],
+        @valid_spec_entries[..],
+        @no_providers[..],
+        @no_captures[..],
+        @no_captured_insts[..],
+        @initial_scope[..],
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        subject_input,
+        @descriptions[..],
+        @route_bytes[..],
+        callable_desc,
+        @route_bytes[..]
+    );
+    require_ok(round_limit_outcome.refusal.code == |ref|::CTI_ERR_DEMAND_ROUND_LIMIT);
+
+    // Negative twin 4: unevaluated constant use on frontier fails closed.
+    let uneval_constants: [|frontier_pkg|::ConstDeclarationRow; 1] = [|frontier_pkg|::ConstDeclarationRow { symbol: const_symbol, has_evaluated_value: false, has_valid_evaluation_entry: false, evaluation_entry_symbol: eval_entry_symbol }];
+    let frontier_outcome: |demand_stage|::DemandFrontierOutcome = |demand_stage|::orchestrate_demand_and_frontier(
+        @acyclic_rows[..],
+        @acyclic_edges[..],
+        @no_described[..],
+        @reach_roots[..],
+        @kinds[..],
+        @specs[..],
+        @holders[..],
+        @roots[..],
+        4u64,
+        empty_work,
+        @uneval_constants[..],
+        @use_sites[..],
+        @no_designated[..],
+        @rejoined_continuations[..],
+        requester_row,
+        true,
+        @candidate_machines[..],
+        @candidate_states[..],
+        @candidate_defs[..],
+        @candidate_trefs[..],
+        @valid_spec_entries[..],
+        @no_providers[..],
+        @no_captures[..],
+        @no_captured_insts[..],
+        @initial_scope[..],
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        subject_input,
+        @descriptions[..],
+        @route_bytes[..],
+        callable_desc,
+        @route_bytes[..]
+    );
+    require_ok(frontier_outcome.refusal.code == |ref|::CTI_ERR_FRONTIER_UNEVALUATED_CONST);
+
+    // Negative twin 5: unrejoined source authority continuation fails closed.
+    let unrejoined_continuations: [|frontier_pkg|::PreCheckEvaluationState; 1] = [|frontier_pkg|::pre_check_from_parts(true, auth_scope, true)];
+    let authority_outcome: |demand_stage|::DemandFrontierOutcome = |demand_stage|::orchestrate_demand_and_frontier(
+        @acyclic_rows[..],
+        @acyclic_edges[..],
+        @no_described[..],
+        @reach_roots[..],
+        @kinds[..],
+        @specs[..],
+        @holders[..],
+        @roots[..],
+        4u64,
+        empty_work,
+        @clean_constants[..],
+        @use_sites[..],
+        @no_designated[..],
+        @unrejoined_continuations[..],
+        requester_row,
+        true,
+        @candidate_machines[..],
+        @candidate_states[..],
+        @candidate_defs[..],
+        @candidate_trefs[..],
+        @valid_spec_entries[..],
+        @no_providers[..],
+        @no_captures[..],
+        @no_captured_insts[..],
+        @initial_scope[..],
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        subject_input,
+        @descriptions[..],
+        @route_bytes[..],
+        callable_desc,
+        @route_bytes[..]
+    );
+    require_ok(authority_outcome.refusal.code == |ref|::CTI_ERR_FRONTIER_AUTHORITY_NOT_REJOINED);
+
+    // Negative twin 6: foreign specialized scope entry fails closed.
+    let foreign_entries: [|candidates_pkg|::SpecializedEntryDesc; 1] = [|candidates_pkg|::SpecializedEntryDesc { in_source: false, template_symbol: 10u32, closed_symbol: 11u32 }];
+    let foreign_outcome: |demand_stage|::DemandFrontierOutcome = |demand_stage|::orchestrate_demand_and_frontier(
+        @acyclic_rows[..],
+        @acyclic_edges[..],
+        @no_described[..],
+        @reach_roots[..],
+        @kinds[..],
+        @specs[..],
+        @holders[..],
+        @roots[..],
+        4u64,
+        empty_work,
+        @clean_constants[..],
+        @use_sites[..],
+        @no_designated[..],
+        @rejoined_continuations[..],
+        requester_row,
+        true,
+        @candidate_machines[..],
+        @candidate_states[..],
+        @candidate_defs[..],
+        @candidate_trefs[..],
+        @foreign_entries[..],
+        @no_providers[..],
+        @no_captures[..],
+        @no_captured_insts[..],
+        @initial_scope[..],
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        subject_input,
+        @descriptions[..],
+        @route_bytes[..],
+        callable_desc,
+        @route_bytes[..]
+    );
+    require_ok(foreign_outcome.refusal.code == |ref|::CTI_ERR_SPECIALIZED_SCOPE_FOREIGN_ENTRY);
+
+    // Negative twin 7: unauthenticated domain establishment route fails closed.
+    let unknown_bytes: [u8; 6] = [114u8, 111u8, 103u8, 117u8, 101u8, 33u8];
+    let route_outcome: |demand_stage|::DemandFrontierOutcome = |demand_stage|::orchestrate_demand_and_frontier(
+        @acyclic_rows[..],
+        @acyclic_edges[..],
+        @no_described[..],
+        @reach_roots[..],
+        @kinds[..],
+        @specs[..],
+        @holders[..],
+        @roots[..],
+        4u64,
+        empty_work,
+        @clean_constants[..],
+        @use_sites[..],
+        @no_designated[..],
+        @rejoined_continuations[..],
+        requester_row,
+        true,
+        @candidate_machines[..],
+        @candidate_states[..],
+        @candidate_defs[..],
+        @candidate_trefs[..],
+        @valid_spec_entries[..],
+        @no_providers[..],
+        @no_captures[..],
+        @no_captured_insts[..],
+        @initial_scope[..],
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        |domain_reflect_pkg|::DEPENDENCY_SCOPE_PRODUCT,
+        subject_input,
+        @descriptions[..],
+        @route_bytes[..],
+        callable_desc,
+        @unknown_bytes[..]
+    );
+    require_ok(route_outcome.refusal.code == |ref|::CTI_ERR_DOMAIN_ROUTE_UNAUTHENTICATED);
+}
+
+public machine test_constants_providers_initializers_and_receipts_twins()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    let valid_carrier: [|const_args_pkg|::CarrierNode; 1] = [|const_args_pkg|::CarrierNode { kind: |const_args_pkg|::CARRIER_NAMED, has_domains: false, domains_closed: true, symbol: 1u32, is_builtin_int: true, is_builtin_bool: false, is_canonical_supported: true, is_closed_data: false, has_requires_facts: false, has_closed_array_len: false, element_index: 0u64, field_start: 0u64, field_end: 0u64 }];
+    let no_field_refs: [u64; 0] = [];
+    let no_subs: [|const_args_pkg|::CarrierSubRow; 0] = [];
+    let pending_arg: |const_args_pkg|::PendingArgInfo = |const_args_pkg|::PendingArgInfo {
+        argument_id: 10u64,
+        type_ref_valid: true,
+        is_unevaluated: true,
+        is_const_expr_literal: false,
+        has_materialization_source: false,
+        is_closed_argument: true,
+        is_pending_range_endpoint: false,
+        has_existing_recipe: false
+    };
+    let known_args: [u64; 0] = [];
+    let extent_exprs: [|const_args_pkg|::ExtentExprNode; 1] = [|const_args_pkg|::ExtentExprNode { kind: |const_args_pkg|::EXTENT_INTEGER, left_child: 0u64, right_child: 0u64, has_landing: false, carrier_symbol: 0u32, carrier_domain: 0u32 }];
+    let owner_decls: [|const_args_pkg|::OwnerDeclRow; 1] = [|const_args_pkg|::OwnerDeclRow { is_valid: true, refusal_decl: 2u32, is_demanded: true }];
+
+    let prov_id_a: |const_prov_pkg|::ProviderIdentity = |const_prov_pkg|::provider_identity(10u64, 20u64, 30u64, 40u64);
+    let prov_id_b: |const_prov_pkg|::ProviderIdentity = |const_prov_pkg|::provider_identity(99u64, 20u64, 30u64, 40u64);
+    let agreeing_reqs: [|const_prov_pkg|::TargetRequirementRow; 2] = [
+        |const_prov_pkg|::target_requirement_checked(0u64, 1u64, |const_prov_pkg|::COMP_MODE_CHECKED, 100u64, prov_id_a),
+        |const_prov_pkg|::target_requirement_checked(1u64, 1u64, |const_prov_pkg|::COMP_MODE_CHECKED, 100u64, prov_id_a)
+    ];
+    let init_decls: [|const_init_pkg|::ConstDeclRow; 1] = [|const_init_pkg|::ConstDeclRow { handle_id: 1u64, symbol_key: 10u64, has_evaluated_value: false, has_evaluation_entry: true, evaluation_entry_valid: true, evaluation_entry_symbol: 100u64, pending_target_observation: false, selected: true }];
+    let existing_machines: [u64; 0] = [];
+    let layout_scopes: [|const_init_pkg|::LayoutScopeRow; 2] = [
+        |const_init_pkg|::LayoutScopeRow {
+            target_id: 0u64,
+            facts_hash: 500u64,
+            has_entries_or_providers: true,
+            reached_const_mask: 1u64
+        },
+        |const_init_pkg|::LayoutScopeRow {
+            target_id: 1u64,
+            facts_hash: 501u64,
+            has_entries_or_providers: true,
+            reached_const_mask: 1u64
+        }
+    ];
+    let matching_outcomes: [|const_init_pkg|::DeploymentOutcomeRow; 2] = [
+        |const_init_pkg|::DeploymentOutcomeRow { has_encoding: true, encoding_hash: 777u64 },
+        |const_init_pkg|::DeploymentOutcomeRow { has_encoding: true, encoding_hash: 777u64 }
+    ];
+    let ok_init_check: |constants_stage|::ConstantInitializerCheck = |constants_stage|::ConstantInitializerCheck {
+        int_spec: |schema_input_pkg|::IntSpec { is_signed: false, width_bits: 8u8 },
+        evaluated_value: 255i64,
+        observes_target: false,
+        scalar_result: true,
+        has_evaluate_application: false
+    };
+
+    let const_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(10u32, 1u64);
+    let entry_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(100u32, 1u64);
+    let receipt_decls: [|const_val_pkg|::ConstantDeclRow; 1] = [|const_val_pkg|::ConstantDeclRow { symbol: const_sym, is_valid_symbol: true, has_eval_entry: true, eval_entry_valid: true, eval_entry_symbol: entry_sym, has_eval_expr: true, has_evaluated_value: true, evaluated_encoding_hash: 777u64, materialization_matches: true }];
+    let valid_receipts: [|const_val_pkg|::EvaluationReceiptRow; 1] = [|const_val_pkg|::EvaluationReceiptRow { requester: const_sym, machine: entry_sym, machine_generated_from_wanted: true, has_constant_input: true, source_owner_id: 42u64, has_target: false, target_id: 0u64, decoded_encoding_hash: 777u64 }];
+    let req_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(1u32, 1u64);
+    let trait_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(2u32, 1u64);
+    let provider_sym: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(3u32, 1u64);
+    let real_machine: |const_val_pkg|::SymbolKey = |const_val_pkg|::sym_key(4u32, 1u64);
+    let sym_owners: [|const_val_pkg|::SymbolOwnerRow; 1] = [|const_val_pkg|::SymbolOwnerRow { symbol: req_sym, has_parent: true, parent: trait_sym, has_closed_req: false, req_template: |const_val_pkg|::zero_sym(), req_declaring_trait: |const_val_pkg|::zero_sym() }];
+    let conformances: [|const_val_pkg|::ConformanceRealizationRow; 1] = [|const_val_pkg|::ConformanceRealizationRow { conformance_symbol: provider_sym, realization_machine: real_machine }];
+    let no_edges: [|const_val_pkg|::MachineRefEdge; 0] = [];
+    let coords: [|const_val_pkg|::SymbolKey; 1] = [trait_sym];
+    let overrides: [|const_val_pkg|::ProviderSelectionRow; 1] = [|const_val_pkg|::ProviderSelectionRow { subject_kind: |const_val_pkg|::SUBJECT_BOUNDARY_TRAIT, coord_start: 0u64, coord_len: 1u64, provider_symbol: provider_sym, head_symbol: provider_sym, has_provider: true }];
+    let no_defaults: [|const_val_pkg|::ProviderSelectionRow; 0] = [];
+    let initial_reached: [|const_val_pkg|::SymbolKey; 1] = [req_sym];
+
+    // Positive twin: full constants pipeline succeeds deterministically.
+    let ok_const: |constants_stage|::ConstantsPipelineOutcome = |constants_stage|::orchestrate_constants_pipeline(
+        @valid_carrier[..],
+        @no_field_refs[..],
+        @no_subs[..],
+        0u64,
+        false,
+        pending_arg,
+        @known_args[..],
+        true,
+        1u32,
+        0u32,
+        @extent_exprs[..],
+        0u64,
+        @owner_decls[..],
+        2u64,
+        @agreeing_reqs[..],
+        true,
+        0u64,
+        @init_decls[..],
+        @existing_machines[..],
+        @layout_scopes[..],
+        @matching_outcomes[..],
+        ok_init_check,
+        42u64,
+        @receipt_decls[..],
+        @valid_receipts[..],
+        @sym_owners[..],
+        @conformances[..],
+        @no_edges[..],
+        @coords[..],
+        @overrides[..],
+        @no_defaults[..],
+        @initial_reached[..]
+    );
+    require_ok(|ref|::refusal_is_ok(ok_const.refusal));
+    require_ok(ok_const.resolved_provider_count == 1u64);
+    require_ok(ok_const.retained_entry_count == 1u64);
+    require_ok(ok_const.deployment_assignment_count == 2u64);
+    require_ok(ok_const.demanded_job_count == 1u64);
+    require_ok(ok_const.folded_encoding_hash == 777u64);
+    require_ok(ok_const.reached_override_count == 1u64);
+
+    // Negative twin 1: overflowing constant initializer (256 does not fit u8).
+    let overflow_check: |constants_stage|::ConstantInitializerCheck = |constants_stage|::ConstantInitializerCheck {
+        int_spec: |schema_input_pkg|::IntSpec { is_signed: false, width_bits: 8u8 },
+        evaluated_value: 256i64,
+        observes_target: false,
+        scalar_result: true,
+        has_evaluate_application: false
+    };
+    let overflow_outcome: |constants_stage|::ConstantsPipelineOutcome = |constants_stage|::orchestrate_constants_pipeline(
+        @valid_carrier[..],
+        @no_field_refs[..],
+        @no_subs[..],
+        0u64,
+        false,
+        pending_arg,
+        @known_args[..],
+        true,
+        1u32,
+        0u32,
+        @extent_exprs[..],
+        0u64,
+        @owner_decls[..],
+        2u64,
+        @agreeing_reqs[..],
+        true,
+        0u64,
+        @init_decls[..],
+        @existing_machines[..],
+        @layout_scopes[..],
+        @matching_outcomes[..],
+        overflow_check,
+        42u64,
+        @receipt_decls[..],
+        @valid_receipts[..],
+        @sym_owners[..],
+        @conformances[..],
+        @no_edges[..],
+        @coords[..],
+        @overrides[..],
+        @no_defaults[..],
+        @initial_reached[..]
+    );
+    require_ok(overflow_outcome.refusal.code == |ref|::CTI_ERR_CONST_INIT_OVERFLOW);
+
+    // Negative twin 2: unauthorized independent constant provider must fail closed.
+    let unauth_reqs: [|const_prov_pkg|::TargetRequirementRow; 2] = [
+        |const_prov_pkg|::target_requirement_checked(0u64, 1u64, |const_prov_pkg|::COMP_MODE_INDEPENDENT, 100u64, prov_id_a),
+        |const_prov_pkg|::target_requirement_checked(1u64, 1u64, |const_prov_pkg|::COMP_MODE_INDEPENDENT, 100u64, prov_id_a)
+    ];
+    let unauth_outcome: |constants_stage|::ConstantsPipelineOutcome = |constants_stage|::orchestrate_constants_pipeline(
+        @valid_carrier[..],
+        @no_field_refs[..],
+        @no_subs[..],
+        0u64,
+        false,
+        pending_arg,
+        @known_args[..],
+        true,
+        1u32,
+        0u32,
+        @extent_exprs[..],
+        0u64,
+        @owner_decls[..],
+        2u64,
+        @unauth_reqs[..],
+        true,
+        0u64,
+        @init_decls[..],
+        @existing_machines[..],
+        @layout_scopes[..],
+        @matching_outcomes[..],
+        ok_init_check,
+        42u64,
+        @receipt_decls[..],
+        @valid_receipts[..],
+        @sym_owners[..],
+        @conformances[..],
+        @no_edges[..],
+        @coords[..],
+        @overrides[..],
+        @no_defaults[..],
+        @initial_reached[..]
+    );
+    require_ok(unauth_outcome.refusal.code == |ref|::CTI_ERR_CONST_PROVIDER_UNAUTHORIZED);
+
+    // Negative twin 3: targets disagreeing on constant provider fail closed.
+    let disagree_reqs: [|const_prov_pkg|::TargetRequirementRow; 2] = [
+        |const_prov_pkg|::target_requirement_checked(0u64, 1u64, |const_prov_pkg|::COMP_MODE_CHECKED, 100u64, prov_id_a),
+        |const_prov_pkg|::target_requirement_checked(1u64, 1u64, |const_prov_pkg|::COMP_MODE_CHECKED, 101u64, prov_id_b)
+    ];
+    let disagree_outcome: |constants_stage|::ConstantsPipelineOutcome = |constants_stage|::orchestrate_constants_pipeline(
+        @valid_carrier[..],
+        @no_field_refs[..],
+        @no_subs[..],
+        0u64,
+        false,
+        pending_arg,
+        @known_args[..],
+        true,
+        1u32,
+        0u32,
+        @extent_exprs[..],
+        0u64,
+        @owner_decls[..],
+        2u64,
+        @disagree_reqs[..],
+        true,
+        0u64,
+        @init_decls[..],
+        @existing_machines[..],
+        @layout_scopes[..],
+        @matching_outcomes[..],
+        ok_init_check,
+        42u64,
+        @receipt_decls[..],
+        @valid_receipts[..],
+        @sym_owners[..],
+        @conformances[..],
+        @no_edges[..],
+        @coords[..],
+        @overrides[..],
+        @no_defaults[..],
+        @initial_reached[..]
+    );
+    require_ok(disagree_outcome.refusal.code == |ref|::CTI_ERR_CONST_PROVIDER_DISAGREEMENT);
+
+    // Negative twin 4: deployment outcomes disagree on constant encoding hash.
+    let mismatch_outcomes: [|const_init_pkg|::DeploymentOutcomeRow; 2] = [
+        |const_init_pkg|::DeploymentOutcomeRow { has_encoding: true, encoding_hash: 777u64 },
+        |const_init_pkg|::DeploymentOutcomeRow { has_encoding: true, encoding_hash: 778u64 }
+    ];
+    let mismatch_outcome: |constants_stage|::ConstantsPipelineOutcome = |constants_stage|::orchestrate_constants_pipeline(
+        @valid_carrier[..],
+        @no_field_refs[..],
+        @no_subs[..],
+        0u64,
+        false,
+        pending_arg,
+        @known_args[..],
+        true,
+        1u32,
+        0u32,
+        @extent_exprs[..],
+        0u64,
+        @owner_decls[..],
+        2u64,
+        @agreeing_reqs[..],
+        true,
+        0u64,
+        @init_decls[..],
+        @existing_machines[..],
+        @layout_scopes[..],
+        @mismatch_outcomes[..],
+        ok_init_check,
+        42u64,
+        @receipt_decls[..],
+        @valid_receipts[..],
+        @sym_owners[..],
+        @conformances[..],
+        @no_edges[..],
+        @coords[..],
+        @overrides[..],
+        @no_defaults[..],
+        @initial_reached[..]
+    );
+    require_ok(mismatch_outcome.refusal.code == |ref|::CTI_ERR_CONST_INIT_DEPLOYMENT_MISMATCH);
+
+    // Negative twin 5: foreign source owner on constant evaluation receipt fails closed.
+    let foreign_receipts: [|const_val_pkg|::EvaluationReceiptRow; 1] = [|const_val_pkg|::EvaluationReceiptRow { requester: const_sym, machine: entry_sym, machine_generated_from_wanted: true, has_constant_input: true, source_owner_id: 999u64, has_target: false, target_id: 0u64, decoded_encoding_hash: 777u64 }];
+    let receipt_outcome: |constants_stage|::ConstantsPipelineOutcome = |constants_stage|::orchestrate_constants_pipeline(
+        @valid_carrier[..],
+        @no_field_refs[..],
+        @no_subs[..],
+        0u64,
+        false,
+        pending_arg,
+        @known_args[..],
+        true,
+        1u32,
+        0u32,
+        @extent_exprs[..],
+        0u64,
+        @owner_decls[..],
+        2u64,
+        @agreeing_reqs[..],
+        true,
+        0u64,
+        @init_decls[..],
+        @existing_machines[..],
+        @layout_scopes[..],
+        @matching_outcomes[..],
+        ok_init_check,
+        42u64,
+        @receipt_decls[..],
+        @foreign_receipts[..],
+        @sym_owners[..],
+        @conformances[..],
+        @no_edges[..],
+        @coords[..],
+        @overrides[..],
+        @no_defaults[..],
+        @initial_reached[..]
+    );
+    require_ok(receipt_outcome.refusal.code == |ref|::CTI_ERR_CONST_RECEIPT_INVALID);
+    require_ok(receipt_outcome.refusal.detail == |const_val_pkg|::CONST_VAL_ERR_FOREIGN_OWNER);
+}
+
+public machine test_compile_time_calls_selection_schema_rounds_and_execution_twins()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    let req_span: |source_sel_pkg|::SourceSpan = |source_sel_pkg|::SourceSpan { file_id: 1u32, start: 0u32, end: 12u32 };
+    let target_span: |source_sel_pkg|::SourceSpan = |source_sel_pkg|::SourceSpan { file_id: 1u32, start: 40u32, end: 64u32 };
+    let sel_input: |calls_stage|::CallSelectionCheckInput = |calls_stage|::CallSelectionCheckInput {
+        build_input: |source_sel_pkg|::SelectionBuildInput {
+            has_source_consent: true,
+            has_artifact_scope: true,
+            artifact_scope: 10u64,
+            has_accepted_scope: true,
+            accepted_scope: 10u64,
+            has_source_map: true,
+            has_requester_span: true,
+            requester_span: req_span,
+            custody_identity: 55u64,
+            purpose: |source_sel_pkg|::PURPOSE_BUILD
+        },
+        artifact_custody_identity: 55u64,
+        has_requester_decl: false,
+        requester_decl_id: 0u64,
+        target_declaration_id: 200u64,
+        require_supplied_library: true
+    };
+    let proof_callables: [|source_sel_pkg|::ProofCallableRow; 1] = [|source_sel_pkg|::ProofCallableRow { assoc_kind: |source_sel_pkg|::ASSOC_CALLABLE, declaration_id: 200u64, callable_kind: |source_sel_pkg|::CALLABLE_MACHINE, callable_index: 0u64 }];
+    let machine_syms: [u64; 1] = [0u64];
+    let boundary_syms: [u64; 0] = [];
+    let provenance: [|source_sel_pkg|::SymbolProvenanceRow; 1] = [|source_sel_pkg|::SymbolProvenanceRow { is_valid: true, has_span: true, span: target_span }];
+    let consent_rules: [|source_sel_pkg|::ConsentRule; 1] = [|source_sel_pkg|::ConsentRule { from: req_span, to: target_span, purpose: |source_sel_pkg|::PURPOSE_BUILD, allows_selection: true, allows_supplied_library: true }];
+    let typed_prep: |calls_stage|::CallTypedPrepInput = |calls_stage|::CallTypedPrepInput {
+        caller_position_count: 1u64,
+        request_desc: |typed_call_pkg|::CallRequestDesc {
+            has_authored_app: true,
+            authored_app_valid: true,
+            has_request_expr: false,
+            request_expr_valid: true,
+            request_expr_matches_call: true,
+            has_receiver: false,
+            has_selected: false,
+            selected_owner_valid: true,
+            is_signature_decl: false,
+            is_fixed_layout_plan: false,
+            is_declaration_query: false,
+            request_arg_count: 1u64,
+            machine_arg_count: 0u64,
+            machine_args_match_supplied: true
+        },
+        param_count: 1u64,
+        runtime_arg_count: 1u64,
+        supplied_owner_valid: true
+    };
+    let type_params: [|typed_call_pkg|::TypeParamDesc; 1] = [|typed_call_pkg|::TypeParamDesc { symbol: 90u32, is_type_kind: true }];
+    let static_args: [|typed_call_pkg|::StaticArgDesc; 1] = [|typed_call_pkg|::StaticArgDesc { has_type_ref: true, type_ref_in_program: true, type_ref: 91u32, materialized_ref: 0u32 }];
+
+    let field_id: |call_args_pkg|::MemberIdentity = |call_args_pkg|::MemberIdentity { name_id: 10u32, has_ordinal: true, ordinal: 1u32 };
+    let case_id: |call_args_pkg|::MemberIdentity = |call_args_pkg|::MemberIdentity { name_id: 20u32, has_ordinal: true, ordinal: 2u32 };
+    let arg_check: |calls_stage|::CallArgumentCheckInput = |calls_stage|::CallArgumentCheckInput {
+        is_ref: true,
+        ref_is_slice: false,
+        shared_schema: true,
+        layout_schema: false,
+        position: 0u64,
+        field_is_erased: false,
+        expected_field: field_id,
+        supplied_variant: case_id,
+        literal_root: 0u32
+    };
+    let supplied_fields: [|call_args_pkg|::MemberIdentity; 1] = [field_id];
+    let declared_cases: [|call_args_pkg|::MemberIdentity; 1] = [case_id];
+    let literal_nodes: [|call_args_pkg|::ValueNode; 1] = [|call_args_pkg|::ValueNode { kind: |call_args_pkg|::VAL_INT_OR_BOOL, child_start: 0u32, child_count: 0u32 }];
+    let literal_children: [u32; 0] = [];
+    let elem_keys: [u64; 3] = [7u64, 7u64, 8u64];
+    let elem_shareable: [bool; 3] = [true, true, true];
+
+    // Schema input: Record { size: u32 (id=10, ident=100) } requires size >= 4.
+    let u32_spec: |schema_input_pkg|::IntSpec = |schema_input_pkg|::IntSpec { is_signed: false, width_bits: 32u8 };
+    let schema_formals: [|schema_input_pkg|::EntryFormalParam; 1] = [|schema_input_pkg|::EntryFormalParam { position: 0u32, access: |schema_input_pkg|::ACCESS_OWNED, structural_type: 0u32, qualifications_len: 0u32, projected_qualifications_len: 0u32, additional_input_qualifications_len: 0u32 }];
+    let schema_types: [|schema_input_pkg|::SchemaTypeDecl; 1] = [|schema_input_pkg|::SchemaTypeDecl { identity: 1u64, has_quotient_carrier: false, owns_linear_claim: false, has_nominal_cleanup: false, no_code_affine_cleanup: true, has_scalar_restriction: false, shape_kind: |schema_input_pkg|::SHAPE_RECORD, array_element_type: 0u32, array_has_literal_len: false, array_literal_len: 0u64, prim_int_spec: u32_spec, field_start: 0u64, field_len: 1u64, case_start: 0u64, case_len: 0u64, requires_start: 0u64, requires_len: 1u64 }];
+    let schema_cases: [|schema_input_pkg|::SchemaCaseDecl; 0] = [];
+    let schema_fields: [|schema_input_pkg|::SchemaFieldDecl; 1] = [|schema_input_pkg|::SchemaFieldDecl { field_id: 10u32, identity: 100u64, is_erased: false, field_type_kind: |schema_input_pkg|::FIELD_TYPE_SCALAR_INT, structural_type: 0u32, int_spec: u32_spec }];
+    let schema_clauses: [|schema_input_pkg|::SchemaClause; 1] = [|schema_input_pkg|::SchemaClause { op: |schema_input_pkg|::CLAUSE_GE, uses_machine_value: false, uses_case_observation: false, lhs_version: |schema_input_pkg|::VERSION_CURRENT, lhs_root: 1u32, lhs_seg_count: 1u8, lhs_field_id: 10u32, lhs_int_spec: u32_spec, rhs_is_field: false, rhs_version: |schema_input_pkg|::VERSION_CURRENT, rhs_root: 1u32, rhs_seg_count: 0u8, rhs_field_id: 0u32, rhs_int_spec: u32_spec, rhs_const_val: 4i64 }];
+    let ok_schema_values: [|schema_input_pkg|::SchemaValueNode; 2] = [
+        |schema_input_pkg|::SchemaValueNode {
+            kind: |schema_input_pkg|::VAL_STRUCT,
+            int_bits: 0i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 1u64,
+            content_hash: 1u64
+        },
+        |schema_input_pkg|::SchemaValueNode {
+            kind: |schema_input_pkg|::VAL_INT,
+            int_bits: 8i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            content_hash: 8u64
+        }
+    ];
+    let schema_array_items: [u32; 0] = [];
+    let schema_bindings: [|schema_input_pkg|::SchemaFieldBinding; 1] = [|schema_input_pkg|::SchemaFieldBinding { label_identity: 100u64, value_idx: 1u32 }];
+
+    let prog_input: |calls_stage|::CallProgramCheckInput = |calls_stage|::CallProgramCheckInput {
+        target_layout_application_count: 1u64,
+        scalar_declaration_count: 0u64,
+        selected_summary: |calls_prog_pkg|::SelectedPlanSummary {
+            owner_valid: true,
+            owner_has_provenance: true,
+            selection_is_conformance: true,
+            region_supplier_ok: true,
+            has_type_ref: false,
+            retained_identity_ok: true,
+            retained_identity_id: 77u64,
+            explicit_identity_ok: true,
+            explicit_identity_id: 77u64,
+            has_requirement_sig: true,
+            has_app_member: false,
+            has_const_literal: false,
+            has_evidence_term: false
+        },
+        operand_root: 0u64,
+        tight_caller: 1u32,
+        tight_declaration_symbol: 2u32,
+        tight_selected_symbol: 3u32,
+        accepted_entry: |calls_prog_pkg|::AcceptedEntryCheck {
+            has_entry: true,
+            caller_matches: true,
+            has_schema_type: true,
+            schema_admitted: true,
+            has_actual_call: true,
+            decl_kind: |calls_prog_pkg|::DECL_MACHINE,
+            required_symbol: 2u32,
+            concrete_body_symbol: 2u32,
+            has_instantiation_link: false,
+            original_requirement: 0u32,
+            actual_requirement: 0u32,
+            emitted_site_count: 1u64,
+            has_canonical_op: true,
+            has_public_contract: true,
+            signature_matches: true,
+            has_selected_application: false,
+            callee_body_symbol: 2u32
+        }
+    };
+    let boundaries: [|calls_prog_pkg|::BoundaryExecutionRow; 0] = [];
+    let operands: [|calls_prog_pkg|::StaticOperandNode; 1] = [|calls_prog_pkg|::StaticOperandNode { has_symbol: true, symbol_valid: true, has_type_ref: false, type_ref_valid: true, child_start: 0u64, child_end: 0u64 }];
+    let scope_supplies: [|calls_prog_pkg|::ScopeSupplySpec; 0] = [];
+    let scope_headers: [u32; 0] = [];
+    let scope_reqs: [|calls_prog_pkg|::ScopeRequirementRow; 0] = [];
+
+    let call_row: |round_callers_pkg|::PlannedCallRow = |round_callers_pkg|::PlannedCallRow {
+        requester: 1u64,
+        callee_symbol: 2u64,
+        args_hash: 3u64,
+        selected_symbol: 4u64,
+        target_id: 1u64,
+        callee_is_requirement: false,
+        has_selected: true,
+        has_target: true,
+        publication: |round_callers_pkg|::PUB_LAYOUT_POLICY_INVOCATION,
+        will_refuse: false,
+        has_schema_type: true
+    };
+    let round_plans: [|round_callers_pkg|::PlannedCallRow; 2] = [call_row, call_row];
+    let round_exec: |calls_stage|::CallRoundExecutionInput = |calls_stage|::CallRoundExecutionInput {
+        round_depth: 2u64,
+        max_round_depth: 8u64,
+        take_plan: call_row,
+        take_publication: |round_callers_pkg|::PUB_LAYOUT_POLICY_INVOCATION,
+        invocation_target: |calls_exec_pkg|::InvocationTarget {
+            has_name: true,
+            name_id: 1u32,
+            has_layout_target: true,
+            layout_target_id: 1u32,
+            has_carrier_layout: true,
+            has_address_model: true
+        },
+        execution_requirements: |calls_exec_pkg|::ExecutionRequirements {
+            import_count: 0u32,
+            missing_provider_count: 0u32,
+            external_completion_count: 0u32,
+            scalar_application_count: 1u64,
+            scalar_entry_condition_count: 1u64
+        },
+        root_declaration: 2u32,
+        provider_has_name: true,
+        provider_name_id: 1u32
+    };
+    let layout_inputs: [|calls_exec_pkg|::InputLayoutValue; 1] = [|calls_exec_pkg|::InputLayoutValue { is_layout_target: true, profile_id: 1u32, layout_target_id: 1u32 }];
+    let clean_ops: [|calls_exec_pkg|::OperationSummary; 1] = [|calls_exec_pkg|::OperationSummary { is_address_exposure: false }];
+    let exec_headers: [|calls_exec_pkg|::CallableHeader; 1] = [|calls_exec_pkg|::CallableHeader { declaration: 2u32, supplies_checked_body: true }];
+    let dispatch_targets: [|calls_exec_pkg|::TargetDispatchEntry; 1] = [|calls_exec_pkg|::TargetDispatchEntry { name_id: 1u32, has_layout_facts: true, layout_target_id: 1u32 }];
+    let scalar_apps: [u64; 1] = [10u64];
+    let scalar_conds: [u64; 1] = [20u64];
+
+    // Positive twin: complete CTFE call pipeline succeeds with deterministic counts.
+    let ok_calls: |calls_stage|::CallsPipelineOutcome = |calls_stage|::orchestrate_compile_time_calls(
+        sel_input,
+        @proof_callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @provenance[..],
+        @consent_rules[..],
+        typed_prep,
+        @type_params[..],
+        @static_args[..],
+        arg_check,
+        @supplied_fields[..],
+        @declared_cases[..],
+        @literal_nodes[..],
+        @literal_children[..],
+        @elem_keys[..],
+        @elem_shareable[..],
+        @schema_formals[..],
+        @schema_types[..],
+        @schema_cases[..],
+        @schema_fields[..],
+        @schema_clauses[..],
+        @ok_schema_values[..],
+        @schema_array_items[..],
+        @schema_bindings[..],
+        0u32,
+        prog_input,
+        @boundaries[..],
+        @operands[..],
+        @scope_supplies[..],
+        @scope_headers[..],
+        @scope_reqs[..],
+        @round_plans[..],
+        round_exec,
+        @layout_inputs[..],
+        @clean_ops[..],
+        @exec_headers[..],
+        @dispatch_targets[..],
+        @scalar_apps[..],
+        @scalar_conds[..]
+    );
+    require_ok(|ref|::refusal_is_ok(ok_calls.refusal));
+    require_ok(ok_calls.selection_declaration_count == 1u64);
+    require_ok(ok_calls.substitution_count == 1u64);
+    require_ok(ok_calls.array_run_count == 2u64);
+    require_ok(ok_calls.schema_evaluated_clauses == 1u64);
+    require_ok(ok_calls.accepted_physical_symbol == 2u32);
+    require_ok(ok_calls.shared_policy_count == 1u64);
+    require_ok(ok_calls.dispatched_target_count == 1u64);
+    require_ok(ok_calls.merged_scalar_count == 2u64);
+
+    // Negative twin 1: denied source consent fails closed.
+    let denied_rules: [|source_sel_pkg|::ConsentRule; 1] = [|source_sel_pkg|::ConsentRule { from: req_span, to: target_span, purpose: |source_sel_pkg|::PURPOSE_BUILD, allows_selection: false, allows_supplied_library: false }];
+    let consent_outcome: |calls_stage|::CallsPipelineOutcome = |calls_stage|::orchestrate_compile_time_calls(
+        sel_input,
+        @proof_callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @provenance[..],
+        @denied_rules[..],
+        typed_prep,
+        @type_params[..],
+        @static_args[..],
+        arg_check,
+        @supplied_fields[..],
+        @declared_cases[..],
+        @literal_nodes[..],
+        @literal_children[..],
+        @elem_keys[..],
+        @elem_shareable[..],
+        @schema_formals[..],
+        @schema_types[..],
+        @schema_cases[..],
+        @schema_fields[..],
+        @schema_clauses[..],
+        @ok_schema_values[..],
+        @schema_array_items[..],
+        @schema_bindings[..],
+        0u32,
+        prog_input,
+        @boundaries[..],
+        @operands[..],
+        @scope_supplies[..],
+        @scope_headers[..],
+        @scope_reqs[..],
+        @round_plans[..],
+        round_exec,
+        @layout_inputs[..],
+        @clean_ops[..],
+        @exec_headers[..],
+        @dispatch_targets[..],
+        @scalar_apps[..],
+        @scalar_conds[..]
+    );
+    require_ok(consent_outcome.refusal.code == |ref|::CTI_ERR_CALL_SOURCE_CONSENT_DENIED);
+
+    // Negative twin 2: mismatched typed-call runtime arity fails closed.
+    let bad_arity_prep: |calls_stage|::CallTypedPrepInput = |calls_stage|::CallTypedPrepInput {
+        caller_position_count: 1u64,
+        request_desc: typed_prep.request_desc,
+        param_count: 2u64,
+        runtime_arg_count: 1u64,
+        supplied_owner_valid: true
+    };
+    let arity_outcome: |calls_stage|::CallsPipelineOutcome = |calls_stage|::orchestrate_compile_time_calls(
+        sel_input,
+        @proof_callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @provenance[..],
+        @consent_rules[..],
+        bad_arity_prep,
+        @type_params[..],
+        @static_args[..],
+        arg_check,
+        @supplied_fields[..],
+        @declared_cases[..],
+        @literal_nodes[..],
+        @literal_children[..],
+        @elem_keys[..],
+        @elem_shareable[..],
+        @schema_formals[..],
+        @schema_types[..],
+        @schema_cases[..],
+        @schema_fields[..],
+        @schema_clauses[..],
+        @ok_schema_values[..],
+        @schema_array_items[..],
+        @schema_bindings[..],
+        0u32,
+        prog_input,
+        @boundaries[..],
+        @operands[..],
+        @scope_supplies[..],
+        @scope_headers[..],
+        @scope_reqs[..],
+        @round_plans[..],
+        round_exec,
+        @layout_inputs[..],
+        @clean_ops[..],
+        @exec_headers[..],
+        @dispatch_targets[..],
+        @scalar_apps[..],
+        @scalar_conds[..]
+    );
+    require_ok(arity_outcome.refusal.code == |ref|::CTI_ERR_CALL_TYPED_PREP_FAILED);
+    require_ok(arity_outcome.refusal.detail == |typed_call_pkg|::PREP_ERR_RUNTIME_ARITY_MISMATCH);
+
+    // Negative twin 3: violated schema input requires clause (size = 2 < 4) fails closed.
+    let bad_schema_values: [|schema_input_pkg|::SchemaValueNode; 2] = [
+        ok_schema_values[0u64],
+        |schema_input_pkg|::SchemaValueNode {
+            kind: |schema_input_pkg|::VAL_INT,
+            int_bits: 2i64,
+            variant_identity: 0u64,
+            child_start: 0u64,
+            child_len: 0u64,
+            content_hash: 2u64
+        }
+    ];
+    let schema_outcome: |calls_stage|::CallsPipelineOutcome = |calls_stage|::orchestrate_compile_time_calls(
+        sel_input,
+        @proof_callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @provenance[..],
+        @consent_rules[..],
+        typed_prep,
+        @type_params[..],
+        @static_args[..],
+        arg_check,
+        @supplied_fields[..],
+        @declared_cases[..],
+        @literal_nodes[..],
+        @literal_children[..],
+        @elem_keys[..],
+        @elem_shareable[..],
+        @schema_formals[..],
+        @schema_types[..],
+        @schema_cases[..],
+        @schema_fields[..],
+        @schema_clauses[..],
+        @bad_schema_values[..],
+        @schema_array_items[..],
+        @schema_bindings[..],
+        0u32,
+        prog_input,
+        @boundaries[..],
+        @operands[..],
+        @scope_supplies[..],
+        @scope_headers[..],
+        @scope_reqs[..],
+        @round_plans[..],
+        round_exec,
+        @layout_inputs[..],
+        @clean_ops[..],
+        @exec_headers[..],
+        @dispatch_targets[..],
+        @scalar_apps[..],
+        @scalar_conds[..]
+    );
+    require_ok(schema_outcome.refusal.code == |ref|::CTI_ERR_CALL_SCHEMA_INPUT_REFUSED);
+    require_ok(schema_outcome.refusal.detail == |schema_input_pkg|::SCHEMA_ERR_CLAUSE_FALSE);
+
+    // Negative twin 4: CTFE round-depth limit exceeded fails closed.
+    let deep_round_exec: |calls_stage|::CallRoundExecutionInput = |calls_stage|::CallRoundExecutionInput {
+        round_depth: 9u64,
+        max_round_depth: 8u64,
+        take_plan: round_exec.take_plan,
+        take_publication: round_exec.take_publication,
+        invocation_target: round_exec.invocation_target,
+        execution_requirements: round_exec.execution_requirements,
+        root_declaration: round_exec.root_declaration,
+        provider_has_name: round_exec.provider_has_name,
+        provider_name_id: round_exec.provider_name_id
+    };
+    let depth_outcome: |calls_stage|::CallsPipelineOutcome = |calls_stage|::orchestrate_compile_time_calls(
+        sel_input,
+        @proof_callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @provenance[..],
+        @consent_rules[..],
+        typed_prep,
+        @type_params[..],
+        @static_args[..],
+        arg_check,
+        @supplied_fields[..],
+        @declared_cases[..],
+        @literal_nodes[..],
+        @literal_children[..],
+        @elem_keys[..],
+        @elem_shareable[..],
+        @schema_formals[..],
+        @schema_types[..],
+        @schema_cases[..],
+        @schema_fields[..],
+        @schema_clauses[..],
+        @ok_schema_values[..],
+        @schema_array_items[..],
+        @schema_bindings[..],
+        0u32,
+        prog_input,
+        @boundaries[..],
+        @operands[..],
+        @scope_supplies[..],
+        @scope_headers[..],
+        @scope_reqs[..],
+        @round_plans[..],
+        deep_round_exec,
+        @layout_inputs[..],
+        @clean_ops[..],
+        @exec_headers[..],
+        @dispatch_targets[..],
+        @scalar_apps[..],
+        @scalar_conds[..]
+    );
+    require_ok(depth_outcome.refusal.code == |ref|::CTI_ERR_CALL_ROUND_DEPTH_EXCEEDED);
+
+    // Negative twin 5: execution address exposure fails closed.
+    let exposed_ops: [|calls_exec_pkg|::OperationSummary; 1] = [|calls_exec_pkg|::OperationSummary { is_address_exposure: true }];
+    let exec_outcome: |calls_stage|::CallsPipelineOutcome = |calls_stage|::orchestrate_compile_time_calls(
+        sel_input,
+        @proof_callables[..],
+        @machine_syms[..],
+        @boundary_syms[..],
+        @provenance[..],
+        @consent_rules[..],
+        typed_prep,
+        @type_params[..],
+        @static_args[..],
+        arg_check,
+        @supplied_fields[..],
+        @declared_cases[..],
+        @literal_nodes[..],
+        @literal_children[..],
+        @elem_keys[..],
+        @elem_shareable[..],
+        @schema_formals[..],
+        @schema_types[..],
+        @schema_cases[..],
+        @schema_fields[..],
+        @schema_clauses[..],
+        @ok_schema_values[..],
+        @schema_array_items[..],
+        @schema_bindings[..],
+        0u32,
+        prog_input,
+        @boundaries[..],
+        @operands[..],
+        @scope_supplies[..],
+        @scope_headers[..],
+        @scope_reqs[..],
+        @round_plans[..],
+        round_exec,
+        @layout_inputs[..],
+        @exposed_ops[..],
+        @exec_headers[..],
+        @dispatch_targets[..],
+        @scalar_apps[..],
+        @scalar_conds[..]
+    );
+    require_ok(exec_outcome.refusal.code == |ref|::CTI_ERR_CALL_EXECUTION_ADMIT_FAILED);
+    require_ok(exec_outcome.refusal.detail == |calls_exec_pkg|::ADMIT_ERR_ADDRESS_EXPOSURE);
+}
+
+public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins()
+    satisfies CompileTimeInvocationsTests::run
+    crashes? Trap
+{
+    let ok_geom: |layouts_stage|::FixedLayoutGeometryContract = |layouts_stage|::FixedLayoutGeometryContract {
+        record_size: 32u64,
+        record_alignment: 8u64,
+        is_tagged_sum: true,
+        tag_offset: 0u64,
+        tag_width_bytes: 4u64,
+        case_count: 2u64,
+        reflection_depth: 4u64,
+        max_reflection_depth: 16u64,
+        expected_layout_identity: 100u64,
+        expected_semantic_identity: 200u64,
+        install_target_id: 2u32,
+        bit_container_offset: 8u64,
+        bit_container_width: 32u64,
+        bit_fragment_width: 8u64
+    };
+    let constrained: [|layout_inv_pkg|::ConstrainedTypeNode; 1] = [|layout_inv_pkg|::ConstrainedTypeNode { is_constrained: false, has_access_policy: false, has_base: false, base_index: 0u64 }];
+    let ok_scopes: [|layout_inv_pkg|::TargetScopeRow; 2] = [
+        |layout_inv_pkg|::TargetScopeRow {
+            target_id: 1u32,
+            has_facts: true,
+            facts_valid: true,
+            facts_profile_id: 1u32,
+            facts_hash: 500u64,
+            checks_subject: true,
+            entry_count: 1u64,
+            provider_count: 0u64
+        },
+        |layout_inv_pkg|::TargetScopeRow {
+            target_id: 2u32,
+            has_facts: true,
+            facts_valid: true,
+            facts_profile_id: 2u32,
+            facts_hash: 501u64,
+            checks_subject: true,
+            entry_count: 1u64,
+            provider_count: 0u64
+        }
+    ];
+    let existing_layouts: [|layout_inv_pkg|::ExistingLayoutRow; 1] = [|layout_inv_pkg|::ExistingLayoutRow { identity: 100u64, is_invariant: false, target_start: 0u64, target_end: 1u64 }];
+    let installed_targets: [u32; 1] = [1u32];
+
+    let in_fields: [|layout_schema_pkg|::InputSchemaField; 2] = [
+        |layout_schema_pkg|::InputSchemaField {
+            key: 1u64,
+            byte_size: 4u64,
+            byte_alignment: 4u64,
+            has_identity: true,
+            identity: 1u64,
+            kind: |layout_schema_pkg|::FIELD_KIND_SCALAR,
+            layout_source: |layout_schema_pkg|::LAYOUT_SOURCE_EXPLICIT
+        },
+        |layout_schema_pkg|::InputSchemaField {
+            key: 2u64,
+            byte_size: 8u64,
+            byte_alignment: 8u64,
+            has_identity: true,
+            identity: 2u64,
+            kind: |layout_schema_pkg|::FIELD_KIND_SCALAR,
+            layout_source: |layout_schema_pkg|::LAYOUT_SOURCE_EXPLICIT
+        }
+    ];
+    let in_cases: [|layout_schema_pkg|::InputSchemaCase; 1] = [|layout_schema_pkg|::InputSchemaCase { key: 10u64, has_identity: true, identity: 10u64, fields_start: 0u64, fields_len: 1u64, retired_start: 0u64, retired_len: 0u64 }];
+    let case_payloads: [|layout_schema_pkg|::InputSchemaField; 1] = [in_fields[0u64]];
+    let no_retired: [u64; 0] = [];
+
+    let emitted_calls: [|layout_place_pkg|::EmittedCallRow; 1] = [|layout_place_pkg|::EmittedCallRow { caller: 1u64, site: 5u64, callee: 50u64, callee_symbol: 900u64, is_private_callback: true }];
+    let source_calls: [|layout_place_pkg|::SourceCallRow; 1] = [|layout_place_pkg|::SourceCallRow { caller: 1u64, site: 5u64, target_parent_symbol: 900u64, is_sealed_private_decl: true, slot_symbol: 78u64 }];
+    let raw_plan: |layout_place_pkg|::RawFieldPlanInput = |layout_place_pkg|::RawFieldPlanInput {
+        is_int_offset: false,
+        variant_kind: |layout_place_pkg|::PLAN_KIND_BITS,
+        payload_len: 5u64,
+        v0: 8i64,
+        v1: 32i64,
+        v2: 0i64,
+        v3: 0i64,
+        v4: 8i64
+    };
+    let field_plan: |layout_place_pkg|::FieldLayoutPlan = |layout_place_pkg|::FieldLayoutPlan {
+        kind: |layout_place_pkg|::PLAN_KIND_BITS,
+        offset_or_container: 8u64,
+        container_width: 32u64,
+        destination_lsb: 0u64,
+        source_lsb: 0u64,
+        width: 8u64
+    };
+    let receipts: [|layout_place_pkg|::ReceiptRow; 1] = [|layout_place_pkg|::ReceiptRow { slot_symbol: 78u64, slot_generation: 1u64, layout_identity: 100u64, semantic_identity: 200u64, has_closed_override: false, plan: field_plan }];
+    let disjoint_spans: [|layout_place_pkg|::BitSpanRow; 2] = [
+        |layout_place_pkg|::BitSpanRow { start_bit: 0u64, end_bit: 32u64 },
+        |layout_place_pkg|::BitSpanRow { start_bit: 64u64, end_bit: 72u64 }
+    ];
+
+    // Both schema recast walker and fixed_layouts_recasts walker find 1 storage id (500).
+    let schema_recast_nodes: [|layout_schema_pkg|::TypeRefNode; 2] = [
+        |layout_schema_pkg|::TypeRefNode {
+            canonical_id: 0u64,
+            arena_index: 0u32,
+            generation: 1u32,
+            kind: |layout_schema_pkg|::TYPE_REF_LAYOUT_STORAGE,
+            can_plan_storage: true,
+            storage_id: 500u64,
+            semantic_or_elem_ref: 1u64,
+            has_closed_data: false,
+            members_start: 0u64,
+            members_len: 0u64
+        },
+        |layout_schema_pkg|::TypeRefNode {
+            canonical_id: 1u64,
+            arena_index: 1u32,
+            generation: 1u32,
+            kind: |layout_schema_pkg|::TYPE_REF_OTHER,
+            can_plan_storage: false,
+            storage_id: 0u64,
+            semantic_or_elem_ref: 0u64,
+            has_closed_data: false,
+            members_start: 0u64,
+            members_len: 0u64
+        }
+    ];
+    let schema_recast_members: [|layout_schema_pkg|::DataMemberRef; 0] = [];
+    let walker_recast_nodes: [|layout_recast_pkg|::TypeRefNode; 2] = [
+        |layout_recast_pkg|::TypeRefNode {
+            kind: |layout_recast_pkg|::KIND_DATA,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: true,
+            can_be_planned: true,
+            semantic_type: 1u32,
+            storage_id: 500u32
+        },
+        |layout_recast_pkg|::TypeRefNode {
+            kind: |layout_recast_pkg|::KIND_OTHER,
+            inner: 0u32,
+            member_start: 0u32,
+            member_count: 0u32,
+            has_layout_storage: false,
+            can_be_planned: false,
+            semantic_type: 0u32,
+            storage_id: 0u32
+        }
+    ];
+    let walker_recast_members: [|layout_recast_pkg|::MemberField; 0] = [];
+
+    // Positive twin: complete fixed-layout orchestration succeeds with exact counts.
+    let ok_layout: |layouts_stage|::FixedLayoutsPipelineOutcome = |layouts_stage|::orchestrate_fixed_layouts(
+        ok_geom,
+        @constrained[..],
+        @ok_scopes[..],
+        @existing_layouts[..],
+        @installed_targets[..],
+        @in_fields[..],
+        @in_cases[..],
+        @case_payloads[..],
+        @no_retired[..],
+        @no_retired[..],
+        @emitted_calls[..],
+        @source_calls[..],
+        raw_plan,
+        @receipts[..],
+        @disjoint_spans[..],
+        @schema_recast_nodes[..],
+        @schema_recast_members[..],
+        0u64,
+        @walker_recast_nodes[..],
+        @walker_recast_members[..],
+        0u32
+    );
+    require_ok(|ref|::refusal_is_ok(ok_layout.refusal));
+    require_ok(ok_layout.install_status == |layout_inv_pkg|::INSTALL_EXTEND);
+    require_ok(ok_layout.schema_field_count == 2u64);
+    require_ok(ok_layout.schema_case_count == 1u64);
+    require_ok(ok_layout.matched_site_count == 1u64);
+    require_ok(ok_layout.closed_group_count == 1u64);
+    require_ok(ok_layout.schema_recast_count == 1u64);
+    require_ok(ok_layout.walker_recast_count == 1u64);
+
+    // Negative twin 1: non-power-of-two record alignment fails closed.
+    let bad_align_geom: |layouts_stage|::FixedLayoutGeometryContract = |layouts_stage|::FixedLayoutGeometryContract {
+        record_size: 24u64,
+        record_alignment: 6u64,
+        is_tagged_sum: ok_geom.is_tagged_sum,
+        tag_offset: ok_geom.tag_offset,
+        tag_width_bytes: ok_geom.tag_width_bytes,
+        case_count: ok_geom.case_count,
+        reflection_depth: ok_geom.reflection_depth,
+        max_reflection_depth: ok_geom.max_reflection_depth,
+        expected_layout_identity: ok_geom.expected_layout_identity,
+        expected_semantic_identity: ok_geom.expected_semantic_identity,
+        install_target_id: ok_geom.install_target_id,
+        bit_container_offset: ok_geom.bit_container_offset,
+        bit_container_width: ok_geom.bit_container_width,
+        bit_fragment_width: ok_geom.bit_fragment_width
+    };
+    let align_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = |layouts_stage|::orchestrate_fixed_layouts(
+        bad_align_geom,
+        @constrained[..],
+        @ok_scopes[..],
+        @existing_layouts[..],
+        @installed_targets[..],
+        @in_fields[..],
+        @in_cases[..],
+        @case_payloads[..],
+        @no_retired[..],
+        @no_retired[..],
+        @emitted_calls[..],
+        @source_calls[..],
+        raw_plan,
+        @receipts[..],
+        @disjoint_spans[..],
+        @schema_recast_nodes[..],
+        @schema_recast_members[..],
+        0u64,
+        @walker_recast_nodes[..],
+        @walker_recast_members[..],
+        0u32
+    );
+    require_ok(align_outcome.refusal.code == |ref|::CTI_ERR_LAYOUT_ALIGNMENT_INVALID);
+
+    // Negative twin 2: misaligned tagged-sum tag offset (offset 2 for 4-byte tag) fails closed.
+    let bad_tag_geom: |layouts_stage|::FixedLayoutGeometryContract = |layouts_stage|::FixedLayoutGeometryContract {
+        record_size: ok_geom.record_size,
+        record_alignment: ok_geom.record_alignment,
+        is_tagged_sum: true,
+        tag_offset: 2u64,
+        tag_width_bytes: 4u64,
+        case_count: 2u64,
+        reflection_depth: ok_geom.reflection_depth,
+        max_reflection_depth: ok_geom.max_reflection_depth,
+        expected_layout_identity: ok_geom.expected_layout_identity,
+        expected_semantic_identity: ok_geom.expected_semantic_identity,
+        install_target_id: ok_geom.install_target_id,
+        bit_container_offset: ok_geom.bit_container_offset,
+        bit_container_width: ok_geom.bit_container_width,
+        bit_fragment_width: ok_geom.bit_fragment_width
+    };
+    let tag_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = |layouts_stage|::orchestrate_fixed_layouts(
+        bad_tag_geom,
+        @constrained[..],
+        @ok_scopes[..],
+        @existing_layouts[..],
+        @installed_targets[..],
+        @in_fields[..],
+        @in_cases[..],
+        @case_payloads[..],
+        @no_retired[..],
+        @no_retired[..],
+        @emitted_calls[..],
+        @source_calls[..],
+        raw_plan,
+        @receipts[..],
+        @disjoint_spans[..],
+        @schema_recast_nodes[..],
+        @schema_recast_members[..],
+        0u64,
+        @walker_recast_nodes[..],
+        @walker_recast_members[..],
+        0u32
+    );
+    require_ok(tag_outcome.refusal.code == |ref|::CTI_ERR_LAYOUT_TAG_INVALID);
+
+    // Negative twin 3: reflection depth limit exceeded fails closed.
+    let deep_refl_geom: |layouts_stage|::FixedLayoutGeometryContract = |layouts_stage|::FixedLayoutGeometryContract {
+        record_size: ok_geom.record_size,
+        record_alignment: ok_geom.record_alignment,
+        is_tagged_sum: ok_geom.is_tagged_sum,
+        tag_offset: ok_geom.tag_offset,
+        tag_width_bytes: ok_geom.tag_width_bytes,
+        case_count: ok_geom.case_count,
+        reflection_depth: 17u64,
+        max_reflection_depth: 16u64,
+        expected_layout_identity: ok_geom.expected_layout_identity,
+        expected_semantic_identity: ok_geom.expected_semantic_identity,
+        install_target_id: ok_geom.install_target_id,
+        bit_container_offset: ok_geom.bit_container_offset,
+        bit_container_width: ok_geom.bit_container_width,
+        bit_fragment_width: ok_geom.bit_fragment_width
+    };
+    let depth_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = |layouts_stage|::orchestrate_fixed_layouts(
+        deep_refl_geom,
+        @constrained[..],
+        @ok_scopes[..],
+        @existing_layouts[..],
+        @installed_targets[..],
+        @in_fields[..],
+        @in_cases[..],
+        @case_payloads[..],
+        @no_retired[..],
+        @no_retired[..],
+        @emitted_calls[..],
+        @source_calls[..],
+        raw_plan,
+        @receipts[..],
+        @disjoint_spans[..],
+        @schema_recast_nodes[..],
+        @schema_recast_members[..],
+        0u64,
+        @walker_recast_nodes[..],
+        @walker_recast_members[..],
+        0u32
+    );
+    require_ok(depth_outcome.refusal.code == |ref|::CTI_ERR_LAYOUT_REFLECTION_DEPTH_EXCEEDED);
+
+    // Negative twin 4: duplicate target layout install conflict fails closed.
+    let dup_target_geom: |layouts_stage|::FixedLayoutGeometryContract = |layouts_stage|::FixedLayoutGeometryContract {
+        record_size: ok_geom.record_size,
+        record_alignment: ok_geom.record_alignment,
+        is_tagged_sum: ok_geom.is_tagged_sum,
+        tag_offset: ok_geom.tag_offset,
+        tag_width_bytes: ok_geom.tag_width_bytes,
+        case_count: ok_geom.case_count,
+        reflection_depth: ok_geom.reflection_depth,
+        max_reflection_depth: ok_geom.max_reflection_depth,
+        expected_layout_identity: ok_geom.expected_layout_identity,
+        expected_semantic_identity: ok_geom.expected_semantic_identity,
+        install_target_id: 1u32,
+        bit_container_offset: ok_geom.bit_container_offset,
+        bit_container_width: ok_geom.bit_container_width,
+        bit_fragment_width: ok_geom.bit_fragment_width
+    };
+    let dup_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = |layouts_stage|::orchestrate_fixed_layouts(
+        dup_target_geom,
+        @constrained[..],
+        @ok_scopes[..],
+        @existing_layouts[..],
+        @installed_targets[..],
+        @in_fields[..],
+        @in_cases[..],
+        @case_payloads[..],
+        @no_retired[..],
+        @no_retired[..],
+        @emitted_calls[..],
+        @source_calls[..],
+        raw_plan,
+        @receipts[..],
+        @disjoint_spans[..],
+        @schema_recast_nodes[..],
+        @schema_recast_members[..],
+        0u64,
+        @walker_recast_nodes[..],
+        @walker_recast_members[..],
+        0u32
+    );
+    require_ok(dup_outcome.refusal.code == |ref|::CTI_ERR_LAYOUT_INSTALL_CONFLICT);
+
+    // Negative twin 5: overlapping bit spans fail closed with CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP.
+    let overlapping_spans: [|layout_place_pkg|::BitSpanRow; 2] = [
+        |layout_place_pkg|::BitSpanRow { start_bit: 0u64, end_bit: 16u64 },
+        |layout_place_pkg|::BitSpanRow { start_bit: 12u64, end_bit: 24u64 }
+    ];
+    let overlap_outcome: |layouts_stage|::FixedLayoutsPipelineOutcome = |layouts_stage|::orchestrate_fixed_layouts(
+        ok_geom,
+        @constrained[..],
+        @ok_scopes[..],
+        @existing_layouts[..],
+        @installed_targets[..],
+        @in_fields[..],
+        @in_cases[..],
+        @case_payloads[..],
+        @no_retired[..],
+        @no_retired[..],
+        @emitted_calls[..],
+        @source_calls[..],
+        raw_plan,
+        @receipts[..],
+        @overlapping_spans[..],
+        @schema_recast_nodes[..],
+        @schema_recast_members[..],
+        0u64,
+        @walker_recast_nodes[..],
+        @walker_recast_members[..],
+        0u32
+    );
+    require_ok(overlap_outcome.refusal.code == |ref|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP);
+    require_ok(overlap_outcome.refusal.detail == |layout_place_pkg|::CALLBACK_ERR_COLLISION);
+
+    // Negative twin 6: recast storage mismatch between schema and walker fails closed.
+    let empty_walker_nodes: [|layout_recast_pkg|::TypeRefNode; 1] = [walker_recast_nodes[1u64]];
+    let recast_mismatch: |layouts_stage|::FixedLayoutsPipelineOutcome = |layouts_stage|::orchestrate_fixed_layouts(
+        ok_geom,
+        @constrained[..],
+        @ok_scopes[..],
+        @existing_layouts[..],
+        @installed_targets[..],
+        @in_fields[..],
+        @in_cases[..],
+        @case_payloads[..],
+        @no_retired[..],
+        @no_retired[..],
+        @emitted_calls[..],
+        @source_calls[..],
+        raw_plan,
+        @receipts[..],
+        @disjoint_spans[..],
+        @schema_recast_nodes[..],
+        @schema_recast_members[..],
+        0u64,
+        @empty_walker_nodes[..],
+        @walker_recast_members[..],
+        0u32
+    );
+    require_ok(recast_mismatch.refusal.code == |ref|::CTI_ERR_LAYOUT_RECAST_MISMATCH);
 }

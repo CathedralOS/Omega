@@ -1,0 +1,546 @@
+// Demand ordering, frontier verification, specialized scope propagation, and
+// domain access plan reflection/route authentication.
+// Composes five canonical subpackages:
+//   - compiler_compile_time_demand_order
+//   - compiler_compile_time_demanded_values
+//   - source_to_psi_demands_and_frontier
+//   - source_to_psi_domain_access_plans (reflection)
+//   - compiler_compile_time_candidates_and_scopes
+
+use {compiler_compile_time_demand_order}/demand_order.omg as demand_order_pkg;
+use {compiler_compile_time_demanded_values}/demanded_values.omg as demanded_values_pkg;
+use {source_to_psi_demands_and_frontier}/compile_time_invocations.omg as frontier_driver_pkg;
+use {source_to_psi_demands_and_frontier}/frontier.omg as frontier_pkg;
+use {source_to_psi_demands_and_frontier}/typed_invocation.omg as typed_inv_pkg;
+use {source_to_psi_domain_access_plans}/reflection.omg as domain_reflect_pkg;
+use {compiler_compile_time_candidates_and_scopes}/candidates_and_scopes.omg as candidates_pkg;
+use refusals.omg as ref;
+
+public const MAX_DEMAND_ROUNDS_CAP: u64 = 32u64;
+
+public data DemandFrontierOutcome [copy] {
+    refusal: |ref|::CtiRefusal;
+    demand_rounds: u64;
+    settled_values: u64;
+    source_reach_count: u64;
+    executed_reach_count: u64;
+    reflect_target_count: u64;
+    layout_candidate_count: u64;
+    propagated_scope_entries: u64;
+    authenticated_route_kind: u8;
+}
+
+machine empty_demand_outcome(
+    refusal: |ref|::CtiRefusal
+) -> DemandFrontierOutcome
+    reaches none
+{
+    DemandFrontierOutcome {
+        refusal: refusal,
+        demand_rounds: 0u64,
+        settled_values: 0u64,
+        source_reach_count: 0u64,
+        executed_reach_count: 0u64,
+        reflect_target_count: 0u64,
+        layout_candidate_count: 0u64,
+        propagated_scope_entries: 0u64,
+        authenticated_route_kind: |domain_reflect_pkg|::ROUTE_KIND_NONE
+    }
+}
+
+machine settle_round_items(
+    order: @mutable |demand_order_pkg|::DemandOrder,
+    items: @[u32; 32],
+    item_index: u64,
+    item_count: u64
+) -> bool
+    requires item_index <= item_count && item_count <= 32u64
+    terminates by item_count - item_index
+    reaches none
+{
+    transition item_index < item_count {
+        false -> true,
+        true -> {
+            let value_index: u64 = items[item_index] as u64;
+            let settled_ok: bool = |demand_order_pkg|::demand_order_settle(order, value_index);
+            transition settled_ok {
+                false -> false,
+                true -> settle_round_items(order, items, item_index + 1u64, item_count)
+            }
+        }
+    }
+}
+
+machine run_demand_order_rounds(
+    order: @mutable |demand_order_pkg|::DemandOrder,
+    round_count: u64,
+    max_rounds: u64
+) -> |ref|::CtiRefusal
+    requires max_rounds <= MAX_DEMAND_ROUNDS_CAP && round_count <= max_rounds
+    terminates by max_rounds - round_count
+    reaches none
+{
+    let round_result: |demand_order_pkg|::RoundResult = |demand_order_pkg|::demand_order_next_round(order);
+    transition round_result.kind == |demand_order_pkg|::ROUND_FINISHED {
+        true -> |ref|::refusal_ok(),
+        false -> {
+            transition round_result.kind == |demand_order_pkg|::ROUND_NO_FIRST_STEP {
+                true -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CYCLE_MULTI, round_result.kind, round_count),
+                false -> {
+                    transition round_count >= max_rounds {
+                        true -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ROUND_LIMIT, round_result.kind, round_count),
+                        false -> {
+                            transition round_result.len <= 32u64 {
+                                false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CAPACITY, round_result.kind, round_result.len),
+                                true -> {
+                                    let settled_ok: bool = settle_round_items(order, @round_result.items, 0u64, round_result.len);
+                                    transition settled_ok {
+                                        false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ORDER_BUILD, 1u8, round_count),
+                                        true -> run_demand_order_rounds(order, round_count + 1u64, max_rounds)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Verify acyclic demand-order scheduling over explicit holder/read spans and
+// enforce an explicit round bound before advancing to settlement.
+public machine verify_explicit_demand_schedule(
+    holder_spans: @[|demand_order_pkg|::SliceSpan],
+    holder_symbols: @[|demand_order_pkg|::SymbolKey],
+    read_spans: @[|demand_order_pkg|::SliceSpan],
+    read_symbols: @[|demand_order_pkg|::SymbolKey],
+    waits_for_itself: @[bool],
+    max_rounds: u64
+) -> |ref|::CtiRefusal
+    reaches none
+{
+    transition max_rounds > MAX_DEMAND_ROUNDS_CAP {
+        true -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ROUND_LIMIT, 0u8, max_rounds),
+        false -> {
+            mutable order_state: |demand_order_pkg|::DemandOrder = zero_value::<|demand_order_pkg|::DemandOrder>();
+            let built: bool = |demand_order_pkg|::demand_order_build(
+                holder_spans,
+                holder_symbols,
+                read_spans,
+                read_symbols,
+                waits_for_itself,
+                @mutable order_state
+            );
+            transition built {
+                false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ORDER_BUILD, 0u8, holder_spans.length),
+                true -> run_demand_order_rounds(@mutable order_state, 0u64, max_rounds)
+            }
+        }
+    }
+}
+
+// Execute end-to-end demand ordering, transitive computation reach, frontier
+// closure, authority rejoining, typed invocation lifecycle, specialized scope
+// propagation, and domain reflection/route authentication.
+public machine orchestrate_demand_and_frontier(
+    dependency_rows: @[|demanded_values_pkg|::SymbolDependencyRow],
+    dependency_edges: @[|demand_order_pkg|::SymbolKey],
+    only_described_edges: @[|demand_order_pkg|::SymbolKey],
+    reach_roots: @[|demand_order_pkg|::SymbolKey],
+    demanded_kinds: @[|demanded_values_pkg|::DemandedKindSpec],
+    demanded_specs: @[|demanded_values_pkg|::DemandedValueSpec],
+    holder_symbols: @[|demand_order_pkg|::SymbolKey],
+    root_symbols: @[|demand_order_pkg|::SymbolKey],
+    max_rounds: u64,
+    recorded_work: |frontier_pkg|::RecordedWorkSummary,
+    frontier_constants: @[|frontier_pkg|::ConstDeclarationRow],
+    constant_use_sites: @[|frontier_pkg|::ConstantUseSite],
+    designated_type_arguments: @[|frontier_pkg|::DesignatedTypeArgumentRow],
+    pre_check_continuations: @[|frontier_pkg|::PreCheckEvaluationState],
+    typed_invocation_requester: |frontier_pkg|::SymbolSpanRow,
+    typed_invocation_expression_valid: bool,
+    candidate_machines: @[|candidates_pkg|::MachineDesc],
+    candidate_states: @[u32],
+    candidate_data_defs: @[|candidates_pkg|::DataDefDesc],
+    candidate_type_refs: @[|candidates_pkg|::TypeRefDesc],
+    specialized_entries: @[|candidates_pkg|::SpecializedEntryDesc],
+    provider_selections: @[|candidates_pkg|::ProviderSelectionDesc],
+    captured_apps: @[|candidates_pkg|::CapturedAppDesc],
+    captured_instances: @[u32],
+    initial_scope_entries: @[u32],
+    domain_scope: u8,
+    description_scope: u8,
+    subject_schema_input: |domain_reflect_pkg|::SubjectSchemaInput,
+    route_descriptions: @[|domain_reflect_pkg|::Description],
+    route_description_bytes: @[u8],
+    requested_route_callable: |domain_reflect_pkg|::CallableDescription,
+    requested_route_bytes: @[u8]
+) -> DemandFrontierOutcome
+    reaches none
+{
+    // 1. Check domain/description dependency scope compatibility first.
+    transition |domain_reflect_pkg|::dependency_scope_compatible(domain_scope, description_scope) {
+        false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DOMAIN_SCOPE_INCOMPATIBLE, description_scope, domain_scope as u64)),
+        true -> {
+            // 2. Check transitive computation reach on the dependency graph.
+            mutable reach_source: [|demand_order_pkg|::SymbolKey; 64] = zero_value::<[|demand_order_pkg|::SymbolKey; 64]>();
+            mutable reach_executed: [|demand_order_pkg|::SymbolKey; 64] = zero_value::<[|demand_order_pkg|::SymbolKey; 64]>();
+            let reach_summary: |demanded_values_pkg|::ReachSummary = |demanded_values_pkg|::computation_reach(
+                dependency_rows,
+                dependency_edges,
+                only_described_edges,
+                reach_roots,
+                @mutable reach_source[..],
+                @mutable reach_executed[..]
+            );
+            transition reach_summary.overflow {
+                true -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CAPACITY, 1u8, reach_summary.source_len)),
+                false -> {
+                    // 3. Settle demanded values in canonical demand order; fail closed on self or multi-node cycles.
+                    mutable value_slots: [|demanded_values_pkg|::ValueSlot; 32] = zero_value::<[|demanded_values_pkg|::ValueSlot; 32]>();
+                    mutable source_spans: [|demand_order_pkg|::SliceSpan; 32] = zero_value::<[|demand_order_pkg|::SliceSpan; 32]>();
+                    mutable source_buffer: [|demand_order_pkg|::SymbolKey; 128] = zero_value::<[|demand_order_pkg|::SymbolKey; 128]>();
+                    mutable round_summaries: [|demanded_values_pkg|::RoundSummary; 32] = zero_value::<[|demanded_values_pkg|::RoundSummary; 32]>();
+                    mutable settled_indices: [u32; 32] = zero_value::<[u32; 32]>();
+                    let settlement: |demanded_values_pkg|::SettlementOutcome = |demanded_values_pkg|::settle_in_demand_order(
+                        dependency_rows,
+                        dependency_edges,
+                        only_described_edges,
+                        demanded_kinds,
+                        demanded_specs,
+                        holder_symbols,
+                        root_symbols,
+                        @mutable value_slots[..],
+                        @mutable source_spans[..],
+                        @mutable source_buffer[..],
+                        @mutable round_summaries[..],
+                        @mutable settled_indices[..]
+                    );
+                    transition settlement.status {
+                        |demanded_values_pkg|::SETTLE_ERR_CYCLE_SELF ->
+                            empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CYCLE_SELF, settlement.status, settlement.cycle.len)),
+                        |demanded_values_pkg|::SETTLE_ERR_CYCLE_MULTI ->
+                            empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CYCLE_MULTI, settlement.status, settlement.cycle.len)),
+                        |demanded_values_pkg|::SETTLE_ERR_CAPACITY ->
+                            empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CAPACITY, settlement.status, settlement.slot_count)),
+                        |demanded_values_pkg|::SETTLE_OK -> {
+                            transition settlement.round_count > max_rounds {
+                                true -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ROUND_LIMIT, 0u8, settlement.round_count)),
+                                false ->
+                                    orchestrate_frontier_and_domain(
+                                        reach_summary,
+                                        settlement,
+                                        recorded_work,
+                                        frontier_constants,
+                                        constant_use_sites,
+                                        designated_type_arguments,
+                                        pre_check_continuations,
+                                        typed_invocation_requester,
+                                        typed_invocation_expression_valid,
+                                        candidate_machines,
+                                        candidate_states,
+                                        candidate_data_defs,
+                                        candidate_type_refs,
+                                        specialized_entries,
+                                        provider_selections,
+                                        captured_apps,
+                                        captured_instances,
+                                        initial_scope_entries,
+                                        domain_scope,
+                                        subject_schema_input,
+                                        route_descriptions,
+                                        route_description_bytes,
+                                        requested_route_callable,
+                                        requested_route_bytes
+                                    )
+                            }
+                        },
+                        _ -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ORDER_BUILD, settlement.status, 0u64))
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_initial_scope_entries(
+    source_entries: @[u32],
+    destination_entries: @mutable [u32; 32],
+    entry_index: u64,
+    entry_count: u64
+)
+    requires entry_index <= entry_count && entry_count <= source_entries.length && entry_count <= 32u64
+    terminates by entry_count - entry_index
+    reaches none
+{
+    transition entry_index < entry_count {
+        false -> {},
+        true -> {
+            destination_entries[entry_index] = source_entries[entry_index];
+            copy_initial_scope_entries(source_entries, destination_entries, entry_index + 1u64, entry_count)
+        }
+    }
+}
+
+machine orchestrate_frontier_and_domain(
+    reach_summary: |demanded_values_pkg|::ReachSummary,
+    settlement: |demanded_values_pkg|::SettlementOutcome,
+    recorded_work: |frontier_pkg|::RecordedWorkSummary,
+    frontier_constants: @[|frontier_pkg|::ConstDeclarationRow],
+    constant_use_sites: @[|frontier_pkg|::ConstantUseSite],
+    designated_type_arguments: @[|frontier_pkg|::DesignatedTypeArgumentRow],
+    pre_check_continuations: @[|frontier_pkg|::PreCheckEvaluationState],
+    typed_invocation_requester: |frontier_pkg|::SymbolSpanRow,
+    typed_invocation_expression_valid: bool,
+    candidate_machines: @[|candidates_pkg|::MachineDesc],
+    candidate_states: @[u32],
+    candidate_data_defs: @[|candidates_pkg|::DataDefDesc],
+    candidate_type_refs: @[|candidates_pkg|::TypeRefDesc],
+    specialized_entries: @[|candidates_pkg|::SpecializedEntryDesc],
+    provider_selections: @[|candidates_pkg|::ProviderSelectionDesc],
+    captured_apps: @[|candidates_pkg|::CapturedAppDesc],
+    captured_instances: @[u32],
+    initial_scope_entries: @[u32],
+    domain_scope: u8,
+    subject_schema_input: |domain_reflect_pkg|::SubjectSchemaInput,
+    route_descriptions: @[|domain_reflect_pkg|::Description],
+    route_description_bytes: @[u8],
+    requested_route_callable: |domain_reflect_pkg|::CallableDescription,
+    requested_route_bytes: @[u8]
+) -> DemandFrontierOutcome
+    reaches none
+{
+    // 4. Verify frontier has no unevaluated constants, no unconsumed recorded work, and rejoined source authority.
+    let const_frontier_error: |frontier_pkg|::FrontierError = |frontier_pkg|::require_no_unevaluated_constant_use(frontier_constants, constant_use_sites);
+    transition const_frontier_error.status == |frontier_pkg|::FRONTIER_STATUS_OK {
+        false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_FRONTIER_UNEVALUATED_CONST, const_frontier_error.status, 0u64)),
+        true -> {
+            let work_frontier_error: |frontier_pkg|::FrontierError = |frontier_pkg|::require_no_recorded_work(
+                recorded_work,
+                frontier_constants,
+                constant_use_sites,
+                designated_type_arguments
+            );
+            transition work_frontier_error.status == |frontier_pkg|::FRONTIER_STATUS_OK {
+                false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_FRONTIER_RECORDED_WORK, work_frontier_error.status, 0u64)),
+                true -> {
+                    let rejoin_error: |frontier_pkg|::FrontierError = |frontier_pkg|::pre_check_require_rejoined_authorities(pre_check_continuations);
+                    transition rejoin_error.status == |frontier_pkg|::FRONTIER_STATUS_OK {
+                        false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_FRONTIER_AUTHORITY_NOT_REJOINED, rejoin_error.status, 0u64)),
+                        true -> {
+                            // 5. Exercise canonical typed-invocation lifecycle (`begin` -> `define` -> `finalize`).
+                            let empty_table: |frontier_driver_pkg|::SpecializedScopeTable = |frontier_driver_pkg|::specialized_scope_table_empty();
+                            let driver_clean: bool = |frontier_driver_pkg|::driver_refusal_is_none(|frontier_driver_pkg|::DriverRefusalTag::None);
+                            transition empty_table.scope_count == 0u64 && driver_clean {
+                                false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_TYPED_INVOCATION_REFUSED, 1u8, 0u64)),
+                                true -> {
+                                    mutable invocation_symbols: [|typed_inv_pkg|::InvocationSymbolEntry; 8] = zero_value::<[|typed_inv_pkg|::InvocationSymbolEntry; 8]>();
+                                    invocation_symbols[0u64] = |typed_inv_pkg|::InvocationSymbolEntry {
+                                        symbol: typed_invocation_requester.symbol,
+                                        parent: typed_invocation_requester.symbol,
+                                        declaration_owner: typed_invocation_requester.symbol,
+                                        generated_from: typed_invocation_requester.symbol,
+                                        child_start: 0u64,
+                                        child_count: 0u64,
+                                        kind: |typed_inv_pkg|::SymbolKind::Machine,
+                                        name_id: 1u64
+                                    };
+                                    let decl_outcome: |typed_inv_pkg|::TypedInvocationDeclarationOutcome = |typed_inv_pkg|::begin_typed_invocation(
+                                        @mutable invocation_symbols[..],
+                                        1u64,
+                                        10u32,
+                                        typed_invocation_requester.symbol,
+                                        2u64
+                                    );
+                                    transition |typed_inv_pkg|::typed_invocation_refusal_is_none(decl_outcome.refusal) {
+                                        false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_TYPED_INVOCATION_REFUSED, 2u8, 0u64)),
+                                        true -> {
+                                            mutable generated_machines: [|typed_inv_pkg|::GeneratedMachineEntry; 4] = zero_value::<[|typed_inv_pkg|::GeneratedMachineEntry; 4]>();
+                                            let body_outcome: |typed_inv_pkg|::TypedInvocationBodyOutcome = |typed_inv_pkg|::define_typed_invocation(
+                                                decl_outcome.declaration,
+                                                @mutable generated_machines[..],
+                                                0u64,
+                                                1u64,
+                                                0u64,
+                                                0u64
+                                            );
+                                            transition |typed_inv_pkg|::typed_invocation_refusal_is_none(body_outcome.refusal) {
+                                                false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_TYPED_INVOCATION_REFUSED, 3u8, 0u64)),
+                                                true -> {
+                                                    mutable generated_states: [|typed_inv_pkg|::GeneratedStateEntry; 4] = zero_value::<[|typed_inv_pkg|::GeneratedStateEntry; 4]>();
+                                                    mutable transition_targets: [|typed_inv_pkg|::TransitionTargetValue; 4] = zero_value::<[|typed_inv_pkg|::TransitionTargetValue; 4]>();
+                                                    mutable transition_statements: [|typed_inv_pkg|::TransitionStatementEntry; 4] = zero_value::<[|typed_inv_pkg|::TransitionStatementEntry; 4]>();
+                                                    let return_outcome: |typed_inv_pkg|::TypedInvocationReturnOutcome = |typed_inv_pkg|::finalize_return_expression(
+                                                        body_outcome.body,
+                                                        @mutable generated_machines[..],
+                                                        body_outcome.next_machine_count,
+                                                        @mutable generated_states[..],
+                                                        0u64,
+                                                        @mutable transition_targets[..],
+                                                        0u64,
+                                                        @mutable transition_statements[..],
+                                                        0u64,
+                                                        1u64,
+                                                        typed_invocation_expression_valid,
+                                                        typed_invocation_requester.span
+                                                    );
+                                                    transition |typed_inv_pkg|::typed_invocation_refusal_is_none(return_outcome.refusal) {
+                                                        false ->
+                                                            empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_TYPED_INVOCATION_REFUSED, 4u8, 0u64)),
+                                                        true ->
+                                                            orchestrate_candidates_and_reflection(
+                                                                reach_summary,
+                                                                settlement,
+                                                                candidate_machines,
+                                                                candidate_states,
+                                                                candidate_data_defs,
+                                                                candidate_type_refs,
+                                                                specialized_entries,
+                                                                provider_selections,
+                                                                captured_apps,
+                                                                captured_instances,
+                                                                initial_scope_entries,
+                                                                domain_scope,
+                                                                subject_schema_input,
+                                                                route_descriptions,
+                                                                route_description_bytes,
+                                                                requested_route_callable,
+                                                                requested_route_bytes
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine orchestrate_candidates_and_reflection(
+    reach_summary: |demanded_values_pkg|::ReachSummary,
+    settlement: |demanded_values_pkg|::SettlementOutcome,
+    candidate_machines: @[|candidates_pkg|::MachineDesc],
+    candidate_states: @[u32],
+    candidate_data_defs: @[|candidates_pkg|::DataDefDesc],
+    candidate_type_refs: @[|candidates_pkg|::TypeRefDesc],
+    specialized_entries: @[|candidates_pkg|::SpecializedEntryDesc],
+    provider_selections: @[|candidates_pkg|::ProviderSelectionDesc],
+    captured_apps: @[|candidates_pkg|::CapturedAppDesc],
+    captured_instances: @[u32],
+    initial_scope_entries: @[u32],
+    domain_scope: u8,
+    subject_schema_input: |domain_reflect_pkg|::SubjectSchemaInput,
+    route_descriptions: @[|domain_reflect_pkg|::Description],
+    route_description_bytes: @[u8],
+    requested_route_callable: |domain_reflect_pkg|::CallableDescription,
+    requested_route_bytes: @[u8]
+) -> DemandFrontierOutcome
+    reaches none
+{
+    // 6. Collect reflect::callable targets and layout storage candidates, then propagate specialized scope entries.
+    mutable reflect_targets: [u32; 32] = zero_value::<[u32; 32]>();
+    let reflect_target_count: u64 = |candidates_pkg|::collect_reflect_callable_targets(candidate_machines, candidate_states, @mutable reflect_targets[..]);
+    mutable layout_symbols: [u32; 16] = zero_value::<[u32; 16]>();
+    mutable instance_symbols: [u32; 16] = zero_value::<[u32; 16]>();
+    let candidate_counts: |candidates_pkg|::CandidateCounts = |candidates_pkg|::build_layout_storage_candidates(
+        candidate_data_defs,
+        @mutable layout_symbols[..],
+        @mutable instance_symbols[..]
+    );
+    transition candidate_counts.ok {
+        false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_CANDIDATES_CAPACITY, 1u8, candidate_counts.layout_count)),
+        true -> {
+            let _: bool = match candidate_type_refs.length > 0u64 {
+                true ->
+                    |candidates_pkg|::candidates_may_match(
+                        @layout_symbols[..],
+                        candidate_counts.layout_count,
+                        @instance_symbols[..],
+                        candidate_counts.instance_count,
+                        candidate_type_refs,
+                        0u32
+                    ),
+                false -> false
+            };
+            transition initial_scope_entries.length > 32u64 {
+                true -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_SPECIALIZED_SCOPE_CAPACITY, 0u8, initial_scope_entries.length)),
+                false -> {
+                    mutable scope_entries: [u32; 32] = zero_value::<[u32; 32]>();
+                    copy_initial_scope_entries(initial_scope_entries, @mutable scope_entries, 0u64, initial_scope_entries.length);
+                    let scope_prop: |candidates_pkg|::ScopePropOutcome = |candidates_pkg|::propagate_specialized_scope_entries(
+                        specialized_entries,
+                        provider_selections,
+                        captured_apps,
+                        captured_instances,
+                        @mutable scope_entries[..],
+                        initial_scope_entries.length
+                    );
+                    transition scope_prop.status {
+                        |candidates_pkg|::SCOPE_ERR_FOREIGN_ENTRY ->
+                            empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_SPECIALIZED_SCOPE_FOREIGN_ENTRY, scope_prop.status, 0u64)),
+                        |candidates_pkg|::SCOPE_ERR_CAPACITY ->
+                            empty_demand_outcome(|ref|::refusal_with_detail(
+                                |ref|::CTI_ERR_SPECIALIZED_SCOPE_CAPACITY,
+                                scope_prop.status,
+                                scope_prop.entry_count
+                            )),
+                        |candidates_pkg|::SCOPE_OK -> {
+                            // 7. Build subject schema reflection value and authenticate domain establishment route.
+                            mutable value_nodes: [|domain_reflect_pkg|::ValueNode; 16] = zero_value::<[|domain_reflect_pkg|::ValueNode; 16]>();
+                            mutable field_slots: [|domain_reflect_pkg|::NamedFieldSlot; 16] = zero_value::<[|domain_reflect_pkg|::NamedFieldSlot; 16]>();
+                            let schema_outcome: |domain_reflect_pkg|::SubjectSchemaOutcome = |domain_reflect_pkg|::subject_schema(
+                                subject_schema_input,
+                                @mutable value_nodes[..],
+                                0u64,
+                                @mutable field_slots[..],
+                                0u64
+                            );
+                            transition schema_outcome.status == |domain_reflect_pkg|::REFLECT_OK {
+                                false -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_DOMAIN_SUBJECT_SCHEMA, schema_outcome.status, 0u64)),
+                                true -> {
+                                    let auth_outcome: |domain_reflect_pkg|::AuthenticateRouteOutcome = |domain_reflect_pkg|::authenticated_route(
+                                        route_descriptions,
+                                        route_descriptions.length,
+                                        route_description_bytes,
+                                        domain_scope,
+                                        requested_route_callable,
+                                        requested_route_bytes
+                                    );
+                                    transition auth_outcome.status == |domain_reflect_pkg|::REFLECT_OK {
+                                        false ->
+                                            empty_demand_outcome(|ref|::refusal_with_detail(
+                                                |ref|::CTI_ERR_DOMAIN_ROUTE_UNAUTHENTICATED,
+                                                auth_outcome.status,
+                                                0u64
+                                            )),
+                                        true -> {
+                                            DemandFrontierOutcome {
+                                                refusal: |ref|::refusal_ok(),
+                                                demand_rounds: settlement.round_count,
+                                                settled_values: settlement.settled_count,
+                                                source_reach_count: reach_summary.source_len,
+                                                executed_reach_count: reach_summary.executed_len,
+                                                reflect_target_count: reflect_target_count,
+                                                layout_candidate_count: candidate_counts.layout_count,
+                                                propagated_scope_entries: scope_prop.entry_count,
+                                                authenticated_route_kind: auth_outcome.route.kind
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_SPECIALIZED_SCOPE_FOREIGN_ENTRY, scope_prop.status, 0u64))
+                    }
+                }
+            }
+        }
+    }
+}
