@@ -151,9 +151,9 @@ public machine test_zeroed_local_field_requires_its_declared_place(
     require_ok(admit(bufs));
     require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
     require_ok(bufs.bridge_workspace.input_program.operations[1].left_value_id == 1);
-    bufs.publish_input.structural_places[0].kind.id_a = 2;
+    bufs.publish_input.struct_op_results[0].place_id = 2;
     require_ok(!admit(bufs));
-    bufs.publish_input.structural_places[0].kind.id_a = 1;
+    bufs.publish_input.struct_op_results[0].place_id = 1;
     bufs.publish_input.struct_ops[2].id_b = 1;
     require_ok(!admit(bufs));
     bufs.publish_input.struct_ops[2].id_b = 7;
