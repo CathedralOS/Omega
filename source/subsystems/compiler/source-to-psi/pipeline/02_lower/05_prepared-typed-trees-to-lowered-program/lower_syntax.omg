@@ -72,6 +72,7 @@ data LowerWorkStack {
 }
 
 data ExprValueMap {
+    owner_spec: u32;
     bindings: [u32; |tside|::MAX_TYPED_SYMBOLS];
     fact_result: u32;
     values: [u32; |pside|::MAX_PREPARED_EXPRS];
@@ -811,7 +812,7 @@ machine finish_lower_expr(
             transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |pside|::MAX_PREPARED_EXPRS {
                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
-                    let expr_ty: u32 = typed.expr_types[slot];
+                    let expr_ty: u32 = instance_type(resolved, typed, prepared, val_map.owner_spec, typed.expr_types[slot], program);
                     let span_start: u64 = tables.expressions.spans[slot].span.start;
                     let span_end: u64 = tables.expressions.spans[slot].span.end;
                     let folded: |pside|::ConstValue = prepared.expr_const[slot];
@@ -903,7 +904,14 @@ machine finish_lower_expr(
                                         |exprs|::UnaryOperator::Dereference ->
                                             |lpir|::append_inst(program, block_id, |lpir|::OP_DEREF, expr_ty, operand_val, 0u32, 0u64),
                                         |exprs|::UnaryOperator::BitwiseNot -> {
-                                            let operand_type: u32 = get_expr_type(typed, expression.operand);
+                                            let operand_type: u32 = instance_type(
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                val_map.owner_spec,
+                                                get_expr_type(typed, expression.operand),
+                                                program
+                                            );
                                             let is_integer: bool = operand_type == |tside|::TYPE_NONE || |tside|::is_int_type(@typed.pool, operand_type);
                                             match |s5_policy|::bitwise_not_allowed(is_integer, false, 0u64) {
                                                 true -> |lpir|::append_inst(program, block_id, |lpir|::OP_BIT_NOT, expr_ty, operand_val, 0u32, 0u64),
@@ -946,8 +954,22 @@ machine finish_lower_expr(
                                                 true ->
                                                     |tside|::unify_types(
                                                         @typed.pool,
-                                                        get_expr_type(typed, expression.left),
-                                                        get_expr_type(typed, expression.right)
+                                                        instance_type(
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            val_map.owner_spec,
+                                                            get_expr_type(typed, expression.left),
+                                                            program
+                                                        ),
+                                                        instance_type(
+                                                            resolved,
+                                                            typed,
+                                                            prepared,
+                                                            val_map.owner_spec,
+                                                            get_expr_type(typed, expression.right),
+                                                            program
+                                                        )
                                                     ),
                                                 false -> expr_ty
                                             };
@@ -1773,7 +1795,7 @@ machine drain_lower_worklist(
                                                                 typed,
                                                                 work,
                                                                 |rows|::Dispatch { subjects: value.subjects, arms: value.arms, terminal: false },
-                                                                typed.expr_types[slot],
+                                                                instance_type(resolved, typed, prepared, val_map.owner_spec, typed.expr_types[slot], program),
                                                                 tables.expressions.spans[slot].span,
                                                                 stack,
                                                                 program
@@ -1865,7 +1887,14 @@ machine drain_lower_worklist(
                                             match stmt {
                                                 |flow|::StatementNode::LocalData { value } -> {
                                                     let local_sym: u32 = |rside|::local_symbol(resolved, stmt_slot);
-                                                    let local_ty: u32 = get_sym_type(typed, local_sym);
+                                                    let local_ty: u32 = instance_type(
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        val_map.owner_spec,
+                                                        get_sym_type(typed, local_sym),
+                                                        program
+                                                    );
                                                     let local_id: u32 = |lpir|::append_local(program, local_sym, local_ty, false, value.is_mutable);
                                                     match value.initial_value.arena_index != 0u32 {
                                                         true -> {
@@ -1954,7 +1983,14 @@ machine drain_lower_worklist(
                                             match stmt {
                                                 |flow|::StatementNode::Assignment { value } -> {
                                                     let rhs_val: u32 = get_expr_val(val_map, value.value);
-                                                    let destination: u32 = get_expr_type(typed, value.target);
+                                                    let destination: u32 = instance_type(
+                                                        resolved,
+                                                        typed,
+                                                        prepared,
+                                                        val_map.owner_spec,
+                                                        get_expr_type(typed, value.target),
+                                                        program
+                                                    );
                                                     let rhs_ty: u32 = land_integer_destination(
                                                         tables,
                                                         typed,
@@ -2250,6 +2286,78 @@ machine enqueue_nested_lower(
     }
 }
 
+// Rust prepares one closed machine per template and ordered operand key.
+// Resolve a plain parameter by its declaration slot under that same owner.
+// A type symbol and a pool index are different identities.
+machine instance_type(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    spec_id: u32,
+    declared: u32,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    let spec: u64 = spec_id as u64;
+    transition {
+        spec == 0 || spec >(prepared.specs.count as u64) || spec > |pside|::MAX_SPECS -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, spec_id);
+            |tside|::TYPE_NONE
+        },
+        prepared.specs.arg_count[spec - 1] == 0 -> declared,
+        _ -> {
+            let kind: u8 = |tside|::type_kind(@typed.pool, declared);
+            let target: u32 = match kind == |tside|::TY_KIND_GENERIC_PARAM {
+                true -> argument(resolved, typed, @prepared.specs, spec - 1, |tside|::type_data_a(@typed.pool, declared)),
+                false -> declared
+            };
+            let actual: u8 = |tside|::type_kind(@typed.pool, target);
+            // Constructed applications need their own substitution. Do not
+            // publish an open argument or a compound with unresolved children.
+            transition actual == |tside|::TY_KIND_BOOL || actual == |tside|::TY_KIND_INT || actual == |tside|::TY_KIND_FLOAT || actual == |tside|::TY_KIND_STR
+                    || actual == |tside|::TY_KIND_UNIT || actual == |tside|::TY_KIND_NEVER || actual == |tside|::TY_KIND_DATA || actual == |tside|::TY_KIND_UNTYPED_INT {
+                true -> target,
+                false -> {
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, declared);
+                    |tside|::TYPE_NONE
+                }
+            }
+        }
+    }
+
+    machine argument(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        specs: @|pside|::SpecializationTable,
+        slot: u64,
+        parameter: u32
+    ) -> u32
+        requires slot < |pside|::MAX_SPECS
+    {
+        let owner: u64 = specs.template_sym[slot] as u64;
+        let id: u64 = parameter as u64;
+        transition {
+            owner == 0 || owner > |rside|::MAX_SYMBOLS || id == 0 || id > |rside|::MAX_SYMBOLS || id >(resolved.symbol_count as u64) -> |tside|::TYPE_NONE,
+            resolved.symbol_kind[id - 1] != |rside|::KIND_GENERIC_PARAM || resolved.symbol_parent[id - 1] != specs.template_sym[slot] -> |tside|::TYPE_NONE,
+            _ -> {
+                let first: u64 = resolved.type_parameters[owner - 1].start.arena_index as u64;
+                let index: u64 = resolved.symbol_decl_index[id - 1] as u64;
+                let start: u64 = specs.arg_start[slot] as u64;
+                let count: u64 = specs.arg_count[slot] as u64;
+                transition first > 0 && index >= first - 1 && index - (first - 1) < count && start <= |pside|::MAX_SPEC_ARGS && count <= |pside|::MAX_SPEC_ARGS - start {
+                    true -> {
+                        let position: u64 = start + (index - (first - 1));
+                        transition position < specs.type_args.length {
+                            true -> get_sym_type(typed, specs.type_args[position]),
+                            false -> |tside|::TYPE_NONE
+                        }
+                    },
+                    false -> |tside|::TYPE_NONE
+                }
+            }
+        }
+    }
+}
+
 machine lower_single_machine(
     source: @[u8],
     decoded: @[u8],
@@ -2263,8 +2371,125 @@ machine lower_single_machine(
     machine_sym: u32,
     program: @mutable |lpir|::LoweredProgram
 ) {
-    let spec_id: u32 = |pside|::find_monomorphic_spec(@prepared.specs, machine_sym);
-    let ret_ty: u32 = |tside|::type_data_c(@typed.pool, get_sym_type(typed, machine_sym));
+    let count: u64 = prepared.specs.count as u64;
+    transition {
+        !|lpir|::is_ok(program) -> {},
+        count > |pside|::MAX_SPECS -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym),
+        _ -> emit_instances(source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, 0, count, program)
+    }
+
+    machine emit_instances(
+        source: @[u8],
+        decoded: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        parameters: @|machines|::ParameterPage,
+        clauses: @|machines|::ClausePage,
+        declaration: |machines|::Machine,
+        machine_sym: u32,
+        slot: u64,
+        count: u64,
+        program: @mutable |lpir|::LoweredProgram
+    )
+        requires slot <= count && count <= |pside|::MAX_SPECS
+        terminates by count - slot
+    {
+        transition slot < count && |lpir|::is_ok(program) {
+            false -> {},
+            true -> {
+                match prepared.specs.template_sym[slot] == machine_sym {
+                    true -> {
+                        let arity: u32 = prepared.specs.arg_count[slot];
+                        let owner: u64 = machine_sym as u64;
+                        match {
+                            arity != declaration.generics.type_parameters.count ->
+                                |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
+                            arity != 0 && !valid_instance(resolved, typed, @prepared.specs, owner, slot) ->
+                                |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, machine_sym),
+                            _ ->
+                                lower_instance(
+                                    source,
+                                    decoded,
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    parameters,
+                                    clauses,
+                                    declaration,
+                                    machine_sym,
+                                    (slot + 1) as u32,
+                                    program
+                                )
+                        };
+                    },
+                    false -> {}
+                };
+                emit_instances(source, decoded, tables, resolved, typed, prepared, parameters, clauses, declaration, machine_sym, slot + 1, count, program)
+            }
+        }
+    }
+
+    machine valid_instance(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        specs: @|pside|::SpecializationTable,
+        owner: u64,
+        slot: u64
+    ) -> bool
+        requires slot < |pside|::MAX_SPECS
+    {
+        let start: u64 = specs.arg_start[slot] as u64;
+        let count: u64 = specs.arg_count[slot] as u64;
+        let used: u64 = specs.type_args_count as u64;
+        owner > 0 && owner <= |rside|::MAX_SYMBOLS && owner <= (resolved.symbol_count as u64) && resolved.generic_binders[owner - 1].plain_types
+            && resolved.type_parameters[owner - 1].count == specs.arg_count[slot] && used <= |pside|::MAX_SPEC_ARGS && start <= used && count <= used - start
+            && closed_arguments(resolved, typed, specs, start, count)
+    }
+
+    machine closed_arguments(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        specs: @|pside|::SpecializationTable,
+        start: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            start >= |pside|::MAX_SPEC_ARGS -> false,
+            _ -> {
+                let symbol: u32 = specs.type_args[start];
+                let id: u64 = symbol as u64;
+                transition id > 0 && id <= |rside|::MAX_SYMBOLS && id <= (resolved.symbol_count as u64) && resolved.type_parameters[id - 1].count == 0
+                        && (resolved.symbol_kind[id - 1] == |rside|::KIND_BUILTIN_TYPE || resolved.symbol_kind[id - 1] == |rside|::KIND_DATA)
+                        && get_sym_type(typed, symbol) != |tside|::TYPE_NONE {
+                    true -> closed_arguments(resolved, typed, specs, start + 1, count - 1),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+machine lower_instance(
+    source: @[u8],
+    decoded: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    declaration: |machines|::Machine,
+    machine_sym: u32,
+    spec_id: u32,
+    program: @mutable |lpir|::LoweredProgram
+) {
+    let ret_ty: u32 = instance_type(resolved, typed, prepared, spec_id, |tside|::type_data_c(@typed.pool, get_sym_type(typed, machine_sym)), program);
     // read/typing/types.rs::atom_type rejects Int and UInt in scalar positions.
     // A proof declaration without a runtime specialization stays untouched.
     transition {
@@ -2290,7 +2515,8 @@ machine lower_single_machine(
                                     let pbase: u64 = (pspan.start.arena_index - 1u32) as u64;
                                     let pcount: u64 = pspan.count as u64;
                                     match pbase <= parameters.items.length && pcount <= parameters.items.length - pbase {
-                                        true -> lower_params(resolved, typed, parameters, machine_sym, entry_block, pbase, 0u64, pcount, program),
+                                        true ->
+                                            lower_params(resolved, typed, prepared, spec_id, parameters, machine_sym, entry_block, pbase, 0u64, pcount, program),
                                         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, machine_sym)
                                     };
                                 }
@@ -2300,6 +2526,7 @@ machine lower_single_machine(
 
                     // Lower statements into flat SSA instructions.
                     mutable val_map: ExprValueMap = zero_value::<ExprValueMap>();
+                    val_map.owner_spec = spec_id;
                     mutable stack: LowerWorkStack;
                     stack.len = 0u64;
                     stack.machine_result = ret_ty;
@@ -2455,6 +2682,8 @@ machine lower_single_machine(
     machine lower_params(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        spec_id: u32,
         parameters: @|machines|::ParameterPage,
         machine_sym: u32,
         entry_block: u32,
@@ -2471,13 +2700,13 @@ machine lower_single_machine(
                 let pslot: u64 = base + offset;
                 let param: |machines|::StateParameterNode = parameters.items[pslot];
                 let param_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, machine_sym, pslot as u32, |rside|::KIND_PARAMETER);
-                let param_ty: u32 = get_sym_type(typed, param_sym);
+                let param_ty: u32 = instance_type(resolved, typed, prepared, spec_id, get_sym_type(typed, param_sym), program);
                 transition |tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER {
                     true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, param_sym),
                     false -> {
                         let local_id: u32 = |lpir|::append_local(program, param_sym, param_ty, true, param.is_mutable);
                         _ = |lpir|::append_inst(program, entry_block, |lpir|::OP_PARAM, param_ty, local_id, 0u32, 0u64);
-                        lower_params(resolved, typed, parameters, machine_sym, entry_block, base, offset + 1u64, count, program)
+                        lower_params(resolved, typed, prepared, spec_id, parameters, machine_sym, entry_block, base, offset + 1u64, count, program)
                     }
                 }
             },
