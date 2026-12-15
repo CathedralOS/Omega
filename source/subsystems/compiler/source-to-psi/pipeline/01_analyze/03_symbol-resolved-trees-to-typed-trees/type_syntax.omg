@@ -1450,13 +1450,25 @@ machine field_type(
     receiver: u32,
     field: u32
 ) -> u32 {
-    let declared: u32 = |type_declarations|::get_sym_type(typed, field);
-    let result: u32 = |substitution|::instantiate(resolved, receiver, declared, @mutable typed.pool);
-    match result == |tside|::TYPE_NONE {
-        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, field, receiver),
-        false -> {}
-    };
-    result
+    let existing: u32 = |tside|::applied_field_type(typed, receiver, field);
+    transition existing != |tside|::TYPE_NONE {
+        true -> existing,
+        false -> {
+            let declared: u32 = |type_declarations|::get_sym_type(typed, field);
+            let result: u32 = |substitution|::instantiate(resolved, receiver, declared, @mutable typed.pool);
+            let slot: u64 = typed.field_application_count;
+            match {
+                result == |tside|::TYPE_NONE -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, field, receiver),
+                !|tside|::valid_data_application(typed, receiver) -> {},
+                slot >= typed.field_applications.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, field, receiver),
+                _ -> {
+                    typed.field_applications[slot] = |tside|::FieldApplication { receiver: receiver, symbol: field, type_id: result };
+                    typed.field_application_count = slot + 1;
+                }
+            };
+            result
+        }
+    }
 }
 
 // A record supplies every declared field unless it has an explicit ..

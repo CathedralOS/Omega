@@ -236,7 +236,23 @@ public data BuildSelection [copy] {
     values: |rel|::PageHandleSpan;
 }
 
+public data DataParameters [copy] {
+    arguments: u32;
+    lifetimes: u32;
+}
+
+// A field symbol belongs to its declaration. Its storage type can differ
+// between applications of that declaration, even in one expression.
+public data FieldApplication [copy] {
+    receiver: u32;
+    symbol: u32;
+    type_id: u32;
+}
+
 public data TypedSyntaxSideTable {
+    data_parameters: [DataParameters; MAX_TYPED_SYMBOLS];
+    field_applications: [FieldApplication; MAX_TYPES];
+    field_application_count: u64;
     waiting: [WaitingContract; MAX_TYPED_SYMBOLS];
     selections: [BuildSelection; MAX_TYPES];
     selection_count: u64;
@@ -293,6 +309,54 @@ public machine domain_arity_matches(
     arity: u32
 ) -> bool {
     symbol > 0 && (symbol as u64) <= MAX_TYPED_SYMBOLS && typed.domain_predicates[(symbol - 1) as u64].indices.count == arity
+}
+
+// A lifetime-only application has a nominal receiver but no entries
+// in the type argument pool. The declared storage types remain valid.
+public machine valid_data_application(
+    typed: @TypedSyntaxSideTable,
+    receiver: u32
+) -> bool {
+    let owner: u64 = type_data_a(@typed.pool, receiver) as u64;
+    let first: u64 = type_data_b(@typed.pool, receiver) as u64;
+    let count: u64 = type_data_c(@typed.pool, receiver) as u64;
+    transition {
+        type_kind(@typed.pool, receiver) != TY_KIND_GENERIC_INSTANCE || owner == 0 || owner > typed.data_parameters.length -> false,
+        count != (typed.data_parameters[owner - 1].arguments as u64) -> false,
+        count == 0 -> typed.data_parameters[owner - 1].lifetimes != 0,
+        _ -> first + count <= typed.pool.args.length && first + count <= (typed.pool.args_count as u64)
+    }
+}
+
+public machine applied_field_type(
+    typed: @TypedSyntaxSideTable,
+    receiver: u32,
+    symbol: u32
+) -> u32 {
+    let field: u64 = symbol as u64;
+    transition {
+        field == 0 || field > typed.sym_types.length -> TYPE_NONE,
+        type_kind(@typed.pool, receiver) == TY_KIND_DATA -> typed.sym_types[field - 1],
+        !valid_data_application(typed, receiver) -> TYPE_NONE,
+        type_data_c(@typed.pool, receiver) == 0 -> typed.sym_types[field - 1],
+        _ -> find(typed, receiver, symbol, 0)
+    }
+
+    machine find(
+        typed: @TypedSyntaxSideTable,
+        receiver: u32,
+        symbol: u32,
+        slot: u64
+    ) -> u32
+        requires slot <= MAX_TYPES
+        terminates by MAX_TYPES - slot
+    {
+        transition {
+            slot >= typed.field_application_count || slot >= typed.field_applications.length -> TYPE_NONE,
+            typed.field_applications[slot].receiver == receiver && typed.field_applications[slot].symbol == symbol -> typed.field_applications[slot].type_id,
+            _ -> find(typed, receiver, symbol, slot + 1)
+        }
+    }
 }
 
 public machine is_variant(
@@ -1035,6 +1099,8 @@ public machine init_typed_side_table(
     typed.boundary_count = 0;
     typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();
     typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.data_parameters = zero_value::<[DataParameters; MAX_TYPED_SYMBOLS]>();
+    typed.field_application_count = 0;
     typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.domain_predicates = zero_value::<[DomainPredicate; MAX_TYPED_SYMBOLS]>();
