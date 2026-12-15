@@ -853,7 +853,7 @@ public machine entry() reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput c
 }
 
 #[test]
-fn wasm32_wasi_fixed_activation_park_step_split_lease_and_simd_atomics_agree() {
+fn wasm32_wasi_simd_and_atomics_agree() {
     let _wt = require_wasmtime();
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
@@ -921,7 +921,11 @@ public machine entry() reaches |core_wait|::WaitWake blocks? crashes? Trap crash
         &output,
         &["run_simd_and_atomics"],
     );
+}
 
+#[test]
+fn wasm32_wasi_fixed_activation_park_step_split_lease_agrees() {
+    let _wt = require_wasmtime();
     // Verify source-level `FixedActivation` (`prepare`, `step_fixed`, `park_mutable`, `open_lease`,
     // `resume_lease`, `step_split`, `park_shared`, `lease_get`, `lease_get_mutable`, `park`, `resume`,
     // and `Activation::try_claim`) agrees end-to-end between Psi and native Wasmtime.
