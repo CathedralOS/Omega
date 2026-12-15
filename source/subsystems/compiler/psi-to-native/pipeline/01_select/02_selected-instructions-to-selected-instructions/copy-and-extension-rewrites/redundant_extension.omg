@@ -102,7 +102,7 @@ public machine producer_normalization(
         10u8 -> ProducerNormalization { kind: NORM_ZERO_EXTENDED, width: 16u8, pattern: 0u64 },
         11u8 -> ProducerNormalization { kind: NORM_ZERO_EXTENDED, width: 32u8, pattern: 0u64 },
         12u8 -> {
-            transition defined_operand == 1u16 && packed_width_bytes <= 8u8 {
+            transition defined_operand == 1u16 && packed_width_bytes >= 1u8 && packed_width_bytes <= 8u8 {
                 true -> ProducerNormalization {
                         kind: NORM_MEANINGFUL_LOW,
                         width: packed_width_bytes * 8u8,
@@ -168,10 +168,10 @@ public machine extension_is_identity(
         1u8 -> {
             transition norm.kind {
                 1u8 -> {
-                    norm.width <= ext.width
+                    norm.width > 0u8 && norm.width <= ext.width
                 },
                 3u8 -> {
-                    ext.width == 32u8 && norm.width <= 32u8
+                    ext.width == 32u8 && norm.width > 0u8 && norm.width <= 32u8
                 },
                 4u8 -> zero_pattern_fits_width(ext.width, norm.pattern),
                 _ -> false
@@ -180,10 +180,10 @@ public machine extension_is_identity(
         2u8 -> {
             transition norm.kind {
                 2u8 -> {
-                    norm.width <= ext.width
+                    norm.width > 0u8 && norm.width <= ext.width
                 },
                 1u8 -> {
-                    norm.width < ext.width
+                    norm.width > 0u8 && norm.width < ext.width
                 },
                 4u8 -> sign_pattern_fits_width(ext.width, norm.pattern),
                 _ -> false

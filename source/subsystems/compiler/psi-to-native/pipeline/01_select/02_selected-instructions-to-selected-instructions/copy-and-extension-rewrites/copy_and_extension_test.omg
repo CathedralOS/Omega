@@ -35,8 +35,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -225,6 +224,57 @@ public machine test_copy_removal_admit_apply_and_rejections(
     require_true(rej_redef.status == |cr|::COPY_ERR_UNSUPPORTED_USE);
     bufs.operands[3u64].virtual_register = 3u32;
 
+    // Intervening redefinition of v3 sharing the same home as input v0 via a successor binding must reject
+    bufs.succ_bindings[0u64] = |cr|::SuccessorBinding {
+        block_index: 0u32,
+        argument_vreg: 0u32,
+        parameter_vreg: 3u32,
+        has_argument: true,
+        has_parameter: true,
+        has_local_spill_vreg: false,
+        local_spill_vreg: |cr|::NO_ID
+    };
+    let rej_same_home_binding: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+        @bufs.copy_insts[..],
+        @bufs.operands[0u64..7u64],
+        @bufs.vregs[..],
+        @bufs.spill_slots[..],
+        @bufs.succ_bindings[..],
+        10u32,
+        10u64,
+        100u64,
+        @mutable bufs.uses_out[..]
+    );
+    require_true(rej_same_home_binding.status == |cr|::COPY_ERR_UNSUPPORTED_USE);
+    bufs.succ_bindings[0u64] = |cr|::SuccessorBinding {
+        block_index: 0u32,
+        argument_vreg: 2u32,
+        parameter_vreg: 0u32,
+        has_argument: true,
+        has_parameter: false,
+        has_local_spill_vreg: false,
+        local_spill_vreg: |cr|::NO_ID
+    };
+
+    // Intervening redefinition of v3 tied to input v0 on an operand must reject
+    bufs.operands[2u64].virtual_register = 0u32;
+    bufs.operands[3u64].has_tied_to = true;
+    bufs.operands[3u64].tied_to = 0u16;
+    let rej_same_home_tied: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+        @bufs.copy_insts[..],
+        @bufs.operands[0u64..7u64],
+        @bufs.vregs[..],
+        @bufs.spill_slots[..],
+        @bufs.succ_bindings[..],
+        10u32,
+        10u64,
+        100u64,
+        @mutable bufs.uses_out[..]
+    );
+    require_true(rej_same_home_tied.status == |cr|::COPY_ERR_UNSUPPORTED_USE);
+    bufs.operands[2u64].virtual_register = 3u32;
+    bufs.operands[3u64].has_tied_to = false;
+
     // Cross-block use must reject
     bufs.copy_insts[2u64].block_index = 1u32;
     let rej_cross: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
@@ -255,7 +305,7 @@ public machine test_copy_removal_admit_apply_and_rejections(
     );
     require_true(rej_budget.status == |cr|::COPY_ERR_WORK_BUDGET_EXCEEDED);
 
-    // Valid admission + apply + redensification (v1 removed -> v2 becomes v1, v3 becomes v2)
+    // Valid admission + out-of-range copy operand skip must fail closed before apply succeeds
     let ok_adm: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
         @bufs.copy_insts[..],
         @bufs.operands[0u64..7u64],
@@ -269,6 +319,8 @@ public machine test_copy_removal_admit_apply_and_rejections(
     );
     require_true(ok_adm.status == |cr|::COPY_OK);
     require_true(ok_adm.uses_len == 1u64 && ok_adm.input_vreg == 0u32 && ok_adm.output_vreg == 1u32);
+    let bad_app: u8 = |cr|::apply_copy_removal(ok_adm, @bufs.uses_out[..], 6u32, 3u32, @mutable bufs.operands[0u64..7u64], @mutable bufs.spill_slots[..]);
+    require_true(bad_app == |cr|::COPY_ERR_SOURCE_MISMATCH);
     let app: u8 = |cr|::apply_copy_removal(ok_adm, @bufs.uses_out[..], 0u32, 2u32, @mutable bufs.operands[0u64..7u64], @mutable bufs.spill_slots[..]);
     require_true(app == |cr|::COPY_OK);
     // Consumer's use operand was rewritten v1 -> v0; consumer def v2 -> v1; v3 -> v2
@@ -294,6 +346,11 @@ public machine test_redundant_extension_matrix_and_admission(
     require_true(|re|::extension_is_identity(z8, n_ld8));
     require_true(|re|::extension_is_identity(s16, n_ld8));
     require_true(!|re|::extension_is_identity(s8, n_ld8));
+
+    // Zero-width LoadPacked must return NORM_NONE and never be accepted as a ZeroExtendU32 identity.
+    let n_packed0: |re|::ProducerNormalization = |re|::producer_normalization(|re|::IK_LOAD_PACKED, 1u16, 0u8, 0u64);
+    require_true(n_packed0.kind == |re|::NORM_NONE);
+    require_true(!|re|::extension_is_identity(z32, n_packed0));
 
     // Float32ToBits -> MeaningfulLow(32) -> ZeroExtendU32 (id), NOT ZeroExtendU8, NOT SignExtendI16
     let n_f32: |re|::ProducerNormalization = |re|::producer_normalization(|re|::IK_FLOAT32_TO_BITS, 1u16, 0u8, 0u64);
@@ -533,6 +590,24 @@ public machine test_copied_call_operand_roster_views_and_rewrite(
         100u64
     );
     require_true(rej_clobber.status == |cco|::CALL_FOLD_ERR_UNSUPPORTED_USE);
+
+    // Pinned fixed view >= 64 outside the 64-bit mask must fail closed when v0 is live after call -> REJECT
+    bufs.operands[2u64].fixed_view = 64u16;
+    bufs.call_insts[1u64].clobber_unit_mask = 0u64;
+    let rej_high_fv: |cco|::CopiedCallAdmission = |cco|::admit_copied_call_operand(
+        @bufs.call_insts[0u64..3u64],
+        @bufs.operands[0u64..5u64],
+        @bufs.vregs[0u64..3u64],
+        @bufs.succ_bindings[..],
+        30u32,
+        31u32,
+        3u64,
+        5u64,
+        100u64
+    );
+    require_true(rej_high_fv.status == |cco|::CALL_FOLD_ERR_UNSUPPORTED_USE);
+    bufs.operands[2u64].fixed_view = 2u16;
+    bufs.call_insts[1u64].clobber_unit_mask = 4u64;
 
     // Conflicting fixed view on v0 (entry_fixed_view = 5 != call arg fv = 2) -> REJECT
     bufs.vregs[0u64].has_entry_fixed_view = true;
