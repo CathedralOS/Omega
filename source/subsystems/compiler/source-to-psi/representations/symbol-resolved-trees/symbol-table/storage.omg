@@ -41,6 +41,53 @@ public machine sym_handle_is_valid_shape(
     h.arena_index > 0u32 && h.generation > 0u32
 }
 
+public machine live_symbol(
+    symbol: SymbolHandle,
+    generation: u32,
+    row_count: u64
+) -> bool {
+    sym_handle_is_valid_shape(symbol) && symbol.generation == generation && (symbol.arena_index as u64) <= row_count
+}
+
+// Use the live prefix of the symbol arena. Each parent consumes one
+// row of the walk budget so even a malformed cycle terminates.
+machine walk_lexical_parents(
+    symbols: @[SymbolNode],
+    current: SymbolHandle,
+    declared_owner: SymbolHandle,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let index: u64 = current.arena_index as u64;
+    transition remaining > 0u64 && index > 0u64 && index <= symbols.length && current.generation == declared_owner.generation {
+        false -> false,
+        true -> {
+            match current.arena_index == declared_owner.arena_index {
+                true -> true,
+                false -> {
+                    let parent: SymbolHandle = symbols[index - 1u64].parent;
+                    match parent.arena_index == current.arena_index {
+                        true -> false,
+                        false -> walk_lexical_parents(symbols, parent, declared_owner, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Both endpoints must belong to this live prefix. The walk checks
+// the generation of the current row before accepting an identity.
+public machine has_lexical_inheritance_path(
+    symbols: @[SymbolNode],
+    generation: u32,
+    owner: SymbolHandle,
+    declared_owner: SymbolHandle
+) -> bool {
+    live_symbol(declared_owner, generation, symbols.length) && walk_lexical_parents(symbols, owner, declared_owner, symbols.length)
+}
+
 public machine sym_span_empty(
 ) -> HandleSpan {
     HandleSpan { start: sym_handle_invalid(), count: 0u32 }

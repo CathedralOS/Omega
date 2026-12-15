@@ -280,54 +280,18 @@ public machine find_unique_receiver_bound(
     }
 }
 
-machine live_symbol(
-    symbol: |storage|::SymbolHandle,
-    generation: u32,
-    row_count: u64
-) -> bool {
-    |storage|::sym_handle_is_valid_shape(symbol) && symbol.generation == generation && (symbol.arena_index as u64) <= row_count
-}
-
-// Use the live prefix of the symbol arena. Each parent consumes one
-// row of the walk budget so even a malformed cycle terminates.
-machine has_lexical_inheritance_path(
-    symbols: @[|storage|::SymbolNode],
-    current: |storage|::SymbolHandle,
-    declared_owner: |storage|::SymbolHandle,
-    remaining: u64
-) -> bool
-    terminates by remaining
-{
-    let index: u64 = current.arena_index as u64;
-    transition remaining > 0u64 && index > 0u64 && index <= symbols.length && current.generation == declared_owner.generation {
-        false -> false,
-        true -> {
-            match current.arena_index == declared_owner.arena_index {
-                true -> true,
-                false -> {
-                    let parent: |storage|::SymbolHandle = symbols[index - 1u64].parent;
-                    match parent.arena_index == current.arena_index {
-                        true -> false,
-                        false -> has_lexical_inheritance_path(symbols, parent, declared_owner, remaining - 1u64)
-                    }
-                }
-            }
-        }
-    }
-}
-
 public machine check_lexical_inheritance_path(
     symbols: @[|storage|::SymbolNode],
     generation: u32,
     owner: |storage|::SymbolHandle,
     declared_owner: |storage|::SymbolHandle
 ) -> u8 {
-    match live_symbol(owner, generation, symbols.length) && live_symbol(declared_owner, generation, symbols.length) {
-        false -> EV_ERR_INVALID_OWNER,
-        true ->
-            match has_lexical_inheritance_path(symbols, owner, declared_owner, symbols.length) {
-                true -> EV_OK,
-                false -> EV_ERR_NO_LEXICAL_PATH
+    match |storage|::has_lexical_inheritance_path(symbols, generation, owner, declared_owner) {
+        true -> EV_OK,
+        false ->
+            match |storage|::live_symbol(owner, generation, symbols.length) && |storage|::live_symbol(declared_owner, generation, symbols.length) {
+                true -> EV_ERR_NO_LEXICAL_PATH,
+                false -> EV_ERR_INVALID_OWNER
             }
     }
 }

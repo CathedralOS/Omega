@@ -141,16 +141,14 @@ impl TypedTrees {
         let instance = self
             .machine_by_symbol(receipt.instance)
             .ok_or("specialization instance is not an actual machine")?;
-        let mut ancestor = receipt.template;
-        let mut visited = Vec::new();
-        while ancestor != declaration {
-            if !live(ancestor) || visited.contains(&ancestor) {
-                return Err(
-                    "specialization binding declaration is outside its actual lexical ancestry",
-                );
-            }
-            visited.push(ancestor);
-            ancestor = self.symbols.get(ancestor).parent;
+        if receipt.template != declaration
+            && !self
+                .symbols
+                .has_lexical_inheritance_path(receipt.template, declaration)
+        {
+            return Err(
+                "specialization binding declaration is outside its actual lexical ancestry",
+            );
         }
         let prefix = self
             .data_type_parameters
@@ -929,5 +927,75 @@ impl TypedTrees {
             }
             owner = instance.template;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_state::machine::Machine;
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn specialization_binding_follows_the_templates_lexical_inheritance_path() {
+        let mut symbols = SymbolTableBuilder::default();
+        let owner = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("prepare"));
+        let helper = symbols
+            .insert_children(
+                owner,
+                [(SymbolKind::Machine, SymbolNameRef::Static("helper"))],
+            )
+            .start();
+        let template = symbols
+            .insert_children(
+                helper,
+                [(SymbolKind::Machine, SymbolNameRef::Static("convert"))],
+            )
+            .start();
+        let unrelated = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("prepare"));
+        let instance =
+            symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static("convert_inputs"));
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        for symbol in [owner, helper, template, unrelated, instance] {
+            program.push_machine(Machine {
+                symbol,
+                ..Default::default()
+            });
+        }
+        let binding_application = program.expression_table.retain_static_machine_application(
+            template,
+            Default::default(),
+            &[],
+        );
+        let receipt = MachineSpecialization {
+            template,
+            binding_application,
+            instance,
+            ..Default::default()
+        };
+        let mut resolve = |declaration| {
+            let application = program
+                .expression_table
+                .static_machine_application_mut(binding_application);
+            application.lexical_owner = unrelated;
+            application.binding_declaration = declaration;
+            program.specialization_binding_declaration(&receipt)
+        };
+        for declaration in [template, helper, owner] {
+            assert_eq!(resolve(declaration), Ok(declaration));
+        }
+        assert_eq!(
+            resolve(unrelated),
+            Err("specialization binding declaration is outside its actual lexical ancestry")
+        );
+        let stale = SymbolHandle::from_parts(owner.arena_index(), owner.generation() + 1);
+        assert_eq!(
+            resolve(stale),
+            Err("specialization binding declaration or supplier is missing or stale")
+        );
     }
 }

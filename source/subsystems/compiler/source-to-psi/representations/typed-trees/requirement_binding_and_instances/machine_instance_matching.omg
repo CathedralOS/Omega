@@ -1,9 +1,11 @@
 /*
     Pure-Omega port of typed-trees `callables/machine_instances/machine_instances.rs`:
     - `MachineInstantiation::entry_template` unique state correspondence check
-    - `specialization_binding_declaration` parameter-kind vs binding-value compatibility
+    - `specialization_binding_declaration` lexical ownership and binding compatibility
     - hoisted short-circuiting `supplied_invocation_type` matcher.
 */
+
+use {symbol_table}/storage.omg;
 
 public const PARAM_TYPE: u8 = 0u8;
 public const PARAM_CONST: u8 = 1u8;
@@ -101,17 +103,38 @@ public machine resolve_entry_template(
     }
 }
 
+// Check ownership after resolving the machine declarations. The lexical
+// supplier must be live, but the template determines the enclosing prefix.
+public machine specialization_binding_owner(
+    symbols: @[|storage|::SymbolNode],
+    generation: u32,
+    template: |storage|::SymbolHandle,
+    instance: |storage|::SymbolHandle,
+    declaration: |storage|::SymbolHandle,
+    supplier: |storage|::SymbolHandle
+) -> |storage|::SymbolHandle {
+    match |storage|::live_symbol(instance, generation, symbols.length) && |storage|::live_symbol(supplier, generation, symbols.length) && |storage|::has_lexical_inheritance_path(
+            symbols,
+            generation,
+            template,
+            declaration
+        ) {
+        true -> declaration,
+        false -> |storage|::sym_handle_invalid()
+    }
+}
+
 /*
     Mirrors parameter-kind vs static-binding-value compatibility in
     `specialization_binding_declaration`.
 */
 public machine binding_matches_parameter_kind(
-    param_kind: u8,
+    parameter_kind: u8,
     binding_kind: u8
 ) -> bool {
-    (param_kind == PARAM_TYPE && binding_kind == BIND_TYPE) || ((param_kind == PARAM_CONST || param_kind == PARAM_VALUE) && binding_kind == BIND_CONST)
-        || (param_kind == PARAM_VALUE && binding_kind == BIND_RUNTIME_VALUE) || (param_kind == PARAM_MACHINE && binding_kind == BIND_MACHINE)
-        || (param_kind == PARAM_IMPL && binding_kind == BIND_CONFORMANCE)
+    (parameter_kind == PARAM_TYPE && binding_kind == BIND_TYPE) || ((parameter_kind == PARAM_CONST || parameter_kind == PARAM_VALUE) && binding_kind == BIND_CONST)
+        || (parameter_kind == PARAM_VALUE && binding_kind == BIND_RUNTIME_VALUE) || (parameter_kind == PARAM_MACHINE && binding_kind == BIND_MACHINE)
+        || (parameter_kind == PARAM_IMPL && binding_kind == BIND_CONFORMANCE)
 }
 
 public data SuppliedTypeMeta [copy] {

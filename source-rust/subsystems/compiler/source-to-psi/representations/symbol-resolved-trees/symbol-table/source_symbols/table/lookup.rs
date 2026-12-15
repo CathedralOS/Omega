@@ -4,6 +4,32 @@
 use super::*;
 
 impl SymbolTable {
+    /// The owner must be the current declaration or one of its lexical
+    /// parents. Compare the full handle at each live row.
+    ///
+    /// A valid path can visit at most one row per live symbol. A longer
+    /// walk must have repeated a parent, so it needs no visited set.
+    pub fn has_lexical_inheritance_path(
+        &self,
+        mut current: SymbolHandle,
+        declared_owner: SymbolHandle,
+    ) -> bool {
+        let nodes = self.symbols.nodes();
+        for _ in 0..nodes.len() {
+            let Some(symbol) = nodes.try_get(current) else {
+                return false;
+            };
+            if current == declared_owner {
+                return true;
+            }
+            if symbol.parent == current {
+                return false;
+            }
+            current = symbol.parent;
+        }
+        false
+    }
+
     #[inline]
     pub fn child_handles(&self, parent: SymbolHandle) -> Option<SymbolChildHandles<'_>> {
         if self.get(parent).kind == SymbolKind::Module {
