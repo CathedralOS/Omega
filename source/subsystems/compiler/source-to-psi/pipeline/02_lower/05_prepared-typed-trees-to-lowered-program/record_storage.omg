@@ -137,6 +137,7 @@ public machine lower(
         count != 0 && (start == 0 || definition.members.start.generation != tables.text.sources[0].generation) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
         _ -> {
+            program.affine_records[id - 1] = definition.properties.multiplicity == |semantics|::MULTIPLICITY_AFFINE;
             let base: u64 = start -| 1;
             transition {
                 base > tables.data_member_count || count > tables.data_member_count - base || base > tables.data_members.length || count > tables.data_members.length - base ->

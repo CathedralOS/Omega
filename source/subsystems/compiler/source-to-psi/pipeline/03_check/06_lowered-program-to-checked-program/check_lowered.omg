@@ -664,7 +664,7 @@ machine check_ssa_use(
 )
     requires current_block_local < MAX_MACHINE_BLOCKS
 {
-    match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS {
+    match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || verdict.moved_into_argument[(value_id - 1u32) as u64] != 0 {
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_idx, value_id),
         false -> {
             let def_tag: u32 = workspace.val_def_block[(value_id - 1u32) as u64];
@@ -700,7 +700,7 @@ machine check_ssa_use_at_terminator(
 )
     requires current_block_local < MAX_MACHINE_BLOCKS
 {
-    match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS {
+    match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || verdict.moved_into_argument[(value_id - 1u32) as u64] != 0 {
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, 0u32, value_id),
         false -> {
             let def_tag: u32 = workspace.val_def_block[(value_id - 1u32) as u64];
@@ -722,51 +722,117 @@ machine check_ssa_use_at_terminator(
     };
 }
 
+// Calls and constructors use the same ordered argument table. The two
+// opcodes for calls store its span after the target identity.
 machine check_arg_list(
     program: @|lpir|::LoweredProgram,
-    args_start: u32,
-    arg_count: u32,
-    current_inst_id: u32,
-    current_block_local: u64,
+    typed: @|tside|::TypedSyntaxSideTable,
+    inst: |lpir|::LoweredInst,
+    inst_id: u32,
+    block: u64,
     machine_idx: u32,
     block_idx: u32,
-    inst_idx: u32,
-    workspace: @MachineCheckWorkspace,
+    states: @mutable LocalStateTable,
+    workspace: @mutable MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
-    requires current_block_local < MAX_MACHINE_BLOCKS
+    requires block < MAX_MACHINE_BLOCKS
 {
-    let base: u64 = args_start as u64;
-    let count: u64 = arg_count as u64;
-    transition base <= |lpir|::MAX_LOWERED_ARGS && count <= |lpir|::MAX_LOWERED_ARGS - base {
-        true -> loop (program, base, 0u64, count, current_inst_id, current_block_local, machine_idx, block_idx, inst_idx, workspace, verdict),
-        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_idx, args_start)
+    let call: bool = inst.op == |lpir|::OP_CALL || inst.op == |lpir|::OP_BOUNDARY_CALL;
+    let first: u64 = match call {
+        true -> inst.arg_b as u64,
+        false -> inst.arg_a as u64
+    };
+    let count: u64 = match call {
+        true -> inst.imm_u64,
+        false -> inst.arg_b as u64
+    };
+    transition first <= |lpir|::MAX_LOWERED_ARGS && count <= |lpir|::MAX_LOWERED_ARGS - first && first + count <= (program.arg_count as u64) {
+        true -> check(program, typed, first, count, call, inst_id, block, machine_idx, block_idx, states, workspace, verdict),
+        false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, first as u32)
     }
 
-    machine loop(
+    machine check(
         program: @|lpir|::LoweredProgram,
-        base: u64,
-        offset: u64,
-        count: u64,
-        current_inst_id: u32,
-        current_block_local: u64,
+        typed: @|tside|::TypedSyntaxSideTable,
+        at: u64,
+        remaining: u64,
+        call: bool,
+        inst_id: u32,
+        block: u64,
         machine_idx: u32,
         block_idx: u32,
-        inst_idx: u32,
-        workspace: @MachineCheckWorkspace,
+        states: @mutable LocalStateTable,
+        workspace: @mutable MachineCheckWorkspace,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
-        requires offset <= count && base <= |lpir|::MAX_LOWERED_ARGS && count <= |lpir|::MAX_LOWERED_ARGS - base
-        requires current_block_local < MAX_MACHINE_BLOCKS
-        terminates by count - offset
+        requires block < MAX_MACHINE_BLOCKS
+        requires at <= |lpir|::MAX_LOWERED_ARGS && remaining <= |lpir|::MAX_LOWERED_ARGS - at
+        terminates by remaining
     {
-        transition offset < count && |cverdict|::is_ok(verdict) {
+        transition remaining > 0 && at < |lpir|::MAX_LOWERED_ARGS && |cverdict|::is_ok(verdict) {
             true -> {
-                check_ssa_use(program.args[base + offset], current_inst_id, current_block_local, machine_idx, block_idx, inst_idx, workspace, verdict);
-                loop (program, base, offset + 1u64, count, current_inst_id, current_block_local, machine_idx, block_idx, inst_idx, workspace, verdict)
+                let value: u32 = program.args[at];
+                check_ssa_use(value, inst_id, block, machine_idx, block_idx, inst_id, workspace, verdict);
+                let slot: u64 = (value as u64) -| 1;
+                match call && |cverdict|::is_ok(verdict) && slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES {
+                    true -> move_argument(program, typed, slot, (at + 1) as u32, inst_id, machine_idx, block_idx, states, workspace, verdict),
+                    false -> {}
+                };
+                check(program, typed, at + 1, remaining - 1, call, inst_id, block, machine_idx, block_idx, states, workspace, verdict)
             },
             false -> {}
         }
+    }
+}
+
+// A whole affine argument consumes fresh storage or the current resident
+// of a local. Feed the latter into the ordinary predecessor join. Projected
+// arguments need independent field and residual cleanup evidence.
+machine move_argument(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    slot: u64,
+    position: u32,
+    inst_id: u32,
+    machine_idx: u32,
+    block_idx: u32,
+    states: @mutable LocalStateTable,
+    workspace: @mutable MachineCheckWorkspace,
+    verdict: @mutable |cverdict|::CheckedProgramVerdict
+)
+    requires slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES
+{
+    let source: |lpir|::LoweredInst = program.insts[slot];
+    let kind: u8 = |tside|::type_kind(@typed.pool, source.type_id);
+    let owner: u64 = |tside|::type_data_a(@typed.pool, source.type_id) as u64;
+    let op: u8 = source.op;
+    let id: u64 = source.arg_a as u64;
+    let resident: u64 = id -| 1;
+    let record: u64 = owner -| 1;
+    transition {
+        kind != |tside|::TY_KIND_DATA && kind != |tside|::TY_KIND_GENERIC_INSTANCE -> {},
+        owner == 0 || record >= |lpir|::MAX_RECORD_SYMBOLS || !program.affine_records[record] -> {},
+        op == |lpir|::OP_LOAD_LOCAL || op == |lpir|::OP_PARAM -> {
+            transition id > 0 && resident < |lpir|::MAX_LOWERED_LOCALS {
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
+                true -> {
+                    transition states.initialized[resident] {
+                        false ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, source.arg_a),
+                        true -> {
+                            check_write_against_active_loans(source.arg_a, false, 0, machine_idx, block_idx, inst_id, workspace, verdict);
+                            states.initialized[resident] = false;
+                            verdict.moved_into_argument[slot] = position;
+                        }
+                    }
+                }
+            }
+        },
+        op == |lpir|::OP_STRUCT_INIT || op == |lpir|::OP_CASE_INIT || op == |lpir|::OP_CALL || op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
+            verdict.moved_into_argument[slot] = position;
+        },
+        _ -> {}
     }
 }
 
@@ -2289,7 +2355,7 @@ machine check_instruction(
         },
         op == |lpir|::OP_CASE_INIT -> {
             match valid_case_init(program, typed, inst) {
-                true -> check_arg_list(program, inst.arg_a, inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict),
+                true -> check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict),
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
@@ -2302,7 +2368,7 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_STRUCT_INIT -> {
-            check_arg_list(program, inst.arg_a, inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
+            check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
         },
         op == |lpir|::OP_CONST_BYTES -> {
             match valid_literal(program, typed, inst) {
@@ -2313,12 +2379,12 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_ARRAY_INIT -> {
-            check_arg_list(program, inst.arg_a, inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
+            check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
             workspace.collection_lengths[inst_slot] = |cverdict|::unsigned_interval(inst.arg_b as u64, inst.arg_b as u64);
         },
         op == |lpir|::OP_BOUNDARY_CALL -> {
             match inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS && valid_boundary_call(program, typed, inst) && valid_selection(program, typed, inst) {
-                true -> check_arg_list(program, inst.arg_b, inst.imm_u64 as u32, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict),
+                true -> check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict),
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
@@ -2344,18 +2410,7 @@ machine check_instruction(
                                         arg_count
                                     ),
                                 false -> {
-                                    check_arg_list(
-                                        program,
-                                        inst.arg_b,
-                                        arg_count,
-                                        inst_id,
-                                        block_local_slot,
-                                        machine_idx,
-                                        block_idx,
-                                        inst_id,
-                                        workspace,
-                                        verdict
-                                    );
+                                    check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
                                     check_preconditions(program, typed, callee_id, inst.arg_b, machine_idx, block_idx, inst_id, verdict);
                                     |call_progress|::record(@mutable workspace.calls, program, typed, machine_idx, callee_id, block_idx, inst_id, verdict);
                                     // These are conditional facts on normal continuation. The module

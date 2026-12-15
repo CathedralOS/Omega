@@ -55,6 +55,7 @@ public machine append(
     values: @[u64],
     carriers: @[|scalar|::ScalarType],
     places: @[|projection|::Place],
+    moves: @[u32],
     input: @mutable |codec|::CanonicalPublishInput,
     rows: Arguments,
     index: u64
@@ -83,7 +84,8 @@ public machine append(
                 !|types|::accepts_call_argument(@typed.pool, ty, program.insts[slot].type_id) -> false,
                 declare && order >= input.boundary_param_order.length -> false,
                 primitive && (!|scalar|::same_type(carrier, carriers[slot]) || !scalar_argument(carrier, values[slot], declare, input)) -> false,
-                !primitive && !structural_argument(typed, ty, places[slot], rows, declare, input) -> false,
+                !primitive && !structural_argument(typed, ty, places[slot], rows, declare, slot < moves.length && (moves[slot] as u64) == source +| 1, input) ->
+                    false,
                 _ -> {
                     match declare && order < input.boundary_param_order.length {
                         true -> {
@@ -95,7 +97,7 @@ public machine append(
                         },
                         false -> {}
                     };
-                    append(typed, program, values, carriers, places, input, rows, index + 1)
+                    append(typed, program, values, carriers, places, moves, input, rows, index + 1)
                 }
             }
         }
@@ -120,6 +122,18 @@ machine scalar_argument(
     }
 }
 
+machine owned_argument(
+    record: |codec|::PublishedStructuralTypeSpec,
+    moved: bool
+) -> bool {
+    transition {
+        record.owns_linear_claim || !record.descriptor_cleanup -> false,
+        record.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED -> !moved,
+        record.multiplicity == |tags|::MULTIPLICITY_AFFINE -> moved,
+        _ -> false
+    }
+}
+
 // The formal chooses the access granted by this call. A shared
 // reborrow never upgrades the caller's original loan.
 machine structural_argument(
@@ -128,6 +142,7 @@ machine structural_argument(
     place: |projection|::Place,
     rows: Arguments,
     declare: bool,
+    moved: bool,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool {
     let access: u8 = match {
@@ -147,9 +162,9 @@ machine structural_argument(
             let id: u64 = place.storage;
             transition {
                 id == 0 || id > input.structural_type_count || id > input.structural_types.length -> false,
-                // An unrestricted argument copies its payload. A move would
-                // also need transfer and cleanup records for the caller.
-                access == |tags|::ACCESS_OWNED && input.structural_types[id - 1].multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
+                // The argument carries ownership. A conserved claim would
+                // also need an explicit transfer record on the call.
+                access == |tags|::ACCESS_OWNED && !owned_argument(input.structural_types[id - 1], moved) -> false,
                 _ -> {
                     match declare && param < input.boundary_struct_params.length {
                         true -> {
@@ -261,6 +276,7 @@ public machine direct(
     values: @[u64],
     carriers: @[|scalar|::ScalarType],
     places: @[|projection|::Place],
+    moves: @[u32],
     input: @mutable |codec|::CanonicalPublishInput
 ) -> Emitted
     requires slot < program.insts.length
@@ -287,7 +303,7 @@ public machine direct(
             };
             transition {
                 !valid || inst.imm_u64 != (callee.param_count as u64) -> Emitted { .. },
-                !append(typed, program, values, carriers, places, input, rows, 0) -> Emitted { .. },
+                !append(typed, program, values, carriers, places, moves, input, rows, 0) -> Emitted { .. },
                 storage_id == 0 -> Emitted { ok: finish(input, rows, start, op, id, result), .. },
                 _ -> {
                     let place: u64 = |codec|::push_structural_call(input, op, storage_id, id, start, rows.first_struct);

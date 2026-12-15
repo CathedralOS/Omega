@@ -110,6 +110,26 @@ public machine test_borrowed_direct_call_preserves_nested_fields()
     check(publication.input.path_segs[0].u64_a == 3 && publication.input.path_segs[1].u64_a == 2);
 }
 
+public machine test_affine_record_arguments_move_through_a_call()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Ticket { code: u64; } machine relay(t: Ticket) -> Ticket { t } machine read(t: Ticket) -> u64 { t.code } machine main() -> u64 { let t: Ticket = relay(Ticket { code: 17u64 }); read(t) }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.struct_arg_count == 2 && publication.input.struct_op_result_count == 2);
+    check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
+    check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[1].place_id);
+}
+
 public machine test_owned_record_arguments_use_the_producing_places()
     satisfies DirectCallOverloadTests::run
     crashes? Trap

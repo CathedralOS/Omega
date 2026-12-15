@@ -248,6 +248,8 @@ public data SourceField [copy] {
 }
 
 public data LoweredProgram {
+    // The ownership rule survives release of the declaring syntax page.
+    affine_records: [bool; MAX_RECORD_SYMBOLS];
     records: [SourceRecord; MAX_RECORD_SYMBOLS];
     cases: [SourceCase; MAX_RECORD_SYMBOLS];
     case_count: u64;
@@ -318,6 +320,7 @@ public machine init_lowered_program(
     program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
     program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.field_bound_count = 0;
+    program.affine_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
     program.records = zero_value::<[SourceRecord; MAX_RECORD_SYMBOLS]>();
     program.field_count = 0;
     program.case_count = 0;

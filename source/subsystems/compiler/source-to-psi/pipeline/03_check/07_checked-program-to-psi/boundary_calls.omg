@@ -95,6 +95,7 @@ public machine emit(
     values: @[u64],
     carriers: @[|scalar|::ScalarType],
     places: @[|projection|::Place],
+    moves: @[u32],
     catalog: @mutable Catalog,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool
@@ -134,7 +135,7 @@ public machine emit(
                 false -> |codec|::boundary_call_result_scalar(result.scalar_type)
             };
             transition {
-                owner == 0 || !|args|::append(typed, program, values, carriers, places, input, rows, 0) -> false,
+                owner == 0 || !|args|::append(typed, program, values, carriers, places, moves, input, rows, 0) -> false,
                 _ -> {
                     let id: u64 = match old == 0 {
                         false -> old,
