@@ -127,9 +127,11 @@ uses (17 − remaining) × 512 as its divisor.
 
 `validates` reads the certificate from the start with both initial terms and
 sums set to 10^15. It starts the divisor at 512 and adds 512 after each row.
-It checks both cross-products before subtraction, compares both stored
-remainders with the exact differences and accumulates the terms through
-`advance`. It never repeats the producer’s divisions. The last upper term
+At each call Omega checks divisor + 512 × remaining = 8704. The validator
+widens the row fields to u128 before adding the supplied remainders to
+the products. This keeps even a malformed u64 remainder in range. Both
+equalities must hold for the borrowed fields before `step` can pass those
+fields to `advance`. The validator uses no division. The last upper term
 is counted once more for the tail before the margin check. Build keeps its
 unrolled interval check to stay within its evaluation budget.
 
