@@ -1625,6 +1625,21 @@ fn disjoint_pointer_access(
             || u64::from(store_offset) + u64::from(store_width) <= u64::from(load_offset))
 }
 
+/// Exact `u64` interval non-overlap check for cached frame-slot loads against a write
+/// (backported from `cleanup.omg::invalidate_overlapping_frame_loads`).
+#[inline]
+fn disjoint_frame_range(
+    load_offset: u32,
+    load_width: u8,
+    write_offset: u32,
+    write_width: u32,
+) -> bool {
+    load_width > 0
+        && write_width > 0
+        && (u64::from(load_offset) + u64::from(load_width) <= u64::from(write_offset)
+            || u64::from(write_offset) + u64::from(write_width) <= u64::from(load_offset))
+}
+
 pub(super) fn dce_and_copy_prop(
     function: &mut SelectedFunction,
     slot_sizes: &SlotMap<usize>,
@@ -2473,11 +2488,9 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             known_ptr_loads.clear();
                         }
                         if let Some(total_off) = base_off.checked_add(byte_offset) {
-                            let end = total_off.saturating_add(u32::from(width));
+                            let write_width = u32::from(width);
                             known_frame_loads.retain(|&(s, o, lw), _| {
-                                s != slot
-                                    || o.saturating_add(u32::from(lw)) <= total_off
-                                    || end <= o
+                                s != slot || disjoint_frame_range(o, lw, total_off, write_width)
                             });
                             if inst.operands.len() == 2
                                 && inst.operands[0].fixed_view.is_none()
@@ -2519,9 +2532,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                         known_view_loads.retain(|&(p, _), _| !has_written_place(inst.id, p));
                     }
                 } else if let SelectedInstructionKind::Store64 { slot, byte_offset } = inst.kind {
-                    let end = byte_offset.saturating_add(8);
                     known_frame_loads.retain(|&(s, o, lw), _| {
-                        s != slot || o.saturating_add(u32::from(lw)) <= byte_offset || end <= o
+                        s != slot || disjoint_frame_range(o, lw, byte_offset, 8)
                     });
                     if escaped_slots.contains(&slot) {
                         known_ptr_loads.clear();
@@ -2565,11 +2577,8 @@ pub(super) fn dce_and_copy_prop_with_policy(
                             && let Some(total_off) = base_off.checked_add(byte_offset)
                             && let Ok(w32) = u32::try_from(width)
                         {
-                            let end = total_off.saturating_add(w32);
                             known_frame_loads.retain(|&(s, o, lw), _| {
-                                s != slot
-                                    || o.saturating_add(u32::from(lw)) <= total_off
-                                    || end <= o
+                                s != slot || disjoint_frame_range(o, lw, total_off, w32)
                             });
                         } else {
                             known_frame_loads.retain(|&(s, _, _), _| s != slot);
@@ -3147,7 +3156,7 @@ pub(super) fn match_vec_lanes(slice: &[SymByte], start_byte: u8) -> Option<Virtu
         else {
             return None;
         };
-        if cand != vreg || idx != start_byte + offset as u8 {
+        if cand != vreg || usize::from(idx) != usize::from(start_byte) + offset {
             return None;
         }
     }
@@ -3211,19 +3220,20 @@ fn build_predecessor_csr(
     succ_offsets: &[usize],
     succ_targets: &[usize],
 ) -> (Vec<usize>, Vec<usize>) {
-    let mut pred_counts = vec![0usize; block_count];
+    let mut write_cursors = vec![0usize; block_count];
     for &target_block in succ_targets {
-        pred_counts[target_block] += 1;
+        write_cursors[target_block] += 1;
     }
     let mut pred_offsets = Vec::with_capacity(block_count + 1);
     let mut running_offset = 0usize;
-    for &count in &pred_counts {
+    for slot in &mut write_cursors {
+        let count = *slot;
+        *slot = running_offset;
         pred_offsets.push(running_offset);
         running_offset += count;
     }
     pred_offsets.push(running_offset);
     let mut pred_targets = vec![0usize; running_offset];
-    let mut write_cursors = pred_offsets[..block_count].to_vec();
     for block_index in 0..block_count {
         for &target_block in &succ_targets[succ_offsets[block_index]..succ_offsets[block_index + 1]]
         {
@@ -3233,6 +3243,45 @@ fn build_predecessor_csr(
         }
     }
     (pred_offsets, pred_targets)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn update_dead_store_liveness_block(
+    block_index: usize,
+    words_per_block: usize,
+    succ_offsets: &[usize],
+    succ_targets: &[usize],
+    block_edge_reads: &[u64],
+    block_gen: &[u64],
+    block_not_kill: &[u64],
+    live_in: &mut [u64],
+    live_out: &mut [u64],
+    cur_out_row: &mut [u64],
+) -> bool {
+    let block_range = block_index * words_per_block..(block_index + 1) * words_per_block;
+    cur_out_row.copy_from_slice(&block_edge_reads[block_range.clone()]);
+    let succ_start = succ_offsets[block_index];
+    let succ_end = succ_offsets[block_index + 1];
+    for &succ_block in &succ_targets[succ_start..succ_end] {
+        let succ_in = &live_in[succ_block * words_per_block..(succ_block + 1) * words_per_block];
+        for (dst, &src) in cur_out_row.iter_mut().zip(succ_in.iter()) {
+            *dst |= src;
+        }
+    }
+    live_out[block_range.clone()].copy_from_slice(cur_out_row);
+    let gen_row = &block_gen[block_range.clone()];
+    let not_kill_row = &block_not_kill[block_range.clone()];
+    let block_in = &mut live_in[block_range];
+    let mut live_in_changed = false;
+    for word_index in 0..words_per_block {
+        let next_word = (cur_out_row[word_index] & not_kill_row[word_index]) | gen_row[word_index];
+        if next_word != block_in[word_index] {
+            block_in[word_index] = next_word;
+            live_in_changed = true;
+        }
+    }
+    live_in_changed
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3251,6 +3300,58 @@ fn solve_dead_store_liveness_worklist(
     if block_count == 0 || words_per_block == 0 {
         return;
     }
+    // Zero-allocation stack bitmask worklist for <= 64-block CFGs
+    // (backported from `dead_local_stores.omg::solve_dead_local_store_liveness_worklist`).
+    if block_count <= 64 {
+        let mut pred_masks = [0u64; 64];
+        for block_index in 0..block_count {
+            let pred_bit = 1u64 << block_index;
+            for &target_block in
+                &succ_targets[succ_offsets[block_index]..succ_offsets[block_index + 1]]
+            {
+                pred_masks[target_block] |= pred_bit;
+            }
+        }
+        let mut worklist = [0usize; 64];
+        for (slot, block_index) in worklist[..block_count].iter_mut().enumerate() {
+            *block_index = slot;
+        }
+        let mut worklist_len = block_count;
+        let mut in_worklist_mask: u64 = if block_count == 64 {
+            !0u64
+        } else {
+            (1u64 << block_count) - 1
+        };
+        while worklist_len > 0 {
+            worklist_len -= 1;
+            let block_index = worklist[worklist_len];
+            in_worklist_mask &= !(1u64 << block_index);
+            if update_dead_store_liveness_block(
+                block_index,
+                words_per_block,
+                succ_offsets,
+                succ_targets,
+                block_edge_reads,
+                block_gen,
+                block_not_kill,
+                live_in,
+                live_out,
+                cur_out_row,
+            ) {
+                let mut to_enqueue = pred_masks[block_index] & !in_worklist_mask;
+                while to_enqueue != 0 {
+                    let pred_block = to_enqueue.trailing_zeros() as usize;
+                    let pred_bit = 1u64 << pred_block;
+                    to_enqueue &= !pred_bit;
+                    in_worklist_mask |= pred_bit;
+                    worklist[worklist_len] = pred_block;
+                    worklist_len += 1;
+                }
+            }
+        }
+        return;
+    }
+
     let (pred_offsets, pred_targets) =
         build_predecessor_csr(block_count, succ_offsets, succ_targets);
     // Seed 0..block_count so LIFO pops visit blocks in reverse order first (1 pass on DAGs).
@@ -3258,31 +3359,18 @@ fn solve_dead_store_liveness_worklist(
     let mut in_worklist = vec![true; block_count];
     while let Some(block_index) = worklist.pop() {
         in_worklist[block_index] = false;
-        let block_range = block_index * words_per_block..(block_index + 1) * words_per_block;
-        cur_out_row.copy_from_slice(&block_edge_reads[block_range.clone()]);
-        let succ_start = succ_offsets[block_index];
-        let succ_end = succ_offsets[block_index + 1];
-        for &succ_block in &succ_targets[succ_start..succ_end] {
-            let succ_in =
-                &live_in[succ_block * words_per_block..(succ_block + 1) * words_per_block];
-            for (dst, &src) in cur_out_row.iter_mut().zip(succ_in.iter()) {
-                *dst |= src;
-            }
-        }
-        live_out[block_range.clone()].copy_from_slice(cur_out_row);
-        let gen_row = &block_gen[block_range.clone()];
-        let not_kill_row = &block_not_kill[block_range.clone()];
-        let block_in = &mut live_in[block_range];
-        let mut live_in_changed = false;
-        for word_index in 0..words_per_block {
-            let next_word =
-                (cur_out_row[word_index] & not_kill_row[word_index]) | gen_row[word_index];
-            if next_word != block_in[word_index] {
-                block_in[word_index] = next_word;
-                live_in_changed = true;
-            }
-        }
-        if live_in_changed {
+        if update_dead_store_liveness_block(
+            block_index,
+            words_per_block,
+            succ_offsets,
+            succ_targets,
+            block_edge_reads,
+            block_gen,
+            block_not_kill,
+            live_in,
+            live_out,
+            cur_out_row,
+        ) {
             for &pred_block in
                 &pred_targets[pred_offsets[block_index]..pred_offsets[block_index + 1]]
             {
@@ -3375,6 +3463,34 @@ mod pointer_load_tests {
             (base, u32::MAX, 8),
         ));
     }
+
+    #[test]
+    fn disjoint_frame_range_avoids_u32_saturation_false_positives() {
+        assert!(disjoint_frame_range(8, 8, 0, 8));
+        assert!(disjoint_frame_range(8, 8, 16, 8));
+        assert!(!disjoint_frame_range(8, 8, 12, 8));
+        assert!(!disjoint_frame_range(u32::MAX - 1, 8, u32::MAX, 8));
+        assert!(!disjoint_frame_range(u32::MAX, 8, u32::MAX - 1, 8));
+        assert!(!disjoint_frame_range(8, 0, 16, 8));
+        assert!(!disjoint_frame_range(8, 8, 16, 0));
+    }
+
+    #[test]
+    fn match_vec_lanes_handles_high_start_byte_without_overflow() {
+        let v = VirtualRegisterId(5);
+        let slice = [
+            SymByte::VecLaneByte {
+                vreg: v,
+                byte_index: 255,
+            },
+            SymByte::VecLaneByte {
+                vreg: v,
+                byte_index: 0,
+            },
+        ];
+        assert_eq!(match_vec_lanes(&slice, 255), None);
+        assert_eq!(match_vec_lanes(&slice[..1], 255), Some(v));
+    }
 }
 
 #[cfg(test)]
@@ -3414,6 +3530,51 @@ mod liveness_worklist_tests {
         // Block 0: out=in[1]=0b1101, in=0b1101
         assert_eq!(live_out, vec![0b1101, 0b1111, 0b1101, 0]);
         assert_eq!(live_in, vec![0b1101, 0b1101, 0b1111, 0b1000]);
+    }
+
+    #[test]
+    fn dead_store_liveness_worklist_handles_large_csr_fallback() {
+        // 66-block chain with a loop backedge 64 -> 1 and exit 64 -> 65 (exercises > 64 CSR path).
+        let block_count = 66usize;
+        let mut succ_offsets = Vec::with_capacity(block_count + 1);
+        let mut succ_targets = Vec::new();
+        for b in 0..block_count {
+            succ_offsets.push(succ_targets.len());
+            if b < 64 {
+                succ_targets.push(b + 1);
+            } else if b == 64 {
+                succ_targets.push(1);
+                succ_targets.push(65);
+            }
+        }
+        succ_offsets.push(succ_targets.len());
+        let block_edge_reads = vec![0u64; block_count];
+        let mut block_gen = vec![0u64; block_count];
+        let mut block_not_kill = vec![!0u64; block_count];
+        block_not_kill[1] = !0b10u64;
+        block_gen[64] = 0b11u64;
+        block_gen[65] = 0b100u64;
+        let mut live_in = vec![0u64; block_count];
+        let mut live_out = vec![0u64; block_count];
+        let mut cur = vec![0u64; 1];
+        solve_dead_store_liveness_worklist(
+            block_count,
+            1,
+            &succ_offsets,
+            &succ_targets,
+            &block_edge_reads,
+            &block_gen,
+            &block_not_kill,
+            &mut live_in,
+            &mut live_out,
+            &mut cur,
+        );
+        assert_eq!(live_in[65], 0b100);
+        assert_eq!(live_out[64], 0b101);
+        assert_eq!(live_in[64], 0b111);
+        assert_eq!(live_out[1], 0b111);
+        assert_eq!(live_in[1], 0b101);
+        assert_eq!(live_in[0], 0b101);
     }
 
     #[test]

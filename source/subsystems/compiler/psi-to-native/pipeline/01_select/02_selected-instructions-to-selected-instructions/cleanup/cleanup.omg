@@ -297,7 +297,8 @@ public machine can_invert_fallthrough(
 ) -> bool
     requires num_blocks < NO_BLOCK && num_blocks <= pred_counts.length && num_blocks <= fallthrough_next.length && old_nonzero < num_blocks
 {
-    let basic_bad: bool = old_nonzero == entry_block || old_nonzero == block_id || old_nonzero == old_zero || pred_counts[old_nonzero] != 0u64;
+    let basic_bad: bool = block_id >= num_blocks || old_zero >= num_blocks || entry_block >= num_blocks || old_nonzero == entry_block || old_nonzero == block_id
+        || old_nonzero == old_zero || pred_counts[old_nonzero] != 0u64;
     match basic_bad {
         true -> false,
         _ -> walk(block_id, old_nonzero, fallthrough_next, num_blocks, num_blocks + 1u64)
@@ -315,12 +316,12 @@ public machine can_invert_fallthrough(
     {
         transition rem > 0u64 {
             true ->
-                match cursor == NO_BLOCK || cursor >= num_blocks {
+                match cursor == NO_BLOCK {
                     true -> true,
-                    _ ->
-                        match cursor == block_id {
+                    false ->
+                        match cursor >= num_blocks || cursor == block_id {
                             true -> false,
-                            _ -> walk(block_id, fallthrough_next[cursor], fallthrough_next, num_blocks, rem - 1u64)
+                            false -> walk(block_id, fallthrough_next[cursor], fallthrough_next, num_blocks, rem - 1u64)
                         }
                 },
             _ -> false
@@ -402,8 +403,7 @@ public machine compute_protected_live_out_csr(
         terminates by block_count - block_index
     {
         transition block_index < block_count {
-            false -> {
-            },
+            false -> {},
             true -> {
                 live_in_scratch[block_index] = 0u64;
                 live_out_out[block_index] = edge_arg_masks[block_index];
@@ -430,7 +430,7 @@ public machine compute_protected_live_out_csr(
                 let target_block: u64 = succ_targets[edge_index];
                 let next_mask: u64 = match target_block < block_count && target_block < live_in_scratch.length && target_block < block_param_masks.length {
                     true -> acc_mask | (live_in_scratch[target_block] & (~block_param_masks[target_block])),
-                    false -> acc_mask
+                    false -> 18446744073709551615u64
                 };
                 merge_succ_live_in(block_count, succ_targets, block_param_masks, live_in_scratch, edge_index + 1u64, edge_end, next_mask)
             }
@@ -450,7 +450,7 @@ public machine compute_protected_live_out_csr(
     {
         transition start_offset <= end_offset && end_offset <= succ_targets.length {
             true -> merge_succ_live_in(block_count, succ_targets, block_param_masks, live_in_scratch, start_offset, end_offset, prev_out),
-            false -> prev_out
+            false -> 18446744073709551615u64
         }
     }
 
@@ -526,8 +526,7 @@ public machine compute_protected_live_out_csr(
         terminates by rounds_left
     {
         transition rounds_left == 0u64 {
-            true -> {
-            },
+            true -> {},
             false -> {
                 let changed: bool = sweep_blocks_reverse(
                     block_count,
@@ -542,8 +541,7 @@ public machine compute_protected_live_out_csr(
                     false
                 );
                 match changed {
-                    false -> {
-                    },
+                    false -> {},
                     true ->
                         run_rounds(
                             block_count,
@@ -659,8 +657,7 @@ machine insert_known_frame_load_sorted_at(
         terminates by write_index - insert_index
     {
         transition write_index > insert_index {
-            false -> {
-            },
+            false -> {},
             true -> {
                 entries[write_index] = entries[write_index - 1u64];
                 shift_right(entries, write_index - 1u64, insert_index)
@@ -683,45 +680,50 @@ public machine lookup_or_insert_known_frame_load(
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
 {
-    let candidate: KnownFrameLoadEntry = KnownFrameLoadEntry {
-        slot_id: slot_id,
-        byte_offset: byte_offset,
-        byte_width: byte_width,
-        value_vreg: value_vreg
-    };
-    let tail_is_smaller: bool = match entry_count == 0u64 {
-        true -> true,
-        false -> known_frame_load_key_less(entries[entry_count - 1u64], slot_id, byte_offset, byte_width)
-    };
-    match tail_is_smaller {
-        true ->
-            match entry_count < entries.length {
-                true -> {
-                    entries[entry_count] = candidate;
-                    KnownFrameLoadLookupResult {
-                        found: false,
-                        previous_vreg: 0u32,
-                        entry_count: entry_count + 1u64
-                    }
-                },
-                false -> KnownFrameLoadLookupResult { found: false, previous_vreg: 0u32, entry_count: entry_count }
-            },
+    match byte_width == 0u8 {
+        true -> KnownFrameLoadLookupResult { found: false, previous_vreg: 0u32, entry_count: entry_count },
         false -> {
-            let found_index: u64 = lower_bound_known_frame_load(entries, entry_count, slot_id, byte_offset, byte_width);
-            match found_index < entry_count && known_frame_load_key_equals(entries[found_index], slot_id, byte_offset, byte_width) {
-                true -> KnownFrameLoadLookupResult {
-                        found: true,
-                        previous_vreg: entries[found_index].value_vreg,
-                        entry_count: entry_count
-                    },
-                false ->
+            let candidate: KnownFrameLoadEntry = KnownFrameLoadEntry {
+                slot_id: slot_id,
+                byte_offset: byte_offset,
+                byte_width: byte_width,
+                value_vreg: value_vreg
+            };
+            let tail_is_smaller: bool = match entry_count == 0u64 {
+                true -> true,
+                false -> known_frame_load_key_less(entries[entry_count - 1u64], slot_id, byte_offset, byte_width)
+            };
+            match tail_is_smaller {
+                true ->
                     match entry_count < entries.length {
                         true -> {
-                            let next_count: u64 = insert_known_frame_load_sorted_at(entries, entry_count, found_index, candidate);
-                            KnownFrameLoadLookupResult { found: false, previous_vreg: 0u32, entry_count: next_count }
+                            entries[entry_count] = candidate;
+                            KnownFrameLoadLookupResult {
+                                found: false,
+                                previous_vreg: 0u32,
+                                entry_count: entry_count + 1u64
+                            }
                         },
                         false -> KnownFrameLoadLookupResult { found: false, previous_vreg: 0u32, entry_count: entry_count }
+                    },
+                false -> {
+                    let found_index: u64 = lower_bound_known_frame_load(entries, entry_count, slot_id, byte_offset, byte_width);
+                    match found_index < entry_count && known_frame_load_key_equals(entries[found_index], slot_id, byte_offset, byte_width) {
+                        true -> KnownFrameLoadLookupResult {
+                                found: true,
+                                previous_vreg: entries[found_index].value_vreg,
+                                entry_count: entry_count
+                            },
+                        false ->
+                            match entry_count < entries.length {
+                                true -> {
+                                    let next_count: u64 = insert_known_frame_load_sorted_at(entries, entry_count, found_index, candidate);
+                                    KnownFrameLoadLookupResult { found: false, previous_vreg: 0u32, entry_count: next_count }
+                                },
+                                false -> KnownFrameLoadLookupResult { found: false, previous_vreg: 0u32, entry_count: entry_count }
+                            }
                     }
+                }
             }
         }
     }
@@ -740,37 +742,42 @@ public machine record_known_frame_load(
     requires entry_count <= entries.length
     ensures result <= entries.length
 {
-    let candidate: KnownFrameLoadEntry = KnownFrameLoadEntry {
-        slot_id: slot_id,
-        byte_offset: byte_offset,
-        byte_width: byte_width,
-        value_vreg: value_vreg
-    };
-    let tail_is_smaller: bool = match entry_count == 0u64 {
-        true -> true,
-        false -> known_frame_load_key_less(entries[entry_count - 1u64], slot_id, byte_offset, byte_width)
-    };
-    match tail_is_smaller {
-        true ->
-            match entry_count < entries.length {
-                true -> {
-                    entries[entry_count] = candidate;
-                    entry_count + 1u64
-                },
-                false -> entry_count
-            },
+    match byte_width == 0u8 {
+        true -> entry_count,
         false -> {
-            let found_index: u64 = lower_bound_known_frame_load(entries, entry_count, slot_id, byte_offset, byte_width);
-            match found_index < entry_count && known_frame_load_key_equals(entries[found_index], slot_id, byte_offset, byte_width) {
-                true -> {
-                    entries[found_index] = candidate;
-                    entry_count
-                },
-                false ->
+            let candidate: KnownFrameLoadEntry = KnownFrameLoadEntry {
+                slot_id: slot_id,
+                byte_offset: byte_offset,
+                byte_width: byte_width,
+                value_vreg: value_vreg
+            };
+            let tail_is_smaller: bool = match entry_count == 0u64 {
+                true -> true,
+                false -> known_frame_load_key_less(entries[entry_count - 1u64], slot_id, byte_offset, byte_width)
+            };
+            match tail_is_smaller {
+                true ->
                     match entry_count < entries.length {
-                        true -> insert_known_frame_load_sorted_at(entries, entry_count, found_index, candidate),
+                        true -> {
+                            entries[entry_count] = candidate;
+                            entry_count + 1u64
+                        },
                         false -> entry_count
+                    },
+                false -> {
+                    let found_index: u64 = lower_bound_known_frame_load(entries, entry_count, slot_id, byte_offset, byte_width);
+                    match found_index < entry_count && known_frame_load_key_equals(entries[found_index], slot_id, byte_offset, byte_width) {
+                        true -> {
+                            entries[found_index] = candidate;
+                            entry_count
+                        },
+                        false ->
+                            match entry_count < entries.length {
+                                true -> insert_known_frame_load_sorted_at(entries, entry_count, found_index, candidate),
+                                false -> entry_count
+                            }
                     }
+                }
             }
         }
     }
@@ -778,6 +785,7 @@ public machine record_known_frame_load(
 
 // 1:1 port of `known_frame_loads.retain(...)` overlap invalidation in
 // `cleanup.rs::dce_and_copy_prop_with_policy`, preserving sorted order.
+// A zero `write_width` conservatively invalidates all cached loads for `slot_id`.
 public machine invalidate_overlapping_frame_loads(
     entries: @mutable [KnownFrameLoadEntry],
     entry_count: u64,
@@ -790,7 +798,7 @@ public machine invalidate_overlapping_frame_loads(
 {
     let write_start: u64 = write_offset as u64;
     let write_end: u64 = write_start + (write_width as u64);
-    compact(entries, entry_count, slot_id, write_start, write_end, 0u64, 0u64)
+    compact(entries, entry_count, slot_id, write_start, write_end, write_width == 0u32, 0u64, 0u64)
 
     machine compact(
         entries: @mutable [KnownFrameLoadEntry],
@@ -798,6 +806,7 @@ public machine invalidate_overlapping_frame_loads(
         slot_id: u32,
         write_start: u64,
         write_end: u64,
+        unknown_write_extent: bool,
         read_index: u64,
         write_index: u64
     ) -> u64
@@ -811,15 +820,33 @@ public machine invalidate_overlapping_frame_loads(
                 let entry: KnownFrameLoadEntry = entries[read_index];
                 let entry_start: u64 = entry.byte_offset as u64;
                 let entry_end: u64 = entry_start + (entry.byte_width as u64);
-                let keep_entry: bool = entry.slot_id != slot_id || entry_end <= write_start || write_end <= entry_start;
+                let keep_entry: bool = entry.slot_id != slot_id || (!unknown_write_extent && entry.byte_width > 0u8 && (entry_end <= write_start
+                    || write_end <= entry_start));
                 match keep_entry {
                     true -> {
                         entries[write_index] = entry;
-                        compact(entries, entry_count, slot_id, write_start, write_end, read_index + 1u64, write_index + 1u64)
+                        compact(entries, entry_count, slot_id, write_start, write_end, unknown_write_extent, read_index + 1u64, write_index + 1u64)
                     },
-                    false -> compact(entries, entry_count, slot_id, write_start, write_end, read_index + 1u64, write_index)
+                    false -> compact(entries, entry_count, slot_id, write_start, write_end, unknown_write_extent, read_index + 1u64, write_index)
                 }
             }
         }
     }
+}
+
+// 1:1 port of `cleanup.rs::disjoint_pointer_access`.
+// Offsets prove non-overlap only relative to the same base pointer and non-zero widths.
+public machine disjoint_pointer_access(
+    load_base: u32,
+    load_offset: u32,
+    load_width: u8,
+    store_base: u32,
+    store_offset: u32,
+    store_width: u8
+) -> bool {
+    let load_start: u64 = load_offset as u64;
+    let load_end: u64 = load_start + (load_width as u64);
+    let store_start: u64 = store_offset as u64;
+    let store_end: u64 = store_start + (store_width as u64);
+    load_width > 0u8 && store_width > 0u8 && load_base == store_base && (load_end <= store_start || store_end <= load_start)
 }
