@@ -1091,6 +1091,8 @@ machine invert_branch_cond_kind(
         7u64 -> 5u64, // I64_GE <-> I64_LT
         8u64 -> 9u64, // U64_LE <-> U64_GT
         9u64 -> 8u64, // U64_GT <-> U64_LE
+        10u64 -> 11u64, // I64_LE <-> I64_GT
+        11u64 -> 10u64, // I64_GT <-> I64_LE
         _ -> 2u64
     }
 }
@@ -1107,6 +1109,8 @@ machine x86_jcc_opcode(
         7u64 -> 141u8, // 0x8D JGE (signed >=)
         8u64 -> 134u8, // 0x86 JBE (unsigned <=)
         9u64 -> 135u8, // 0x87 JA (unsigned >)
+        10u64 -> 142u8, // 0x8E JLE (signed <=)
+        11u64 -> 143u8, // 0x8F JG (signed >)
         _ -> 133u8
     }
 }
@@ -1123,6 +1127,8 @@ machine arm64_bcond_code(
         7u64 -> 10u8, // GE (signed >=)
         8u64 -> 9u8, // LS (unsigned <=)
         9u64 -> 8u8, // HI (unsigned >)
+        10u64 -> 13u8, // LE (signed <=)
+        11u64 -> 12u8, // GT (signed >)
         _ -> 1u8
     }
 }
@@ -3658,7 +3664,7 @@ machine encode_terminator(
             let is_fused: bool = kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH;
             let raw_cond: u64 = term.branch_condition_kind;
             let cond_valid: bool = match is_fused {
-                true -> raw_cond >= 2u64 && raw_cond <= 9u64,
+                true -> raw_cond >= 2u64 && raw_cond <= 11u64,
                 false -> raw_cond == 0u64 || raw_cond == 2u64 || raw_cond == 3u64
             };
             match !cond_valid {

@@ -644,6 +644,8 @@ machine eval_branch_condition(
         7u64 -> (lhs ^ SIGN_BIT_U64) >= (rhs ^ SIGN_BIT_U64),
         8u64 -> lhs <= rhs,
         9u64 -> lhs > rhs,
+        10u64 -> (lhs ^ SIGN_BIT_U64) <= (rhs ^ SIGN_BIT_U64),
+        11u64 -> (lhs ^ SIGN_BIT_U64) >(rhs ^ SIGN_BIT_U64),
         _ -> false
     }
 }
@@ -805,7 +807,7 @@ machine opcode_writes_destination(
 machine is_valid_ccmp_cond(
     branch_cond: u64
 ) -> bool {
-    branch_cond >= 2u64 && branch_cond <= 9u64
+    branch_cond >= 2u64 && branch_cond <= 11u64
 }
 
 machine to_ccmp_cond(
@@ -820,6 +822,8 @@ machine to_ccmp_cond(
         7u64 -> |ccmp_mod|::COND_IGE,
         8u64 -> |ccmp_mod|::COND_ULE,
         9u64 -> |ccmp_mod|::COND_UGT,
+        10u64 -> |ccmp_mod|::COND_ILE,
+        11u64 -> |ccmp_mod|::COND_IGT,
         _ -> |ccmp_mod|::COND_NE
     }
 }
@@ -1734,6 +1738,11 @@ machine map_mat_bool_aux_to_branch_cond(
             match invert_branch {
                 true -> 6u64, // !ULT -> UGE
                 false -> 4u64 // ULT
+            },
+        3u8 ->
+            match invert_branch {
+                true -> 11u64, // !ILE -> IGT
+                false -> 10u64 // ILE
             },
         4u8 ->
             match invert_branch {
