@@ -17,6 +17,14 @@ case cannot establish that PE or Mach-O forwards the same failure. Keep the
 last passing consumer in the next batch and replace its input with the real
 upstream producer. Record cross-target byte checks separately from execution.
 
+If compilation grows before the first test, measure cache writes and resident
+memory independently. Trace the root test imports through package names and
+package-relative paths, including imports in nested files. Compare this set
+with dependencies pulled in by Build declarations. In a temporary snapshot
+keep the root tests, real implementations and provider grants unchanged.
+Omit unrelated test registrations and probes only after checking all callers.
+Check the compiler and bundled library match before starting a large run.
+
 ## Work one layer at a time
 
 Start with a real project on both commands. Use the [focused baseline](integration.md#focused-baseline)
