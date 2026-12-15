@@ -28,6 +28,7 @@ machine require_ok(
     condition: bool
 )
     crashes? Trap
+    ensures condition
 {
     transition condition {
         true -> {},
