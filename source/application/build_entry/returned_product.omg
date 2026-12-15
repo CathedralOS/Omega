@@ -1,0 +1,186 @@
+// build/evaluation/activation/project.rs::destination. Observe only the
+// completed receiver of the admitted invocation. Keep the selected text
+// before reusing the interpreter and artifact workspaces.
+use {build_evaluation_activation}/project_and_providers.omg as project;
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega_interpreter}/storage.omg;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/structural_catalog.omg as catalog;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {wire}/codec_bytes.omg as codec;
+use {wire}/record_views.omg as views;
+
+public data Destination [copy] {
+    case Unselected;
+    case Named(variant: u8, length: u64);
+    case Successor(length: u64);
+    case WorkspaceNeedsHost;
+    case InvalidPlan;
+    case InvalidCase;
+    case InvalidPayload;
+    case InvalidText;
+    case InvalidProjectName;
+    case InvalidEntryPath;
+    case Capacity;
+}
+
+public machine read(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    receiver: u64,
+    root: u64,
+    output: @mutable [u8]
+) -> Destination {
+    transition |catalog|::find_field(semantic, identities, records, receiver, "product") {
+        |catalog|::NamedField::Found { value } -> {
+            let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, value.header.identity as u64);
+            let active: |storage|::CaseLookupResult = |storage|::case_get(vm, root, path);
+            transition {
+                root == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> Destination::InvalidPlan,
+                !active.found || active.case_id == 0 -> Destination::InvalidCase,
+                _ ->
+                    match value.field_type {
+                        |fields|::FieldType::Structural { type_id } -> {
+                            let selected: |catalog|::CaseLookup = |catalog|::find_case(semantic, records, type_id, active.case_id);
+                            let payload: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_CASE, active.case_id);
+                            decode(semantic, identities, selected, vm, root, payload, output)
+                        },
+                        _ -> Destination::InvalidPlan
+                    }
+            }
+        },
+        _ -> Destination::InvalidPlan
+    }
+}
+
+machine decode(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    selected: |catalog|::CaseLookup,
+    vm: @|storage|::InterpreterState,
+    root: u64,
+    path: |storage|::PathKey,
+    output: @mutable [u8]
+) -> Destination {
+    transition selected {
+        |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
+            let variant: u8 = case_kind(semantic, identities, identity as u64);
+            transition {
+                variant == |project|::PRODUCT_VARIANT_UNSELECTED && field_count == 0 -> Destination::Unselected,
+                variant == |project|::PRODUCT_VARIANT_WORKSPACE -> Destination::WorkspaceNeedsHost,
+                !|project|::product_variant_has_named_identity(variant) && variant != |project|::PRODUCT_VARIANT_INTERPRETED_BUILD -> Destination::InvalidCase,
+                field_count != 1 -> Destination::InvalidPayload,
+                _ -> {
+                    let key: @[u8] = match variant == |project|::PRODUCT_VARIANT_INTERPRETED_BUILD {
+                        true -> "entry",
+                        false -> "name"
+                    };
+                    transition |catalog|::find_case_field(semantic, identities, selected, key) {
+                        |catalog|::NamedField::Found { value } -> {
+                            let field: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
+                            let stored: |storage|::PlaceLookupResult = |storage|::byte_field_get(vm, root, field);
+                            transition {
+                                !stored.found || !shared_view(@value) -> Destination::InvalidPayload,
+                                stored.binding.access != |tags|::ACCESS_SHARED_BORROW && stored.binding.access != |tags|::ACCESS_OWNED ->
+                                    Destination::InvalidPayload,
+                                stored.binding.kind == |storage|::PLACE_BYTES_SEMANTIC -> retain(variant, semantic, stored.binding, output),
+                                stored.binding.kind == |storage|::PLACE_BYTES_ARENA && vm.byte_arena_used <= vm.byte_arena.length ->
+                                    retain(variant, @vm.byte_arena[..vm.byte_arena_used], stored.binding, output),
+                                _ -> Destination::InvalidPayload
+                            }
+                        },
+                        _ -> Destination::InvalidPayload
+                    }
+                }
+            }
+        },
+        _ -> Destination::InvalidCase
+    }
+}
+
+machine shared_view(
+    field: @|fields|::FieldDeclaration
+) -> bool {
+    field.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT && field.header.has_inline_carrier && match field.field_type {
+        |fields|::FieldType::ByteSequence { carrier } ->
+            carrier.tag == |fields|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |fields|::TAG_ACCESS_SHARED_BORROW,
+        _ -> false
+    }
+}
+
+machine retain(
+    variant: u8,
+    backing: @[u8],
+    binding: |storage|::PlaceBinding,
+    output: @mutable [u8]
+) -> Destination {
+    let start: u64 = binding.offset;
+    let length: u64 = binding.len;
+    let successor: bool = variant == |project|::PRODUCT_VARIANT_INTERPRETED_BUILD;
+    transition {
+        length > binding.cap || start > backing.length || length > backing.length - start -> Destination::InvalidPayload,
+        _ -> {
+            let text: @[u8] = @backing[start..start + length];
+            transition {
+                !|bytes|::valid_utf8(text) -> Destination::InvalidText,
+                successor && !|declarations|::build_entry_is_valid(text) -> Destination::InvalidEntryPath,
+                !successor && !|declarations|::project_name_is_valid(text) -> Destination::InvalidProjectName,
+                !|codec|::write_bytes(output, 0, text).ok -> Destination::Capacity,
+                successor -> Destination::Successor { length: length },
+                _ -> Destination::Named { variant: variant, length: length }
+            }
+        }
+    }
+}
+
+// The Rust evaluator matches the last component of a qualified case.
+machine case_kind(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    id: u64
+) -> u8 {
+    transition {
+        id == 0 || id >= identities.length -> 255,
+        _ -> {
+            let full: |prefix|::IdentitySlot = identities[id];
+            transition {
+                full.start >= full.end || full.end > semantic.length -> 255,
+                _ -> {
+                    let start: u64 = last(@semantic[full.start..full.end], full.end - full.start);
+                    let label: |views|::FieldSpan = |views|::FieldSpan {
+                        offset: full.start + start,
+                        length: full.end - full.start - start
+                    };
+                    transition {
+                        |views|::view_bytes_equal(semantic, label, "Unselected") -> |project|::PRODUCT_VARIANT_UNSELECTED,
+                        |views|::view_bytes_equal(semantic, label, "Package") -> |project|::PRODUCT_VARIANT_PACKAGE,
+                        |views|::view_bytes_equal(semantic, label, "Application") -> |project|::PRODUCT_VARIANT_APPLICATION,
+                        |views|::view_bytes_equal(semantic, label, "SharedLibrary") -> |project|::PRODUCT_VARIANT_SHARED_LIBRARY,
+                        |views|::view_bytes_equal(semantic, label, "InterpretedBuild") -> |project|::PRODUCT_VARIANT_INTERPRETED_BUILD,
+                        |views|::view_bytes_equal(semantic, label, "Workspace") -> |project|::PRODUCT_VARIANT_WORKSPACE,
+                        _ -> 255
+                    }
+                }
+            }
+        }
+    }
+
+    machine last(
+        name: @[u8],
+        end: u64
+    ) -> u64
+        requires end <= name.length
+        ensures result <= end
+        terminates by end
+    {
+        transition {
+            end < 2 -> 0,
+            name[end - 1] == 58 && name[end - 2] == 58 -> end,
+            _ -> last(name, end - 1)
+        }
+    }
+}
