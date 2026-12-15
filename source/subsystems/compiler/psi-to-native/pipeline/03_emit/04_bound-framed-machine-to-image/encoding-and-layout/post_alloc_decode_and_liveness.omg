@@ -494,55 +494,38 @@ public machine decode_x86_64_insn(
                             let rex_x: u8 = ((rex >> 1u8) & 1u8) << 3u8;
                             let rex_b: u8 = (rex & 1u8) << 3u8;
                             let rex_w: bool = (rex & 0x08u8) != 0u8;
-                            let op_size: u8 = match rex_w {
-                                true -> 8u8,
-                                false -> 4u8
-                            };
-                            match op >= 0xb8u8 && op <= 0xbfu8 {
-                                true -> {
-                                    let imm_len: u64 = match rex_w {
-                                        true -> 8u64,
-                                        false -> 4u64
+                            match has_66 && !rex_w {
+                                true -> barrier_x86_insn(),
+                                false -> {
+                                    let op_size: u8 = match rex_w {
+                                        true -> 8u8,
+                                        false -> 4u8
                                     };
-                                    match bytes.length - payload_index == imm_len {
-                                        true -> pure_x86_insn(0u16, gpr_bit_u16((op - 0xb8u8) | rex_b), false, false, 1u16),
-                                        false -> barrier_x86_insn()
-                                    }
-                                },
-                                false ->
-                                    match op == 0x89u8 || op == 0x8bu8 || op == 0x8du8 {
+                                    match op >= 0xb8u8 && op <= 0xbfu8 {
                                         true -> {
-                                            let m: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
-                                            match m.valid && m.end_index == bytes.length {
-                                                false -> barrier_x86_insn(),
-                                                true ->
-                                                    match op == 0x8bu8 {
+                                            let imm_len: u64 = match rex_w {
+                                                true -> 8u64,
+                                                false -> 4u64
+                                            };
+                                            match bytes.length - payload_index == imm_len {
+                                                true -> pure_x86_insn(0u16, gpr_bit_u16((op - 0xb8u8) | rex_b), false, false, 1u16),
+                                                false -> barrier_x86_insn()
+                                            }
+                                        },
+                                        false ->
+                                            match op == 0x89u8 || op == 0x8bu8 || op == 0x8du8 {
+                                                true -> {
+                                                    let m: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
+                                                    match m.valid && m.end_index == bytes.length {
+                                                        false -> barrier_x86_insn(),
                                                         true ->
-                                                            match m.is_reg_operand {
-                                                                true -> pure_x86_insn(gpr_bit_u16(m.rm_reg_code), gpr_bit_u16(m.reg_code), false, false, 1u16),
-                                                                false ->
-                                                                    DecodedX86Insn {
-                                                                        is_barrier: false,
-                                                                        reads_gpr: m.mem_reads_gpr,
-                                                                        writes_gpr: gpr_bit_u16(m.reg_code),
-                                                                        reads_flags: false,
-                                                                        writes_flags: false,
-                                                                        mem_access: MEM_ACCESS_LOAD,
-                                                                        mem_base_known: m.mem_base_known,
-                                                                        mem_base_register: m.mem_base_register,
-                                                                        mem_displacement: m.mem_displacement,
-                                                                        mem_size: op_size,
-                                                                        latency: 4u16
-                                                                    }
-                                                            },
-                                                        false ->
-                                                            match op == 0x89u8 {
+                                                            match op == 0x8bu8 {
                                                                 true ->
                                                                     match m.is_reg_operand {
                                                                         true ->
                                                                             pure_x86_insn(
-                                                                                gpr_bit_u16(m.reg_code),
                                                                                 gpr_bit_u16(m.rm_reg_code),
+                                                                                gpr_bit_u16(m.reg_code),
                                                                                 false,
                                                                                 false,
                                                                                 1u16
@@ -550,68 +533,10 @@ public machine decode_x86_64_insn(
                                                                         false ->
                                                                             DecodedX86Insn {
                                                                                 is_barrier: false,
-                                                                                reads_gpr: m.mem_reads_gpr | gpr_bit_u16(m.reg_code),
-                                                                                writes_gpr: 0u16,
+                                                                                reads_gpr: m.mem_reads_gpr,
+                                                                                writes_gpr: gpr_bit_u16(m.reg_code),
                                                                                 reads_flags: false,
                                                                                 writes_flags: false,
-                                                                                mem_access: MEM_ACCESS_STORE,
-                                                                                mem_base_known: m.mem_base_known,
-                                                                                mem_base_register: m.mem_base_register,
-                                                                                mem_displacement: m.mem_displacement,
-                                                                                mem_size: op_size,
-                                                                                latency: 1u16
-                                                                            }
-                                                                    },
-                                                                false ->
-                                                                    match !m.is_reg_operand {
-                                                                        true -> pure_x86_insn(m.mem_reads_gpr, gpr_bit_u16(m.reg_code), false, false, 1u16),
-                                                                        false -> barrier_x86_insn()
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                        },
-                                        false ->
-                                            match op == 0x01u8 || op == 0x03u8 || op == 0x09u8 || op == 0x0bu8 || op == 0x21u8 || op == 0x23u8
-                                                    || op == 0x29u8 || op == 0x2bu8 || op == 0x31u8 || op == 0x33u8 || op == 0x39u8 || op == 0x3bu8
-                                                    || op == 0x85u8 {
-                                                true -> {
-                                                    let m: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
-                                                    match m.valid && m.end_index == bytes.length {
-                                                        false -> barrier_x86_insn(),
-                                                        true -> {
-                                                            let is_cmp_or_test: bool = op == 0x39u8 || op == 0x3bu8 || op == 0x85u8;
-                                                            let dst_is_reg: bool = (op & 2u8) != 0u8;
-                                                            match m.is_reg_operand {
-                                                                true -> {
-                                                                    let is_zero_idiom: bool = (op == 0x31u8 || op == 0x33u8) && m.reg_code == m.rm_reg_code;
-                                                                    let reads: u16 = match is_zero_idiom {
-                                                                        true -> 0u16,
-                                                                        false -> gpr_bit_u16(m.reg_code) | gpr_bit_u16(m.rm_reg_code)
-                                                                    };
-                                                                    let writes: u16 = match is_cmp_or_test {
-                                                                        true -> 0u16,
-                                                                        false ->
-                                                                            match dst_is_reg {
-                                                                                true -> gpr_bit_u16(m.reg_code),
-                                                                                false -> gpr_bit_u16(m.rm_reg_code)
-                                                                            }
-                                                                    };
-                                                                    pure_x86_insn(reads, writes, false, true, 1u16)
-                                                                },
-                                                                false ->
-                                                                    match dst_is_reg || is_cmp_or_test {
-                                                                        false -> barrier_x86_insn(),
-                                                                        true ->
-                                                                            DecodedX86Insn {
-                                                                                is_barrier: false,
-                                                                                reads_gpr: m.mem_reads_gpr | gpr_bit_u16(m.reg_code),
-                                                                                writes_gpr: match is_cmp_or_test {
-                                                                                    true -> 0u16,
-                                                                                    false -> gpr_bit_u16(m.reg_code)
-                                                                                },
-                                                                                reads_flags: false,
-                                                                                writes_flags: true,
                                                                                 mem_access: MEM_ACCESS_LOAD,
                                                                                 mem_base_known: m.mem_base_known,
                                                                                 mem_base_register: m.mem_base_register,
@@ -619,14 +544,102 @@ public machine decode_x86_64_insn(
                                                                                 mem_size: op_size,
                                                                                 latency: 4u16
                                                                             }
+                                                                    },
+                                                                false ->
+                                                                    match op == 0x89u8 {
+                                                                        true ->
+                                                                            match m.is_reg_operand {
+                                                                                true ->
+                                                                                    pure_x86_insn(
+                                                                                        gpr_bit_u16(m.reg_code),
+                                                                                        gpr_bit_u16(m.rm_reg_code),
+                                                                                        false,
+                                                                                        false,
+                                                                                        1u16
+                                                                                    ),
+                                                                                false ->
+                                                                                    DecodedX86Insn {
+                                                                                        is_barrier: false,
+                                                                                        reads_gpr: m.mem_reads_gpr | gpr_bit_u16(m.reg_code),
+                                                                                        writes_gpr: 0u16,
+                                                                                        reads_flags: false,
+                                                                                        writes_flags: false,
+                                                                                        mem_access: MEM_ACCESS_STORE,
+                                                                                        mem_base_known: m.mem_base_known,
+                                                                                        mem_base_register: m.mem_base_register,
+                                                                                        mem_displacement: m.mem_displacement,
+                                                                                        mem_size: op_size,
+                                                                                        latency: 1u16
+                                                                                    }
+                                                                            },
+                                                                        false ->
+                                                                            match !m.is_reg_operand {
+                                                                                true ->
+                                                                                    pure_x86_insn(m.mem_reads_gpr, gpr_bit_u16(m.reg_code), false, false, 1u16),
+                                                                                false -> barrier_x86_insn()
+                                                                            }
                                                                     }
                                                             }
-                                                        }
                                                     }
                                                 },
-                                                false -> barrier_x86_insn()
+                                                false ->
+                                                    match op == 0x01u8 || op == 0x03u8 || op == 0x09u8 || op == 0x0bu8 || op == 0x21u8 || op == 0x23u8
+                                                            || op == 0x29u8 || op == 0x2bu8 || op == 0x31u8 || op == 0x33u8 || op == 0x39u8 || op == 0x3bu8
+                                                            || op == 0x85u8 {
+                                                        true -> {
+                                                            let m: ModrmResult = decode_x86_modrm(bytes, payload_index, rex_r, rex_x, rex_b);
+                                                            match m.valid && m.end_index == bytes.length {
+                                                                false -> barrier_x86_insn(),
+                                                                true -> {
+                                                                    let is_cmp_or_test: bool = op == 0x39u8 || op == 0x3bu8 || op == 0x85u8;
+                                                                    let dst_is_reg: bool = (op & 2u8) != 0u8;
+                                                                    match m.is_reg_operand {
+                                                                        true -> {
+                                                                            let is_zero_idiom: bool = (op == 0x31u8 || op == 0x33u8) && m.reg_code == m.rm_reg_code;
+                                                                            let reads: u16 = match is_zero_idiom {
+                                                                                true -> 0u16,
+                                                                                false -> gpr_bit_u16(m.reg_code) | gpr_bit_u16(m.rm_reg_code)
+                                                                            };
+                                                                            let writes: u16 = match is_cmp_or_test {
+                                                                                true -> 0u16,
+                                                                                false ->
+                                                                                    match dst_is_reg {
+                                                                                        true -> gpr_bit_u16(m.reg_code),
+                                                                                        false -> gpr_bit_u16(m.rm_reg_code)
+                                                                                    }
+                                                                            };
+                                                                            pure_x86_insn(reads, writes, false, true, 1u16)
+                                                                        },
+                                                                        false ->
+                                                                            match dst_is_reg || is_cmp_or_test {
+                                                                                false -> barrier_x86_insn(),
+                                                                                true ->
+                                                                                    DecodedX86Insn {
+                                                                                        is_barrier: false,
+                                                                                        reads_gpr: m.mem_reads_gpr | gpr_bit_u16(m.reg_code),
+                                                                                        writes_gpr: match is_cmp_or_test {
+                                                                                            true -> 0u16,
+                                                                                            false -> gpr_bit_u16(m.reg_code)
+                                                                                        },
+                                                                                        reads_flags: false,
+                                                                                        writes_flags: true,
+                                                                                        mem_access: MEM_ACCESS_LOAD,
+                                                                                        mem_base_known: m.mem_base_known,
+                                                                                        mem_base_register: m.mem_base_register,
+                                                                                        mem_displacement: m.mem_displacement,
+                                                                                        mem_size: op_size,
+                                                                                        latency: 4u16
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> barrier_x86_insn()
+                                                    }
                                             }
                                     }
+                                }
                             }
                         }
                     }
@@ -685,9 +698,10 @@ public machine compute_x86_64_live_out_fixpoint(
     zero_masks(live_out, blocks.length, 0u64);
     iterate_fixpoint(blocks, succ_targets, live_in, live_out, 0u64, max_iterations)
 
-    machine zero_masks(
+    machine fill_masks(
         buf: @mutable [u32],
         count: u64,
+        val: u32,
         slot_index: u64
     )
         requires count <= buf.length && slot_index <= count
@@ -697,10 +711,22 @@ public machine compute_x86_64_live_out_fixpoint(
         transition slot_index < count {
             false -> {},
             true -> {
-                buf[slot_index] = 0u32;
-                zero_masks(buf, count, slot_index + 1u64)
+                buf[slot_index] = val;
+                fill_masks(buf, count, val, slot_index + 1u64)
             }
         }
+    }
+
+    machine zero_masks(
+        buf: @mutable [u32],
+        count: u64,
+        slot_index: u64
+    )
+        requires count <= buf.length && slot_index <= count
+        reaches none
+        terminates by count - slot_index
+    {
+        fill_masks(buf, count, 0u32, slot_index)
     }
 
     machine union_successors(
@@ -723,7 +749,7 @@ public machine compute_x86_64_live_out_fixpoint(
                 let target_block: u64 = targets[edge_index];
                 let next_acc: u32 = match target_block < block_count && target_block < in_masks.length {
                     true -> acc | in_masks[target_block],
-                    false -> acc
+                    false -> acc | LIVE_ALL_MASK
                 };
                 union_successors(targets, in_masks, block_count, edge_index + 1u64, edge_end, next_acc)
             }
@@ -751,7 +777,7 @@ public machine compute_x86_64_live_out_fixpoint(
                 let row: BlockLivenessRow = rows[block_index];
                 let out_mask: u32 = match row.edge_start <= targets.length && row.edge_count <= targets.length - row.edge_start {
                     true -> union_successors(targets, @in_masks[..], rows.length, row.edge_start, row.edge_start + row.edge_count, row.exit_live),
-                    false -> row.exit_live
+                    false -> LIVE_ALL_MASK
                 };
                 out_masks[block_index] = out_mask;
                 let next_in: u32 = (out_mask & row.pass_mask) | row.gen_mask;
@@ -777,7 +803,11 @@ public machine compute_x86_64_live_out_fixpoint(
         terminates by limit - iteration
     {
         transition iteration < limit {
-            false -> iteration,
+            false -> {
+                fill_masks(in_masks, rows.length, LIVE_ALL_MASK, 0u64);
+                fill_masks(out_masks, rows.length, LIVE_ALL_MASK, 0u64);
+                iteration
+            },
             true ->
                 match sweep_reverse(rows, targets, in_masks, out_masks, rows.length, false) {
                     false -> iteration + 1u64,
@@ -1106,6 +1136,25 @@ public machine solve_block_liveness_worklist(
         }
     }
 
+    machine fill_masks_wl(
+        buf: @mutable [u32],
+        count: u64,
+        val: u32,
+        slot_index: u64
+    )
+        requires count <= buf.length && slot_index <= count
+        reaches none
+        terminates by count - slot_index
+    {
+        transition slot_index < count {
+            false -> {},
+            true -> {
+                buf[slot_index] = val;
+                fill_masks_wl(buf, count, val, slot_index + 1u64)
+            }
+        }
+    }
+
     machine union_succ_masks(
         targets: @[u64],
         in_masks: @[u32],
@@ -1124,7 +1173,7 @@ public machine solve_block_liveness_worklist(
                 let dst: u64 = targets[edge_index];
                 let next_acc: u32 = match dst < n && dst < in_masks.length {
                     true -> acc | in_masks[dst],
-                    false -> acc
+                    false -> acc | LIVE_ALL_MASK
                 };
                 union_succ_masks(targets, in_masks, n, edge_index + 1u64, edge_end, next_acc)
             }
@@ -1178,33 +1227,35 @@ public machine solve_block_liveness_worklist(
         reaches none
         terminates by budget
     {
-        transition stack_len == 0u64 || budget == 0u64 || pops_done >= 1073741824u64 {
+        transition stack_len == 0u64 {
             true -> pops_done,
             false -> {
-                let top: u64 = stack_len - 1u64;
-                let blk: u64 = wl[top];
-                transition blk < rows.length {
-                    false -> drain_worklist(rows, s_targets, p_offsets, p_targets, in_masks, out_masks, wl, in_wl, top, pops_done + 1u64, budget - 1u64),
+                match budget == 0u64 || pops_done >= 1073741824u64 {
                     true -> {
-                        in_wl[blk] = false;
-                        let row: BlockLivenessRow = rows[blk];
-                        let out_mask: u32 = match row.edge_start <= s_targets.length && row.edge_count <= s_targets.length - row.edge_start {
-                            true -> union_succ_masks(s_targets, @in_masks[..], rows.length, row.edge_start, row.edge_start + row.edge_count, row.exit_live),
-                            false -> row.exit_live
-                        };
-                        out_masks[blk] = out_mask;
-                        let next_in: u32 = (out_mask & row.pass_mask) | row.gen_mask;
-                        match next_in == in_masks[blk] {
-                            true -> drain_worklist(rows, s_targets, p_offsets, p_targets, in_masks, out_masks, wl, in_wl, top, pops_done + 1u64, budget - 1u64),
+                        fill_masks_wl(in_masks, rows.length, LIVE_ALL_MASK, 0u64);
+                        fill_masks_wl(out_masks, rows.length, LIVE_ALL_MASK, 0u64);
+                        pops_done
+                    },
+                    false -> {
+                        let top: u64 = stack_len - 1u64;
+                        let blk: u64 = wl[top];
+                        transition blk < rows.length {
                             false -> {
-                                in_masks[blk] = next_in;
-                                let p_start: u64 = p_offsets[blk];
-                                let p_end: u64 = p_offsets[blk + 1u64];
-                                let next_len: u64 = match p_start <= p_end && p_end <= p_targets.length {
-                                    true -> push_preds_to_worklist(p_targets, p_start, p_end, wl, in_wl, top),
-                                    false -> top
+                                fill_masks_wl(in_masks, rows.length, LIVE_ALL_MASK, 0u64);
+                                fill_masks_wl(out_masks, rows.length, LIVE_ALL_MASK, 0u64);
+                                pops_done + 1u64
+                            },
+                            true -> {
+                                in_wl[blk] = false;
+                                let row: BlockLivenessRow = rows[blk];
+                                let out_mask: u32 = match row.edge_start <= s_targets.length && row.edge_count <= s_targets.length - row.edge_start {
+                                    true ->
+                                        union_succ_masks(s_targets, @in_masks[..], rows.length, row.edge_start, row.edge_start + row.edge_count, row.exit_live),
+                                    false -> LIVE_ALL_MASK
                                 };
-                                transition next_len <= wl.length {
+                                out_masks[blk] = out_mask;
+                                let next_in: u32 = (out_mask & row.pass_mask) | row.gen_mask;
+                                match next_in == in_masks[blk] {
                                     true ->
                                         drain_worklist(
                                             rows,
@@ -1215,12 +1266,45 @@ public machine solve_block_liveness_worklist(
                                             out_masks,
                                             wl,
                                             in_wl,
-                                            next_len,
+                                            top,
                                             pops_done + 1u64,
                                             budget - 1u64
                                         ),
                                     false -> {
-                                        pops_done + 1u64
+                                        in_masks[blk] = next_in;
+                                        let p_start: u64 = p_offsets[blk];
+                                        let p_end: u64 = p_offsets[blk + 1u64];
+                                        match p_start <= p_end && p_end <= p_targets.length {
+                                            false -> {
+                                                fill_masks_wl(in_masks, rows.length, LIVE_ALL_MASK, 0u64);
+                                                fill_masks_wl(out_masks, rows.length, LIVE_ALL_MASK, 0u64);
+                                                pops_done + 1u64
+                                            },
+                                            true -> {
+                                                let next_len: u64 = push_preds_to_worklist(p_targets, p_start, p_end, wl, in_wl, top);
+                                                transition next_len <= wl.length {
+                                                    true ->
+                                                        drain_worklist(
+                                                            rows,
+                                                            s_targets,
+                                                            p_offsets,
+                                                            p_targets,
+                                                            in_masks,
+                                                            out_masks,
+                                                            wl,
+                                                            in_wl,
+                                                            next_len,
+                                                            pops_done + 1u64,
+                                                            budget - 1u64
+                                                        ),
+                                                    false -> {
+                                                        fill_masks_wl(in_masks, rows.length, LIVE_ALL_MASK, 0u64);
+                                                        fill_masks_wl(out_masks, rows.length, LIVE_ALL_MASK, 0u64);
+                                                        pops_done + 1u64
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }

@@ -1989,3 +1989,108 @@ public machine test_spill_reload_fail_closed_sp_writes_untracked_copy_and_oob_su
     );
     require_true(!res_oob_succ.ok);
 }
+
+public machine test_post_alloc_decode_and_liveness_fail_closed()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. 0x66 without REX.W forces 16-bit partial-register operand size and must decode as a barrier.
+    let xor_ax: [u8; 3] = [0x66u8, 0x31u8, 0xc0u8];
+    let d_xor_ax: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@xor_ax[..]);
+    require_true(d_xor_ax.is_barrier);
+
+    let mov_ax_imm: [u8; 4] = [0x66u8, 0xb8u8, 0x01u8, 0x00u8];
+    let d_mov_ax: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@mov_ax_imm[..]);
+    require_true(d_mov_ax.is_barrier);
+
+    // REX.W overrides 0x66 for 64-bit integer operations (`xor rax, rax`).
+    let xor_rax_66: [u8; 4] = [0x66u8, 0x48u8, 0x31u8, 0xc0u8];
+    let d_xor_rax: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@xor_rax_66[..]);
+    require_true(!d_xor_rax.is_barrier && d_xor_rax.reads_gpr == 0u16 && d_xor_rax.writes_gpr == 1u16);
+
+    // 2. Fixpoint liveness fails closed with LIVE_ALL_MASK on OOB target, OOB edge span, and budget exhaustion.
+    let oob_target_rows: [|pdl|::BlockLivenessRow; 1] = [|pdl|::BlockLivenessRow { edge_start: 0u64, edge_count: 1u64, exit_live: 0u32, pass_mask: |pdl|::LIVE_ALL_MASK, gen_mask: 0u32 }];
+    let oob_targets: [u64; 1] = [99u64];
+    mutable in1: [u32; 1] = [0u32];
+    mutable out1: [u32; 1] = [0u32];
+    let _it1: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@oob_target_rows[..], @oob_targets[..], @mutable in1[..], @mutable out1[..], 8u64);
+    require_true(out1[0u64] == |pdl|::LIVE_ALL_MASK && in1[0u64] == |pdl|::LIVE_ALL_MASK);
+
+    let oob_span_rows: [|pdl|::BlockLivenessRow; 2] = [
+        |pdl|::BlockLivenessRow {
+            edge_start: 0u64,
+            edge_count: 1u64,
+            exit_live: 0u32,
+            pass_mask: |pdl|::LIVE_ALL_MASK,
+            gen_mask: 0u32
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 10u64,
+            edge_count: 1u64,
+            exit_live: 0u32,
+            pass_mask: |pdl|::LIVE_ALL_MASK,
+            gen_mask: 0u32
+        }
+    ];
+    let edge_0_to_1: [u64; 1] = [1u64];
+    mutable in2: [u32; 2] = [0u32, 0u32];
+    mutable out2: [u32; 2] = [0u32, 0u32];
+    let _it2: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@oob_span_rows[..], @edge_0_to_1[..], @mutable in2[..], @mutable out2[..], 8u64);
+    require_true(out2[1u64] == |pdl|::LIVE_ALL_MASK && out2[0u64] == |pdl|::LIVE_ALL_MASK);
+
+    let chain_rows: [|pdl|::BlockLivenessRow; 2] = [
+        |pdl|::BlockLivenessRow {
+            edge_start: 0u64,
+            edge_count: 1u64,
+            exit_live: 0u32,
+            pass_mask: |pdl|::LIVE_ALL_MASK,
+            gen_mask: 0u32
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 1u64,
+            edge_count: 0u64,
+            exit_live: 0u32,
+            pass_mask: |pdl|::LIVE_ALL_MASK,
+            gen_mask: 4u32
+        }
+    ];
+    let _it_budget: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@chain_rows[..], @edge_0_to_1[..], @mutable in2[..], @mutable out2[..], 1u64);
+    require_true(in2[0u64] == |pdl|::LIVE_ALL_MASK && out2[0u64] == |pdl|::LIVE_ALL_MASK && in2[1u64] == |pdl|::LIVE_ALL_MASK && out2[1u64] == |pdl|::LIVE_ALL_MASK);
+
+    // 3. Worklist liveness fails closed with LIVE_ALL_MASK on OOB target and OOB edge span (propagating to preds).
+    mutable pc1: [u64; 1] = [0u64];
+    mutable po1: [u64; 2] = [0u64, 0u64];
+    mutable pt1: [u64; 1] = [0u64];
+    mutable wl1: [u64; 1] = [0u64];
+    mutable in_wl1: [bool; 1] = [false];
+    let _p1: u64 = |pdl|::solve_block_liveness_worklist(
+        @oob_target_rows[..],
+        @oob_targets[..],
+        @mutable in1[..],
+        @mutable out1[..],
+        @mutable pc1[..],
+        @mutable po1[..],
+        @mutable pt1[..],
+        @mutable wl1[..],
+        @mutable in_wl1[..]
+    );
+    require_true(out1[0u64] == |pdl|::LIVE_ALL_MASK && in1[0u64] == |pdl|::LIVE_ALL_MASK);
+
+    mutable pc2: [u64; 2] = [0u64, 0u64];
+    mutable po2: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable pt2: [u64; 1] = [0u64];
+    mutable wl2: [u64; 2] = [0u64, 0u64];
+    mutable in_wl2: [bool; 2] = [false, false];
+    let _p2: u64 = |pdl|::solve_block_liveness_worklist(
+        @oob_span_rows[..],
+        @edge_0_to_1[..],
+        @mutable in2[..],
+        @mutable out2[..],
+        @mutable pc2[..],
+        @mutable po2[..],
+        @mutable pt2[..],
+        @mutable wl2[..],
+        @mutable in_wl2[..]
+    );
+    require_true(out2[1u64] == |pdl|::LIVE_ALL_MASK && in2[1u64] == |pdl|::LIVE_ALL_MASK && out2[0u64] == |pdl|::LIVE_ALL_MASK && in2[0u64] == |pdl|::LIVE_ALL_MASK);
+}
