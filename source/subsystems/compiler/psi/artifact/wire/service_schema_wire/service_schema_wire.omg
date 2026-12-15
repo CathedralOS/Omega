@@ -970,6 +970,75 @@ public machine write_wire_bytes(
     }
 }
 
+// wire_fields.rs::BoundaryPackage shared by service surfaces, receivers
+// and method owners. A present package must have a nonzero digest.
+public data DecodedPackage [copy] {
+    code: u32;
+    offset: u64;
+    present: bool;
+    digest: [u8; 32];
+}
+
+public machine package_has_identity(
+    digest: @[u8; 32]
+) -> bool {
+    scan(digest, 0)
+
+    machine scan(
+        digest: @[u8; 32],
+        i: u64
+    ) -> bool
+        requires i <= 32
+        terminates by 32 - i
+    {
+        transition {
+            i == 32 -> false,
+            digest[i] != 0 -> true,
+            _ -> scan(digest, i + 1)
+        }
+    }
+}
+
+public machine decode_boundary_package(
+    input: @[u8],
+    offset: u64
+) -> DecodedPackage {
+    let flag: ReadU8 = read_u8(input, offset);
+    let start: u64 = flag.offset;
+    transition {
+        flag.code != OK -> DecodedPackage { code: flag.code, offset: offset, .. },
+        flag.value == 0 -> DecodedPackage { code: OK, offset: start, .. },
+        flag.value != 1 -> DecodedPackage { code: ERR_INVALID_BOOLEAN, offset: offset, .. },
+        start > input.length || 32 > input.length - start || start > 18446744073709551615u64 - 32 ->
+            DecodedPackage { code: ERR_UNEXPECTED_END, offset: offset, .. },
+        _ -> {
+            mutable result: DecodedPackage = DecodedPackage { code: OK, offset: start + 32, present: true, .. };
+            _ = copy_bytes_loop(@mutable result.digest[..], 0, @input[start..start + 32], 0);
+            match package_has_identity(@result.digest) {
+                true -> result,
+                false -> DecodedPackage { code: ERR_ZERO_IDENTITY, offset: offset, .. }
+            }
+        }
+    }
+}
+
+public machine encode_boundary_package(
+    output: @mutable [u8],
+    offset: u64,
+    present: bool,
+    digest: @[u8; 32]
+) -> WireCursor {
+    transition {
+        !present -> write_u8(output, offset, 0),
+        !package_has_identity(digest) -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
+        offset > output.length || 33 > output.length - offset -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+        _ -> {
+            let flag: WireCursor = write_u8(output, offset, 1);
+            copy_bytes_loop(output, flag.offset, @digest[..], 0)
+        }
+    }
+}
+
 public machine spans_equal_loop(
     buf: @[u8],
     a_pos: u64,
@@ -1111,7 +1180,11 @@ public machine decode_identity_table_stream(
                             let rem_bytes: u64 = buf.length - r_count.offset;
                             match count > rem_bytes / 4u64 {
                                 true -> DecodeIdentityTableSummary { code: ERR_UNEXPECTED_END, offset: offset, count: 0u32 },
-                                false -> decode_identity_entries_loop(buf, r_count.offset, seen, 0u64, count)
+                                false ->
+                                    match count > seen.length {
+                                        true -> DecodeIdentityTableSummary { code: ERR_COLLECTION_TOO_LONG, offset: offset, count: 0 },
+                                        false -> decode_identity_entries_loop(buf, r_count.offset, seen, 0u64, count)
+                                    }
                             }
                         }
                     }

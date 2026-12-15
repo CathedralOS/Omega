@@ -1,5 +1,6 @@
 use entry_contract.omg as contract;
 use receiver.omg;
+use schema_header.omg as schema;
 use service_schema_wire.omg as ssw;
 
 public trait ServiceSchemaWireTests {
@@ -244,4 +245,49 @@ public machine receiver_applications()
     assert_true(|receiver|::encode(@mutable buf[..], 5, @invalid, @empty[..], @empty[..], @ids[..]).code == |ssw|::ERR_ZERO_IDENTITY);
     let zero: [u8; 41] = "\x06\0\0\0\x07\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     assert_true(|receiver|::decode(@zero[..], 0).code == |ssw|::ERR_ZERO_IDENTITY);
+}
+
+public machine service_surface_header()
+    satisfies ServiceSchemaWireTests::run
+    crashes? Trap
+{
+    // Complete StandardInput schema captured from Rust --emit-psi for
+    // codegen_heavy. This surface has one receiver and no methods.
+    let fixture: [u8; 172] = "\xB7\x02\0\0\xB6\x02\0\0\x02\0\0\0\x02\0\0\0i\0\0\0trait-application(declaration(nominal\x5C(toolchain-owner\x5C,path\x5C(StandardInput\x5C)\x5C)),arguments(),lifetimes())\x0D\0\0\0StandardInput\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    mutable names: [|ssw|::ByteSpan; 2];
+    let parsed: |schema|::Decoded = |schema|::decode(@fixture[..], 0, @mutable names[..]);
+    assert_true(parsed.code == |ssw|::OK && parsed.offset == 147 && parsed.identity_count == 2);
+    assert_true(parsed.value.declaration == 695 && parsed.value.application == 694 && parsed.value.trait_name == 2);
+    assert_true(!parsed.value.has_trait_package && parsed.value.receiver_count == 1);
+    assert_true(names[0].start == 20 && names[0].len == 105 && names[1].start == 129 && names[1].len == 13);
+    let app: |receiver|::Decoded = |receiver|::decode(@fixture[..], parsed.offset);
+    assert_true(app.code == |ssw|::OK && app.offset == 168 && app.value.application == 1 && app.value.trait_name == 2);
+    assert_true(app.arguments.count == 0 && app.lifetimes.count == 0 && app.requirements.count == 0);
+    let methods: |ssw|::ReadU32 = |ssw|::read_u32_le(@fixture[..], app.offset);
+    assert_true(methods.code == |ssw|::OK && methods.value == 0 && methods.offset == 172);
+    mutable output: [u8; 175];
+    let header: |ssw|::WireCursor = |schema|::encode(@mutable output[..], 3, @parsed.value, @fixture[..], @names[..]);
+    assert_true(header.code == |ssw|::OK && header.offset == 150);
+    let empty: [u32; 0] = [];
+    let receiver_row: |ssw|::WireCursor = |receiver|::encode(@mutable output[..], header.offset, @app.value, @empty[..], @empty[..], @empty[..]);
+    assert_true(receiver_row.code == |ssw|::OK && receiver_row.offset == 171);
+    let end: |ssw|::WireCursor = |ssw|::write_u32_le(@mutable output[..], receiver_row.offset, methods.value);
+    assert_true(end.code == |ssw|::OK && end.offset == 175 && same_bytes(@output[3..175], @fixture[..], 0));
+    output[3] = 0;
+    let short: |ssw|::WireCursor = |schema|::encode(@mutable output[..149], 3, @parsed.value, @fixture[..], @names[..]);
+    assert_true(short.code == |ssw|::ERR_BUFFER_TOO_SMALL && short.offset == 3 && output[3] == 0);
+    names[1] = names[0];
+    assert_true(|schema|::encode(@mutable output[..], 3, @parsed.value, @fixture[..], @names[..]).code == |ssw|::ERR_REPEATED_SERVICE_IDENTITY);
+    names[1] = |ssw|::ByteSpan { start: 172, len: 1 };
+    assert_true(|schema|::encode(@mutable output[..], 3, @parsed.value, @fixture[..], @names[..]).code == |ssw|::ERR_UNEXPECTED_END);
+    names[1] = |ssw|::ByteSpan { start: 0, len: 1 };
+    assert_true(|schema|::encode(@mutable output[..], 3, @parsed.value, @fixture[..], @names[..]).code == |ssw|::ERR_INVALID_UTF8);
+    assert_true(output[3] == 0);
+    assert_true(|schema|::decode(@fixture[..146], 0, @mutable names[..]).code == |ssw|::ERR_UNEXPECTED_END);
+    assert_true(|schema|::decode(@fixture[..], 0, @mutable names[..1]).code == |ssw|::ERR_COLLECTION_TOO_LONG);
+    output[145] = 2;
+    assert_true(|schema|::decode(@output[..], 3, @mutable names[..]).code == |ssw|::ERR_INVALID_BOOLEAN);
+    output[23] = 255;
+    let bad: |schema|::Decoded = |schema|::decode(@output[..], 3, @mutable names[..]);
+    assert_true(bad.code == |ssw|::ERR_INVALID_UTF8 && bad.offset == 3 && bad.identity_count == 0);
 }
