@@ -1,3 +1,6 @@
+use {prepared_source}/prepared_syntax_side_table.omg as prep;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {compiler_source_to_psi}/source-syntax/lower_source_batch.omg as lowering;
 use {compiler_source_to_psi}/source-syntax/prepare_source_batch.omg as preparation;
 use {compiler_source_to_psi}/source-syntax/type_source_batch.omg as typing;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -291,7 +294,10 @@ public data BuildInputResult [copy] {
     case Typing(result: |typing|::ModuleResult);
     case Selection(entry: |execution|::BuildMachineSelectResult);
     case Preparation(result: |preparation|::ModuleResult);
-    case Prepared(symbol_id: u64);
+    case Lowering(result: |lowering|::ModuleResult);
+    case MissingBody;
+    case Verification(location: BuildLocation);
+    case Checked(machine_id: u32);
 }
 
 public machine prepare_build(
@@ -340,8 +346,11 @@ machine prepare_selected(
 ) -> BuildInputResult {
     let entry: |execution|::BuildMachineSelectResult = |build_sources|::select_entry(plan, inputs, @frontend_workspace.resolved, @frontend_workspace.typed);
     let count: u64 = |build_sources|::additional_count(inputs);
+    let length: u64 = inputs.source_length;
+    let used: u64 = inputs.prepared.byte_count;
     transition {
         entry.status != |execution|::ADMIT_OK -> BuildInputResult::Selection { entry: entry },
+        inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> BuildInputResult::InvalidSelection,
         count > inputs.additional.length || count > inputs.additional_bindings.length -> BuildInputResult::Capacity,
         _ -> {
             let result: |preparation|::ModuleResult = |preparation|::prepare_with_entry(
@@ -356,14 +365,77 @@ machine prepare_selected(
                 @mutable inputs.prepared_pages[..]
             );
             transition result in |preparation|::ModuleResult::Complete {
-                true -> BuildInputResult::Prepared { symbol_id: entry.symbol_id },
+                true -> {
+                    let lowered: |lowering|::ModuleResult = |lowering|::lower_with_entry(
+                        @inputs.pool[..length],
+                        @frontend_workspace.parsed.roots,
+                        @inputs.entry_binding,
+                        @inputs.pool[..used],
+                        @inputs.additional[..count],
+                        @inputs.additional_bindings[..count],
+                        @inputs.typed_pages[..],
+                        @inputs.prepared_pages[..],
+                        @mutable frontend_workspace.resolved,
+                        @mutable frontend_workspace.typed,
+                        @mutable frontend_workspace.prepared,
+                        @mutable frontend_workspace.lowered
+                    );
+                    transition lowered in |lowering|::ModuleResult::Complete {
+                        true -> check_selected(entry.symbol_id, frontend_workspace),
+                        false -> BuildInputResult::Lowering { result: lowered }
+                    }
+                },
                 false -> BuildInputResult::Preparation { result: result }
             }
         }
     }
 }
 
-data BuildLocation [copy] {
+machine check_selected(
+    symbol: u64,
+    workspace: @mutable |frontend|::Stage06Workspace
+) -> BuildInputResult {
+    transition symbol > 0 && symbol <= (workspace.resolved.symbol_count as u64) {
+        false -> BuildInputResult::MissingBody,
+        true -> {
+            let spec: u32 = |prep|::find_monomorphic_spec(@workspace.prepared.specs, symbol as u32);
+            let id: u32 = |ir|::find_machine_by_spec(@workspace.lowered, spec);
+            transition {
+                id == |ir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length -> BuildInputResult::MissingBody,
+                (workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildInputResult::MissingBody,
+                |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> BuildInputResult::Checked { machine_id: id },
+                _ -> BuildInputResult::Verification { location: failure_location(workspace) }
+            }
+        }
+    }
+
+    machine failure_location(
+        workspace: @|frontend|::Stage06Workspace
+    ) -> BuildLocation {
+        let id: u32 = workspace.verdict.refusal.machine_index;
+        transition id > 0 && id <= workspace.lowered.machine_count && (id as u64) <= workspace.lowered.machines.length {
+            false -> BuildLocation::Unknown,
+            true -> {
+                let symbol: u32 = workspace.lowered.machines[(id - 1) as u64].sym_id;
+                let slot: u64 = match symbol > 0 {
+                    true -> (symbol - 1) as u64,
+                    false -> workspace.resolved.machine_name_spans.length
+                };
+                transition slot < workspace.resolved.machine_name_spans.length {
+                    false -> BuildLocation::Unknown,
+                    true -> {
+                        BuildLocation::File {
+                            source_id: workspace.resolved.machine_name_spans[slot].source_id,
+                            start: workspace.resolved.machine_name_spans[slot].span.start
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public data BuildLocation [copy] {
     case File(source_id: u64, start: u64);
     case Unknown;
 }
@@ -395,6 +467,12 @@ machine build_location(
                 |preparation|::ModuleResult::Refused { source_id, start } -> BuildLocation::File { source_id: source_id, start: start },
                 _ -> BuildLocation::Unknown
             },
+        BuildInputResult::Lowering { result } ->
+            match result {
+                |lowering|::ModuleResult::Refused { source_id, start } -> BuildLocation::File { source_id: source_id, start: start },
+                _ -> BuildLocation::Unknown
+            },
+        BuildInputResult::Verification { location } -> location,
         _ -> BuildLocation::Unknown
     }
 }
@@ -495,7 +573,19 @@ machine build_input_error(
                 |preparation|::ModuleResult::Capacity -> "Build preparation exceeds hosted storage",
                 _ -> "invalid Build preparation inputs"
             },
-        BuildInputResult::Prepared { .. } -> "execution of the selected Build machine is unavailable"
+        BuildInputResult::Lowering { result } ->
+            match result {
+                |lowering|::ModuleResult::Refused { source_id,.. } ->
+                    match source_id == 0 {
+                        true -> "could not lower the authored Build",
+                        false -> "could not lower installed Build declarations"
+                    },
+                |lowering|::ModuleResult::Capacity -> "Build lowering exceeds hosted storage",
+                _ -> "invalid Build lowering inputs"
+            },
+        BuildInputResult::MissingBody -> "the selected Build machine has no lowered body",
+        BuildInputResult::Verification { .. } -> "could not verify the selected Build program",
+        BuildInputResult::Checked { .. } -> "execution of the selected Build machine is unavailable"
     }
 }
 
