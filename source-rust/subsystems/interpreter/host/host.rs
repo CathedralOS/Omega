@@ -63,6 +63,22 @@ pub use native_provider_runtime::run_worker_if_requested as run_native_provider_
 pub use terminal_interpreter::TerminalMemoryOrderingEnvironment;
 pub use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus};
 
+/// Reconstruct a static VM control witness for an already admitted image.
+/// This neither instantiates the guest nor consumes execution authority.
+pub fn retained_vm_control(
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+) -> Result<String, TerminalRuntimeError> {
+    let program =
+        terminal_interpreter::TerminalProgram::borrow_admitted(artifact.view()).map_err(|_| {
+            TerminalRuntimeError::InvalidProvision(
+                "cannot retain VM control for an unadmitted image",
+            )
+        })?;
+    program
+        .synchronization_vm()
+        .map_err(TerminalRuntimeError::Requirements)
+}
+
 pub fn execute(
     request: TerminalRuntimeRequest<'_>,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
