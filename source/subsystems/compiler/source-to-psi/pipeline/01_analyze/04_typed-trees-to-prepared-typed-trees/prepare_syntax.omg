@@ -64,6 +64,12 @@ const WORK_EXPR_FINISH: u8 = 3u8;
 const WORK_DISPATCH_ARM: u8 = 4u8;
 const WORK_RANK_INPUT: u8 = 5u8;
 
+data ExpressionUse [copy] {
+    case Runtime;
+    case Predicate;
+    case IndexedPredicate;
+}
+
 data PrepWorkItem [copy] {
     kind: u8;
     require_const: bool;
@@ -1996,13 +2002,33 @@ machine nullary_case(
     }
 }
 
+machine contract_embedding(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    slot: u64
+) -> bool {
+    transition {
+        slot >= typed.expr_types.length || slot >= typed.call_targets.length || slot >= resolved.expr_syms.length -> false,
+        |tside|::type_kind(@typed.pool, typed.expr_types[slot]) != |tside|::TY_KIND_MATHEMATICAL_INTEGER -> false,
+        _ -> {
+            let selected: u32 = typed.call_targets[slot];
+            selected != 0 && selected == resolved.expr_syms[slot] && selected == |rside|::find_direct_child_in_namespace(
+                resolved,
+                |rside|::ROOT_SYMBOL,
+                |rside|::lookup_name_id(@resolved.names, "embed"),
+                |rside|::NS_BUILTIN_FUNCTION
+            )
+        }
+    }
+}
+
 machine finish_prep_expr(
     caller: u32,
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     work: PrepWorkItem,
-    indexed_predicate: bool,
+    context: ExpressionUse,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     let handle: |rel|::PageHandle = work.handle;
@@ -2023,7 +2049,7 @@ machine finish_prep_expr(
                             match {
                                 // Keep a runtime literal in its source-backed form until
                                 // Stage 05 can read both words. Required folds must still refuse.
-                                !require_const && !indexed_predicate && |numbers|::needs_integer128(value) && value.has_landing && value.landing.landed_type.kind == |numbers|::LANDED_FIXED && value.landing.landed_type.carrier.width == 128 ->
+                                !require_const && !(context in ExpressionUse::IndexedPredicate) && |numbers|::needs_integer128(value) && value.has_landing && value.landing.landed_type.kind == |numbers|::LANDED_FIXED && value.landing.landed_type.carrier.width == 128 ->
                                     |pside|::const_none(),
                                 value.is_large || (value.has_landing && !fits_integer_suffix(value)) -> {
                                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
@@ -2142,7 +2168,7 @@ machine finish_prep_expr(
                                         prepared
                                     )
                             };
-                            match indexed_predicate && !require_const && folded.kind == |pside|::CONST_NONE && needs_totality_proof(expression) {
+                            match context in ExpressionUse::IndexedPredicate && !require_const && folded.kind == |pside|::CONST_NONE && needs_totality_proof(expression) {
                                 true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_DOMAIN_APPLICATION, span_start, span_end, 0),
                                 false -> {}
                             };
@@ -2186,6 +2212,9 @@ machine finish_prep_expr(
                         |exprs|::ExpressionNode::Call { value } -> {
                             match {
                                 require_const -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0u32),
+                                // The argument was prepared by the ordinary worklist. A
+                                // contract embedding itself has no runtime specialization.
+                                !(context in ExpressionUse::Runtime) && contract_embedding(resolved, typed, expr_slot) -> {},
                                 |rside|::is_selection(resolved.call_routes[expr_slot]) -> {
                                     prepared.calls[expr_slot].target = |pside|::CallTarget::Selection { request: typed.selection_ids[expr_slot] };
                                 },
@@ -2422,7 +2451,7 @@ machine drain_prep_worklist(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
-    indexed_predicate: bool,
+    context: ExpressionUse,
     stack: @mutable PrepWorkStack,
     prepared: @mutable |pside|::PreparedSyntaxSideTable,
     fuel: u64
@@ -2563,7 +2592,7 @@ machine drain_prep_worklist(
                             };
                         },
                         work.kind == WORK_RANK_INPUT -> expand_rank_input(tables, typed, work.handle, work.explicit_cast, stack, prepared),
-                        work.kind == WORK_EXPR_FINISH -> finish_prep_expr(caller, tables, resolved, typed, work, indexed_predicate, prepared),
+                        work.kind == WORK_EXPR_FINISH -> finish_prep_expr(caller, tables, resolved, typed, work, context, prepared),
                         work.kind == WORK_DISPATCH_ARM -> expand_dispatch_arm(tables, work, stack, prepared),
                         work.kind == WORK_STMT -> {
                             match work.handle.arena_index > 0u32 {
@@ -2601,7 +2630,7 @@ machine drain_prep_worklist(
                     };
                 }
             };
-            drain_prep_worklist(caller, tables, resolved, typed, indexed_predicate, stack, prepared, fuel - 1u64)
+            drain_prep_worklist(caller, tables, resolved, typed, context, stack, prepared, fuel - 1u64)
         }
     }
 }
@@ -2632,7 +2661,7 @@ public machine prepare_const_declaration(
                             mutable stack: PrepWorkStack;
                             stack.length = 0u64;
                             push_constant(@mutable stack, declaration.initializer, const_sym, prepared);
-                            drain_prep_worklist(0, tables, resolved, typed, false, @mutable stack, prepared, WORKLIST_FUEL);
+                            drain_prep_worklist(0, tables, resolved, typed, ExpressionUse::Runtime, @mutable stack, prepared, WORKLIST_FUEL);
                             match |pside|::is_ok(prepared) {
                                 true -> {
                                     let result: |pside|::ConstValue = get_expr_const(prepared, declaration.initializer);
@@ -3620,7 +3649,11 @@ public machine prepare_predicates(
                     prepare_proof_subjects(tables, resolved, typed, value, stack, prepared) -> {},
                     _ -> push_work(stack, WORK_EXPR_EXPAND, value, false, prepared)
                 };
-                drain_prep_worklist(owner, tables, resolved, typed, indexed_predicate, stack, prepared, WORKLIST_FUEL);
+                let context: ExpressionUse = match indexed_predicate {
+                    true -> ExpressionUse::IndexedPredicate,
+                    false -> ExpressionUse::Predicate
+                };
+                drain_prep_worklist(owner, tables, resolved, typed, context, stack, prepared, WORKLIST_FUEL);
                 prepare_facts(owner, tables, resolved, typed, indexed_predicate, slot + 1, limit, value.arena_index, stack, prepared)
             }
         }
@@ -3706,12 +3739,12 @@ public machine prepare_machine_body(
                 prep_rank_list(tables, resolved, typed, declaration.ranking_subjects, 0, @mutable stack, prepared);
                 prep_rank_list(tables, resolved, typed, declaration.ranking_view_arguments, 0, @mutable stack, prepared);
                 push_work(@mutable stack, WORK_RANK_INPUT, declaration.ranking_range, false, prepared);
-                drain_prep_worklist(caller, tables, resolved, typed, false, @mutable stack, prepared, WORKLIST_FUEL);
+                drain_prep_worklist(caller, tables, resolved, typed, ExpressionUse::Runtime, @mutable stack, prepared, WORKLIST_FUEL);
             },
             false -> {}
         };
         push_stmt_handles_rev(@tables.statements.handles[..], declaration.statements, @mutable stack, prepared);
-        drain_prep_worklist(caller, tables, resolved, typed, false, @mutable stack, prepared, WORKLIST_FUEL);
+        drain_prep_worklist(caller, tables, resolved, typed, ExpressionUse::Runtime, @mutable stack, prepared, WORKLIST_FUEL);
     }
 
     machine prep_rank_list(
@@ -3734,7 +3767,7 @@ public machine prepare_machine_body(
                 match handle.arena_index != 0 {
                     true -> {
                         push_work(stack, WORK_RANK_INPUT, handle, false, prepared);
-                        drain_prep_worklist(0, tables, resolved, typed, false, stack, prepared, WORKLIST_FUEL);
+                        drain_prep_worklist(0, tables, resolved, typed, ExpressionUse::Runtime, stack, prepared, WORKLIST_FUEL);
                     },
                     false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
                 };

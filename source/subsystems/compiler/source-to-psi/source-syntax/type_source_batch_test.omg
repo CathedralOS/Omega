@@ -507,11 +507,30 @@ public machine test_contract_embeddings_keep_the_selected_builtin_until_preparat
     mutable workspace: |envelope|::Stage04Workspace;
     let source: @[u8] = "data Block { base: address; length: u64; } machine merge(left: Block, right: Block) requires embed(left.length) + embed(right.length) <= 18446744073709551615, left.length == 0 || right.length == 0 || embed(right.base) == embed(left.base) + embed(left.length) {}";
     let outcome: |envelope|::ParseThroughPrepareResult = |envelope|::parse_through_prepare_text(source, @mutable workspace);
-    check(outcome in |envelope|::ParseThroughPrepareResult::PrepareRefused);
+    check(outcome in |envelope|::ParseThroughPrepareResult::Complete);
     let name: u32 = |side|::lookup_name_id(@workspace.resolved.names, "embed");
     let target: u32 = |side|::find_direct_child_in_namespace(@workspace.resolved, |side|::ROOT_SYMBOL, name, |side|::NS_BUILTIN_FUNCTION);
-    check(target != 0 && workspace.prepared.refusal.related_symbol == target);
-    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+    check(target != 0 && workspace.prepared.metrics.call_sites_bound_count == 0 && workspace.prepared.open_count == 0);
+    check(count_embeddings(@workspace, target, 0) == 5);
+
+    machine count_embeddings(
+        workspace: @|envelope|::Stage04Workspace,
+        target: u32,
+        slot: u64
+    ) -> u64
+        crashes? Trap
+        requires slot <= workspace.typed.call_targets.length
+        terminates by workspace.typed.call_targets.length - slot
+    {
+        transition {
+            slot >= workspace.parsed.roots.tables.expressions.count || slot == workspace.typed.call_targets.length -> 0,
+            workspace.typed.call_targets[slot] != target -> count_embeddings(workspace, target, slot + 1),
+            _ -> {
+                check(slot < workspace.prepared.calls.length && workspace.prepared.calls[slot].target in |prepared|::CallTarget::Missing);
+                1 +| count_embeddings(workspace, target, slot + 1)
+            }
+        }
+    }
 }
 
 public machine test_embedded_carriers_and_math_operands_are_distinct()
