@@ -52,9 +52,9 @@ and callee against the same checkout before editing either. See the
 
 When scoping manifests, confirm a free Build declaration in each candidate.
 Include generic declarations such as `source/library/system/build.omg`.
-Keep `source/application/commands/build.omg` as implementation source.
+Keep `source/application/commands/build_command.omg` as implementation source.
 The [shared planner preflight](https://github.com/CathedralOS/Omega/pull/16958)
-caught this file being replaced by a filename-only filter.
+caught its former name `build.omg` being replaced by a filename-only filter.
 
 ## Find the first broken handoff
 
@@ -199,3 +199,12 @@ the workspace fixed. Compare a domain owned by Workspace and a generic
 `domain<T> T::Placement` against the unrelated owner. Check the consumer
 with the correct domain and retain any remaining diagnostic issue separately.
 See the [rewrite workspace controls](https://github.com/CathedralOS/Omega/pull/16958).
+
+For target binding failures, vary only the slot on the same target. Compare
+`linux_x86_64::ProgramEntry` with the unqualified owner and with
+`linux_x86_64::PhysicalEntry`. Check planning diagnostics on both commands
+and the absence of an executable. An eventual nonzero exit alone cannot
+distinguish invalid slot rejection from an unrelated later failure.
+For multiple bindings, use the same machine name in two files. Verify
+the exact slot and symbol returned for each occurrence and require empty
+results after any subsequent refusal. See [driver settlement](https://github.com/CathedralOS/Omega/pull/16981).

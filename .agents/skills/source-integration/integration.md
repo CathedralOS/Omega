@@ -6,11 +6,11 @@ counting progress. Start with the shared entry selection problem.
 
 ## Scope and evidence
 
-Manifest census at `aa7648a54dd`. Recount candidates with
-`git grep -l -E '^machine build[(<]' -- 'source/**/build.omg' | wc -l`. The 1,346 roots comprise 13
+Manifest census at `5fe68380737`. Recount candidates with
+`git grep -l -E '^machine build[(<]' -- 'source/**/build.omg' | wc -l`. The 1,347 roots comprise 13
 application, 11 foundation, 6 library, 5 source, 94 package manager, 44
-interpreter and 1,173 compiler roots (56 Build, 1 facade, 417 source to Psi,
-358 Psi and 341 Psi to native). Check unmatched files with `git grep -L`. The only exception here is the CLI command implementation. These counts measure declarations.
+interpreter and 1,174 compiler roots (56 Build, 1 facade, 417 source to Psi,
+358 Psi and 342 Psi to native). Check unmatched files with `git grep -L`. All candidates matched at this revision.
 
 Paths below are relative to [source](../../../source/). C means
 [subsystems/compiler](../../../source/subsystems/compiler/). The states
@@ -21,18 +21,18 @@ handoff has no result here, and unknown needs investigation.
 
 | Route or result | State | Producer, consumer and evidence |
 | --- | --- | --- |
-| Installed direct executable | Tested | application/commands/compile.omg dispatches targets. commands/build.omg passes the image to commands/build_directory.omg for publication. Linux x86-64 ran. |
+| Installed direct executable | Tested | application/commands/compile.omg dispatches targets. commands/build_command.omg passes the image to commands/build_directory.omg for publication. Linux x86-64 ran. |
 | Native image | Tested | application/source_to_native/application_image.omg passes checked bytes to C/psi-to-native/driver/saved_psi_to_native and compares target, entry and fingerprint. Other backend routes remain unknown. |
 | Interpreted direct file | Tested | application/commands/run.omg sends the checked artifact to execute_compilation. Saved Psi uses execute_artifact separately. |
 | Checked Psi | Partial | C/source-to-psi/source_to_psi_envelope.omg supplies check_parsed_text and publish_checked_application to the direct build route. The scalar sample exercises parsing, resolution, typing, preparation, lowering and checking. General multi-file support is unknown. |
 | Default entry | Tested | application/build_manifest_extraction counts free main declarations. C/build/manifest-planner selects default_main_slot for the named file. |
 | Authored run | Partial | [Shared planning](https://github.com/CathedralOS/Omega/pull/16958) runs before application checking. Both commands reject malformed bindings. Valid plans still need Build execution. |
-| Authored build | Missing | commands/build.omg skips application checking for Build roots. plan_target has only default_main_slot for emission. The extractor records a profile mask without the selected machine. |
+| Authored build | Partial | [Manifest planning](https://github.com/CathedralOS/Omega/pull/16989) retains target slot and implementation expression handles. commands/build_command.omg still emits only default_main_slot. Resolve the implementation from the frozen syntax during admitted execution. |
 | Activation and evaluation | Disconnected | C/build/project-build/driver/driver.omg exposes execute_project_build_pipeline. It consumes prepared requests including source selection and admission evidence. The CLI supplies no such requests. |
-| Root resolution | Disconnected | C/source-to-psi/driver/root_bindings_and_authored_defaults/root_bindings.omg accepts selected candidate rows. The driver envelope passes empty requests and candidates. Supply real admitted identities scoped per binding before relying on the result. |
+| Root resolution | Partial | [Driver settlement](https://github.com/CathedralOS/Omega/pull/16981) consumes occurrence-specific candidate ranges and returns admitted slot and symbol pairs. The driver envelope passes empty requests. Supply rows from actual Build execution, preserving source selection and visibility. |
 | Dependency closure | Partial | The planner normalizes locators. Trace C/build/inputs/package_entries_and_bindings and subsystems/package-manager/driver before joining selected sources to the product. |
 | Providers | Disconnected | The project driver exposes admit_and_settle_providers. The hosted cases stop before reaching it. Provider behavior remains unknown. |
-| Registered tests | Partial | commands/build.omg refuses test modes. The driver's plan_project_build_and_tests still needs real groups and an execution consumer. |
+| Registered tests | Partial | commands/build_command.omg refuses test modes. The driver's plan_project_build_and_tests still needs real groups and an execution consumer. |
 | Full graph and self-hosting | Unknown | application/build.omg requires a full dependency build and then a hosted rebuild. Scoped runs cover neither. |
 
 ## Dependency order and acceptance
