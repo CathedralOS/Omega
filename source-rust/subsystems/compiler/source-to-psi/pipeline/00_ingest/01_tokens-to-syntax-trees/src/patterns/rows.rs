@@ -73,20 +73,6 @@ impl Decomposition {
     }
 }
 
-pub(crate) struct ParsedRow {
-    pub(crate) guard: ExpressionHandle,
-    pub(crate) bindings: Vec<BoundField>,
-}
-
-impl ParsedRow {
-    pub(crate) fn guard(guard: ExpressionHandle) -> Self {
-        Self {
-            guard,
-            bindings: Vec::new(),
-        }
-    }
-}
-
 // A fresh transition row becomes a boxed slice. Match scratch can
 // grow geometrically for wider or nested rows.
 fn reserve_row(patterns: &mut Vec<DispatchPattern>, count: usize) {
@@ -97,14 +83,15 @@ fn reserve_row(patterns: &mut Vec<DispatchPattern>, count: usize) {
     }
 }
 
-// Append only this row's components. Matches reuse the buffer across arms
-// and transitions take ownership of the row, including its captures.
+// Append this row's patterns and bindings. The caller keeps its binding
+// suffix through the target, then restores the enclosing scope.
 pub(crate) fn parse_dispatch_row<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     mut subjects: impl ExactSizeIterator<Item = Handle<MatchSubjectCapture>>,
     patterns: &mut Vec<DispatchPattern>,
-) -> ParseResult<'tokens, 'source, ParsedRow> {
+    bindings: &mut Vec<BoundField>,
+) -> ParseResult<'tokens, 'source, ExpressionHandle> {
     let (pattern_input, rest) =
         input.split_at_top_level_punctuation(PunctuationKind::Arrow, "expected `->`")?;
 
@@ -114,18 +101,23 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
         && let (Some(decomposition), tail) =
             parse_decomposition(syntax_trees, pattern_input, subject)?
     {
-        let bindings =
-            BoundField::for_pattern(syntax_trees, decomposition.subject, &decomposition.pattern)
-                .collect::<Vec<_>>();
-        let guard = parse_row_guard(syntax_trees, tail, &bindings)?;
-        let pattern = decomposition.into_pattern(syntax_trees, pattern_input, &bindings)?;
+        let binding_base = bindings.len();
+        bindings.extend(BoundField::for_pattern(
+            syntax_trees,
+            decomposition.subject,
+            &decomposition.pattern,
+        ));
+        let fields = &bindings[binding_base..];
+        let guard = parse_row_guard(syntax_trees, tail, fields)?;
+        let pattern = decomposition.into_pattern(syntax_trees, pattern_input, fields)?;
         reserve_row(patterns, 1);
         patterns.push(pattern);
-        return Ok((ParsedRow { guard, bindings }, rest));
+        return Ok((guard, rest));
     }
 
     if subject_count >= 2 && pattern_input.at_punctuation(PunctuationKind::LeftParen) {
-        let condition = parse_tuple_pattern_arm(syntax_trees, pattern_input, subjects, patterns)?;
+        let condition =
+            parse_tuple_pattern_arm(syntax_trees, pattern_input, subjects, patterns, bindings)?;
         return Ok((condition, rest));
     }
 
@@ -159,12 +151,12 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
                 input.error_here("anonymous transition blocks do not support tuple patterns")
             );
         }
-        return Ok((ParsedRow::guard(component), rest));
+        return Ok((component, rest));
     }
 
     let guard = parse_row_guard(syntax_trees, pattern_rest, &[])?;
     if count == 1 && !component.is_valid() {
-        return Ok((ParsedRow::guard(guard), rest));
+        return Ok((guard, rest));
     }
     if count != subject_count {
         return Err(input.error_here(format!(
@@ -174,13 +166,7 @@ pub(crate) fn parse_dispatch_row<'tokens, 'source>(
 
     reserve_row(patterns, 1);
     patterns.push(value_pattern(component));
-    Ok((
-        ParsedRow {
-            guard,
-            bindings: Vec::new(),
-        },
-        rest,
-    ))
+    Ok((guard, rest))
 }
 
 fn parse_tuple_pattern_arm<'tokens, 'source>(
@@ -188,12 +174,13 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     mut subjects: impl ExactSizeIterator<Item = Handle<MatchSubjectCapture>>,
     patterns: &mut Vec<DispatchPattern>,
-) -> Result<ParsedRow, ParseError> {
+    bindings: &mut Vec<BoundField>,
+) -> Result<ExpressionHandle, ParseError> {
     let mut cursor = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
     let subject_count = subjects.len();
     let pattern_base = patterns.len();
     reserve_row(patterns, subject_count);
-    let mut all_bindings = Vec::new();
+    let binding_base = bindings.len();
     while !cursor.at_punctuation(PunctuationKind::RightParen) {
         let Some(subject) = subjects.next() else {
             return Err(cursor.error_here(format!(
@@ -202,14 +189,13 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
         };
         let (decomposition, tail) = parse_decomposition(syntax_trees, cursor, subject)?;
         if let Some(decomposition) = decomposition {
-            let start = all_bindings.len();
-            all_bindings.extend(BoundField::for_pattern(
+            let start = bindings.len();
+            bindings.extend(BoundField::for_pattern(
                 syntax_trees,
                 decomposition.subject,
                 &decomposition.pattern,
             ));
-            let pattern =
-                decomposition.into_pattern(syntax_trees, cursor, &all_bindings[start..])?;
+            let pattern = decomposition.into_pattern(syntax_trees, cursor, &bindings[start..])?;
             if !pattern.proof_selectors().is_empty() {
                 return Err(cursor.error_here(
                     "outcome proof selectors are only allowed on a single exact result-case arm",
@@ -236,11 +222,12 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
     }
 
     // Each subject appended its bindings as one run.
-    if let [first, .., last] = all_bindings.as_slice()
+    let fields = &bindings[binding_base..];
+    if let [first, .., last] = fields
         && first.subject != last.subject
     {
-        let mut binding_subjects = FlatBindingSubjectSet::new(all_bindings.len());
-        for field in &all_bindings {
+        let mut binding_subjects = FlatBindingSubjectSet::new(fields.len());
+        for field in fields {
             let name = field.name(syntax_trees);
             let existing = binding_subjects.record(name, field.subject);
             if existing.is_valid() && existing != field.subject {
@@ -251,10 +238,7 @@ fn parse_tuple_pattern_arm<'tokens, 'source>(
         }
     }
 
-    Ok(ParsedRow {
-        guard: parse_row_guard(syntax_trees, cursor, &all_bindings)?,
-        bindings: all_bindings,
-    })
+    parse_row_guard(syntax_trees, cursor, fields)
 }
 
 const INLINE_BINDING_CAPACITY: usize = 8;

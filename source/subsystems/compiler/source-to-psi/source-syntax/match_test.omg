@@ -453,6 +453,22 @@ public machine test_named_arm_projects_renamed_fields_from_one_capture()
     check(file.roots.tables.expressions.nodes[7] in |values|::ExpressionNode::Name);
 }
 
+public machine test_nested_arm_bindings_restore_the_enclosing_scope_before_each_fallback()
+    satisfies MatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine inspect() { match packet { Packet { payload, valid } if valid -> match payload { Entry { payload } if payload -> payload, _ -> payload }, _ -> payload } }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.arm_count == 4 && file.roots.tables.expressions.subject_count == 2);
+    projection(file.roots.tables.expressions.nodes[3], 3, 53);
+    projection(file.roots.tables.expressions.nodes[4], 3, 44);
+    projection(file.roots.tables.expressions.nodes[7], 7, 97);
+    projection(file.roots.tables.expressions.nodes[8], 7, 97);
+    projection(file.roots.tables.expressions.nodes[9], 3, 44);
+    check(file.roots.tables.expressions.nodes[11] in |values|::ExpressionNode::Name);
+}
+
 public machine test_named_arm_shadows_only_inside_the_matching_arm()
     satisfies MatchTests::run
     crashes? Trap

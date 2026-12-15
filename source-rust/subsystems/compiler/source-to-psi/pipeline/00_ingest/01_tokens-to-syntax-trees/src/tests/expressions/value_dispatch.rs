@@ -497,6 +497,53 @@ fn nested_transition_tests_outer_fields_before_shadowing_proof_aliases() {
 }
 
 #[test]
+fn nested_arm_bindings_restore_the_enclosing_scope_before_each_fallback() {
+    let source = "match packet { Packet { payload, valid } if valid -> match payload { Entry { payload } if payload -> payload, _ -> payload }, _ -> payload }";
+    let tokens = Lexer::new(source).tokenize().unwrap();
+    let source_id = SourceId::default();
+    let mut trees = syntax_trees::SyntaxTrees::new(source_id);
+    let input = Input::new(source_id, &tokens, &mut trees);
+    let (expression, rest) = parse_expression_handle(&mut trees, input).unwrap();
+    assert!(rest.is_empty());
+    let table = &trees.expressions;
+    let dispatch = |expression| {
+        let ExpressionNode::Match(dispatch) = table.expression(expression) else {
+            panic!("expected match");
+        };
+        let [capture] = table.match_captures(*dispatch) else {
+            panic!("expected one subject");
+        };
+        let [selected, fallback] = table.match_arms(dispatch.arms) else {
+            panic!("expected a guarded arm and a fallback");
+        };
+        (*capture, selected, fallback)
+    };
+    let projection = |expression| {
+        let ExpressionNode::Member(member) = table.expression(expression) else {
+            panic!("expected a field projection");
+        };
+        let ExpressionNode::SavedSubject(saved) = table.expression(member.receiver) else {
+            panic!("expected a saved subject");
+        };
+        (saved.capture, member.member.as_str(&trees))
+    };
+    let (outer, selected, fallback) = dispatch(expression);
+    let (inner, nested, nested_fallback) = dispatch(selected.value);
+    assert_eq!(projection(selected.guard), (outer, "valid"));
+    assert_eq!(
+        projection(table.match_subject(inner).subject),
+        (outer, "payload")
+    );
+    assert_eq!(projection(nested.guard), (inner, "payload"));
+    assert_eq!(projection(nested.value), (inner, "payload"));
+    assert_eq!(projection(nested_fallback.value), (outer, "payload"));
+    assert!(matches!(
+        table.expression(fallback.value),
+        ExpressionNode::Name { .. }
+    ));
+}
+
+#[test]
 fn nested_matches_keep_each_saved_subject_in_its_own_scope() {
     let source = "match read() {
         outer_value -> match (outer_value, match outer_value { inner_value -> inner_value }) {

@@ -29,10 +29,17 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
     let subjects_span = (!captures.is_empty()).then(|| input.source_span_until(after_subjects));
     let mut input = after_subjects.take_punctuation(PunctuationKind::LeftBrace, "{")?;
     let mut arms = Vec::new();
+    let mut bindings = Vec::new();
     while !input.at_punctuation(PunctuationKind::RightBrace) {
+        bindings.clear();
         let mut patterns = Vec::new();
-        let (condition, rest) =
-            parse_dispatch_row(syntax_trees, input, captures.handles(), &mut patterns)?;
+        let (condition, rest) = parse_dispatch_row(
+            syntax_trees,
+            input,
+            captures.handles(),
+            &mut patterns,
+            &mut bindings,
+        )?;
         let source_span = rest
             .first_source_span()
             .expect("recognized transition arrow has a source token");
@@ -54,14 +61,10 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
                 // with Unit.
                 let (block, rest) =
                     crate::statements::sequence::parse_block_value(syntax_trees, input)?;
-                let block = if condition.bindings.is_empty() {
+                let block = if bindings.is_empty() {
                     block
                 } else {
-                    crate::patterns::bindings::rewrite_row_bindings(
-                        syntax_trees,
-                        block,
-                        &condition.bindings,
-                    )
+                    crate::patterns::bindings::rewrite_row_bindings(syntax_trees, block, &bindings)
                 };
                 (
                     syntax_trees
@@ -71,21 +74,21 @@ pub(crate) fn parse_transition_block_handles<'tokens, 'source>(
                 )
             }
         } else {
-            parse_transition_block_target_with_bindings(syntax_trees, input, &condition.bindings)?
+            parse_transition_block_target_with_bindings(syntax_trees, input, &bindings)?
         };
         input = rest.after_dispatch_arm()?;
 
         // Single-case transitions retain their guard on the case selector.
         // Tuple transitions evaluate the row guard after all component tests.
-        let guard = if !condition.guard.is_valid() {
+        let guard = if !condition.is_valid() {
             TransitionGuardNode::Always
         } else if let [slot] = patterns.as_mut_slice()
             && let MatchPattern::Destructure(pattern) = &mut slot.pattern
         {
-            pattern.guard = condition.guard;
+            pattern.guard = condition;
             TransitionGuardNode::Always
         } else {
-            TransitionGuardNode::When(condition.guard)
+            TransitionGuardNode::When(condition)
         };
         arms.push(DispatchArm {
             patterns: patterns.into_boxed_slice(),

@@ -30,7 +30,8 @@ public data Frame [copy] {
 }
 
 public data Pending {
-    // The statement, expression and match field pages each hold 128 rows.
+    // Only simultaneously live bindings occupy this stack. Completing an
+    // arm restores binding_base so the next arm can reuse its slots.
     bindings: [|bindings|::BoundFieldDescriptor; 384];
     bound: u64;
     arms: [|values|::TableMatchArm; |values|::MATCH_ARM_CAPACITY];
