@@ -2528,23 +2528,35 @@ fn insert_high_lane(dst: u8, low: u8, high: u8) -> Vec<u8> {
     bytes
 }
 
-fn vector_move(bytes: &[u8]) -> Option<(u8, u8, i64, u8)> {
+enum VectorMove {
+    StoreLane(u8, i64, u8),
+    StoreWide(u8, i64),
+    LoadWide(u8, i64, u8),
+}
+
+fn vector_move(bytes: &[u8]) -> Option<VectorMove> {
     let vex = VexPrefix::parse(bytes)?;
-    if vex.map != 1
-        || vex.pp != 0
-        || vex.vvvv != 0
-        || !matches!((vex.opcode, vex.l), (0x11, 0) | (0x10, 1))
-    {
+    if vex.map != 1 || vex.pp != 0 || vex.vvvv != 0 {
         return None;
     }
     let (reg, addr, end) = MemAddr::parse(bytes, vex.modrm_idx, vex.x, vex.b)?;
     let (base, offset) = addr.base_and_offset()?;
-    (end == bytes.len()).then_some((vex.opcode, base, offset, reg | vex.r << 3))
+    if end != bytes.len() {
+        return None;
+    }
+    let reg = reg | vex.r << 3;
+    match (vex.opcode, vex.l) {
+        (0x11, 0) => Some(VectorMove::StoreLane(base, offset, reg)),
+        (0x11, 1) => Some(VectorMove::StoreWide(base, offset)),
+        (0x10, 1) => Some(VectorMove::LoadWide(base, offset, reg)),
+        _ => None,
+    }
 }
 
 /// Avoid a wide reload spanning multiple stores. Keep the stores observable.
 /// Only walk consecutive, ascending XMM stack stores followed by unaligned
-/// YMM loads through the stack address just materialized by LEA.
+/// YMM loads through the stack address just materialized by LEA. A copy
+/// may interleave stores through a second, provably disjoint stack address.
 pub(super) fn forward_stack_lanes(rows: &mut [FunctionFragmentInstructionSpan]) -> bool {
     let mut changed = false;
     for i in 0..rows.len() {
@@ -2557,12 +2569,23 @@ pub(super) fn forward_stack_lanes(rows: &mut [FunctionFragmentInstructionSpan]) 
         if ptr == 4 || start < 0 {
             continue;
         }
+        let mut rest = &mut rows[i + 1..];
+        let mut output = None;
+        if let Some(next) = rest.first()
+            && let Some((reg, address)) = match_lea64(&next.bytes)
+            && let Some((4, offset)) = address.base_and_offset()
+            && reg != 4
+            && reg != ptr
+        {
+            output = Some((reg, offset));
+            rest = &mut rest[1..];
+        }
         let mut lanes = [0u8; 16];
         let mut count = 0usize;
         let mut overwritten = 0u16;
-        for row in &mut rows[i + 1..] {
+        for row in rest {
             match vector_move(&row.bytes) {
-                Some((0x11, 4, offset, src))
+                Some(VectorMove::StoreLane(4, offset, src))
                     if overwritten == 0
                         && count < lanes.len()
                         && offset == start + 16 * count as i64 =>
@@ -2570,7 +2593,14 @@ pub(super) fn forward_stack_lanes(rows: &mut [FunctionFragmentInstructionSpan]) 
                     lanes[count] = src;
                     count += 1;
                 }
-                Some((0x10, base, offset, dst))
+                Some(VectorMove::StoreWide(base, offset)) if overwritten != 0 => {
+                    let Some((reg, dest)) = output else { break };
+                    let write = dest + offset;
+                    if base != reg || (write < start + 16 * count as i64 && write + 32 > start) {
+                        break;
+                    }
+                }
+                Some(VectorMove::LoadWide(base, offset, dst))
                     if base == ptr && offset >= 0 && offset % 16 == 0 =>
                 {
                     let lane = (offset / 16) as usize;

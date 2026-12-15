@@ -2294,3 +2294,52 @@ fn forward_stack_lanes_requires_complete_uninterrupted_stack_coverage() {
         &mut fragment.blocks[0].instructions
     ));
 }
+
+#[test]
+fn forward_stack_lanes_crosses_only_disjoint_copy_stores() {
+    // The source spans [rsp+64, rsp+128). Put the output at rsp+32
+    // and vary its signed displacement, including one-byte overlaps.
+    let original: [&[u8]; 9] = [
+        &[0x48, 0x8d, 0x54, 0x24, 64], // lea rdx,[rsp+64]
+        &[0x48, 0x8d, 0x4c, 0x24, 32], // lea rcx,[rsp+32]
+        &[0xc5, 0xf8, 0x11, 0x44, 0x24, 64],
+        &[0xc5, 0xf8, 0x11, 0x4c, 0x24, 80],
+        &[0xc5, 0xf8, 0x11, 0x54, 0x24, 96],
+        &[0xc5, 0xf8, 0x11, 0x5c, 0x24, 112],
+        &[0xc5, 0xfc, 0x10, 2],
+        &[0xc5, 0xfc, 0x11, 0x41, 0],
+        &[0xc5, 0xfc, 0x10, 0x42, 32],
+    ];
+    for (base, disp, forward) in [
+        (0x41, 0, true),
+        (0x41, 1, false),
+        (0x41, 95, false),
+        (0x41, 96, true),
+        (0x41, 0xf0, true),
+        (0x40, 0, false),
+    ] {
+        let mut insns = original;
+        let store = [0xc5, 0xfc, 0x11, base, disp];
+        insns[7] = &store;
+        let mut fragment = make_x86_single_block_fragment(&insns);
+        let rows = &mut fragment.blocks[0].instructions;
+        assert!(super::x86_peephole::forward_stack_lanes(rows));
+        assert_eq!(rows[6].bytes, [0xc4, 0xe3, 0x7d, 0x18, 0xc1, 1]);
+        assert_eq!(rows[7].bytes, store);
+        if forward {
+            assert_eq!(rows[8].bytes, [0xc4, 0xe3, 0x6d, 0x18, 0xc3, 1]);
+        } else {
+            assert_eq!(rows[8].bytes, original[8]);
+        }
+    }
+    for replacement in [0x54, 0x64] {
+        // redefine rdx or rsp
+        let mut insns = original;
+        let lea = [0x48, 0x8d, replacement, 0x24, 32];
+        insns[1] = &lea;
+        let mut fragment = make_x86_single_block_fragment(&insns);
+        assert!(!super::x86_peephole::forward_stack_lanes(
+            &mut fragment.blocks[0].instructions
+        ));
+    }
+}
