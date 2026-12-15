@@ -197,6 +197,25 @@ machine normalize_storage_path_loop(
     }
 }
 
+machine segments_all_valid(
+    raw_segments: @[StoragePathSegment],
+    segment_count: u64,
+    segment_index: u64
+) -> bool
+    requires segment_count <= raw_segments.length
+    requires segment_index <= segment_count
+    terminates by segment_count - segment_index
+{
+    match segment_index == segment_count {
+        true -> true,
+        false ->
+            match raw_segments[segment_index].segment_kind > PATH_SEGMENT_REFERENT {
+                true -> false,
+                false -> segments_all_valid(raw_segments, segment_count, segment_index + 1u64)
+            }
+    }
+}
+
 public machine normalize_declared_storage_path(
     raw_segments: @[StoragePathSegment],
     segment_count: u64,
@@ -205,7 +224,14 @@ public machine normalize_declared_storage_path(
     requires segment_count <= raw_segments.length
     requires segment_count <= normalized_out.length
 {
-    normalize_storage_path_loop(raw_segments, segment_count, 0u64, normalized_out, false)
+    match segments_all_valid(raw_segments, segment_count, 0u64) {
+        false -> StoragePathNormalizationResult {
+                valid: false,
+                rewrote_fixed_index: false,
+                segment_count: 0u64
+            },
+        true -> normalize_storage_path_loop(raw_segments, segment_count, 0u64, normalized_out, false)
+    }
 }
 
 public machine data_definition_is_retained(
@@ -276,6 +302,29 @@ public machine validate_checked_requirement_axes_and_role(
         && !has_root_introductions && !has_result_reference_regions
 }
 
+machine entries_sorted_non_decreasing(
+    entries: @[SortedSourcePathEntry],
+    entry_count: u64,
+    idx: u64
+) -> bool
+    requires entry_count <= entries.length
+    requires idx <= entry_count
+    terminates by entry_count - idx
+{
+    match entry_count <= 1u64 || idx >= entry_count - 1u64 {
+        true -> true,
+        false -> {
+            let cur: SortedSourcePathEntry = entries[idx];
+            let next: SortedSourcePathEntry = entries[idx + 1u64];
+            let ordered: bool = cur.source_set_key < next.source_set_key || (cur.source_set_key == next.source_set_key && cur.result_path_key <= next.result_path_key);
+            match ordered {
+                false -> false,
+                true -> entries_sorted_non_decreasing(entries, entry_count, idx + 1u64)
+            }
+        }
+    }
+}
+
 machine group_sorted_result_paths_loop(
     sorted_entries: @[SortedSourcePathEntry],
     entry_count: u64,
@@ -341,5 +390,8 @@ public machine group_sorted_result_paths_by_source_set(
     requires entry_count <= groups_out.length
     ensures result <= entry_count
 {
-    group_sorted_result_paths_loop(sorted_entries, entry_count, 0u64, groups_out, 0u64, 0u64)
+    match entries_sorted_non_decreasing(sorted_entries, entry_count, 0u64) {
+        false -> 0u64,
+        true -> group_sorted_result_paths_loop(sorted_entries, entry_count, 0u64, groups_out, 0u64, 0u64)
+    }
 }

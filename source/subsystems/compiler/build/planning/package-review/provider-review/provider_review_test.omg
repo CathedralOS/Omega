@@ -1047,4 +1047,103 @@ public machine test_provider_review_fail_closed_soundness()
     // 5. Non-adjacent duplicate reviewed boundary fails coverage validation.
     let non_adj_dup: [u64; 3] = [2u64, 1u64, 2u64];
     require_true(!|native_bindings_and_projection|::validate_reviewed_boundary_coverage(@non_adj_dup[..], 3u64, @non_adj_dup[..], 3u64));
+
+    // 6. Required predicate route with formal_positions_valid == false does not allow supplied predicate route.
+    let sup_pred: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 1u8, guard_kind: |provider_review|::CRASH_GUARD_PREDICATE, first_formal_position: 0u64, second_formal_position: 1u64, formal_positions_valid: true }];
+    let req_pred_invalid: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 1u8, guard_kind: |provider_review|::CRASH_GUARD_PREDICATE, first_formal_position: 0u64, second_formal_position: 1u64, formal_positions_valid: false }];
+    require_true(!|provider_review|::crash_routes_within(true, @sup_pred[..], 1u64, @req_pred_invalid[..], 1u64));
+
+    // 7. Boundary output dependencies failure leaves structural_accesses_out untouched.
+    let mixed_deps: [|pcl|::OutputDependencyRow; 2] = [
+        |pcl|::OutputDependencyRow {
+            source_region_id: 1u64,
+            result_path_key: 0u64,
+            reference_access: |reference_outputs_and_requirements|::REFERENCE_ACCESS_SHARED
+        },
+        |pcl|::OutputDependencyRow {
+            source_region_id: 1u64,
+            result_path_key: 1u64,
+            reference_access: 99u8
+        }
+    ];
+    mutable mixed_out: [u8; 2] = [77u8, 88u8];
+    require_true(!|pcl|::verify_boundary_output_dependencies(@admitted_regions[..], @mixed_deps[..], @mutable mixed_out[..]));
+    require_true(mixed_out[0u64] == 77u8 && mixed_out[1u64] == 88u8);
+
+    // 8. Unsorted retained table and unsorted/duplicate reach index fail closed.
+    let unsorted_retained: [u64; 3] = [8u64, 2u64, 4u64];
+    let query_args: [u64; 1] = [2u64];
+    require_true(!|pcl|::verify_all_local_arguments_retained(@query_args[..], @unsorted_retained[..]));
+
+    let unsorted_reach: [|pcl|::InstallationReachIndexRow; 2] = [
+        |pcl|::InstallationReachIndexRow {
+            requirement_id: 20u64,
+            target_context_id: 0u64,
+            upper_bound_reach_id: 200u64
+        },
+        |pcl|::InstallationReachIndexRow {
+            requirement_id: 10u64,
+            target_context_id: 0u64,
+            upper_bound_reach_id: 100u64
+        }
+    ];
+    require_true(!|pcl|::resolve_indexed_installation_reach(@unsorted_reach[..], 10u64, 0u64).found);
+
+    // 9. normalize_declared_storage_path leaves output untouched on invalid trailing segment.
+    let raw_bad_path: [|reference_outputs_and_requirements|::StoragePathSegment; 2] = [
+        |reference_outputs_and_requirements|::StoragePathSegment {
+            segment_kind: |reference_outputs_and_requirements|::PATH_SEGMENT_FIXED_INDEX,
+            segment_identity: 1u64
+        },
+        |reference_outputs_and_requirements|::StoragePathSegment { segment_kind: 99u8, segment_identity: 0u64 }
+    ];
+    mutable norm_out: [|reference_outputs_and_requirements|::StoragePathSegment; 2] = [
+        |reference_outputs_and_requirements|::StoragePathSegment {
+            segment_kind: |reference_outputs_and_requirements|::PATH_SEGMENT_FIELD,
+            segment_identity: 55u64
+        },
+        |reference_outputs_and_requirements|::StoragePathSegment {
+            segment_kind: |reference_outputs_and_requirements|::PATH_SEGMENT_FIELD,
+            segment_identity: 66u64
+        }
+    ];
+    let norm_bad: |reference_outputs_and_requirements|::StoragePathNormalizationResult = |reference_outputs_and_requirements|::normalize_declared_storage_path(
+        @raw_bad_path[..],
+        2u64,
+        @mutable norm_out[..]
+    );
+    require_true(!norm_bad.valid && norm_out[0u64].segment_identity == 55u64);
+
+    // 10. Unsorted result path entries fail closed returning 0 groups without mutating groups_out.
+    let unsorted_paths: [|reference_outputs_and_requirements|::SortedSourcePathEntry; 2] = [
+        |reference_outputs_and_requirements|::SortedSourcePathEntry { source_set_key: 2u64, result_path_key: 1u64 },
+        |reference_outputs_and_requirements|::SortedSourcePathEntry { source_set_key: 1u64, result_path_key: 1u64 }
+    ];
+    mutable groups_out: [|reference_outputs_and_requirements|::ResultLifetimeGroupRange; 2] = [
+        |reference_outputs_and_requirements|::ResultLifetimeGroupRange { source_set_key: 99u64, unique_result_count: 9u64 },
+        |reference_outputs_and_requirements|::ResultLifetimeGroupRange { source_set_key: 0u64, unique_result_count: 0u64 }
+    ];
+    require_true(|reference_outputs_and_requirements|::group_sorted_result_paths_by_source_set(@unsorted_paths[..], 2u64, @mutable groups_out[..]) == 0u64);
+    require_true(groups_out[0u64].source_set_key == 99u64);
+
+    // 11. expand_declared_domains zeros declared_count when a later root fails.
+    let defs: [|preparation_and_structural|::DomainDefinitionEntry; 1] = [|preparation_and_structural|::DomainDefinitionEntry { coordinate: 10u64, is_public: true, package_id: 1u64, is_alias: false, child_start: 0u64, child_count: 0u64 }];
+    let edges: [u64; 0] = [];
+    let roots: [u64; 2] = [999u64, 10u64];
+    mutable work: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable declared: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let exp_fail: |preparation_and_structural|::ExpandDomainsOutcome = |preparation_and_structural|::expand_declared_domains(
+        @defs[..],
+        1u64,
+        @edges[..],
+        @roots[..],
+        2u64,
+        false,
+        0u64,
+        @mutable work[..],
+        @mutable visited[..],
+        @mutable declared[..]
+    );
+    require_true(!exp_fail.ok && exp_fail.declared_count == 0u64);
 }

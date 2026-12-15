@@ -382,13 +382,13 @@ machine expand_declared_domains_loop(
         true -> ExpandDomainsOutcome { ok: true, declared_count: declared_len },
         false ->
             match step_budget == 0u64 {
-                true -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                true -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
                 false -> {
                     let next_stack_len: u64 = stack_len - 1u64;
                     let coordinate: u64 = work_stack[next_stack_len];
                     let visit: SortedInsertOutcome = insert_sorted_unique_u64(visited_sorted, visited_len, coordinate);
                     match visit.overflow {
-                        true -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                        true -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
                         false ->
                             match !visit.inserted {
                                 true ->
@@ -409,22 +409,22 @@ machine expand_declared_domains_loop(
                                 false -> {
                                     let def_idx: u64 = find_domain_def_index(defs, def_count, coordinate, 0u64);
                                     match def_idx == def_count {
-                                        true -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                                        true -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
                                         false -> {
                                             let def: DomainDefinitionEntry = defs[def_idx];
                                             let visible: bool = def.is_public || (has_private_owner && def.package_id == private_owner_pkg);
                                             match !visible {
-                                                true -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                                                true -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
                                                 false -> {
                                                     let cs: u64 = def.child_start;
                                                     let cc: u64 = def.child_count;
                                                     match next_stack_len <= work_stack.length && cs <= edges.length && cc <= edges.length - cs
                                                             && cc <= work_stack.length - next_stack_len {
-                                                        false -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                                                        false -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
                                                         true -> {
                                                             let pushed_len: u64 = copy_slice_to_stack(edges, cs, work_stack, next_stack_len, cc, 0u64);
                                                             match pushed_len <= work_stack.length {
-                                                                false -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                                                                false -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
                                                                 true ->
                                                                     match def.is_alias {
                                                                         true ->
@@ -449,7 +449,7 @@ machine expand_declared_domains_loop(
                                                                                 coordinate
                                                                             );
                                                                             match decl_ins.overflow {
-                                                                                true -> ExpandDomainsOutcome { ok: false, declared_count: declared_len },
+                                                                                true -> ExpandDomainsOutcome { ok: false, declared_count: 0u64 },
                                                                                 false ->
                                                                                     expand_declared_domains_loop(
                                                                                         defs,
