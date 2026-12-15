@@ -1604,3 +1604,60 @@ public machine test_verify_loans_returned_region_sparing_and_retained_earlier_lo
         && out_conflicts[0u64].conflict == |conflicts_mod|::CONFLICT_TWICE_EXCLUSIVE);
     assert_true(out_verdicts[2u64].accepted);
 }
+
+public machine test_structural_type_has_borrowed_storage_fails_closed_on_bad_span_and_budget()
+    satisfies LoansVerificationTests::run
+    crashes? Trap
+{
+    // Type 1: valid scalar record with 1 child (type 2, SHAPE_SCALAR_OR_OPAQUE) -> false.
+    // Type 3: malformed record whose child_start..child_count exceeds type_children -> true (fail closed).
+    // Type 4 <-> Type 5: cyclic record pair exhausting the 64-step budget -> true (fail closed).
+    // Type 6: record with 65 scalar children overflowing the 64-slot worklist -> true (fail closed).
+    let type_nodes: [|verify_mod|::StructuralTypeNode; 6] = [
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 1u64,
+            shape_kind: |verify_mod|::SHAPE_RECORD,
+            child_start: 0u64,
+            child_count: 1u64
+        },
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 2u64,
+            shape_kind: |verify_mod|::SHAPE_SCALAR_OR_OPAQUE,
+            child_start: 0u64,
+            child_count: 0u64
+        },
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 3u64,
+            shape_kind: |verify_mod|::SHAPE_RECORD,
+            child_start: 60u64,
+            child_count: 10u64
+        },
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 4u64,
+            shape_kind: |verify_mod|::SHAPE_RECORD,
+            child_start: 1u64,
+            child_count: 1u64
+        },
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 5u64,
+            shape_kind: |verify_mod|::SHAPE_RECORD,
+            child_start: 2u64,
+            child_count: 1u64
+        },
+        |verify_mod|::StructuralTypeNode {
+            type_identifier: 6u64,
+            shape_kind: |verify_mod|::SHAPE_RECORD,
+            child_start: 3u64,
+            child_count: 65u64
+        }
+    ];
+    mutable type_children: [|verify_mod|::StructuralTypeChild; 68];
+    type_children[0u64] = |verify_mod|::StructuralTypeChild { field_ordinal: 0u64, child_type_identifier: 2u64 };
+    type_children[1u64] = |verify_mod|::StructuralTypeChild { field_ordinal: 0u64, child_type_identifier: 5u64 };
+    type_children[2u64] = |verify_mod|::StructuralTypeChild { field_ordinal: 0u64, child_type_identifier: 4u64 };
+
+    assert_true(!|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 6u64, @type_children[..], 1u64));
+    assert_true(|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 6u64, @type_children[..], 3u64));
+    assert_true(|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 6u64, @type_children[..], 4u64));
+    assert_true(|verify_mod|::structural_type_has_borrowed_storage(@type_nodes[..], 6u64, @type_children[..], 6u64));
+}

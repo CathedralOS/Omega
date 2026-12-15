@@ -523,12 +523,12 @@ machine check_release_children_step(
         true -> {
             let child_idx: u64 = holding_loans[idx];
             match child_idx < formed_count {
-                false -> |conf|::CONFLICT_NONE,
+                false -> |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN,
                 true -> {
                     let res: u64 = check_loan_ancestry(child_idx, released_idx, true, formed, formed_count, selected_parents, by_obligation, visited, stack);
-                    match res == ANC_OK_TRUE {
-                        true -> |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN,
-                        false ->
+                    match res == ANC_OK_FALSE {
+                        false -> |conf|::CONFLICT_RELEASE_BEFORE_CHILDREN,
+                        true ->
                             check_release_children_step(
                                 released_idx,
                                 holding_loans,
