@@ -1,0 +1,404 @@
+// service_declarations/projection.rs::applied_receivers and collect_service_methods.
+// This owner projects direct, unapplied parents in one selected source page.
+// Imported parents stay explicit. These signatures alone never authorize an entry.
+use source-syntax/entry_candidates.omg as candidates;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as targets;
+use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/machine_declarations.omg as declarations;
+use {syntax_trees_text}/relocation.omg as rel;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
+use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as typing;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
+use {typed_trees_region_scopes_and_projection}/service_projection_correspondence.omg as scopes;
+
+public data Requirement [copy] {
+    declaring_trait: u32;
+    symbol: u32;
+    // Keep the authored signature (contracts, effects and source span)
+    // alongside its Stage 03 machine type.
+    signature_index: u64;
+    machine_type: u32;
+}
+
+public data ImportedParent [copy] {
+    ordinal: u64;
+    reference: |rel|::PageHandle;
+}
+
+public data LocalSurface {
+    selection: |candidates|::Selection;
+    scopes: [|scopes|::CollectedScopeEntry; |typed|::MAX_TYPED_SYMBOLS];
+    scope_count: u64;
+    imports: [ImportedParent; |typed|::MAX_TYPE_REF_TYPES];
+    import_count: u64;
+    requirements: [Requirement; 128];
+    requirement_count: u64;
+    types: |typed|::TypedSyntaxSideTable;
+}
+
+public data Result [copy] {
+    case Refused;
+    case Local;
+    case NeedsImports;
+}
+
+public machine clear(
+    surface: @mutable LocalSurface
+) {
+    surface.selection = |candidates|::Selection::InvalidSource;
+    surface.scope_count = 0;
+    surface.import_count = 0;
+    surface.requirement_count = 0;
+}
+
+// Select and consume the same source occurrence, with no caller-supplied
+// symbol, signature or identity coordinates.
+public machine project_owned_entry(
+    profile: |targets|::SourceTargetProfile,
+    schema: @[u8],
+    input: @[u8],
+    files: @[|targets|::EntryContractSourceFile],
+    generation: u32,
+    workspace: @mutable |candidates|::Workspace,
+    surface: @mutable LocalSurface
+) -> Result
+    crashes? Trap
+{
+    clear(surface);
+    let selected: |candidates|::Selection = |candidates|::select_owned_entry(profile, schema, input, files, generation, workspace);
+    let index: u64 = workspace.file_index;
+    transition selected {
+        |candidates|::Selection::Selected { source_id, symbol,.. } -> {
+            transition index < files.length && files[index].source_id == source_id as u64 {
+                false -> Result::Refused,
+                true -> {
+                    let source: @[u8] = file_bytes(input, files[index]);
+                    transition source.length > 0 && project(source, symbol, generation, @workspace.page.roots, @mutable workspace.symbols, surface) {
+                        false -> {
+                            clear(surface);
+                            Result::Refused
+                        },
+                        true -> {
+                            surface.selection = selected;
+                            match surface.import_count == 0 {
+                                true -> Result::Local,
+                                false -> Result::NeedsImports
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> Result::Refused
+    }
+}
+
+machine file_bytes(
+    input: @[u8],
+    file: |targets|::EntryContractSourceFile
+) -> @[u8] {
+    let start: u64 = file.source.offset;
+    let size: u64 = file.source.length;
+    transition {
+        start > input.length || size > input.length - start -> @input[..0],
+        _ -> @input[start..start + size]
+    }
+}
+
+machine project(
+    source: @[u8],
+    symbol: u32,
+    generation: u32,
+    roots: @|parser|::ParsedRootItems,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    surface: @mutable LocalSurface
+) -> bool {
+    let definition: |declarations|::TraitDefinition = boundary(roots, table, symbol as u64);
+    transition !definition.is_boundary {
+        true -> false,
+        false -> {
+            surface.scopes[0] = local_scope(symbol);
+            surface.scope_count = 1;
+            let collected: bool = collect(source, roots, table, surface, symbol, generation, definition.parents, 0);
+            let scope_count: u64 = surface.scope_count;
+            transition collected && index_scopes(source, roots, table, surface, generation, scope_count) {
+                false -> false,
+                true -> {
+                    |typing|::init_typed_side_table(table, @mutable surface.types);
+                    type_signatures(roots, table, surface, 0)
+                }
+            }
+        }
+    }
+}
+
+// A closed, non-generic trait has one application in this page. Its
+// declaration symbol is an exact local key, never a terminal identity.
+machine local_scope(
+    symbol: u32
+) -> |scopes|::CollectedScopeEntry {
+    |scopes|::CollectedScopeEntry {
+        declaration_symbol: symbol as u64,
+        application_identity: symbol as u64
+    }
+}
+
+machine boundary(
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    id: u64
+) -> |declarations|::TraitDefinition {
+    let missing: |declarations|::TraitDefinition = |declarations|::TraitDefinition { .. };
+    transition {
+        id == 0 || id > table.symbol_count as u64 || id > table.symbol_decl_index.length || id > table.symbol_kind.length -> missing,
+        table.symbol_kind[id - 1] != |symbols|::KIND_TRAIT -> missing,
+        _ -> {
+            let index: u64 = table.symbol_decl_index[id - 1] as u64;
+            transition index < roots.count && index < roots.items.length {
+                false -> missing,
+                true -> {
+                    let root: |parser|::Root = roots.items[index];
+                    match root {
+                        |parser|::Root::Trait { declaration } ->
+                            match declaration.refines.arena_index == 0 && declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0 {
+                                true -> declaration,
+                                false -> missing
+                            },
+                        _ -> missing
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    surface: @mutable LocalSurface,
+    symbol: u32,
+    generation: u32,
+    parents: |rel|::PageHandleSpan,
+    ordinal: u32
+) -> bool
+    requires ordinal <= parents.count
+    terminates by parents.count - ordinal
+{
+    let first: u64 = parents.start.arena_index as u64;
+    let slot: u64 = first + (ordinal as u64);
+    transition {
+        ordinal == parents.count -> true,
+        first == 0 || parents.start.generation != generation || slot == 0 || slot > roots.tables.type_references.argument_count -> false,
+        _ -> {
+            let offset: u64 = slot - 1;
+            transition offset < roots.tables.type_references.arguments.length {
+                false -> false,
+                true -> {
+                    let reference: |rel|::PageHandle = roots.tables.type_references.arguments[offset];
+                    let node: u64 = reference.arena_index as u64;
+                    transition reference.generation == generation && node > 0 && node <= roots.tables.type_references.count && node <= roots.tables.type_references.nodes.length {
+                        false -> false,
+                        true -> {
+                            let syntax: |types|::TypeReferenceNode = roots.tables.type_references.nodes[node - 1];
+                            let imported: bool = match syntax {
+                                |types|::TypeReferenceNode::Named { name } -> name.qualifier.kind != |ids|::IDENT_KIND_MISSING,
+                                |types|::TypeReferenceNode::Generic { base_name,.. } -> base_name.qualifier.kind != |ids|::IDENT_KIND_MISSING,
+                                _ -> false
+                            };
+                            let recorded: bool = match imported {
+                                true -> {
+                                    let position: u64 = surface.import_count;
+                                    match position < surface.imports.length {
+                                        true -> {
+                                            surface.imports[position] = ImportedParent { ordinal: ordinal as u64, reference: reference };
+                                            surface.import_count = position + 1;
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                false -> syntax in |types|::TypeReferenceNode::Named && local_parent(source, roots, table, surface, symbol, reference)
+                            };
+                            transition recorded {
+                                false -> false,
+                                true -> collect(source, roots, table, surface, symbol, generation, parents, ordinal + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine local_parent(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    surface: @mutable LocalSurface,
+    root: u32,
+    reference: |rel|::PageHandle
+) -> bool {
+    let parent: u32 = |resolve|::resolve_type_reference(source, @roots.tables, @roots.signatures, @roots.parameters, reference, root, table);
+    let definition: |declarations|::TraitDefinition = boundary(roots, table, parent as u64);
+    let active: [u64; 1] = [root as u64];
+    let count: u64 = surface.scope_count;
+    let key: |scopes|::CollectedScopeEntry = local_scope(parent);
+    transition {
+        !|symbols|::is_ok(table) || !definition.is_boundary || definition.parents.count != 0 -> false,
+        _ ->
+            match |scopes|::admit_collected_scope(@surface.scopes[..], count, @active[..], 1, key.declaration_symbol, key.application_identity) {
+                |scopes|::SCOPE_DUPLICATE_SAME -> true,
+                |scopes|::SCOPE_OK ->
+                    match count < surface.scopes.length {
+                        true -> {
+                            surface.scopes[count] = key;
+                            surface.scope_count = count + 1;
+                            true
+                        },
+                        false -> false
+                    },
+                _ -> false
+            }
+    }
+}
+
+// Rust collects receivers in source order, methods in reverse receiver
+// order. Retain declaration order within an individual trait.
+machine index_scopes(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    surface: @mutable LocalSurface,
+    generation: u32,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> true,
+        remaining > surface.scopes.length -> false,
+        _ -> {
+            let owner: u64 = surface.scopes[remaining - 1].declaration_symbol;
+            let declaration: |declarations|::TraitDefinition = boundary(roots, table, owner);
+            transition declaration.is_boundary && owner <= 4294967295 && (declaration.machines.count == 0 || declaration.machines.start.generation == generation)
+                    && index_requirements(source, roots, table, surface, owner as u32, declaration.machines, 0) {
+                true -> index_scopes(source, roots, table, surface, generation, remaining - 1),
+                false -> false
+            }
+        }
+    }
+}
+
+machine index_requirements(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    surface: @mutable LocalSurface,
+    owner: u32,
+    signatures: |rel|::PageHandleSpan,
+    index: u32
+) -> bool
+    requires index <= signatures.count
+    terminates by signatures.count - index
+{
+    let position: u64 = surface.requirement_count;
+    let id: u64 = (signatures.start.arena_index as u64) + (index as u64);
+    transition {
+        index == signatures.count -> true,
+        id == 0 || id > roots.signatures.used as u64 || position >= surface.requirements.length -> false,
+        _ -> {
+            let offset: u64 = id - 1;
+            transition offset < roots.signatures.items.length {
+                false -> false,
+                true -> {
+                    let signature: |declarations|::Machine = roots.signatures.items[offset];
+                    transition signature.bodyless && signature.boundary && signature.generics.type_parameters.count == 0 && signature.generics.lifetime_parameters.count == 0
+                            && signature.native_callback_parameters.count == 0 && signature.path.count == 1 {
+                        false -> false,
+                        true -> {
+                            let symbol: u32 = |resolve|::index_machine_declaration(
+                                source,
+                                @roots.tables,
+                                @roots.members[..],
+                                owner,
+                                signature,
+                                offset as u32,
+                                false,
+                                table
+                            );
+                            transition symbol > 0 && |symbols|::is_ok(table) {
+                                false -> false,
+                                true -> {
+                                    |resolve|::resolve_machine_body(
+                                        source,
+                                        @roots.tables,
+                                        @roots.signatures,
+                                        @roots.parameters,
+                                        @roots.members[..],
+                                        signature,
+                                        symbol,
+                                        table
+                                    );
+                                    surface.requirements[position] = Requirement {
+                                        declaring_trait: owner,
+                                        symbol: symbol,
+                                        signature_index: offset,
+                                        ..
+                                    };
+                                    surface.requirement_count = position + 1;
+                                    transition |symbols|::is_ok(table) {
+                                        false -> false,
+                                        true -> index_requirements(source, roots, table, surface, owner, signatures, index + 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine type_signatures(
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    surface: @mutable LocalSurface,
+    index: u64
+) -> bool
+    requires index <= surface.requirements.length
+    terminates by surface.requirements.length - index
+{
+    transition {
+        index == surface.requirement_count -> |typed|::is_ok(@surface.types),
+        index >= surface.requirements.length -> false,
+        _ -> {
+            let method: Requirement = surface.requirements[index];
+            let id: u64 = method.symbol as u64;
+            transition id > 0 && id <= surface.types.sym_types.length && method.signature_index < roots.signatures.items.length {
+                false -> false,
+                true -> {
+                    |typing|::type_machine_signature(
+                        @roots.tables,
+                        table,
+                        @roots.parameters,
+                        roots.signatures.items[method.signature_index],
+                        method.symbol,
+                        @mutable surface.types
+                    );
+                    let value: u32 = surface.types.sym_types[id - 1];
+                    surface.requirements[index].machine_type = value;
+                    transition |typed|::is_ok(@surface.types) && |typed|::type_kind(@surface.types.pool, value) == |typed|::TY_KIND_MACHINE {
+                        true -> type_signatures(roots, table, surface, index + 1),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
