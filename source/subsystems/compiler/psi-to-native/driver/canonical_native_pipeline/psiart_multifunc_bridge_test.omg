@@ -2270,3 +2270,342 @@ public machine test_psiart_v4_parallel_phi_swap_and_conditional_edge_args_five_s
     require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.blocks[5].instructions_len == 3u64);
 }
 
+public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_stage_native(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    // Publish a 2-machine PSIART v4 artifact exercising:
+    //   - narrow wrapping u8 addition (normalized via ZEXT 8)
+    //   - narrow u8 bitwise NOT (normalized via ZEXT 8)
+    //   - narrow u8 SHL (shift count masked & 7, result normalized via ZEXT 8)
+    //   - narrow i8 arithmetic SHR (shift count masked & 7, operand sign-extended via SEXT 8)
+    //   - mixed signed/unsigned mathematical comparisons `i8 < u64` (OR with `signed < 0`)
+    //     and `u64 < i8` (AND with `!(signed < 0)`).
+    |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
+    bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
+    let narrow_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::narrow_mixed");
+    let u8_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
+    let i8_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(8u16);
+    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
+    let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+
+    // Machine 2 params: a: u8 (v1), b: u8 (v2), neg: i8 (v3), u: u64 (v4)
+    bufs.publish_input.params[0] = |canonical_publish|::PublishedParameter {
+        value: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u8_ty },
+        is_mutable: false
+    };
+    bufs.publish_input.params[1] = |canonical_publish|::PublishedParameter {
+        value: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u8_ty },
+        is_mutable: false
+    };
+    bufs.publish_input.params[2] = |canonical_publish|::PublishedParameter {
+        value: |scalar_body|::ScalarValue { id: 3u64, scalar_type: i8_ty },
+        is_mutable: false
+    };
+    bufs.publish_input.params[3] = |canonical_publish|::PublishedParameter {
+        value: |scalar_body|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+        is_mutable: false
+    };
+    bufs.publish_input.param_count = 4u64;
+
+    bufs.publish_input.args[0] = 1u64;
+    bufs.publish_input.args[1] = 2u64;
+    bufs.publish_input.args[2] = 3u64;
+    bufs.publish_input.args[3] = 4u64;
+    bufs.publish_input.arg_count = 4u64;
+
+    // Machine 1 (root::main): v1=200u8, v2=100u8, v3=-1i8, v4=1u64, v5=call narrow_mixed(v1,v2,v3,v4)
+    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: u8_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 200u64,
+        ..
+    };
+    bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: u8_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 100u64,
+        ..
+    };
+    bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: i8_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 18446744073709551615u64, // -1i8
+        ..
+    };
+    bufs.publish_input.ops[3] = |scalar_body|::ScalarOperation {
+        id: 4u64,
+        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+        kind: |scalar_body|::INTEGER_CONSTANT,
+        constant: 1u64,
+        ..
+    };
+    bufs.publish_input.ops[4] = |scalar_body|::ScalarOperation {
+        id: 5u64,
+        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: u64_ty },
+        kind: |scalar_body|::SCALAR_CALL,
+        callee: 2u64,
+        argument_count: 4u64,
+        argument_start: 0u64,
+        ..
+    };
+
+    // Machine 2 (root::narrow_mixed) blk 1 ops:
+    //   v5  = a +% b         (u8)
+    //   v6  = ~v5            (u8)
+    //   v7  = v6 <<% b       (u8)
+    //   v10 = neg >>% a      (i8)
+    //   v8  = v10 < u        (i8 < u64 mixed)
+    //   v9  = u < v10        (u64 < i8 mixed)
+    // blk 3 op:
+    //   v11 = widen v7 -> u64
+    bufs.publish_input.ops[5] = |scalar_body|::ScalarOperation {
+        id: 1u64,
+        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: u8_ty },
+        kind: |scalar_body|::WRAPPING_INTEGER_ADD,
+        left: 1u64,
+        right: 2u64,
+        ..
+    };
+    bufs.publish_input.ops[6] = |scalar_body|::ScalarOperation {
+        id: 2u64,
+        result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: u8_ty },
+        kind: |scalar_body|::INTEGER_BITWISE_NOT,
+        left: 5u64,
+        ..
+    };
+    bufs.publish_input.ops[7] = |scalar_body|::ScalarOperation {
+        id: 3u64,
+        result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: u8_ty },
+        kind: |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT,
+        left: 6u64,
+        right: 2u64,
+        ..
+    };
+    bufs.publish_input.ops[8] = |scalar_body|::ScalarOperation {
+        id: 4u64,
+        result: |scalar_body|::ScalarValue { id: 10u64, scalar_type: i8_ty },
+        kind: |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT,
+        left: 3u64,
+        right: 1u64,
+        ..
+    };
+    bufs.publish_input.ops[9] = |scalar_body|::ScalarOperation {
+        id: 5u64,
+        result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: bool_ty },
+        kind: |scalar_body|::INTEGER_LESS_THAN,
+        left: 10u64,
+        right: 4u64,
+        ..
+    };
+    bufs.publish_input.ops[10] = |scalar_body|::ScalarOperation {
+        id: 6u64,
+        result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: bool_ty },
+        kind: |scalar_body|::INTEGER_LESS_THAN,
+        left: 4u64,
+        right: 10u64,
+        ..
+    };
+    bufs.publish_input.ops[11] = |scalar_body|::ScalarOperation {
+        id: 7u64,
+        result: |scalar_body|::ScalarValue { id: 11u64, scalar_type: u64_ty },
+        kind: |scalar_body|::INTEGER_WIDEN,
+        left: 7u64,
+        ..
+    };
+    bufs.publish_input.op_count = 12u64;
+
+    bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 5u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 5u64 }
+    };
+    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 5u64,
+        op_count: 6u64,
+        exit: |scalar_body|::ScalarExit::Conditional {
+            condition: 8u64,
+            when_true: |scalar_body|::ScalarSuccessor {
+                edge: 1u64,
+                target: 2u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            },
+            when_false: |scalar_body|::ScalarSuccessor {
+                edge: 2u64,
+                target: 3u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            }
+        }
+    };
+    bufs.publish_input.blocks.rows[2] = |scalar_body|::ScalarBlock {
+        id: 2u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 11u64,
+        op_count: 0u64,
+        exit: |scalar_body|::ScalarExit::Conditional {
+            condition: 9u64,
+            when_true: |scalar_body|::ScalarSuccessor {
+                edge: 3u64,
+                target: 3u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            },
+            when_false: |scalar_body|::ScalarSuccessor {
+                edge: 4u64,
+                target: 4u64,
+                argument_start: 0u64,
+                argument_count: 0u64
+            }
+        }
+    };
+    bufs.publish_input.blocks.rows[3] = |scalar_body|::ScalarBlock {
+        id: 3u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 11u64,
+        op_count: 1u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 5u64, value: 11u64 }
+    };
+    bufs.publish_input.blocks.rows[4] = |scalar_body|::ScalarBlock {
+        id: 4u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 12u64,
+        op_count: 0u64,
+        exit: |scalar_body|::ScalarExit::Return { edge: 6u64, value: 4u64 }
+    };
+    bufs.publish_input.blocks.count = 5u64;
+
+    let pkg_key: [u8; 32] = [
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8,
+        11u8
+    ];
+    bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
+        package_key: pkg_key,
+        promises: |canonical_publish|::ScalarPromises {
+            termination: true,
+            authored_reaches: false,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 1u64,
+        name_start: main_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.publish_input.machines[1] = |canonical_publish|::PublishedMachineSpec {
+        package_key: pkg_key,
+        promises: |canonical_publish|::ScalarPromises {
+            termination: true,
+            authored_reaches: false,
+            authored_invokes: false,
+            crash_mask: 0u8
+        },
+        id: 2u64,
+        name_start: narrow_name,
+        name_len: 18u64,
+        first_param: 0u64,
+        param_count: 4u64,
+        first_block: 1u64,
+        block_count: 4u64,
+        entry_block: 1u64,
+        result: |scalar_body|::ScalarValue { id: 11u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.publish_input.machine_count = 2u64;
+
+    let pub_ok: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+        @bufs.publish_input,
+        @mutable bufs.publish_scratch,
+        @mutable bufs.psiart_bytes[..]
+    );
+    require_ok(pub_ok.ok && pub_ok.written > 0u64 && pub_ok.written <= 16384u64);
+
+    // 1. Linux x86-64 ELF64: verify narrow normalization + mixed-sign comparison ops and 5-stage emission.
+    let x64_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub_ok.written],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_res.admitted && x64_res.failed_stage == |driver|::STAGE_NONE);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 19u64);
+    require_ok(bufs.bridge_workspace.input_program.operations[6].operation_kind == 21u8
+        && bufs.bridge_workspace.input_program.operations[6].immediate_magnitude == 8u64); // ZEXT 8 after u8 add
+    require_ok(bufs.bridge_workspace.input_program.operations[8].operation_kind == 21u8
+        && bufs.bridge_workspace.input_program.operations[8].immediate_magnitude == 8u64); // ZEXT 8 after u8 bitwise NOT
+    require_ok(bufs.bridge_workspace.input_program.operations[9].operation_kind == 7u8
+        && bufs.bridge_workspace.input_program.operations[9].has_immediate
+        && bufs.bridge_workspace.input_program.operations[9].immediate_magnitude == 7u64); // AND 7 for u8 SHL count
+    require_ok(bufs.bridge_workspace.input_program.operations[11].operation_kind == 21u8
+        && bufs.bridge_workspace.input_program.operations[11].immediate_magnitude == 8u64); // ZEXT 8 after u8 SHL
+    require_ok(bufs.bridge_workspace.input_program.operations[13].operation_kind == 22u8
+        && bufs.bridge_workspace.input_program.operations[13].immediate_magnitude == 8u64); // SEXT 8 before i8 SHR
+    require_ok(bufs.bridge_workspace.input_program.operations[16].operation_kind == 14u8
+        && bufs.bridge_workspace.input_program.operations[16].has_immediate
+        && bufs.bridge_workspace.input_program.operations[16].immediate_magnitude == 0u64); // CMP_LT(0) sign test
+    require_ok(bufs.bridge_workspace.input_program.operations[18].operation_kind == 8u8); // BIT_OR for signed < unsigned
+    require_ok(bufs.bridge_workspace.input_program.operations[23].operation_kind == 7u8); // BIT_AND for unsigned < signed
+
+    // 2. Linux ARM64 ELF64: identical 5-stage emission with native AArch64 logical immediates & CMP #0.
+    let arm_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub_ok.written],
+        |target_profile_mod|::PROFILE_LINUX_ARM64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(arm_res.admitted && arm_res.failed_stage == |driver|::STAGE_NONE);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 19u64);
+}
+

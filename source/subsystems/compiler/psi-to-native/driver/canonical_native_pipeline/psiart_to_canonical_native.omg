@@ -232,40 +232,864 @@ machine lookup_machine_value_raw_scalar_type(
     }
 }
 
-machine lookup_machine_value_scalar_type(
+data ScalarOpEmitOutcome [copy] {
+    ok: bool;
+    next_dest: u64;
+    next_temp_vreg: u64;
+}
+
+data OperandNormOutcome [copy] {
+    ok: bool;
+    vreg: u64;
+    next_dest: u64;
+    next_temp_vreg: u64;
+}
+
+machine failed_scalar_op(
+    dest_cursor: u64,
+    next_temp_vreg: u64
+) -> ScalarOpEmitOutcome {
+    ScalarOpEmitOutcome {
+        ok: false,
+        next_dest: dest_cursor,
+        next_temp_vreg: next_temp_vreg
+    }
+}
+
+machine is_supported_fixed_int(
+    ty: |scalar_body|::ScalarType
+) -> bool {
+    ty.tag == |scalar_body|::unsigned_type(64u16).tag && (ty.width == 8u16 || ty.width == 16u16 || ty.width == 32u16 || ty.width == 64u16)
+}
+
+machine narrow_shift_mask(
+    width: u16
+) -> u64 {
+    match width {
+        8u16 -> 7u64,
+        16u16 -> 15u64,
+        _ -> 31u64
+    }
+}
+
+machine emit_narrow_normalize_op(
+    dest_index: u64,
+    dst_vreg: u64,
+    src_vreg: u64,
+    ty: |scalar_body|::ScalarType,
+    out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
+)
+    requires dest_index < 64u64
+{
+    let ext_op: u8 = match ty.signed {
+        true -> |abstract_ir|::ADMIT_OP_SEXT,
+        false -> |abstract_ir|::ADMIT_OP_ZEXT
+    };
+    let ext_bits: u64 = match ty.width {
+        8u16 -> 8u64,
+        16u16 -> 16u64,
+        _ -> 32u64
+    };
+    out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: ext_op,
+        result_value_id: dst_vreg,
+        left_value_id: src_vreg,
+        immediate_magnitude: ext_bits,
+        result_scalar_type: map_scalar_type(ty),
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        scalar_application_kind: 1u8,
+        carrier_matches_result: true,
+        ..
+    };
+}
+
+machine normalize_operand_if_narrow(
+    value_id: u64,
+    ty: |scalar_body|::ScalarType,
+    dest_cursor: u64,
+    next_temp_vreg: u64,
+    out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> OperandNormOutcome
+    requires dest_cursor <= 64u64
+{
+    match ty.width == 64u16 {
+        true ->
+            OperandNormOutcome {
+                ok: true,
+                vreg: value_id,
+                next_dest: dest_cursor,
+                next_temp_vreg: next_temp_vreg
+            },
+        false ->
+            match dest_cursor < 64u64 && next_temp_vreg < 64u64 {
+                false ->
+                    OperandNormOutcome {
+                        ok: false,
+                        vreg: 0u64,
+                        next_dest: dest_cursor,
+                        next_temp_vreg: next_temp_vreg
+                    },
+                true -> {
+                    emit_narrow_normalize_op(dest_cursor, next_temp_vreg, value_id, ty, out_input);
+                    OperandNormOutcome {
+                        ok: true,
+                        vreg: next_temp_vreg,
+                        next_dest: dest_cursor + 1u64,
+                        next_temp_vreg: next_temp_vreg + 1u64
+                    }
+                }
+            }
+    }
+}
+
+machine lower_arith_scalar_op(
+    op: |scalar_body|::ScalarOperation,
+    dest_cursor: u64,
+    next_temp_vreg: u64,
+    out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> ScalarOpEmitOutcome
+    requires dest_cursor <= 64u64
+{
+    let op_kind: u8 = op.kind;
+    let res_ty: |scalar_body|::ScalarType = op.result.scalar_type;
+    let mapped_result_type: u8 = map_scalar_type(res_ty);
+    let admit_kind: u8 = match op_kind {
+        |scalar_body|::WRAPPING_INTEGER_ADD -> |abstract_ir|::ADMIT_OP_ADD,
+        |scalar_body|::SATURATING_INTEGER_ADD -> |abstract_ir|::ADMIT_OP_ADD,
+        |scalar_body|::WRAPPING_INTEGER_SUBTRACT -> |abstract_ir|::ADMIT_OP_SUB,
+        |scalar_body|::SATURATING_INTEGER_SUBTRACT -> |abstract_ir|::ADMIT_OP_SUB,
+        _ -> |abstract_ir|::ADMIT_OP_MUL
+    };
+    let is_sat: bool = op_kind == |scalar_body|::SATURATING_INTEGER_ADD || op_kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT
+        || op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY;
+    match !is_supported_fixed_int(res_ty) || (is_sat && res_ty.width != 64u16) {
+        true -> failed_scalar_op(dest_cursor, next_temp_vreg),
+        false -> {
+            let ovf_policy: u8 = match is_sat {
+                true -> 2u8,
+                false -> 0u8
+            };
+            match res_ty.width == 64u16 {
+                true ->
+                    match dest_cursor < 64u64 {
+                        false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                        true -> {
+                            out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                                operation_kind: admit_kind,
+                                result_value_id: op.result.id,
+                                left_value_id: op.left,
+                                right_value_id: op.right,
+                                result_scalar_type: mapped_result_type,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                overflow_policy: ovf_policy,
+                                scalar_application_kind: 1u8,
+                                carrier_matches_result: true,
+                                ..
+                            };
+                            ScalarOpEmitOutcome {
+                                ok: true,
+                                next_dest: dest_cursor + 1u64,
+                                next_temp_vreg: next_temp_vreg
+                            }
+                        }
+                    },
+                false ->
+                    match dest_cursor <= 62u64 && next_temp_vreg < 64u64 {
+                        false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                        true -> {
+                            out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                                operation_kind: admit_kind,
+                                result_value_id: next_temp_vreg,
+                                left_value_id: op.left,
+                                right_value_id: op.right,
+                                result_scalar_type: mapped_result_type,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                overflow_policy: 0u8,
+                                scalar_application_kind: 1u8,
+                                carrier_matches_result: true,
+                                ..
+                            };
+                            emit_narrow_normalize_op(dest_cursor + 1u64, op.result.id, next_temp_vreg, res_ty, out_input);
+                            ScalarOpEmitOutcome {
+                                ok: true,
+                                next_dest: dest_cursor + 2u64,
+                                next_temp_vreg: next_temp_vreg + 1u64
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine lower_not_scalar_op(
+    op: |scalar_body|::ScalarOperation,
+    dest_cursor: u64,
+    next_temp_vreg: u64,
+    out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> ScalarOpEmitOutcome
+    requires dest_cursor <= 64u64
+{
+    let res_ty: |scalar_body|::ScalarType = op.result.scalar_type;
+    let mapped_result_type: u8 = map_scalar_type(res_ty);
+    match op.kind == |scalar_body|::BOOLEAN_NOT {
+        true ->
+            match dest_cursor < 64u64 {
+                false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                true -> {
+                    out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_BIT_XOR,
+                        result_value_id: op.result.id,
+                        left_value_id: op.left,
+                        has_immediate: true,
+                        immediate_magnitude: 1u64,
+                        result_scalar_type: mapped_result_type,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        scalar_application_kind: 1u8,
+                        carrier_matches_result: true,
+                        ..
+                    };
+                    ScalarOpEmitOutcome {
+                        ok: true,
+                        next_dest: dest_cursor + 1u64,
+                        next_temp_vreg: next_temp_vreg
+                    }
+                }
+            },
+        false ->
+            match !is_supported_fixed_int(res_ty) {
+                true -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                false ->
+                    match res_ty.width == 64u16 {
+                        true ->
+                            match dest_cursor < 64u64 {
+                                false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                                true -> {
+                                    out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                                        operation_kind: |abstract_ir|::ADMIT_OP_BIT_XOR,
+                                        result_value_id: op.result.id,
+                                        left_value_id: op.left,
+                                        has_immediate: true,
+                                        immediate_magnitude: 18446744073709551615u64,
+                                        result_scalar_type: mapped_result_type,
+                                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                        scalar_application_kind: 1u8,
+                                        carrier_matches_result: true,
+                                        ..
+                                    };
+                                    ScalarOpEmitOutcome {
+                                        ok: true,
+                                        next_dest: dest_cursor + 1u64,
+                                        next_temp_vreg: next_temp_vreg
+                                    }
+                                }
+                            },
+                        false ->
+                            match dest_cursor <= 62u64 && next_temp_vreg < 64u64 {
+                                false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                                true -> {
+                                    out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                                        operation_kind: |abstract_ir|::ADMIT_OP_BIT_XOR,
+                                        result_value_id: next_temp_vreg,
+                                        left_value_id: op.left,
+                                        has_immediate: true,
+                                        immediate_magnitude: 18446744073709551615u64,
+                                        result_scalar_type: mapped_result_type,
+                                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                        scalar_application_kind: 1u8,
+                                        carrier_matches_result: true,
+                                        ..
+                                    };
+                                    emit_narrow_normalize_op(dest_cursor + 1u64, op.result.id, next_temp_vreg, res_ty, out_input);
+                                    ScalarOpEmitOutcome {
+                                        ok: true,
+                                        next_dest: dest_cursor + 2u64,
+                                        next_temp_vreg: next_temp_vreg + 1u64
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine lower_shift_scalar_op(
+    op: |scalar_body|::ScalarOperation,
+    dest_cursor: u64,
+    next_temp_vreg: u64,
+    out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> ScalarOpEmitOutcome
+    requires dest_cursor <= 64u64
+{
+    let res_ty: |scalar_body|::ScalarType = op.result.scalar_type;
+    let mapped_result_type: u8 = map_scalar_type(res_ty);
+    let is_shl: bool = op.kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT;
+    let admit_kind: u8 = match is_shl {
+        true -> |abstract_ir|::ADMIT_OP_SHL,
+        false ->
+            match res_ty.signed {
+                true -> |abstract_ir|::ADMIT_OP_SHR_S,
+                false -> |abstract_ir|::ADMIT_OP_SHR_U
+            }
+    };
+    match !is_supported_fixed_int(res_ty) {
+        true -> failed_scalar_op(dest_cursor, next_temp_vreg),
+        false ->
+            match res_ty.width == 64u16 {
+                true ->
+                    match dest_cursor < 64u64 {
+                        false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                        true -> {
+                            out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                                operation_kind: admit_kind,
+                                result_value_id: op.result.id,
+                                left_value_id: op.left,
+                                right_value_id: op.right,
+                                result_scalar_type: mapped_result_type,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                overflow_policy: 0u8,
+                                scalar_application_kind: 1u8,
+                                carrier_matches_result: true,
+                                ..
+                            };
+                            ScalarOpEmitOutcome {
+                                ok: true,
+                                next_dest: dest_cursor + 1u64,
+                                next_temp_vreg: next_temp_vreg
+                            }
+                        }
+                    },
+                false ->
+                    match dest_cursor <= 61u64 && next_temp_vreg <= 62u64 {
+                        false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                        true -> {
+                            let amt_vreg: u64 = next_temp_vreg;
+                            let tmp_vreg: u64 = next_temp_vreg + 1u64;
+                            let mask: u64 = narrow_shift_mask(res_ty.width);
+                            out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                                operation_kind: |abstract_ir|::ADMIT_OP_BIT_AND,
+                                result_value_id: amt_vreg,
+                                left_value_id: op.right,
+                                has_immediate: true,
+                                immediate_magnitude: mask,
+                                result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                scalar_application_kind: 1u8,
+                                carrier_matches_result: true,
+                                ..
+                            };
+                            match is_shl {
+                                true -> {
+                                    out_input.operations[dest_cursor + 1u64] = |abstract_ir|::AdmittedOpInput {
+                                        operation_kind: |abstract_ir|::ADMIT_OP_SHL,
+                                        result_value_id: tmp_vreg,
+                                        left_value_id: op.left,
+                                        right_value_id: amt_vreg,
+                                        result_scalar_type: mapped_result_type,
+                                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                        overflow_policy: 0u8,
+                                        scalar_application_kind: 1u8,
+                                        carrier_matches_result: true,
+                                        ..
+                                    };
+                                    emit_narrow_normalize_op(dest_cursor + 2u64, op.result.id, tmp_vreg, res_ty, out_input);
+                                },
+                                false -> {
+                                    emit_narrow_normalize_op(dest_cursor + 1u64, tmp_vreg, op.left, res_ty, out_input);
+                                    out_input.operations[dest_cursor + 2u64] = |abstract_ir|::AdmittedOpInput {
+                                        operation_kind: admit_kind,
+                                        result_value_id: op.result.id,
+                                        left_value_id: tmp_vreg,
+                                        right_value_id: amt_vreg,
+                                        result_scalar_type: mapped_result_type,
+                                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                        overflow_policy: 0u8,
+                                        scalar_application_kind: 1u8,
+                                        carrier_matches_result: true,
+                                        ..
+                                    };
+                                }
+                            };
+                            ScalarOpEmitOutcome {
+                                ok: true,
+                                next_dest: dest_cursor + 3u64,
+                                next_temp_vreg: next_temp_vreg + 2u64
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Lower integer and boolean comparisons by mathematical value. Narrow operands
+// are normalized via ZEXT/SEXT first. Mixed signed/unsigned comparisons check
+// whether the signed operand is negative via CMP_LT(..., 0) and combine with
+// an unsigned word comparison (OR when negative makes `<`/`<=` true, AND with
+// `!is_neg` otherwise).
+machine lower_compare_scalar_op(
     blocks_table: @|scalar_body|::ScalarBlocks,
     first_block: u64,
     block_count: u64,
     params: @[|scalar_body|::ScalarValue; 64],
-    param_base: u64,
-    param_count: u64,
+    machine_param_base: u64,
+    machine_param_count: u64,
     ops: @[|scalar_body|::ScalarOperation; 64],
-    op_base: u64,
-    op_count: u64,
-    value_id: u64
-) -> u8
+    machine_op_base: u64,
+    machine_op_count: u64,
+    op: |scalar_body|::ScalarOperation,
+    dest_cursor: u64,
+    next_temp_vreg: u64,
+    out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> ScalarOpEmitOutcome
     requires first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && param_base <= 64u64
-        && param_count <= 64u64 - param_base
-        && op_base <= 64u64
-        && op_count <= 64u64 - op_base
+        && machine_param_base <= 64u64
+        && machine_param_count <= 64u64 - machine_param_base
+        && machine_op_base <= 64u64
+        && machine_op_count <= 64u64 - machine_op_base
+        && dest_cursor <= 64u64
 {
-    let raw: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
-        blocks_table,
-        first_block,
-        block_count,
-        params,
-        param_base,
-        param_count,
-        ops,
-        op_base,
-        op_count,
-        value_id
-    );
-    match raw.found {
-        true -> map_scalar_type(raw.scalar_type),
-        false -> |abstract_ir|::SCALAR_TYPE_U64
+    let op_kind: u8 = op.kind;
+    let admit_kind: u8 = match op_kind {
+        |scalar_body|::INTEGER_LESS_THAN -> |abstract_ir|::ADMIT_OP_CMP_LT,
+        |scalar_body|::INTEGER_LESS_OR_EQUAL -> |abstract_ir|::ADMIT_OP_CMP_LE,
+        _ -> |abstract_ir|::ADMIT_OP_CMP_EQ
+    };
+    match op_kind == |scalar_body|::BOOLEAN_EQUAL {
+        true ->
+            match dest_cursor < 64u64 {
+                false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                true -> {
+                    out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_CMP_EQ,
+                        result_value_id: op.result.id,
+                        left_value_id: op.left,
+                        right_value_id: op.right,
+                        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                        register_class: |abstract_ir|::REG_CLASS_FLAGS,
+                        scalar_application_kind: 1u8,
+                        carrier_matches_result: true,
+                        ..
+                    };
+                    ScalarOpEmitOutcome {
+                        ok: true,
+                        next_dest: dest_cursor + 1u64,
+                        next_temp_vreg: next_temp_vreg
+                    }
+                }
+            },
+        false -> {
+            let left_raw: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
+                blocks_table,
+                first_block,
+                block_count,
+                params,
+                machine_param_base,
+                machine_param_count,
+                ops,
+                machine_op_base,
+                machine_op_count,
+                op.left
+            );
+            let right_raw: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
+                blocks_table,
+                first_block,
+                block_count,
+                params,
+                machine_param_base,
+                machine_param_count,
+                ops,
+                machine_op_base,
+                machine_op_count,
+                op.right
+            );
+            match left_raw.found && right_raw.found && is_supported_fixed_int(left_raw.scalar_type) && is_supported_fixed_int(right_raw.scalar_type) {
+                false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                true -> {
+                    let left_norm: OperandNormOutcome = normalize_operand_if_narrow(
+                        op.left,
+                        left_raw.scalar_type,
+                        dest_cursor,
+                        next_temp_vreg,
+                        out_input
+                    );
+                    match left_norm.ok && left_norm.next_dest <= 64u64 {
+                        false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                        true -> {
+                            let right_norm: OperandNormOutcome = normalize_operand_if_narrow(
+                                op.right,
+                                right_raw.scalar_type,
+                                left_norm.next_dest,
+                                left_norm.next_temp_vreg,
+                                out_input
+                            );
+                            match right_norm.ok && right_norm.next_dest <= 64u64 {
+                                false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                                true -> {
+                                    let cur_dest: u64 = right_norm.next_dest;
+                                    let cur_temp: u64 = right_norm.next_temp_vreg;
+                                    let lhs_vreg: u64 = left_norm.vreg;
+                                    let rhs_vreg: u64 = right_norm.vreg;
+                                    let left_signed: bool = left_raw.scalar_type.signed;
+                                    let right_signed: bool = right_raw.scalar_type.signed;
+                                    match left_signed == right_signed {
+                                        true ->
+                                            match cur_dest < 64u64 {
+                                                false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                                                true -> {
+                                                    let cmp_ty: u8 = match left_signed {
+                                                        true -> |abstract_ir|::SCALAR_TYPE_I64,
+                                                        false -> |abstract_ir|::SCALAR_TYPE_U64
+                                                    };
+                                                    out_input.operations[cur_dest] = |abstract_ir|::AdmittedOpInput {
+                                                        operation_kind: admit_kind,
+                                                        result_value_id: op.result.id,
+                                                        left_value_id: lhs_vreg,
+                                                        right_value_id: rhs_vreg,
+                                                        result_scalar_type: cmp_ty,
+                                                        register_class: |abstract_ir|::REG_CLASS_FLAGS,
+                                                        scalar_application_kind: 1u8,
+                                                        carrier_matches_result: true,
+                                                        ..
+                                                    };
+                                                    ScalarOpEmitOutcome {
+                                                        ok: true,
+                                                        next_dest: cur_dest + 1u64,
+                                                        next_temp_vreg: cur_temp
+                                                    }
+                                                }
+                                            },
+                                        false -> {
+                                            let signed_vreg: u64 = match left_signed {
+                                                true -> lhs_vreg,
+                                                false -> rhs_vreg
+                                            };
+                                            let neg_wins: bool = left_signed && op_kind != |scalar_body|::INTEGER_EQUAL;
+                                            match neg_wins {
+                                                true ->
+                                                    match cur_dest <= 61u64 && cur_temp <= 62u64 {
+                                                        false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                                                        true -> {
+                                                            let is_neg_vreg: u64 = cur_temp;
+                                                            let ucmp_vreg: u64 = cur_temp + 1u64;
+                                                            out_input.operations[cur_dest] = |abstract_ir|::AdmittedOpInput {
+                                                                operation_kind: |abstract_ir|::ADMIT_OP_CMP_LT,
+                                                                result_value_id: is_neg_vreg,
+                                                                left_value_id: signed_vreg,
+                                                                has_immediate: true,
+                                                                immediate_magnitude: 0u64,
+                                                                result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
+                                                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                                                scalar_application_kind: 1u8,
+                                                                carrier_matches_result: true,
+                                                                ..
+                                                            };
+                                                            out_input.operations[cur_dest + 1u64] = |abstract_ir|::AdmittedOpInput {
+                                                                operation_kind: admit_kind,
+                                                                result_value_id: ucmp_vreg,
+                                                                left_value_id: lhs_vreg,
+                                                                right_value_id: rhs_vreg,
+                                                                result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                                                scalar_application_kind: 1u8,
+                                                                carrier_matches_result: true,
+                                                                ..
+                                                            };
+                                                            out_input.operations[cur_dest + 2u64] = |abstract_ir|::AdmittedOpInput {
+                                                                operation_kind: |abstract_ir|::ADMIT_OP_BIT_OR,
+                                                                result_value_id: op.result.id,
+                                                                left_value_id: is_neg_vreg,
+                                                                right_value_id: ucmp_vreg,
+                                                                result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                                                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                                                scalar_application_kind: 1u8,
+                                                                carrier_matches_result: true,
+                                                                ..
+                                                            };
+                                                            ScalarOpEmitOutcome {
+                                                                ok: true,
+                                                                next_dest: cur_dest + 3u64,
+                                                                next_temp_vreg: cur_temp + 2u64
+                                                            }
+                                                        }
+                                                    },
+                                                false ->
+                                                    match cur_dest <= 60u64 && cur_temp <= 61u64 {
+                                                        false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                                                        true -> {
+                                                            let is_neg_vreg: u64 = cur_temp;
+                                                            let nonneg_vreg: u64 = cur_temp + 1u64;
+                                                            let ucmp_vreg: u64 = cur_temp + 2u64;
+                                                            out_input.operations[cur_dest] = |abstract_ir|::AdmittedOpInput {
+                                                                operation_kind: |abstract_ir|::ADMIT_OP_CMP_LT,
+                                                                result_value_id: is_neg_vreg,
+                                                                left_value_id: signed_vreg,
+                                                                has_immediate: true,
+                                                                immediate_magnitude: 0u64,
+                                                                result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
+                                                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                                                scalar_application_kind: 1u8,
+                                                                carrier_matches_result: true,
+                                                                ..
+                                                            };
+                                                            out_input.operations[cur_dest + 1u64] = |abstract_ir|::AdmittedOpInput {
+                                                                operation_kind: |abstract_ir|::ADMIT_OP_BIT_XOR,
+                                                                result_value_id: nonneg_vreg,
+                                                                left_value_id: is_neg_vreg,
+                                                                has_immediate: true,
+                                                                immediate_magnitude: 1u64,
+                                                                result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                                                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                                                scalar_application_kind: 1u8,
+                                                                carrier_matches_result: true,
+                                                                ..
+                                                            };
+                                                            out_input.operations[cur_dest + 2u64] = |abstract_ir|::AdmittedOpInput {
+                                                                operation_kind: admit_kind,
+                                                                result_value_id: ucmp_vreg,
+                                                                left_value_id: lhs_vreg,
+                                                                right_value_id: rhs_vreg,
+                                                                result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+                                                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                                                scalar_application_kind: 1u8,
+                                                                carrier_matches_result: true,
+                                                                ..
+                                                            };
+                                                            out_input.operations[cur_dest + 3u64] = |abstract_ir|::AdmittedOpInput {
+                                                                operation_kind: |abstract_ir|::ADMIT_OP_BIT_AND,
+                                                                result_value_id: op.result.id,
+                                                                left_value_id: nonneg_vreg,
+                                                                right_value_id: ucmp_vreg,
+                                                                result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+                                                                register_class: |abstract_ir|::REG_CLASS_GPR64,
+                                                                scalar_application_kind: 1u8,
+                                                                carrier_matches_result: true,
+                                                                ..
+                                                            };
+                                                            ScalarOpEmitOutcome {
+                                                                ok: true,
+                                                                next_dest: cur_dest + 4u64,
+                                                                next_temp_vreg: cur_temp + 3u64
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lower_one_scalar_op(
+    blocks_table: @|scalar_body|::ScalarBlocks,
+    first_block: u64,
+    block_count: u64,
+    params: @[|scalar_body|::ScalarValue; 64],
+    machine_param_base: u64,
+    machine_param_count: u64,
+    ops: @[|scalar_body|::ScalarOperation; 64],
+    machine_op_base: u64,
+    machine_op_count: u64,
+    arguments: @[u64; 64],
+    op: |scalar_body|::ScalarOperation,
+    dest_cursor: u64,
+    next_temp_vreg: u64,
+    out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
+) -> ScalarOpEmitOutcome
+    requires first_block <= |scalar_body|::MAX_BLOCKS
+        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
+        && machine_param_base <= 64u64
+        && machine_param_count <= 64u64 - machine_param_base
+        && machine_op_base <= 64u64
+        && machine_op_count <= 64u64 - machine_op_base
+        && dest_cursor <= 64u64
+{
+    let op_kind: u8 = op.kind;
+    let mapped_result_type: u8 = map_scalar_type(op.result.scalar_type);
+    match {
+        op_kind == |scalar_body|::INTEGER_CONSTANT || op_kind == |scalar_body|::BOOLEAN_CONSTANT ->
+            match dest_cursor < 64u64 {
+                false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                true -> {
+                    out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+                        result_value_id: op.result.id,
+                        result_scalar_type: mapped_result_type,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        has_immediate: true,
+                        immediate_magnitude: op.constant,
+                        scalar_application_kind: 1u8,
+                        carrier_matches_result: true,
+                        ..
+                    };
+                    ScalarOpEmitOutcome {
+                        ok: true,
+                        next_dest: dest_cursor + 1u64,
+                        next_temp_vreg: next_temp_vreg
+                    }
+                }
+            },
+        op_kind == |scalar_body|::WRAPPING_INTEGER_ADD || op_kind == |scalar_body|::WRAPPING_INTEGER_SUBTRACT || op_kind == |scalar_body|::WRAPPING_INTEGER_MULTIPLY
+                || op_kind == |scalar_body|::SATURATING_INTEGER_ADD || op_kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT
+                || op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY ->
+            lower_arith_scalar_op(op, dest_cursor, next_temp_vreg, out_input),
+        op_kind == |scalar_body|::BOOLEAN_NOT || op_kind == |scalar_body|::INTEGER_BITWISE_NOT ->
+            lower_not_scalar_op(op, dest_cursor, next_temp_vreg, out_input),
+        op_kind == |scalar_body|::INTEGER_WIDEN -> {
+            let src_lookup: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
+                blocks_table,
+                first_block,
+                block_count,
+                params,
+                machine_param_base,
+                machine_param_count,
+                ops,
+                machine_op_base,
+                machine_op_count,
+                op.left
+            );
+            let src_ty: |scalar_body|::ScalarType = src_lookup.scalar_type;
+            let dst_ty: |scalar_body|::ScalarType = op.result.scalar_type;
+            let sign_ok: bool = !src_ty.signed || dst_ty.signed;
+            let widen_ok: bool = dest_cursor < 64u64 && src_lookup.found && is_supported_fixed_int(src_ty) && is_supported_fixed_int(dst_ty)
+                && dst_ty.width >= src_ty.width && sign_ok;
+            match widen_ok {
+                false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                true -> {
+                    let widen_op: u8 = match {
+                        src_ty.width == 64u16 -> |abstract_ir|::ADMIT_OP_COPY_VALUE,
+                        src_ty.signed -> |abstract_ir|::ADMIT_OP_SEXT,
+                        _ -> |abstract_ir|::ADMIT_OP_ZEXT
+                    };
+                    let ext_bits: u64 = match src_ty.width == 64u16 {
+                        true -> 0u64,
+                        false -> src_ty.width as u64
+                    };
+                    out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: widen_op,
+                        result_value_id: op.result.id,
+                        left_value_id: op.left,
+                        immediate_magnitude: ext_bits,
+                        result_scalar_type: mapped_result_type,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        scalar_application_kind: 1u8,
+                        carrier_matches_result: true,
+                        ..
+                    };
+                    ScalarOpEmitOutcome {
+                        ok: true,
+                        next_dest: dest_cursor + 1u64,
+                        next_temp_vreg: next_temp_vreg
+                    }
+                }
+            }
+        },
+        op_kind == |scalar_body|::INTEGER_BITWISE_AND || op_kind == |scalar_body|::INTEGER_BITWISE_OR || op_kind == |scalar_body|::INTEGER_BITWISE_XOR ->
+            match dest_cursor < 64u64 {
+                false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                true -> {
+                    let admit_kind: u8 = match op_kind {
+                        |scalar_body|::INTEGER_BITWISE_AND -> |abstract_ir|::ADMIT_OP_BIT_AND,
+                        |scalar_body|::INTEGER_BITWISE_OR -> |abstract_ir|::ADMIT_OP_BIT_OR,
+                        _ -> |abstract_ir|::ADMIT_OP_BIT_XOR
+                    };
+                    out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: admit_kind,
+                        result_value_id: op.result.id,
+                        left_value_id: op.left,
+                        right_value_id: op.right,
+                        result_scalar_type: mapped_result_type,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        scalar_application_kind: 1u8,
+                        carrier_matches_result: true,
+                        ..
+                    };
+                    ScalarOpEmitOutcome {
+                        ok: true,
+                        next_dest: dest_cursor + 1u64,
+                        next_temp_vreg: next_temp_vreg
+                    }
+                }
+            },
+        op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT || op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT ->
+            lower_shift_scalar_op(op, dest_cursor, next_temp_vreg, out_input),
+        op_kind == |scalar_body|::INTEGER_EQUAL || op_kind == |scalar_body|::BOOLEAN_EQUAL || op_kind == |scalar_body|::INTEGER_LESS_THAN
+                || op_kind == |scalar_body|::INTEGER_LESS_OR_EQUAL ->
+            lower_compare_scalar_op(
+                blocks_table,
+                first_block,
+                block_count,
+                params,
+                machine_param_base,
+                machine_param_count,
+                ops,
+                machine_op_base,
+                machine_op_count,
+                op,
+                dest_cursor,
+                next_temp_vreg,
+                out_input
+            ),
+        op_kind == |scalar_body|::SCALAR_CALL || op_kind == |scalar_body|::UNIT_CALL -> {
+            let arg_start: u64 = op.argument_start;
+            let arg_count: u64 = op.argument_count;
+            match dest_cursor < 64u64 && arg_count <= 4u64 && arg_start <= 64u64 && arg_count <= 64u64 - arg_start {
+                false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                true -> {
+                    let arg0: u64 = match arg_count > 0u64 && arg_start < 64u64 {
+                        true -> arguments[arg_start],
+                        false -> 0u64
+                    };
+                    let arg1: u64 = match arg_count > 1u64 && arg_start < 63u64 {
+                        true -> arguments[arg_start + 1u64],
+                        false -> 0u64
+                    };
+                    let arg2: u64 = match arg_count > 2u64 && arg_start < 62u64 {
+                        true -> arguments[arg_start + 2u64],
+                        false -> 0u64
+                    };
+                    let arg3: u64 = match arg_count > 3u64 && arg_start < 61u64 {
+                        true -> arguments[arg_start + 3u64],
+                        false -> 0u64
+                    };
+                    let res_id: u64 = match op_kind == |scalar_body|::SCALAR_CALL {
+                        true -> op.result.id,
+                        false -> 0u64
+                    };
+                    let res_ty: u8 = match op_kind == |scalar_body|::SCALAR_CALL {
+                        true -> mapped_result_type,
+                        false -> |abstract_ir|::SCALAR_TYPE_UNIT
+                    };
+                    out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
+                        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+                        result_value_id: res_id,
+                        result_scalar_type: res_ty,
+                        register_class: |abstract_ir|::REG_CLASS_GPR64,
+                        call_target_id: op.callee,
+                        call_arg_count: arg_count,
+                        call_arg_0: arg0,
+                        call_arg_1: arg1,
+                        call_arg_2: arg2,
+                        call_arg_3: arg3,
+                        scalar_application_kind: 1u8,
+                        carrier_matches_result: true,
+                        ..
+                    };
+                    ScalarOpEmitOutcome {
+                        ok: true,
+                        next_dest: dest_cursor + 1u64,
+                        next_temp_vreg: next_temp_vreg
+                    }
+                }
+            }
+        },
+        _ -> failed_scalar_op(dest_cursor, next_temp_vreg)
     }
 }
 
@@ -281,11 +1105,12 @@ machine translate_scalar_ops(
     machine_op_count: u64,
     arguments: @[u64; 64],
     op_start: u64,
-    dest_start: u64,
+    dest_cursor: u64,
     offset: u64,
     count: u64,
+    next_temp_vreg: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
-) -> bool
+) -> ScalarOpEmitOutcome
     requires first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
         && machine_param_base <= 64u64
@@ -296,261 +1121,37 @@ machine translate_scalar_ops(
         && count <= 64u64
         && op_start <= 64u64
         && count <= 64u64 - op_start
-        && dest_start <= 64u64
-        && count <= 64u64 - dest_start
+        && dest_cursor <= 64u64
     terminates by count - offset
 {
     transition offset < count {
-        false -> true,
+        false ->
+            ScalarOpEmitOutcome {
+                ok: true,
+                next_dest: dest_cursor,
+                next_temp_vreg: next_temp_vreg
+            },
         true -> {
             let op: |scalar_body|::ScalarOperation = ops[op_start + offset];
-            let op_kind: u8 = op.kind;
-            let dest_index: u64 = dest_start + offset;
-            let mapped_result_type: u8 = map_scalar_type(op.result.scalar_type);
-            let mapped_ok: bool = match {
-                op_kind == |scalar_body|::INTEGER_CONSTANT || op_kind == |scalar_body|::BOOLEAN_CONSTANT -> {
-                    out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
-                        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
-                        result_value_id: op.result.id,
-                        result_scalar_type: mapped_result_type,
-                        register_class: |abstract_ir|::REG_CLASS_GPR64,
-                        has_immediate: true,
-                        immediate_magnitude: op.constant,
-                        scalar_application_kind: 1u8,
-                        carrier_matches_result: true,
-                        ..
-                    };
-                    true
-                },
-                op_kind == |scalar_body|::WRAPPING_INTEGER_ADD || op_kind == |scalar_body|::WRAPPING_INTEGER_SUBTRACT || op_kind == |scalar_body|::WRAPPING_INTEGER_MULTIPLY || op_kind == |scalar_body|::SATURATING_INTEGER_ADD || op_kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT || op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY -> {
-                    let admit_kind: u8 = match op_kind {
-                        |scalar_body|::WRAPPING_INTEGER_ADD -> |abstract_ir|::ADMIT_OP_ADD,
-                        |scalar_body|::SATURATING_INTEGER_ADD -> |abstract_ir|::ADMIT_OP_ADD,
-                        |scalar_body|::WRAPPING_INTEGER_SUBTRACT -> |abstract_ir|::ADMIT_OP_SUB,
-                        |scalar_body|::SATURATING_INTEGER_SUBTRACT -> |abstract_ir|::ADMIT_OP_SUB,
-                        _ -> |abstract_ir|::ADMIT_OP_MUL
-                    };
-                    let is_sat: bool = op_kind == |scalar_body|::SATURATING_INTEGER_ADD || op_kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT
-                        || op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY;
-                    match is_sat && op.result.scalar_type.width != 64u16 {
-                        true -> false,
-                        false -> {
-                            let ovf_policy: u8 = match is_sat {
-                                true -> 2u8,
-                                false -> 0u8
-                            };
-                            out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
-                                operation_kind: admit_kind,
-                                result_value_id: op.result.id,
-                                left_value_id: op.left,
-                                right_value_id: op.right,
-                                result_scalar_type: mapped_result_type,
-                                register_class: |abstract_ir|::REG_CLASS_GPR64,
-                                overflow_policy: ovf_policy,
-                                scalar_application_kind: 1u8,
-                                carrier_matches_result: true,
-                                ..
-                            };
-                            true
-                        }
-                    }
-                },
-                op_kind == |scalar_body|::BOOLEAN_NOT || op_kind == |scalar_body|::INTEGER_BITWISE_NOT -> {
-                    let mask_imm: u64 = match op_kind == |scalar_body|::BOOLEAN_NOT {
-                        true -> 1u64,
-                        false -> 18446744073709551615u64
-                    };
-                    out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
-                        operation_kind: |abstract_ir|::ADMIT_OP_BIT_XOR,
-                        result_value_id: op.result.id,
-                        left_value_id: op.left,
-                        has_immediate: true,
-                        immediate_magnitude: mask_imm,
-                        result_scalar_type: mapped_result_type,
-                        register_class: |abstract_ir|::REG_CLASS_GPR64,
-                        scalar_application_kind: 1u8,
-                        carrier_matches_result: true,
-                        ..
-                    };
-                    true
-                },
-                op_kind == |scalar_body|::INTEGER_WIDEN -> {
-                    let src_lookup: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
-                        blocks_table,
-                        first_block,
-                        block_count,
-                        params,
-                        machine_param_base,
-                        machine_param_count,
-                        ops,
-                        machine_op_base,
-                        machine_op_count,
-                        op.left
-                    );
-                    let int_tag: u8 = |scalar_body|::unsigned_type(64u16).tag;
-                    let src_ty: |scalar_body|::ScalarType = src_lookup.scalar_type;
-                    let dst_ty: |scalar_body|::ScalarType = op.result.scalar_type;
-                    let src_w_ok: bool = src_ty.width == 8u16 || src_ty.width == 16u16 || src_ty.width == 32u16 || src_ty.width == 64u16;
-                    let sign_ok: bool = !src_ty.signed || dst_ty.signed;
-                    let widen_ok: bool = src_lookup.found && src_ty.tag == int_tag && dst_ty.tag == int_tag && src_w_ok && dst_ty.width >= src_ty.width && sign_ok;
-                    match widen_ok {
-                        false -> false,
-                        true -> {
-                            let widen_op: u8 = match {
-                                src_ty.width == 64u16 -> |abstract_ir|::ADMIT_OP_COPY_VALUE,
-                                src_ty.signed -> |abstract_ir|::ADMIT_OP_SEXT,
-                                _ -> |abstract_ir|::ADMIT_OP_ZEXT
-                            };
-                            let ext_bits: u64 = match src_ty.width == 64u16 {
-                                true -> 0u64,
-                                false -> src_ty.width as u64
-                            };
-                            out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
-                                operation_kind: widen_op,
-                                result_value_id: op.result.id,
-                                left_value_id: op.left,
-                                immediate_magnitude: ext_bits,
-                                result_scalar_type: mapped_result_type,
-                                register_class: |abstract_ir|::REG_CLASS_GPR64,
-                                scalar_application_kind: 1u8,
-                                carrier_matches_result: true,
-                                ..
-                            };
-                            true
-                        }
-                    }
-                },
-                op_kind == |scalar_body|::INTEGER_BITWISE_AND || op_kind == |scalar_body|::INTEGER_BITWISE_OR || op_kind == |scalar_body|::INTEGER_BITWISE_XOR -> {
-                    let admit_kind: u8 = match op_kind {
-                        |scalar_body|::INTEGER_BITWISE_AND -> |abstract_ir|::ADMIT_OP_BIT_AND,
-                        |scalar_body|::INTEGER_BITWISE_OR -> |abstract_ir|::ADMIT_OP_BIT_OR,
-                        _ -> |abstract_ir|::ADMIT_OP_BIT_XOR
-                    };
-                    out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
-                        operation_kind: admit_kind,
-                        result_value_id: op.result.id,
-                        left_value_id: op.left,
-                        right_value_id: op.right,
-                        result_scalar_type: mapped_result_type,
-                        register_class: |abstract_ir|::REG_CLASS_GPR64,
-                        scalar_application_kind: 1u8,
-                        carrier_matches_result: true,
-                        ..
-                    };
-                    true
-                },
-                op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT || op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT -> {
-                    let admit_kind: u8 = match op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT {
-                        true -> |abstract_ir|::ADMIT_OP_SHL,
-                        false ->
-                            match op.result.scalar_type.signed {
-                                true -> |abstract_ir|::ADMIT_OP_SHR_S,
-                                false -> |abstract_ir|::ADMIT_OP_SHR_U
-                            }
-                    };
-                    out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
-                        operation_kind: admit_kind,
-                        result_value_id: op.result.id,
-                        left_value_id: op.left,
-                        right_value_id: op.right,
-                        result_scalar_type: mapped_result_type,
-                        register_class: |abstract_ir|::REG_CLASS_GPR64,
-                        overflow_policy: 0u8,
-                        scalar_application_kind: 1u8,
-                        carrier_matches_result: true,
-                        ..
-                    };
-                    true
-                },
-                op_kind == |scalar_body|::INTEGER_EQUAL || op_kind == |scalar_body|::BOOLEAN_EQUAL || op_kind == |scalar_body|::INTEGER_LESS_THAN || op_kind == |scalar_body|::INTEGER_LESS_OR_EQUAL -> {
-                    let admit_kind: u8 = match op_kind {
-                        |scalar_body|::INTEGER_LESS_THAN -> |abstract_ir|::ADMIT_OP_CMP_LT,
-                        |scalar_body|::INTEGER_LESS_OR_EQUAL -> |abstract_ir|::ADMIT_OP_CMP_LE,
-                        _ -> |abstract_ir|::ADMIT_OP_CMP_EQ
-                    };
-                    let cmp_scalar_type: u8 = match op_kind == |scalar_body|::BOOLEAN_EQUAL {
-                        true -> |abstract_ir|::SCALAR_TYPE_BOOL,
-                        false ->
-                            lookup_machine_value_scalar_type(
-                                blocks_table,
-                                first_block,
-                                block_count,
-                                params,
-                                machine_param_base,
-                                machine_param_count,
-                                ops,
-                                machine_op_base,
-                                machine_op_count,
-                                op.left
-                            )
-                    };
-                    out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
-                        operation_kind: admit_kind,
-                        result_value_id: op.result.id,
-                        left_value_id: op.left,
-                        right_value_id: op.right,
-                        result_scalar_type: cmp_scalar_type,
-                        register_class: |abstract_ir|::REG_CLASS_FLAGS,
-                        scalar_application_kind: 1u8,
-                        carrier_matches_result: true,
-                        ..
-                    };
-                    true
-                },
-                op_kind == |scalar_body|::SCALAR_CALL || op_kind == |scalar_body|::UNIT_CALL -> {
-                    let arg_start: u64 = op.argument_start;
-                    let arg_count: u64 = op.argument_count;
-                    match arg_count <= 4u64 && arg_start <= 64u64 && arg_count <= 64u64 - arg_start {
-                        false -> false,
-                        true -> {
-                            let arg0: u64 = match arg_count > 0u64 && arg_start < 64u64 {
-                                true -> arguments[arg_start],
-                                false -> 0u64
-                            };
-                            let arg1: u64 = match arg_count > 1u64 && arg_start < 63u64 {
-                                true -> arguments[arg_start + 1u64],
-                                false -> 0u64
-                            };
-                            let arg2: u64 = match arg_count > 2u64 && arg_start < 62u64 {
-                                true -> arguments[arg_start + 2u64],
-                                false -> 0u64
-                            };
-                            let arg3: u64 = match arg_count > 3u64 && arg_start < 61u64 {
-                                true -> arguments[arg_start + 3u64],
-                                false -> 0u64
-                            };
-                            let res_id: u64 = match op_kind == |scalar_body|::SCALAR_CALL {
-                                true -> op.result.id,
-                                false -> 0u64
-                            };
-                            let res_ty: u8 = match op_kind == |scalar_body|::SCALAR_CALL {
-                                true -> mapped_result_type,
-                                false -> |abstract_ir|::SCALAR_TYPE_UNIT
-                            };
-                            out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
-                                operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
-                                result_value_id: res_id,
-                                result_scalar_type: res_ty,
-                                register_class: |abstract_ir|::REG_CLASS_GPR64,
-                                call_target_id: op.callee,
-                                call_arg_count: arg_count,
-                                call_arg_0: arg0,
-                                call_arg_1: arg1,
-                                call_arg_2: arg2,
-                                call_arg_3: arg3,
-                                scalar_application_kind: 1u8,
-                                carrier_matches_result: true,
-                                ..
-                            };
-                            true
-                        }
-                    }
-                },
-                _ -> false
-            };
-            transition !mapped_ok {
-                true -> false,
-                false ->
+            let step: ScalarOpEmitOutcome = lower_one_scalar_op(
+                blocks_table,
+                first_block,
+                block_count,
+                params,
+                machine_param_base,
+                machine_param_count,
+                ops,
+                machine_op_base,
+                machine_op_count,
+                arguments,
+                op,
+                dest_cursor,
+                next_temp_vreg,
+                out_input
+            );
+            transition step.ok && step.next_dest >= dest_cursor && step.next_dest <= 64u64 {
+                false -> failed_scalar_op(dest_cursor, next_temp_vreg),
+                true ->
                     translate_scalar_ops(
                         blocks_table,
                         first_block,
@@ -563,9 +1164,10 @@ machine translate_scalar_ops(
                         machine_op_count,
                         arguments,
                         op_start,
-                        dest_start,
+                        step.next_dest,
                         offset + 1u64,
                         count,
+                        step.next_temp_vreg,
                         out_input
                     )
             }
@@ -1400,7 +2002,7 @@ machine translate_blocks(
                     },
                 false -> {
                     let op_start: u64 = machine_op_base + local_op_start;
-                    let ops_ok: bool = translate_scalar_ops(
+                    let ops_out: ScalarOpEmitOutcome = translate_scalar_ops(
                         blocks_table,
                         first_block,
                         block_count,
@@ -1415,9 +2017,10 @@ machine translate_blocks(
                         op_cursor,
                         0u64,
                         op_count,
+                        next_temp_vreg,
                         out_input
                     );
-                    transition !ops_ok {
+                    transition !ops_out.ok || ops_out.next_dest < op_cursor || ops_out.next_dest > 64u64 {
                         true ->
                             BlockTranslationStatus {
                                 ok: false,
@@ -1427,7 +2030,8 @@ machine translate_blocks(
                                 total_ops: op_cursor
                             },
                         false -> {
-                            let post_op_cursor: u64 = op_cursor + op_count;
+                            let post_op_cursor: u64 = ops_out.next_dest;
+                            let emitted_body_ops: u64 = post_op_cursor - op_cursor;
                             let lowered_exit: ExitLowerOutcome = lower_block_exit(
                                 blocks_table,
                                 first_block,
@@ -1437,11 +2041,11 @@ machine translate_blocks(
                                 dest_block_cursor + 1u64,
                                 post_op_cursor,
                                 next_block_id,
-                                next_temp_vreg,
+                                ops_out.next_temp_vreg,
                                 out_input
                             );
                             transition !lowered_exit.ok || lowered_exit.term_kind == 0u8
-                                    || lowered_exit.extra_copy_ops > 64u64 - op_count
+                                    || lowered_exit.extra_copy_ops > 64u64 - emitted_body_ops
                                     || lowered_exit.next_block_cursor > |abstract_ir|::MAX_ABSTRACT_BLOCKS
                                     || lowered_exit.next_op_cursor > 64u64 {
                                 true ->
@@ -1458,7 +2062,7 @@ machine translate_blocks(
                                         scalar_param_count: 0u64,
                                         structural_param_count: 0u64,
                                         operations_start: op_cursor,
-                                        operations_len: op_count + lowered_exit.extra_copy_ops,
+                                        operations_len: emitted_body_ops + lowered_exit.extra_copy_ops,
                                         terminator_kind: lowered_exit.term_kind,
                                         terminator_value_id: lowered_exit.term_val,
                                         terminator_return_kind: lowered_exit.term_ret_kind,
