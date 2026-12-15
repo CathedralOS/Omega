@@ -1,0 +1,144 @@
+use engine_test.omg as engine;
+use storage.omg;
+use values.omg as vals;
+
+public trait InitialScalarFieldTests {
+    machine run(
+        bufs: @mutable |engine|::EngineTestBufs
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine stage(
+    vm: @mutable |storage|::InterpreterState,
+    type_id: u64
+) -> u64 {
+    let root: u64 = |storage|::fresh_root_id(vm);
+    vm.tmp_places[0] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
+        root_id: root,
+        type_id: type_id,
+        path: |storage|::empty_path(),
+        ..
+    };
+    root
+}
+
+// Match the activation proof default. Both records declare field 4, but
+// only the child selected by identity 8 owns the requested scalar.
+public machine test_nested_policy_uses_field_id_only_on_its_parent(
+    bufs: @mutable |engine|::EngineTestBufs
+)
+    satisfies InitialScalarFieldTests::run
+    terminates?
+    crashes? Trap
+{
+    let root: u64 = stage(@mutable bufs.vm, 3);
+    let zeroed: [bool; 1] = [true];
+    let layout: |storage|::ScalarViewLayout = |storage|::plain_layout();
+    check(|storage|::register_field_map(@mutable bufs.vm, 3, 4, 7, 0, layout));
+    bufs.vm.field_zeros[0] = |vals|::bool_val(false);
+    check(|storage|::register_field_map(@mutable bufs.vm, 3, 6, 8, 2, layout));
+    check(|storage|::register_field_map(@mutable bufs.vm, 2, 4, 5, 0, layout));
+    bufs.vm.field_zeros[2] = |vals|::u64_val(0);
+    let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 8);
+    let leaf: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, 5);
+    mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride {
+        argument_index: 0,
+        parent: parent,
+        field_id: 4,
+        value: |vals|::u64_val(64)
+    };
+    check(|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    let supplied: |storage|::ScalarLookupResult = |storage|::cell_get(@bufs.vm, root, leaf);
+    check(supplied.found && supplied.val.lo == 64 && bufs.vm.cell_count == 1);
+    input.value = |vals|::u64_val(0);
+    check(|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    let replaced: |storage|::ScalarLookupResult = |storage|::cell_get(@bufs.vm, root, leaf);
+    check(replaced.found && replaced.val.lo == 0 && bufs.vm.cell_count == 1);
+    input.field_id = 5;
+    check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    input.field_id = 4;
+    input.parent = |storage|::empty_path();
+    check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    input.value = |vals|::bool_val(true);
+    check(|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    check(bufs.vm.cell_count == 2);
+}
+
+public machine test_only_zeroed_staged_arguments_accept_scalar_contents(
+    bufs: @mutable |engine|::EngineTestBufs
+)
+    satisfies InitialScalarFieldTests::run
+    terminates?
+    crashes? Trap
+{
+    let root: u64 = stage(@mutable bufs.vm, 3);
+    check(|storage|::register_field_map(@mutable bufs.vm, 3, 2, 9, 0, |storage|::plain_layout()));
+    bufs.vm.field_zeros[0] = |vals|::u64_val(0);
+    let zeroed: [bool; 2] = [false, true];
+    mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride { field_id: 2, value: |vals|::u64_val(1), .. };
+    check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    input.argument_index = 1;
+    check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    bufs.vm.tmp_places[1] = bufs.vm.tmp_places[0];
+    bufs.vm.tmp_places[0] = |storage|::empty_place();
+    check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..1], input));
+    input.value = |vals|::i64_val(1, false);
+    check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    input.value = |vals|::u64_val(1);
+    input.value.hi = 1;
+    check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    input.value.hi = 0;
+    bufs.vm.field_case_ids[0] = 1;
+    check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    bufs.vm.field_case_ids[0] = 0;
+    bufs.vm.frame_depth = 1;
+    check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    bufs.vm.frame_depth = 0;
+    check(bufs.vm.cell_count == 0);
+    check(|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    let key: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 9);
+    let result: |storage|::ScalarLookupResult = |storage|::cell_get(@bufs.vm, root, key);
+    check(result.found && result.val.lo == 1);
+}
+
+public machine test_indexed_parent_must_fit_the_declared_array_and_path(
+    bufs: @mutable |engine|::EngineTestBufs
+)
+    satisfies InitialScalarFieldTests::run
+    terminates?
+    crashes? Trap
+{
+    let root: u64 = stage(@mutable bufs.vm, 11);
+    check(|storage|::register_array_shape(@mutable bufs.vm, 11, 12, 2));
+    check(|storage|::register_field_map(@mutable bufs.vm, 12, 9, 3, 0, |storage|::plain_layout()));
+    bufs.vm.field_zeros[0] = |vals|::u64_val(0);
+    let zeroed: [bool; 1] = [true];
+    mutable input: |storage|::ScalarFieldOverride = |storage|::ScalarFieldOverride { field_id: 9, value: |vals|::u64_val(23), .. };
+    input.parent.len = 8;
+    check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    input.parent = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_INDEX, 2);
+    check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    input.parent = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 1);
+    check(!|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    input.parent = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_INDEX, 1);
+    check(|storage|::apply_zero_initialized_override(@mutable bufs.vm, @zeroed[..], input));
+    let key: |storage|::PathKey = |storage|::path_append(input.parent, |storage|::SEG_KIND_FIELD, 3);
+    let result: |storage|::ScalarLookupResult = |storage|::cell_get(@bufs.vm, root, key);
+    check(result.found && result.val.lo == 23 && bufs.vm.cell_count == 1);
+}
