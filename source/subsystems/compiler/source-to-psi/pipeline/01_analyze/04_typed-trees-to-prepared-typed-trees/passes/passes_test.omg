@@ -2064,9 +2064,39 @@ public machine test_installed_interrupts_late_static_selection_collection()
         |irq|::SEL_ROW_OTHER
     ];
     mutable finalized: [|irq|::LateSelectionPair; 8];
-    let fcnt: u64 = |irq|::filter_finalizable_late_selections(@pairs[..], col.count, @sym_valid[..], @row_kind[..], @mutable finalized[..]);
-    require_true(fcnt == 3u64);
+    let fres: |irq|::LateSelectionCollectResult = |irq|::filter_finalizable_late_selections(
+        @pairs[..],
+        col.count,
+        @sym_valid[..],
+        @row_kind[..],
+        @mutable finalized[..]
+    );
+    require_true(fres.status == |irq|::IRQ_STATUS_OK && fres.count == 3u64);
     require_true(finalized[0u64].occurrence == 0u32 && finalized[1u64].occurrence == 1u32 && finalized[2u64].occurrence == 3u32);
+
+    // Undersized work stack (2 slots: timer_slot_root + member + arg child needs 3) must fail closed.
+    let stack_oob: |irq|::LateSelectionCollectResult = |irq|::collect_late_static_selections(
+        @nodes[..],
+        @arg_children[..],
+        true,
+        0u32,
+        1u32,
+        0u32,
+        3u32,
+        @mutable work_stack[0u64..2u64],
+        @mutable pairs[..]
+    );
+    require_true(stack_oob.status == |irq|::IRQ_ERR_CAPACITY);
+
+    // Undersized finalized buffer (2 slots for 3 surviving pairs) must fail closed.
+    let filter_oob: |irq|::LateSelectionCollectResult = |irq|::filter_finalizable_late_selections(
+        @pairs[..],
+        col.count,
+        @sym_valid[..],
+        @row_kind[..],
+        @mutable finalized[0u64..2u64]
+    );
+    require_true(filter_oob.status == |irq|::IRQ_ERR_CAPACITY);
 }
 
 public machine test_conformance_header_pre_enqueue_closed_filter()

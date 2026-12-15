@@ -453,27 +453,31 @@ public machine prepared_pair_set_contains(
     }
 }
 
+public const PREPARED_PAIR_INSERT_DUPLICATE: u8 = 0u8;
+public const PREPARED_PAIR_INSERT_ADDED: u8 = 1u8;
+public const PREPARED_PAIR_INSERT_FULL: u8 = 2u8;
+
 machine insert_open_prepared_pair_loop(
     slots: @mutable [PreparedPairSlot],
     pair: PreparedPair,
     slot_index: u64,
     remaining_probes: u64
-) -> bool
+) -> u8
     requires slots.length > 0u64 && slot_index < slots.length
     terminates by remaining_probes
 {
     match remaining_probes == 0u64 {
-        true -> false,
+        true -> PREPARED_PAIR_INSERT_FULL,
         false -> {
             let current: PreparedPairSlot = slots[slot_index];
             match current.occupied {
                 false -> {
                     slots[slot_index] = PreparedPairSlot { occupied: true, pair: pair };
-                    true
+                    PREPARED_PAIR_INSERT_ADDED
                 },
                 true ->
                     match prepared_pair_equal(current.pair, pair) {
-                        true -> false,
+                        true -> PREPARED_PAIR_INSERT_DUPLICATE,
                         false -> {
                             let next_slot: u64 = match slot_index + 1u64 < slots.length {
                                 true -> slot_index + 1u64,
@@ -490,7 +494,7 @@ machine insert_open_prepared_pair_loop(
 machine insert_open_prepared_pair(
     slots: @mutable [PreparedPairSlot],
     pair: PreparedPair
-) -> bool
+) -> u8
     requires slots.length > 0u64
 {
     let slot_count: u64 = slots.length;
@@ -503,19 +507,18 @@ machine spill_inline_prepared_pairs_loop(
     count: u64,
     slots: @mutable [PreparedPairSlot],
     entry_index: u64
-)
+) -> bool
     requires slots.length > 0u64 && count <= entries.length && entry_index <= count
     terminates by count - entry_index
 {
     match entry_index < count {
-        false -> {},
+        false -> true,
         true -> {
-            let ignored: bool = insert_open_prepared_pair(slots, entries[entry_index]);
-            match ignored {
-                true -> {},
-                false -> {}
-            };
-            spill_inline_prepared_pairs_loop(entries, count, slots, entry_index + 1u64)
+            let status: u8 = insert_open_prepared_pair(slots, entries[entry_index]);
+            match status == PREPARED_PAIR_INSERT_FULL {
+                true -> false,
+                false -> spill_inline_prepared_pairs_loop(entries, count, slots, entry_index + 1u64)
+            }
         }
     }
 }
@@ -524,7 +527,7 @@ public machine prepared_pair_set_insert(
     set: @mutable PreparedPairSet,
     overflow_slots: @mutable [PreparedPairSlot],
     pair: PreparedPair
-) -> bool
+) -> u8
     requires overflow_slots.length > 0u64
 {
     match set.spilled {
@@ -534,38 +537,43 @@ public machine prepared_pair_set_insert(
                 false -> INLINE_PREPARED_PAIR_LIMIT
             };
             match find_inline_prepared_pair_loop(@set.inline_entries[..], current_inline, pair, 0u64) {
-                true -> false,
+                true -> PREPARED_PAIR_INSERT_DUPLICATE,
                 false ->
                     match current_inline < INLINE_PREPARED_PAIR_LIMIT {
                         true -> {
                             set.inline_entries[current_inline] = pair;
                             set.inline_count = current_inline + 1u64;
                             set.occupied_count = set.inline_count;
-                            true
+                            PREPARED_PAIR_INSERT_ADDED
                         },
                         false -> {
-                            spill_inline_prepared_pairs_loop(@set.inline_entries[..], current_inline, overflow_slots, 0u64);
-                            set.spilled = true;
-                            let inserted: bool = insert_open_prepared_pair(overflow_slots, pair);
-                            match inserted {
+                            let spilled_ok: bool = spill_inline_prepared_pairs_loop(@set.inline_entries[..], current_inline, overflow_slots, 0u64);
+                            match spilled_ok {
+                                false -> PREPARED_PAIR_INSERT_FULL,
                                 true -> {
-                                    match set.occupied_count < 18446744073709551615u64 {
+                                    set.spilled = true;
+                                    let status: u8 = insert_open_prepared_pair(overflow_slots, pair);
+                                    match status == PREPARED_PAIR_INSERT_ADDED {
                                         true -> {
-                                            set.occupied_count = set.occupied_count + 1u64;
+                                            match set.occupied_count < 18446744073709551615u64 {
+                                                true -> {
+                                                    set.occupied_count = set.occupied_count + 1u64;
+                                                },
+                                                false -> {}
+                                            };
                                         },
                                         false -> {}
                                     };
-                                },
-                                false -> {}
-                            };
-                            inserted
+                                    status
+                                }
+                            }
                         }
                     }
             }
         },
         true -> {
-            let inserted: bool = insert_open_prepared_pair(overflow_slots, pair);
-            match inserted {
+            let status: u8 = insert_open_prepared_pair(overflow_slots, pair);
+            match status == PREPARED_PAIR_INSERT_ADDED {
                 true -> {
                     match set.occupied_count < 18446744073709551615u64 {
                         true -> {
@@ -576,7 +584,7 @@ public machine prepared_pair_set_insert(
                 },
                 false -> {}
             };
-            inserted
+            status
         }
     }
 }
