@@ -43,6 +43,9 @@ public machine test_addressing_and_cfg_dominators()
     require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_AARCH64, 16u32 * 4096u32, 16u32));
     require_true(|vp|::packed_mem_offset_supported(|vp|::ARCH_AARCH64, 252u32, 16u32));
     require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_AARCH64, 260u32, 16u32));
+    // Negative twin: zero-width memory access fails closed on all targets.
+    require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_AARCH64, 0u32, 0u32));
+    require_true(!|vp|::packed_mem_offset_supported(|vp|::ARCH_X86_64, 0u32, 0u32));
 
     // Diamond CFG: 0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 -> 1 (loop through 1 & 3), 4 unreachable.
     let succs: [u64; 5] = [
@@ -187,14 +190,28 @@ public machine test_late_vzeroupper_block_insertion_and_save_fp_placement()
     items[3u64].kind_tag = |vz|::INST_CALL_SCALAR;
     items[3u64].call_target_kind = |vz|::CALL_TARGET_DIRECT_MACHINE;
     let res: |vz|::VzeroupperBlockResult = |vz|::insert_late_vzeroupper_block(@items, 4u64, true, true, 100u32);
-    require_true(res.inserted && res.instruction_count == 6u64 && res.instructions[0u64].kind_tag == |vz|::INST_VZEROUPPER && res.instructions[0u64].instruction_id == 100u32
+    require_true(res.inserted && !res.overflow && res.instruction_count == 6u64 && res.instructions[0u64].kind_tag == |vz|::INST_VZEROUPPER && res.instructions[0u64].instruction_id == 100u32
         && res.instructions[1u64].kind_tag == |vz|::INST_SAVE_FLOATING_CONTROL && res.instructions[2u64].kind_tag == |vz|::INST_OTHER && res.instructions[3u64].kind_tag == |vz|::INST_NORMALIZED_FOREIGN_CALL
         && res.instructions[4u64].kind_tag == |vz|::INST_CALL_SCALAR && res.instructions[5u64].kind_tag == |vz|::INST_VZEROUPPER && res.instructions[5u64].instruction_id == 101u32
         && res.next_instruction_id == 102u32);
 
     // Re-running on already-zeroed block inserts nothing (idempotent!).
     let res_idem: |vz|::VzeroupperBlockResult = |vz|::insert_late_vzeroupper_block(@res.instructions, res.instruction_count, true, true, 200u32);
-    require_true(!res_idem.inserted && res_idem.instruction_count == 6u64 && res_idem.next_instruction_id == 200u32);
+    require_true(!res_idem.inserted && !res_idem.overflow && res_idem.instruction_count == 6u64 && res_idem.next_instruction_id == 200u32);
+
+    // Negative twin 1: full 16-instruction block requiring VZeroUpper before return fails closed with overflow.
+    mutable full_items: [|vz|::BlockInstructionItem; 16];
+    let full_ret_ov: |vz|::VzeroupperBlockResult = |vz|::insert_late_vzeroupper_block(@full_items, 16u64, true, true, 100u32);
+    require_true(full_ret_ov.overflow && !full_ret_ov.inserted);
+
+    // Negative twin 2: full 16-instruction block with foreign call fails closed instead of dropping the call.
+    full_items[15u64].kind_tag = |vz|::INST_NORMALIZED_FOREIGN_CALL;
+    let full_call_ov: |vz|::VzeroupperBlockResult = |vz|::insert_late_vzeroupper_block(@full_items, 16u64, false, false, 100u32);
+    require_true(full_call_ov.overflow && !full_call_ov.inserted);
+
+    // Negative twin 3: u32::MAX next_instruction_id fails closed instead of duplicating instruction IDs.
+    let id_ov: |vz|::VzeroupperBlockResult = |vz|::insert_late_vzeroupper_block(@items, 4u64, true, true, 4294967295u32);
+    require_true(id_ov.overflow && !id_ov.inserted);
 }
 
 public machine test_movemask_bitwise_fusion_block_rewrite()
@@ -248,6 +265,18 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
         && fused.instructions[1u64].kind_tag == |vz|::INST_PACKED_MOVEMASK_U8X16 && fused.instructions[1u64].instruction_id == 50u32 && fused.instructions[1u64].operand_0 == 10u32
         && fused.instructions[1u64].operand_1 == 6u32 && fused.instructions[1u64].provenance_mask == 31u64 && fused.next_instruction_id == 91u32
         && fused.next_vreg_id == 11u32);
+
+    // Negative twin 1: tied operand on bitwise op blocks fusion.
+    mutable tied_items: [|vz|::BlockInstructionItem; 16] = items;
+    tied_items[4u64].has_tied_operand = true;
+    let tied_blocked: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@tied_items, 5u64, true, true, @uses, 0u64, 90u32, 10u32);
+    require_true(!tied_blocked.changed && tied_blocked.instruction_count == 5u64);
+
+    // Negative twin 2: u32::MAX instruction/vreg ID blocks fusion instead of saturating IDs.
+    let id_blocked: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@items, 5u64, true, true, @uses, 0u64, 4294967295u32, 10u32);
+    require_true(!id_blocked.changed && id_blocked.instruction_count == 5u64);
+    let vreg_blocked: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@items, 5u64, true, true, @uses, 0u64, 90u32, 4294967295u32);
+    require_true(!vreg_blocked.changed && vreg_blocked.instruction_count == 5u64);
 
     // Multi-use intermediate vreg (v2 used twice) blocks fusion.
     uses[2u64] = 2u32;

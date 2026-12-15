@@ -76,6 +76,7 @@ public data BlockInstructionItem [copy] {
 
 public data VzeroupperBlockResult [copy] {
     inserted: bool;
+    overflow: bool;
     instruction_count: u64;
     instructions: [BlockInstructionItem; 16];
     next_instruction_id: u32;
@@ -431,6 +432,25 @@ machine shift_items_right_loop(
     }
 }
 
+machine make_vzeroupper_overflow(
+    out_items: @[BlockInstructionItem; 16],
+    out_count: u64,
+    next_instruction_id: u32
+) -> VzeroupperBlockResult
+    requires out_count <= MAX_BLOCK_INSTRUCTIONS
+    ensures result.instruction_count <= MAX_BLOCK_INSTRUCTIONS
+{
+    mutable copied_items: [BlockInstructionItem; 16];
+    copy_block_items_loop(out_items, out_count, 0u64, @mutable copied_items);
+    VzeroupperBlockResult {
+        inserted: false,
+        overflow: true,
+        instruction_count: out_count,
+        instructions: copied_items,
+        next_instruction_id: next_instruction_id
+    }
+}
+
 machine insert_vzeroupper_block_loop(
     input_items: @[BlockInstructionItem; 16],
     input_count: u64,
@@ -455,99 +475,32 @@ machine insert_vzeroupper_block_loop(
                         true -> find_matching_save_fp_reverse(out_items, out_count, inst.boundary_operation_id),
                         false -> MAX_BLOCK_INSTRUCTIONS
                     };
-                    match save_index < out_count && out_count < MAX_BLOCK_INSTRUCTIONS {
+                    match save_index < out_count {
                         true -> {
                             let already_zeroed: bool = match save_index > 0u64 {
                                 true -> out_items[save_index - 1u64].kind_tag == INST_VZEROUPPER,
                                 false -> false
                             };
                             match !already_zeroed {
-                                true -> {
-                                    shift_items_right_loop(out_items, save_index, out_count);
-                                    out_items[save_index] = make_vzeroupper_item(next_instruction_id);
-                                    let after_insert_count: u64 = out_count + 1u64;
-                                    let next_id: u32 = match next_instruction_id < 4294967295u32 {
-                                        true -> next_instruction_id + 1u32,
-                                        _ -> next_instruction_id
-                                    };
-                                    match after_insert_count < MAX_BLOCK_INSTRUCTIONS {
+                                true ->
+                                    match out_count + 1u64 < MAX_BLOCK_INSTRUCTIONS && next_instruction_id < 4294967295u32 {
                                         true -> {
-                                            out_items[after_insert_count] = inst;
+                                            shift_items_right_loop(out_items, save_index, out_count);
+                                            out_items[save_index] = make_vzeroupper_item(next_instruction_id);
+                                            out_items[out_count + 1u64] = inst;
                                             insert_vzeroupper_block_loop(
                                                 input_items,
                                                 input_count,
                                                 input_index + 1u64,
                                                 out_items,
-                                                after_insert_count + 1u64,
-                                                next_id,
+                                                out_count + 2u64,
+                                                next_instruction_id + 1u32,
                                                 true
                                             )
                                         },
-                                        _ ->
-                                            insert_vzeroupper_block_loop(
-                                                input_items,
-                                                input_count,
-                                                input_index + 1u64,
-                                                out_items,
-                                                after_insert_count,
-                                                next_id,
-                                                true
-                                            )
-                                    }
-                                },
-                                false -> {
-                                    out_items[out_count] = inst;
-                                    insert_vzeroupper_block_loop(
-                                        input_items,
-                                        input_count,
-                                        input_index + 1u64,
-                                        out_items,
-                                        out_count + 1u64,
-                                        next_instruction_id,
-                                        inserted
-                                    )
-                                }
-                            }
-                        },
-                        false -> {
-                            let last_is_vzeroupper: bool = match out_count > 0u64 {
-                                true -> out_items[out_count - 1u64].kind_tag == INST_VZEROUPPER,
-                                false -> false
-                            };
-                            match !last_is_vzeroupper && out_count < MAX_BLOCK_INSTRUCTIONS {
-                                true -> {
-                                    out_items[out_count] = make_vzeroupper_item(next_instruction_id);
-                                    let after_insert_count: u64 = out_count + 1u64;
-                                    let next_id: u32 = match next_instruction_id < 4294967295u32 {
-                                        true -> next_instruction_id + 1u32,
-                                        _ -> next_instruction_id
-                                    };
-                                    match after_insert_count < MAX_BLOCK_INSTRUCTIONS {
-                                        true -> {
-                                            out_items[after_insert_count] = inst;
-                                            insert_vzeroupper_block_loop(
-                                                input_items,
-                                                input_count,
-                                                input_index + 1u64,
-                                                out_items,
-                                                after_insert_count + 1u64,
-                                                next_id,
-                                                true
-                                            )
-                                        },
-                                        _ ->
-                                            insert_vzeroupper_block_loop(
-                                                input_items,
-                                                input_count,
-                                                input_index + 1u64,
-                                                out_items,
-                                                after_insert_count,
-                                                next_id,
-                                                true
-                                            )
-                                    }
-                                },
-                                false -> {
+                                        false -> make_vzeroupper_overflow(out_items, out_count, next_instruction_id)
+                                    },
+                                false ->
                                     match out_count < MAX_BLOCK_INSTRUCTIONS {
                                         true -> {
                                             out_items[out_count] = inst;
@@ -561,23 +514,54 @@ machine insert_vzeroupper_block_loop(
                                                 inserted
                                             )
                                         },
-                                        _ ->
+                                        false -> make_vzeroupper_overflow(out_items, out_count, next_instruction_id)
+                                    }
+                            }
+                        },
+                        false -> {
+                            let last_is_vzeroupper: bool = match out_count > 0u64 {
+                                true -> out_items[out_count - 1u64].kind_tag == INST_VZEROUPPER,
+                                false -> false
+                            };
+                            match !last_is_vzeroupper {
+                                true ->
+                                    match out_count + 1u64 < MAX_BLOCK_INSTRUCTIONS && next_instruction_id < 4294967295u32 {
+                                        true -> {
+                                            out_items[out_count] = make_vzeroupper_item(next_instruction_id);
+                                            out_items[out_count + 1u64] = inst;
                                             insert_vzeroupper_block_loop(
                                                 input_items,
                                                 input_count,
                                                 input_index + 1u64,
                                                 out_items,
-                                                out_count,
+                                                out_count + 2u64,
+                                                next_instruction_id + 1u32,
+                                                true
+                                            )
+                                        },
+                                        false -> make_vzeroupper_overflow(out_items, out_count, next_instruction_id)
+                                    },
+                                false ->
+                                    match out_count < MAX_BLOCK_INSTRUCTIONS {
+                                        true -> {
+                                            out_items[out_count] = inst;
+                                            insert_vzeroupper_block_loop(
+                                                input_items,
+                                                input_count,
+                                                input_index + 1u64,
+                                                out_items,
+                                                out_count + 1u64,
                                                 next_instruction_id,
                                                 inserted
                                             )
+                                        },
+                                        false -> make_vzeroupper_overflow(out_items, out_count, next_instruction_id)
                                     }
-                                }
                             }
                         }
                     }
                 },
-                false -> {
+                false ->
                     match out_count < MAX_BLOCK_INSTRUCTIONS {
                         true -> {
                             out_items[out_count] = inst;
@@ -591,9 +575,8 @@ machine insert_vzeroupper_block_loop(
                                 inserted
                             )
                         },
-                        _ -> insert_vzeroupper_block_loop(input_items, input_count, input_index + 1u64, out_items, out_count, next_instruction_id, inserted)
+                        false -> make_vzeroupper_overflow(out_items, out_count, next_instruction_id)
                     }
-                }
             }
         },
         _ -> {
@@ -601,6 +584,7 @@ machine insert_vzeroupper_block_loop(
             copy_block_items_loop(out_items, out_count, 0u64, @mutable copied_items);
             VzeroupperBlockResult {
                 inserted: inserted,
+                overflow: false,
                 instruction_count: out_count,
                 instructions: copied_items,
                 next_instruction_id: next_instruction_id
@@ -621,22 +605,32 @@ public machine insert_late_vzeroupper_block(
 {
     mutable out_items: [BlockInstructionItem; 16];
     mutable result: VzeroupperBlockResult = insert_vzeroupper_block_loop(input_items, input_count, 0u64, @mutable out_items, 0u64, next_instruction_id, false);
-    let last_is_vzeroupper: bool = match result.instruction_count > 0u64 {
-        true -> result.instructions[result.instruction_count - 1u64].kind_tag == INST_VZEROUPPER,
-        false -> false
-    };
-    match emit_before_return && block_ends_in_return && !last_is_vzeroupper && result.instruction_count < MAX_BLOCK_INSTRUCTIONS {
-        true -> {
-            result.instructions[result.instruction_count] = make_vzeroupper_item(result.next_instruction_id);
-            result.instruction_count = result.instruction_count + 1u64;
-            result.next_instruction_id = match result.next_instruction_id < 4294967295u32 {
-                true -> result.next_instruction_id + 1u32,
-                _ -> result.next_instruction_id
+    match result.overflow {
+        true -> result,
+        false -> {
+            let last_is_vzeroupper: bool = match result.instruction_count > 0u64 {
+                true -> result.instructions[result.instruction_count - 1u64].kind_tag == INST_VZEROUPPER,
+                false -> false
             };
-            result.inserted = true;
-            result
-        },
-        _ -> result
+            match emit_before_return && block_ends_in_return && !last_is_vzeroupper {
+                true ->
+                    match result.instruction_count < MAX_BLOCK_INSTRUCTIONS && result.next_instruction_id < 4294967295u32 {
+                        true -> {
+                            result.instructions[result.instruction_count] = make_vzeroupper_item(result.next_instruction_id);
+                            result.instruction_count = result.instruction_count + 1u64;
+                            result.next_instruction_id = result.next_instruction_id + 1u32;
+                            result.inserted = true;
+                            result
+                        },
+                        false -> {
+                            result.inserted = false;
+                            result.overflow = true;
+                            result
+                        }
+                    },
+                false -> result
+            }
+        }
     }
 }
 
@@ -670,6 +664,8 @@ machine scan_movemask_fusion_loop(
     mm_defs: @mutable [MovemaskChainEntry; 32],
     fused_sites: @mutable [FusedRewriteSite; 16],
     deleted_inst_mask: u64,
+    next_instruction_id: u32,
+    next_vreg_id: u32,
     any_fused: bool
 ) -> u64
     requires input_count <= MAX_BLOCK_INSTRUCTIONS && instruction_index <= input_count
@@ -692,6 +688,8 @@ machine scan_movemask_fusion_loop(
                         mm_defs,
                         fused_sites,
                         deleted_inst_mask,
+                        next_instruction_id,
+                        next_vreg_id,
                         any_fused
                     ),
                 false -> {
@@ -727,6 +725,8 @@ machine scan_movemask_fusion_loop(
                                 mm_defs,
                                 fused_sites,
                                 deleted_inst_mask,
+                                next_instruction_id,
+                                next_vreg_id,
                                 any_fused
                             )
                         },
@@ -763,13 +763,15 @@ machine scan_movemask_fusion_loop(
                                         mm_defs,
                                         fused_sites,
                                         deleted_inst_mask,
+                                        next_instruction_id,
+                                        next_vreg_id,
                                         any_fused
                                     )
                                 },
                                 false -> {
                                     let is_or: bool = inst.kind_tag == INST_BITWISE_OR_I64 && supports_vec_or;
                                     let is_and: bool = inst.kind_tag == INST_BITWISE_AND_I64 && supports_vec_and;
-                                    match is_or || is_and {
+                                    match (is_or || is_and) && !inst.has_tied_operand && next_instruction_id < 4294967295u32 && next_vreg_id < 4294967295u32 {
                                         true -> {
                                             let lhs: u64 = inst.operand_0 as u64;
                                             let rhs: u64 = inst.operand_1 as u64;
@@ -782,7 +784,8 @@ machine scan_movemask_fusion_loop(
                                                     let entry_a: MovemaskChainEntry = mm_defs[lhs];
                                                     let entry_b: MovemaskChainEntry = mm_defs[rhs];
                                                     let merged_mask: u64 = entry_a.chain_mask | entry_b.chain_mask;
-                                                    match entry_a.valid && entry_b.valid && (merged_mask & deleted_inst_mask) == 0u64 {
+                                                    let chains_disjoint: bool = (entry_a.chain_mask & entry_b.chain_mask) == 0u64;
+                                                    match entry_a.valid && entry_b.valid && chains_disjoint && (merged_mask & deleted_inst_mask) == 0u64 {
                                                         true -> {
                                                             fused_sites[instruction_index] = FusedRewriteSite {
                                                                 valid: true,
@@ -803,6 +806,8 @@ machine scan_movemask_fusion_loop(
                                                                 mm_defs,
                                                                 fused_sites,
                                                                 deleted_inst_mask | merged_mask,
+                                                                next_instruction_id + 1u32,
+                                                                next_vreg_id + 1u32,
                                                                 true
                                                             )
                                                         },
@@ -818,6 +823,8 @@ machine scan_movemask_fusion_loop(
                                                                 mm_defs,
                                                                 fused_sites,
                                                                 deleted_inst_mask,
+                                                                next_instruction_id,
+                                                                next_vreg_id,
                                                                 any_fused
                                                             )
                                                     }
@@ -834,6 +841,8 @@ machine scan_movemask_fusion_loop(
                                                         mm_defs,
                                                         fused_sites,
                                                         deleted_inst_mask,
+                                                        next_instruction_id,
+                                                        next_vreg_id,
                                                         any_fused
                                                     )
                                             }
@@ -850,6 +859,8 @@ machine scan_movemask_fusion_loop(
                                                 mm_defs,
                                                 fused_sites,
                                                 deleted_inst_mask,
+                                                next_instruction_id,
+                                                next_vreg_id,
                                                 any_fused
                                             )
                                     }
@@ -920,7 +931,7 @@ machine rebuild_movemask_block_loop(
                 false -> {
                     let inst: BlockInstructionItem = input_items[instruction_index];
                     let site: FusedRewriteSite = fused_sites[instruction_index];
-                    match site.valid && out_count + 1u64 < MAX_BLOCK_INSTRUCTIONS {
+                    match site.valid && out_count + 1u64 < MAX_BLOCK_INSTRUCTIONS && next_instruction_id < 4294967295u32 && next_vreg_id < 4294967295u32 {
                         true -> {
                             mutable vec_inst: BlockInstructionItem;
                             vec_inst.instruction_id = next_instruction_id;
@@ -942,14 +953,6 @@ machine rebuild_movemask_block_loop(
                             );
                             out_items[out_count] = vec_inst;
                             out_items[out_count + 1u64] = mm_inst;
-                            let next_id: u32 = match next_instruction_id < 4294967295u32 {
-                                true -> next_instruction_id + 1u32,
-                                _ -> next_instruction_id
-                            };
-                            let next_vr: u32 = match next_vreg_id < 4294967295u32 {
-                                true -> next_vreg_id + 1u32,
-                                _ -> next_vreg_id
-                            };
                             rebuild_movemask_block_loop(
                                 input_items,
                                 input_count,
@@ -958,8 +961,8 @@ machine rebuild_movemask_block_loop(
                                 fused_sites,
                                 out_items,
                                 out_count + 2u64,
-                                next_id,
-                                next_vr,
+                                next_instruction_id + 1u32,
+                                next_vreg_id + 1u32,
                                 true
                             )
                         },
@@ -1038,6 +1041,8 @@ public machine fuse_movemask_bitwise_block(
         @mutable mm_defs,
         @mutable fused_sites,
         0u64,
+        next_instruction_id,
+        next_vreg_id,
         false
     );
     match deleted_mask == 0u64 {
