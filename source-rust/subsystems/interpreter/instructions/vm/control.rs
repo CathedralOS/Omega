@@ -226,3 +226,85 @@ fn terminator(
             Terminator::ReturnUnit { cleanup_actions, .. } if cleanup_actions.is_empty()),
     }
 }
+
+impl crate::embedding::program::TerminalProgram<'_> {
+    /// Static translation evidence for a retained program. Use the same
+    /// lowering and validation as ordinary lazy execution, but discard
+    /// each machine after writing it. Neither execution nor its cache
+    /// ever consumes a saved manifest.
+    pub fn synchronization_vm(&self) -> Result<String, TerminalInterpretError> {
+        use std::fmt::Write as _;
+        let program = &self.program;
+        let compiler = program.compiled().ok_or_else(malformed)?;
+        let mut out = String::from("psi vm-v1 ");
+        for idx in 0..program.catalogs.machines.len() {
+            let checked = compiler.translate(program, idx).ok_or_else(malformed)?;
+            let machine = checked.get();
+            if idx != 0 {
+                out.push(';');
+            }
+            write!(out, "{}:{}", machine.id.get(), machine.entry_block_id.get()).unwrap();
+            for block in &machine.blocks {
+                out.push('/');
+                for op in &block.ops {
+                    use CompiledOp as F;
+                    match op {
+                        F::Generic => out.push('g'),
+                        F::PureScalarCall { callee_idx, .. }
+                        | F::FastBorrowedUnitCall { callee_idx, .. } => {
+                            write!(out, "c:{callee_idx}").unwrap()
+                        }
+                        F::IntegerConstant { .. }
+                        | F::BooleanConstant { .. }
+                        | F::IntBinOp { .. }
+                        | F::IntCmp { .. }
+                        | F::IntBitNot { .. }
+                        | F::IntCast { .. }
+                        | F::BoolEq { .. }
+                        | F::BoolNot { .. }
+                        | F::FastRecordFieldRead { .. }
+                        | F::FastRecordFixedArrayRead { .. }
+                        | F::FastRecordFieldStore { .. }
+                        | F::FastRecordFixedArrayStore { .. } => out.push('l'),
+                    }
+                    out.push(',');
+                }
+                write_terminator(&mut out, &block.terminator);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn write_terminator(out: &mut String, term: &CompiledTerminator) {
+    use CompiledTerminator as F;
+    use std::fmt::Write as _;
+    let edge = |out: &mut String, f: &FastEdge| {
+        write!(
+            out,
+            ":{}:{}:{}",
+            f.edge.get(),
+            f.target_id.get(),
+            f.target_block_idx
+        )
+        .unwrap();
+    };
+    match term {
+        F::Generic => out.push('g'),
+        F::FastJump(e) => {
+            out.push('j');
+            edge(out, e);
+        }
+        F::FastConditional {
+            when_true,
+            when_false,
+            ..
+        } => {
+            out.push('q');
+            edge(out, when_true);
+            edge(out, when_false);
+        }
+        F::FastReturnScalar { .. } => out.push('r'),
+        F::FastReturnUnit { .. } => out.push('u'),
+    }
+}

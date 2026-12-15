@@ -112,11 +112,10 @@ impl crate::ClosedTerminalModule {
                     if op.suspension_crossing.is_some() {
                         out.push('?');
                     } else if let Some(call) = op.module_invocation() {
-                        if call.crash_continuations.is_empty() {
-                            write!(out, "c:{}", call.callee.get()).unwrap();
-                        } else {
-                            out.push('?');
-                        }
+                        // Crash buckets contain predicates, not executable
+                        // handlers. A failed call is a terminal error. The
+                        // successful edge still names this exact callee.
+                        write!(out, "c:{}", call.callee.get()).unwrap();
                     } else {
                         match operation(&op.kind) {
                             SynchronizationRow::Other(0) => out.push('l'),
@@ -187,8 +186,7 @@ fn control_terminator(out: &mut String, block: &terminal_psi::Block) {
             boundary,
             ..
         } => write!(out, "x:{}", boundary.get()).unwrap(),
-        Terminator::ExternalCompletion { .. }
-        | Terminator::PrivilegeExit { .. }
+        Terminator::PrivilegeExit { .. }
         | Terminator::EliminateEmpty { .. }
         | Terminator::InvokeNoNormal { .. } => out.push('?'),
     }

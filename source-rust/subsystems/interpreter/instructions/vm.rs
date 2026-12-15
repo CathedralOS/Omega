@@ -500,13 +500,19 @@ impl CompiledProgram {
         self.machines
             .get(idx)
             .ok_or_else(malformed)?
-            .get_or_init(|| {
-                let code = self.compile_machine(program, idx);
-                control::CheckedMachine::check(&program.catalogs, idx, code)
-            })
+            .get_or_init(|| self.translate(program, idx))
             .as_ref()
             .map(control::CheckedMachine::get)
             .ok_or_else(malformed)
+    }
+
+    fn translate(
+        &self,
+        program: &AdmittedTerminalProgram<'_>,
+        idx: usize,
+    ) -> Option<control::CheckedMachine> {
+        let code = self.compile_machine(program, idx);
+        control::CheckedMachine::check(&program.catalogs, idx, code)
     }
 
     fn compile_machine(
