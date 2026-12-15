@@ -15,6 +15,7 @@ use {build_package_review}/declaration_and_contract_closure.omg as pkg_closure;
 use {build_planning_package_review_provider_review}/provider_closure_and_lifetimes.omg as prov_closure;
 use {build_registered_tests_observations}/orchestration_contracts.omg as test_orch;
 use {build_registered_tests_observations}/result_assessment.omg as test_ra;
+use {compiler_build_manifest_planner}/manifest_planner.omg;
 
 public trait CompilerBuildRootTests {
     machine run()
@@ -114,4 +115,29 @@ public machine test_root_planning_review_and_registered_tests_wiring()
     require_true(staged_native.engine_status == |test_ra|::ENGINE_OK && staged_native.staged_kind == |test_orch|::STAGED_KIND_NATIVE && staged_native.can_exit);
     let staged_missing: |test_orch|::StagedTestOutcome = |root_build|::registered_test_stage_decision(false, false, false, true, true, true, true);
     require_true(staged_missing.engine_status == |test_ra|::ENGINE_FAILED);
+}
+
+public machine test_root_manifest_planner_wiring()
+    satisfies CompilerBuildRootTests::run
+    crashes? Trap
+{
+    mutable manifest: |manifest_planner|::ParsedBuildManifest;
+    mutable validated_plan: |manifest_planner|::ValidatedBuildPlan;
+    let request: |manifest_planner|::BuildPlanRequest = |manifest_planner|::default_plan_request();
+
+    |manifest_planner|::manifest_init(@mutable manifest);
+    manifest.free_build_machine_count = 1u64;
+    manifest.product_count = 1u64;
+    manifest.product_kind = |manifest_planner|::PRODUCT_KIND_PACKAGE;
+    let appended: |manifest_planner|::TextAppendResult = |manifest_planner|::manifest_append_text(@mutable manifest, "wired_package");
+    require_true(appended.ok);
+    manifest.product_name = appended.span;
+
+    |root_build|::plan_manifest(@manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |manifest_planner|::PLAN_OK);
+    require_true(validated_plan.measurement_current && validated_plan.can_retain_psi);
+
+    // Negative twin: unknown target fails closed through root facade.
+    |root_build|::plan_manifest(@manifest, "pkg/build.omg", "unknown_arch", request, @mutable validated_plan);
+    require_true(validated_plan.status == |manifest_planner|::PLAN_ERR_INVALID_TARGET);
 }

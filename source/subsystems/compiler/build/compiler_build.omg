@@ -15,6 +15,7 @@ use {build_package_review}/authority_review.omg as authority;
 use {build_package_review}/declaration_and_contract_closure.omg as pkg_closure;
 use {build_planning_package_review_provider_review}/provider_closure_and_lifetimes.omg as prov_closure;
 use {build_registered_tests_observations}/orchestration_contracts.omg as test_orch;
+use {compiler_build_manifest_planner}/manifest_planner.omg;
 
 public const ROOT_BUILD_READY: u8 = 0u8;
 public const ROOT_BUILD_ERR_MEASUREMENT: u8 = 1u8;
@@ -137,4 +138,14 @@ public machine registered_test_stage_decision(
         has_checked_executable,
         component_inputs_ok
     )
+}
+
+public machine plan_manifest(
+    manifest: @|manifest_planner|::ParsedBuildManifest,
+    manifest_relative_path: @[u8],
+    requested_target_name: @[u8],
+    request: |manifest_planner|::BuildPlanRequest,
+    out_plan: @mutable |manifest_planner|::ValidatedBuildPlan
+) {
+    |manifest_planner|::plan_build_manifest(manifest, manifest_relative_path, requested_target_name, request, out_plan);
 }
