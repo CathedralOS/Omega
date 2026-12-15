@@ -20,21 +20,49 @@ public machine retain_default(
     program: @mutable |ir|::LoweredProgram
 ) {
     let id: u64 = owner as u64;
+    transition |ir|::is_ok(program) && id > 0 && id <= program.zeroable_records.length && |ir|::record_for(program, owner) in |ir|::SourceRecord::Fields {
+        false -> {},
+        true -> {
+            program.zeroable_records[id - 1] = plain_storage(tables, resolved, typed, definition);
+        }
+    }
+}
+
+// Direct application constructors need the same field evidence as record
+// defaults. An explicit case selects its payload and never defaults the sum.
+public machine plain_storage(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    definition: |decl|::DataDefinition
+) -> bool {
     let first: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
     let plain: bool = definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR && definition.requires_facts.count == 0 && definition.generics.type_parameters.count == 0
-        && definition.generics.lifetime_parameters.count == 0;
-    transition plain && |ir|::is_ok(program) && id > 0 && id <= program.zeroable_records.length && first > 0 && count > 0 && |ir|::record_for(program, owner) in |ir|::SourceRecord::Fields {
-        false -> {},
+        && definition.generics.lifetime_parameters.count == 0 && definition.cleanup_selection.arena_index == 0 && definition.quotient.carrier.arena_index == 0
+        && definition.retired.count == 0;
+    transition plain && first > 0 && count > 0 {
+        false -> false,
         true -> {
             let base: u64 = first - 1;
-            program.zeroable_records[id - 1] = base <= tables.data_members.length && count <= tables.data_members.length - base && eligible(
-                tables,
-                resolved,
-                typed,
-                base,
-                base + count
-            );
+            base <= tables.data_members.length && count <= tables.data_members.length - base && eligible(tables, resolved, typed, base, base + count)
+        }
+    }
+
+    machine payload_fields(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        first: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            first == 0 || first > tables.payload_field_count || first > tables.payload_fields.length -> false,
+            !direct_scalar(tables, resolved, typed, tables.payload_fields[first - 1]) -> false,
+            _ -> payload_fields(tables, resolved, typed, first + 1, count - 1)
         }
     }
 
@@ -54,7 +82,8 @@ public machine retain_default(
                 let member: |decl|::DataMember = tables.data_members[slot];
                 let scalar: bool = match member {
                     |decl|::DataMember::Field { value } -> direct_scalar(tables, resolved, typed, value),
-                    _ -> false
+                    |decl|::DataMember::Variant { identity, payload, retired,.. } ->
+                        !identity.some && retired.count == 0 && payload_fields(tables, resolved, typed, payload.start.arena_index as u64, payload.count as u64)
                 };
                 transition scalar {
                     false -> false,

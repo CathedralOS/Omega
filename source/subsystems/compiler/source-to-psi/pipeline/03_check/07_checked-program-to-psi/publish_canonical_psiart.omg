@@ -741,7 +741,7 @@ machine writable_record_root(
         false -> false,
         true -> {
             let local: |lowered_ir|::LoweredLocal = program.locals[id - 1];
-            local.defaulted && local.is_mutable && !local.is_param && local.type_id == root.type_id && place != 0 && workspace.local_places[id - 1] == place
+            local.is_mutable && !local.is_param && local.type_id == root.type_id && place != 0 && workspace.local_places[id - 1] == place
         }
     }
 }

@@ -1533,6 +1533,28 @@ public machine test_defaulted_array_application()
     require_ok(!invalid.ok && invalid.written == 0);
 }
 
+public machine test_direct_record_and_case_construction()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "data Item { case Empty; case Count(n: u64); } machine main() { let item: Item = Item::Count { n: 42 }; }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(accepted.ok && accepted.written > 0);
+    let changed: @[u8] = "data Row [copy] { a: u64; b: bool; } machine main() crashes? Trap { mutable x: Row = Row { b: true, a: 7 }; x.a = 42; transition x.a == 42 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(changed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let written: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(written.ok && written.written > 0 && !workspace.lowered.locals[0].defaulted);
+    workspace.lowered.locals[0].is_mutable = false;
+    let invalid: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!invalid.ok && invalid.written == 0);
+    let missing: @[u8] = "data Item { case Empty; case Count(n: u64); } machine main() { let item: Item = Item::Count {}; }";
+    require_ok(!(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_defaulted_record_field_access()
     satisfies ResolvePipelineTests::run
     crashes? Trap
