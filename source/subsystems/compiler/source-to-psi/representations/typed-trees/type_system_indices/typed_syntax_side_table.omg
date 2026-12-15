@@ -111,6 +111,43 @@ public machine is_variant(
     symbol > 0 && (symbol as u64) <= MAX_TYPED_SYMBOLS && typed.variant_owner[(symbol - 1) as u64] != 0
 }
 
+// Case membership inspects the tag through borrows. The same declaration
+// owns the tag in every application of a generic sum.
+public machine case_matches_subject(
+    typed: @TypedSyntaxSideTable,
+    variant: u32,
+    subject_type: u32
+) -> bool {
+    transition variant > 0 && (variant as u64) <= MAX_TYPED_SYMBOLS {
+        false -> false,
+        true -> {
+            let slot: u64 = (variant - 1) as u64;
+            let owner: u32 = typed.variant_owner[slot];
+            let declared: u32 = typed.sym_types[slot];
+            owner != 0 && type_kind(@typed.pool, declared) == TY_KIND_DATA && type_data_a(@typed.pool, declared) == owner && subject_owner(
+                @typed.pool,
+                subject_type,
+                MAX_TYPES
+            ) == owner
+        }
+    }
+
+    machine subject_owner(
+        pool: @TypePool,
+        subject: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        let kind: u8 = type_kind(pool, subject);
+        transition {
+            kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE -> type_data_a(pool, subject),
+            kind == TY_KIND_REFERENCE && remaining > 0 -> subject_owner(pool, type_data_a(pool, subject), remaining - 1),
+            _ -> 0u32
+        }
+    }
+}
+
 public machine is_ok(
     typed: @TypedSyntaxSideTable
 ) -> bool {

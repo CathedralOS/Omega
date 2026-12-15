@@ -973,6 +973,19 @@ machine check_index_bounds(
     };
 }
 
+machine valid_case_test(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    inst: |lpir|::LoweredInst
+) -> bool {
+    let subject: u64 = inst.arg_a as u64;
+    transition {
+        inst.type_id != |tside|::TYPE_BOOL || inst.arg_b != 0 || inst.imm_u64 == 0 || inst.imm_u64 > |tside|::MAX_TYPED_SYMBOLS -> false,
+        subject == 0 || subject >(program.inst_count as u64) || subject > program.insts.length -> false,
+        _ -> |tside|::case_matches_subject(typed, inst.imm_u64 as u32, program.insts[subject - 1].type_id)
+    }
+}
+
 machine valid_case_init(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1519,6 +1532,12 @@ machine check_instruction(
                     check_projected_write(inst, machine_idx, block_idx, inst_id, workspace, verdict);
                 },
                 false -> {}
+            };
+        },
+        op == |lpir|::OP_CASE_TEST -> {
+            match valid_case_test(program, typed, inst) {
+                true -> check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict),
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
         op == |lpir|::OP_CASE_INIT -> {

@@ -1125,6 +1125,21 @@ machine finish_lower_expr(
                                         false -> |lpir|::append_inst(program, block_id, op, expr_ty, lhs_val, rhs_val, suffix)
                                     }
                                 },
+                                |exprs|::ExpressionNode::Membership { expression } -> {
+                                    let variant: u32 = resolved.expr_syms[slot];
+                                    let subject: u32 = get_expr_val(val_map, expression.value);
+                                    match {
+                                        !|tside|::is_variant(typed, variant) || expression.domain_arguments.count != 0 -> {
+                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, variant);
+                                            |lpir|::VALUE_NONE
+                                        },
+                                        subject == |lpir|::VALUE_NONE -> {
+                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, variant);
+                                            |lpir|::VALUE_NONE
+                                        },
+                                        _ -> |lpir|::append_inst(program, block_id, |lpir|::OP_CASE_TEST, expr_ty, subject, 0, variant as u64)
+                                    }
+                                },
                                 |exprs|::ExpressionNode::Cast { expression } -> {
                                     let src_val: u32 = get_expr_val(val_map, expression.value);
                                     |lpir|::append_inst(program, block_id, |lpir|::OP_CAST, expr_ty, src_val, 0u32, 0u64)
@@ -1562,6 +1577,8 @@ machine drain_lower_worklist(
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.right, 0u32, program);
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.left, 0u32, program);
                                                                 },
+                                                                |exprs|::ExpressionNode::Membership { expression } ->
+                                                                    push_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, program),
                                                                 |exprs|::ExpressionNode::Cast { expression } ->
                                                                     push_work(stack, WORK_EXPR_EXPAND, expression.value, 0u32, program),
                                                                 |exprs|::ExpressionNode::Call { value } ->
