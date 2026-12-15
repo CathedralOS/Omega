@@ -3,6 +3,9 @@ use source-syntax/type_source_batch.omg as type_batch;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_resolved_trees_to_typed_trees}/policy_casts.omg;
+use {symbol_resolved_trees_to_typed_trees}/policy_operators.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/arithmetic.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
@@ -495,6 +498,52 @@ public machine test_policy_cast_retains_the_selected_domain()
             crash Trap;
         }
     };
+}
+
+public machine test_policy_operators_select_a_unique_declared_signature()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let tagged: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, 7, 0);
+    let other: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, 8, 0);
+    let multiply: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
+        operator: |values|::BinaryOperator::Multiply,
+        policy: |arithmetic|::ARITH_EXACT,
+        ..
+    };
+    let add: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
+        operator: |values|::BinaryOperator::Add,
+        policy: |arithmetic|::ARITH_EXACT,
+        ..
+    };
+    let suffix: |values|::TableBinaryExpression = |values|::TableBinaryExpression {
+        operator: |values|::BinaryOperator::Multiply,
+        policy: |arithmetic|::ARITH_WRAPPING,
+        ..
+    };
+    check(|policy_operators|::select(multiply, tagged, |types|::TYPE_U64, 0, @mutable typed) == 0);
+    typed.policy_operators[10] = |types|::PolicyOperator {
+        owner: 7,
+        spelling: |semantics|::OP_MULTIPLY,
+        left: true,
+        right: false
+    };
+    typed.policy_operators[11] = |types|::PolicyOperator {
+        owner: 7,
+        spelling: |semantics|::OP_ADD,
+        left: true,
+        right: true
+    };
+    check(|policy_operators|::select(multiply, tagged, |types|::TYPE_U64, 0, @mutable typed) == tagged && typed.call_targets[0] == 11);
+    check(|policy_operators|::select(add, tagged, tagged, 1, @mutable typed) == tagged && typed.call_targets[1] == 12);
+    check(|policy_operators|::select(add, tagged, other, 2, @mutable typed) == 0);
+    check(|policy_operators|::select(multiply, tagged, |types|::TYPE_I64, 2, @mutable typed) == 0);
+    check(|policy_operators|::select(multiply, |types|::TYPE_U64, tagged, 2, @mutable typed) == 0);
+    check(|policy_operators|::select(suffix, tagged, |types|::TYPE_U64, 2, @mutable typed) == 0);
+    typed.policy_operators[12] = typed.policy_operators[10];
+    check(|policy_operators|::select(multiply, tagged, |types|::TYPE_U64, 2, @mutable typed) == 0 && typed.call_targets[2] == 0);
 }
 
 public machine test_imported_spelling_does_not_grant_policy_authority()
