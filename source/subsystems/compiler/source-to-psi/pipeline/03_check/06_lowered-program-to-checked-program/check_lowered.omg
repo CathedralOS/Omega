@@ -1457,12 +1457,7 @@ machine check_instruction(
                                 },
                                 _ -> {}
                             };
-                            match inst_slot < |cverdict|::MAX_CHECKED_VALUES {
-                                true -> {
-                                    verdict.exact_arithmetic_proved[inst_slot] = |cverdict|::is_ok(verdict) && (signed.known || verdict.value_has_bounds[inst_slot]);
-                                },
-                                false -> {}
-                            };
+                            verdict.exact_arithmetic_proved[inst_slot] = |cverdict|::is_ok(verdict) && (signed.known || verdict.value_has_bounds[inst_slot]);
                         },
                         false -> {}
                     };
