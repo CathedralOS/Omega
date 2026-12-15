@@ -173,6 +173,11 @@ impl GraphScreen {
         Some(self.screen.lock().ok()?.chains.keys())
     }
 
+    /// Empty when the second pass would duplicate the first shortlist.
+    pub fn extended_chain_keys(&self) -> Option<Vec<String>> {
+        Some(self.screen.lock().ok()?.chains.extended())
+    }
+
     fn start(enabled: bool, diversify: bool, chains: bool) -> Option<Self> {
         let capture = enabled.then(|| Arc::new(Mutex::new(super::GraphReuse::default())));
         let screen = Arc::new(Mutex::new(Screen {
