@@ -731,6 +731,35 @@ machine try_reassociate_imm_chain(
                             }
                     }
                 },
+                // 3b. Shift-pair zero/sign-extension fusion: `(x << k) >>u/>>s k` for k in {56, 48, 32} -> ZEXT/SEXT.
+                op1 == |selected_ir|::SEL_OP_SHL_RI && op2 == |selected_ir|::SEL_OP_SHR_U_RI && s1 == s2 && (s1 == 56u8 || s1 == 48u8 || s1 == 32u8) -> {
+                    let zext_op: u8 = match s1 {
+                        56u8 -> |selected_ir|::SEL_OP_ZEXT_U8,
+                        48u8 -> |selected_ir|::SEL_OP_ZEXT_U16,
+                        _ -> |selected_ir|::SEL_OP_ZEXT_U32
+                    };
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: zext_op,
+                        src_vreg: base,
+                        imm: 0u64,
+                        shift: 0u8
+                    }
+                },
+                op1 == |selected_ir|::SEL_OP_SHL_RI && op2 == |selected_ir|::SEL_OP_SHR_S_RI && s1 == s2 && (s1 == 56u8 || s1 == 48u8 || s1 == 32u8) -> {
+                    let sext_op: u8 = match s1 {
+                        56u8 -> |selected_ir|::SEL_OP_SEXT_I8,
+                        48u8 -> |selected_ir|::SEL_OP_SEXT_I16,
+                        _ -> |selected_ir|::SEL_OP_SEXT_I32
+                    };
+                    ImmReassocResult {
+                        matched: true,
+                        opcode: sext_op,
+                        src_vreg: base,
+                        imm: 0u64,
+                        shift: 0u8
+                    }
+                },
                 // 4. Zero-extension and sign-extension idempotence, redundant widening, and narrow-after-wide collapse.
                 op2 == |selected_ir|::SEL_OP_ZEXT_U8 && (op1 == |selected_ir|::SEL_OP_ZEXT_U8 || op1 == |selected_ir|::SEL_OP_ZEXT_U16 || op1 == |selected_ir|::SEL_OP_ZEXT_U32 || op1 == |selected_ir|::SEL_OP_SEXT_I8 || op1 == |selected_ir|::SEL_OP_SEXT_I16 || op1 == |selected_ir|::SEL_OP_SEXT_I32) ->
                     ImmReassocResult {
@@ -2134,6 +2163,18 @@ machine rewrite_block_instructions_loop(
                                                     program.instructions[cursor].source_right_vreg = neg_src;
                                                 }
                                             };
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        inst.opcode == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && !inst.writes_flags && inst.source_left_vreg < MAX_REWRITE_VREGS && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.has_imm_def[inst.source_right_vreg] && ((constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_NEG && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG) || (constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64)) -> {
+                                            // `(-a) - (-b) == b - a` and `(~a) - (~b) == b - a` (exact in two's-complement wrapping arithmetic).
+                                            program.instructions[cursor].source_left_vreg = constants.imm_def_src[inst.source_right_vreg];
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[inst.source_left_vreg];
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
+                                        inst.opcode == |selected_ir|::SEL_OP_XOR_RR && !inst.writes_flags && inst.source_left_vreg < MAX_REWRITE_VREGS && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 -> {
+                                            // `(~a) ^ (~b) == a ^ b` (cancels both bitwise inversions).
+                                            program.instructions[cursor].source_left_vreg = constants.imm_def_src[inst.source_left_vreg];
+                                            program.instructions[cursor].source_right_vreg = constants.imm_def_src[inst.source_right_vreg];
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
                                         inst.opcode == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG -> {
