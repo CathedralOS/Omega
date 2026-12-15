@@ -335,6 +335,55 @@ public machine test_signed_difference_and_named_operands()
     require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 }
 
+public machine test_comparison_checks_each_integer_carrier()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "C");
+    let symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name, true, 0, 0, 1);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(-1), .. };
+    tables.expressions.nodes[1] = make_uint_node(256);
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            operator: |exprs|::BinaryOperator::Less,
+            right: make_handle(1),
+            policy: |numeric|::ARITH_EXACT,
+            negation: false
+        }
+    };
+    tables.expressions.count = 3;
+    typed.expr_types[0] = |tside|::TYPE_I8;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    typed.expr_types[2] = |tside|::TYPE_BOOL;
+    let declaration: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(2), .. };
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    let value: |pside|::ConstValue = |pside|::get_sym_const(@prepared, symbol);
+    require_ok(|prep|::is_ok(@prepared) && value.kind == |pside|::CONST_BOOL && value.bool_val);
+
+    // A wide right operand cannot rescue an oversized u8 on the left.
+    tables.expressions.nodes[0] = make_uint_node(256);
+    typed.expr_types[0] = |tside|::TYPE_U8;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
+
+    // An anonymous right operand must also fit the left operand's u8.
+    tables.expressions.nodes[0] = make_uint_node(255);
+    typed.expr_types[1] = |tside|::TYPE_UNTYPED_INT;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
+}
+
 public machine test_const_eval_dependency_group_and_cycles()
     satisfies PrepareSyntaxTests::run
     crashes? Trap
