@@ -178,7 +178,7 @@ machine collect_operand_licenses_step(
             match grant.statement < law_statement && grant.statement < decls.length {
                 false -> collect_operand_licenses_step(decls, grants, law_statement, pos + 1u64, op_slots, licenses_out, lic_len, dists_out, dist_len),
                 true ->
-                    match decls[grant.statement].is_pi {
+                    match decls[grant.statement].is_pi && grant.law_kind <= OPERAND_LAW_DISTRIBUTES {
                         false -> collect_operand_licenses_step(decls, grants, law_statement, pos + 1u64, op_slots, licenses_out, lic_len, dists_out, dist_len),
                         true ->
                             match grant.law_kind == OPERAND_LAW_DISTRIBUTES {
@@ -405,6 +405,7 @@ data InitCitationsState [copy] {
     evidence_count: u64;
     evidence_mask: u64;
     waiting_count: u64;
+    overflow: bool;
 }
 
 machine init_citations_step(
@@ -426,7 +427,8 @@ machine init_citations_step(
         false -> InitCitationsState {
                 evidence_count: evidence_count,
                 evidence_mask: evidence_mask,
-                waiting_count: waiting_count
+                waiting_count: waiting_count,
+                overflow: false
             },
         true -> {
             let cit: CitationSpec = citations[pos];
@@ -451,16 +453,12 @@ machine init_citations_step(
                                     )
                                 },
                                 false ->
-                                    init_citations_step(
-                                        citations,
-                                        pos + 1u64,
-                                        has_fuel_hypothesis,
-                                        evidence_out,
-                                        evidence_count,
-                                        evidence_mask,
-                                        waiting_out,
-                                        waiting_count
-                                    )
+                                    InitCitationsState {
+                                        evidence_count: evidence_count,
+                                        evidence_mask: evidence_mask,
+                                        waiting_count: waiting_count,
+                                        overflow: true
+                                    }
                             },
                         false ->
                             match waiting_count < waiting_out.length {
@@ -478,16 +476,12 @@ machine init_citations_step(
                                     )
                                 },
                                 false ->
-                                    init_citations_step(
-                                        citations,
-                                        pos + 1u64,
-                                        has_fuel_hypothesis,
-                                        evidence_out,
-                                        evidence_count,
-                                        evidence_mask,
-                                        waiting_out,
-                                        waiting_count
-                                    )
+                                    InitCitationsState {
+                                        evidence_count: evidence_count,
+                                        evidence_mask: evidence_mask,
+                                        waiting_count: waiting_count,
+                                        overflow: true
+                                    }
                             }
                     }
             }
@@ -562,23 +556,18 @@ machine run_waiting_round_step(
             let cit_idx: u64 = waiting[scan_pos];
             match cit_idx < citations.length {
                 false ->
-                    run_waiting_round_step(
-                        citations,
-                        premises,
-                        waiting,
-                        waiting_len,
-                        scan_pos + 1u64,
-                        write_pos,
-                        evidence_out,
-                        evidence_count,
-                        evidence_mask,
-                        has_exhausted,
-                        exhausted_budget_kind,
-                        has_refused_descent,
-                        descent_call_span,
-                        descent_has_budget,
-                        descent_budget_kind
-                    ),
+                    RoundState {
+                        kernel_error: true,
+                        evidence_count: evidence_count,
+                        evidence_mask: evidence_mask,
+                        next_waiting_count: write_pos,
+                        has_exhausted: has_exhausted,
+                        exhausted_budget_kind: exhausted_budget_kind,
+                        has_refused_descent: has_refused_descent,
+                        descent_call_span: descent_call_span,
+                        descent_has_budget: descent_has_budget,
+                        descent_budget_kind: descent_budget_kind
+                    },
                 true -> {
                     let cit: CitationSpec = citations[cit_idx];
                     let status: u8 = match cit.premise_start <= premises.length && cit.premise_len <= premises.length - cit.premise_start {
@@ -625,23 +614,18 @@ machine run_waiting_round_step(
                                             )
                                         },
                                         false ->
-                                            run_waiting_round_step(
-                                                citations,
-                                                premises,
-                                                waiting,
-                                                waiting_len,
-                                                scan_pos + 1u64,
-                                                write_pos,
-                                                evidence_out,
-                                                evidence_count,
-                                                evidence_mask,
-                                                has_exhausted,
-                                                exhausted_budget_kind,
-                                                has_refused_descent,
-                                                descent_call_span,
-                                                descent_has_budget,
-                                                descent_budget_kind
-                                            )
+                                            RoundState {
+                                                kernel_error: true,
+                                                evidence_count: evidence_count,
+                                                evidence_mask: evidence_mask,
+                                                next_waiting_count: write_pos,
+                                                has_exhausted: has_exhausted,
+                                                exhausted_budget_kind: exhausted_budget_kind,
+                                                has_refused_descent: has_refused_descent,
+                                                descent_call_span: descent_call_span,
+                                                descent_has_budget: descent_has_budget,
+                                                descent_budget_kind: descent_budget_kind
+                                            }
                                     },
                                 false -> {
                                     waiting[write_pos] = cit_idx;
@@ -830,7 +814,7 @@ public machine schedule_citations(
     evidence_out: @mutable [u64]
 ) -> CitationScheduleResult {
     let init: InitCitationsState = init_citations_step(citations, 0u64, has_fuel_hypothesis, evidence_out, 0u64, initial_evidence_mask, waiting_scratch, 0u64);
-    match init.waiting_count <= waiting_scratch.length && init.evidence_count <= evidence_out.length {
+    match !init.overflow && init.waiting_count <= waiting_scratch.length && init.evidence_count <= evidence_out.length {
         true -> schedule_rounds_step(citations, premises, waiting_scratch, init.waiting_count, evidence_out, init.evidence_count, init.evidence_mask, 0u64),
         false ->
             CitationScheduleResult {

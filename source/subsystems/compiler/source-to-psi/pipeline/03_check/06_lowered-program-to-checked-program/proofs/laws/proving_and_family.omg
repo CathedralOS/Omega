@@ -745,7 +745,7 @@ machine arena_spine_step(
                 false -> SpineResult {
                         head_handle: current_handle,
                         argument_count: argument_count,
-                        ok: true
+                        ok: false
                     },
                 true -> {
                     let current_node: LawTermNode = nodes[current_handle];
@@ -842,7 +842,7 @@ machine leaf_nodes_equal_shifted(
                         false ->
                             match left_node.kind == TERM_SORT_TYPE || left_node.kind == TERM_SORT_STRICT {
                                 true -> left_node.left == right_node.left,
-                                false -> true
+                                false -> left_node.kind == TERM_TWO || left_node.kind == TERM_TWO_ZERO
                             }
                     }
             }
@@ -871,121 +871,117 @@ machine arena_terms_equal_shifted_step(
                 false -> {
                     let top_index: u64 = stack_length - 1u64;
                     let item: EqWorkItem = work_stack[top_index];
-                    transition shift_delta == 0u64 && item.left_handle == item.right_handle {
-                        true -> arena_terms_equal_shifted_step(nodes, arena_length, shift_delta, work_stack, top_index, remaining_steps - 1u64),
-                        false ->
-                            match item.left_handle < arena_length && item.right_handle < arena_length {
-                                false -> false,
-                                true -> {
-                                    let left_node: LawTermNode = nodes[item.left_handle];
-                                    let right_node: LawTermNode = nodes[item.right_handle];
-                                    transition left_node.kind != right_node.kind {
-                                        true -> false,
-                                        false -> {
-                                            let arity: u8 = node_child_arity(left_node.kind);
-                                            transition arity == 0u8 {
+                    match item.left_handle < arena_length && item.right_handle < arena_length {
+                        false -> false,
+                        true -> {
+                            let left_node: LawTermNode = nodes[item.left_handle];
+                            let right_node: LawTermNode = nodes[item.right_handle];
+                            transition left_node.kind != right_node.kind {
+                                true -> false,
+                                false -> {
+                                    let arity: u8 = node_child_arity(left_node.kind);
+                                    transition arity == 0u8 {
+                                        true ->
+                                            match leaf_nodes_equal_shifted(left_node, right_node, shift_delta, item.local_binders) {
+                                                false -> false,
                                                 true ->
-                                                    match leaf_nodes_equal_shifted(left_node, right_node, shift_delta, item.local_binders) {
-                                                        false -> false,
-                                                        true ->
-                                                            arena_terms_equal_shifted_step(
-                                                                nodes,
-                                                                arena_length,
-                                                                shift_delta,
-                                                                work_stack,
-                                                                top_index,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                    },
+                                                    arena_terms_equal_shifted_step(
+                                                        nodes,
+                                                        arena_length,
+                                                        shift_delta,
+                                                        work_stack,
+                                                        top_index,
+                                                        remaining_steps - 1u64
+                                                    )
+                                            },
+                                        false ->
+                                            match arity == 1u8 {
+                                                true -> {
+                                                    work_stack[top_index] = EqWorkItem {
+                                                        left_handle: left_node.left,
+                                                        right_handle: right_node.left,
+                                                        local_binders: item.local_binders
+                                                    };
+                                                    arena_terms_equal_shifted_step(
+                                                        nodes,
+                                                        arena_length,
+                                                        shift_delta,
+                                                        work_stack,
+                                                        stack_length,
+                                                        remaining_steps - 1u64
+                                                    )
+                                                },
                                                 false ->
-                                                    match arity == 1u8 {
-                                                        true -> {
-                                                            work_stack[top_index] = EqWorkItem {
-                                                                left_handle: left_node.left,
-                                                                right_handle: right_node.left,
-                                                                local_binders: item.local_binders
-                                                            };
-                                                            arena_terms_equal_shifted_step(
-                                                                nodes,
-                                                                arena_length,
-                                                                shift_delta,
-                                                                work_stack,
-                                                                stack_length,
-                                                                remaining_steps - 1u64
-                                                            )
-                                                        },
+                                                    match arity == 2u8 {
+                                                        true ->
+                                                            match stack_length < work_stack.length && item.local_binders < MAX_SAFE_COUNT {
+                                                                false -> false,
+                                                                true -> {
+                                                                    let right_binders: u64 = match node_binds_right_child(left_node.kind) {
+                                                                        true -> item.local_binders + 1u64,
+                                                                        false -> item.local_binders
+                                                                    };
+                                                                    work_stack[top_index] = EqWorkItem {
+                                                                        left_handle: left_node.left,
+                                                                        right_handle: right_node.left,
+                                                                        local_binders: item.local_binders
+                                                                    };
+                                                                    work_stack[stack_length] = EqWorkItem {
+                                                                        left_handle: left_node.right,
+                                                                        right_handle: right_node.right,
+                                                                        local_binders: right_binders
+                                                                    };
+                                                                    arena_terms_equal_shifted_step(
+                                                                        nodes,
+                                                                        arena_length,
+                                                                        shift_delta,
+                                                                        work_stack,
+                                                                        stack_length + 1u64,
+                                                                        remaining_steps - 1u64
+                                                                    )
+                                                                }
+                                                            },
                                                         false ->
-                                                            match arity == 2u8 {
-                                                                true ->
-                                                                    match stack_length < work_stack.length && item.local_binders < MAX_SAFE_COUNT {
+                                                            match stack_length < work_stack.length {
+                                                                false -> false,
+                                                                true -> {
+                                                                    let second_slot: u64 = stack_length + 1u64;
+                                                                    match second_slot < work_stack.length {
                                                                         false -> false,
                                                                         true -> {
-                                                                            let right_binders: u64 = match node_binds_right_child(left_node.kind) {
-                                                                                true -> item.local_binders + 1u64,
-                                                                                false -> item.local_binders
-                                                                            };
                                                                             work_stack[top_index] = EqWorkItem {
+                                                                                left_handle: left_node.aux,
+                                                                                right_handle: right_node.aux,
+                                                                                local_binders: item.local_binders
+                                                                            };
+                                                                            work_stack[stack_length] = EqWorkItem {
                                                                                 left_handle: left_node.left,
                                                                                 right_handle: right_node.left,
                                                                                 local_binders: item.local_binders
                                                                             };
-                                                                            work_stack[stack_length] = EqWorkItem {
+                                                                            work_stack[second_slot] = EqWorkItem {
                                                                                 left_handle: left_node.right,
                                                                                 right_handle: right_node.right,
-                                                                                local_binders: right_binders
+                                                                                local_binders: item.local_binders
                                                                             };
                                                                             arena_terms_equal_shifted_step(
                                                                                 nodes,
                                                                                 arena_length,
                                                                                 shift_delta,
                                                                                 work_stack,
-                                                                                stack_length + 1u64,
+                                                                                second_slot + 1u64,
                                                                                 remaining_steps - 1u64
                                                                             )
                                                                         }
-                                                                    },
-                                                                false ->
-                                                                    match stack_length < work_stack.length {
-                                                                        false -> false,
-                                                                        true -> {
-                                                                            let second_slot: u64 = stack_length + 1u64;
-                                                                            match second_slot < work_stack.length {
-                                                                                false -> false,
-                                                                                true -> {
-                                                                                    work_stack[top_index] = EqWorkItem {
-                                                                                        left_handle: left_node.aux,
-                                                                                        right_handle: right_node.aux,
-                                                                                        local_binders: item.local_binders
-                                                                                    };
-                                                                                    work_stack[stack_length] = EqWorkItem {
-                                                                                        left_handle: left_node.left,
-                                                                                        right_handle: right_node.left,
-                                                                                        local_binders: item.local_binders
-                                                                                    };
-                                                                                    work_stack[second_slot] = EqWorkItem {
-                                                                                        left_handle: left_node.right,
-                                                                                        right_handle: right_node.right,
-                                                                                        local_binders: item.local_binders
-                                                                                    };
-                                                                                    arena_terms_equal_shifted_step(
-                                                                                        nodes,
-                                                                                        arena_length,
-                                                                                        shift_delta,
-                                                                                        work_stack,
-                                                                                        second_slot + 1u64,
-                                                                                        remaining_steps - 1u64
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                        }
                                                                     }
+                                                                }
                                                             }
                                                     }
                                             }
-                                        }
                                     }
                                 }
                             }
+                        }
                     }
                 }
             }
@@ -1628,7 +1624,7 @@ public machine arena_shift(
 ) -> TermWriteResult
     ensures result.next_length <= nodes.length
 {
-    match arena_length <= nodes.length {
+    match arena_length <= nodes.length && term_handle < arena_length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true ->
             match shift_delta == 0u64 {
@@ -1667,7 +1663,7 @@ public machine arena_instantiate(
 ) -> TermWriteResult
     ensures result.next_length <= nodes.length
 {
-    match arena_length <= nodes.length {
+    match arena_length <= nodes.length && term_handle < arena_length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true ->
             match actual_count == 0u64 {

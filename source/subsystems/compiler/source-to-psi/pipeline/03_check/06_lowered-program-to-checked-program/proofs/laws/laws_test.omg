@@ -419,4 +419,37 @@ public machine test_citation_scheduler_order_independence_and_precedence()
     let res_c: |cit|::CitationScheduleResult = |cit|::schedule_citations(@cits_c[..], @prems_b[..], 0u64, true, @mutable waiting[..], @mutable evidence[..]);
     assert_true(res_c.status == |cit|::SCHED_BUDGET);
     assert_true(res_c.budget_kind == |judg|::BUDGET_SEARCH_STEPS);
+
+    // Negative twins: waiting or evidence buffer saturation must fail closed with SCHED_KERNEL, never SCHED_OK.
+    let res_wait_ovf: |cit|::CitationScheduleResult = |cit|::schedule_citations(
+        @cits_c[..],
+        @prems_b[..],
+        0u64,
+        true,
+        @mutable waiting[0u64..0u64],
+        @mutable evidence[..]
+    );
+    assert_true(res_wait_ovf.status == |cit|::SCHED_KERNEL);
+    let res_ev_ovf: |cit|::CitationScheduleResult = |cit|::schedule_citations(
+        @cits_a[..],
+        @prems_a[..],
+        0u64,
+        false,
+        @mutable waiting[..],
+        @mutable evidence[0u64..0u64]
+    );
+    assert_true(res_ev_ovf.status == |cit|::SCHED_KERNEL);
+
+    // Negative twin: failed law with zero-length unproved_out buffer must still report ok == false.
+    let failed_law: [|judg|::LawOutcomeInput; 1] = [|judg|::LawOutcomeInput { statement_row: 0u64, proof_kind: |judg|::LAW_PROOF_DIRECT, has_source: true, source_span: 10u64, case_site_start: 0u64, case_site_len: 0u64, outcome: |judg|::OUTCOME_FAILED, has_theorem: false, theorem_symbol: |judg|::NO_THEOREM, failure: |judg|::LawFailure { has_case: false, case_index: |judg|::NO_CASE, cause: |judg|::CAUSE_NO_DERIVATION, has_call: false, call_span: |judg|::NO_SPAN } }];
+    let empty_sites: [|judg|::LawCaseSite; 1] = [|judg|::LawCaseSite { has_source: false, source_span: |judg|::NO_SPAN }];
+    mutable theorems_buf: [u64; 1];
+    mutable unproved_buf: [|judg|::UnprovedLawRecord; 1];
+    let sat_verdict: |judg|::LawVerdictSummary = |judg|::partition_law_judgments(
+        @failed_law[..],
+        @empty_sites[0u64..0u64],
+        @mutable theorems_buf[..],
+        @mutable unproved_buf[0u64..0u64]
+    );
+    assert_true(!sat_verdict.ok && sat_verdict.unproved_count == 0u64);
 }
