@@ -10,6 +10,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/float_spelling.omg as floats;
@@ -20,6 +21,7 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {source_declarations}/declaration_selection.omg as selection;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
 use {stage03_constructor_applications}/constructor_inference.omg as ctor_inf;
@@ -347,31 +349,38 @@ machine expr_span_end(
     }
 }
 
+// Collection members need no declaration in the name pool. Read the
+// spelling from the same syntax occurrence as an ordinary field lookup.
+machine identifier_text(
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    identifier: |ids|::Identifier
+) -> @[u8] {
+    let span: |rel|::SyntaxSpan = identifier.source_span.span;
+    let start: u64 = identifier.owned_start;
+    let length: u64 = identifier.owned_len;
+    transition {
+        identifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length -> @source[span.start..span.end],
+        identifier.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start ->
+            @arena.owned_bytes[start..start + length],
+        _ -> @source[..0]
+    }
+}
+
 machine lookup_identifier_name_id(
     source: @[u8],
     owned_arena: @|ids|::IdentifierTextArena,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     identifier: |ids|::Identifier
 ) -> u32 {
-    transition identifier.kind {
-        |ids|::IDENT_KIND_SOURCE_BACKED -> {
-            let start: u64 = identifier.source_span.span.start;
-            let end: u64 = identifier.source_span.span.end;
-            transition start <= end && end <= source.length {
-                true -> |rside|::lookup_name_id(@resolved.names, @source[start..end]),
-                false -> 0u32
-            }
-        },
-        |ids|::IDENT_KIND_OWNED -> {
-            let start: u64 = identifier.owned_start;
-            let length: u64 = identifier.owned_len;
-            transition start <= |ids|::IDENT_TEXT_CAP && length <= |ids|::IDENT_TEXT_CAP - start {
-                true -> |rside|::lookup_name_id(@resolved.names, @owned_arena.owned_bytes[start..(start + length)]),
-                false -> 0u32
-            }
-        },
-        _ -> 0u32
-    }
+    |rside|::lookup_name_id(@resolved.names, identifier_text(source, owned_arena, identifier))
+}
+
+machine is_collection_length(
+    spelling: @[u8]
+) -> bool {
+    let measure: |selection|::CollectionMeasureResult = |selection|::collection_measure_from_spelling(spelling);
+    measure.found && measure.measure == |selection|::MEASURE_LENGTH
 }
 
 // construction_destinations::land_destination retains the receiving application
@@ -1757,7 +1766,7 @@ machine unify_match_arms(
     }
 }
 
-machine membership_carrier(
+machine reference_carrier(
     pool: @|tside|::TypePool,
     subject: u32,
     fuel: u64
@@ -1765,7 +1774,7 @@ machine membership_carrier(
     terminates by fuel
 {
     transition fuel > 0 && |tside|::type_kind(pool, subject) == |tside|::TY_KIND_REFERENCE {
-        true -> membership_carrier(pool, |tside|::type_data_a(pool, subject), fuel - 1),
+        true -> reference_carrier(pool, |tside|::type_data_a(pool, subject), fuel - 1),
         false -> subject
     }
 }
@@ -2000,7 +2009,7 @@ machine membership_target(
     // Rust selects overloads on the declared operand type. A test of the
     // chosen declaration may then read the value through a borrow.
     let operand: u32 = get_expr_type(typed, expression.value);
-    let subject: u32 = membership_carrier(@typed.pool, operand, |tside|::MAX_TYPES);
+    let subject: u32 = reference_carrier(@typed.pool, operand, |tside|::MAX_TYPES);
     let arity: u32 = expression.domain_arguments.count;
     let selected: u32 = match candidate == 0 {
         true -> late_membership_domain(source, tables, resolved, expression.domain, operand, arity, typed),
@@ -2700,13 +2709,14 @@ machine finish_expression_type(
                             let raw_recv_ty: u32 = get_expr_type(typed, value.receiver);
                             let recv_ty: u32 = deref_once_if_ref(@typed.pool, raw_recv_ty);
                             let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv_ty);
-                            let mname_id: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, value.member);
+                            let spelling: @[u8] = identifier_text(source, @tables.expressions.path_text, value.member);
                             match {
-                                (recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY) && |rside|::name_equals(@resolved.names, mname_id, "length") ->
+                                (recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY) && is_collection_length(spelling) ->
                                     |tside|::TYPE_U64,
                                 recv_kind == |tside|::TY_KIND_DATA || recv_kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
                                     let data_sym: u32 = |tside|::type_data_a(@typed.pool, recv_ty);
                                     let owner: u32 = |saved_subjects|::field_owner(@tables.expressions, resolved, value.receiver, data_sym);
+                                    let mname_id: u32 = |rside|::lookup_name_id(@resolved.names, spelling);
                                     let field_sym: u32 = |saved_subjects|::select_field(resolved, owner, value.selector, mname_id);
                                     match field_sym == |rside|::SYMBOL_NONE {
                                         true -> {
@@ -3541,13 +3551,14 @@ public machine type_measure_body(
             // declared return type when the ranking is applied to a subject.
             mutable stack: ExprWorkStack;
             stack.len = 0;
-            type_ranking_list(source, tables, resolved, @parameters.items[..count], declaration.body, 0, @mutable stack, typed);
+            _ = type_ranking_list(source, tables, resolved, @parameters.items[..count], declaration.body, 0, @mutable stack, typed);
         }
     }
 }
 
 // Drain one root at a time in source order. Siblings never compete for
 // expression stack capacity, even for long tuples of ranking subjects.
+// Only a single root has a result carrier for an omitted ranking view.
 machine type_ranking_list(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -3557,25 +3568,58 @@ machine type_ranking_list(
     offset: u32,
     stack: @mutable ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
-)
+) -> u32
     requires offset <= span.count
     terminates by span.count - offset
 {
     transition offset < span.count && |tside|::is_ok(typed) {
-        false -> {},
+        false -> |tside|::TYPE_NONE,
         true -> {
             let at: u64 = (span.start.arena_index as u64) + (offset as u64);
             let generation: u32 = tables.text.sources[0].generation;
             transition generation != 0 && span.start.generation == generation && at > 0 && at - 1 < (tables.expressions.handle_count as u64) && at - 1 < tables.expressions.expression_handles.length {
-                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                false -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+                    |tside|::TYPE_NONE
+                },
                 true -> {
                     let term: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
                     match term.generation == generation {
                         true -> type_declaration_expression(source, tables, resolved, parameters, term, stack, typed),
                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                     };
-                    type_ranking_list(source, tables, resolved, parameters, span, offset + 1, stack, typed)
+                    match span.count == 1 {
+                        true -> get_expr_type(typed, term),
+                        false -> type_ranking_list(source, tables, resolved, parameters, span, offset + 1, stack, typed)
+                    }
                 }
+            }
+        }
+    }
+}
+
+// lowerer/progress.rs::settle_machine_ranking_defaults. An unresolved
+// authored path still belongs to the author. A range alone permits a default.
+machine ranking_view(
+    declaration: @|machines|::Machine,
+    selected: |rside|::RankingViewSelection,
+    subject: u32,
+    pool: @|tside|::TypePool
+) -> |rside|::RankingViewSelection {
+    match declaration.ranking_view.count == 0 && declaration.ranking_view_arguments.count == 0 && (selected in |rside|::RankingViewSelection::Unresolved)
+            && subject != |tside|::TYPE_NONE {
+        false -> selected,
+        true -> {
+            // Type lowering already erased constraints. Collection length
+            // has the unsigned result type, while a field keeps its declared type.
+            let ty: u32 = reference_carrier(pool, subject, pool.count as u64);
+            let kind: u8 = |tside|::type_kind(pool, ty);
+            match {
+                kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY ->
+                    |rside|::RankingViewSelection::CanonicalDefault { view_id: |catalog|::RANKING_VIEW_SLICE_LENGTH },
+                kind == |tside|::TY_KIND_INT && |tside|::type_data_a(pool, ty) == 0 ->
+                    |rside|::RankingViewSelection::CanonicalDefault { view_id: |catalog|::RANKING_VIEW_NAT_DESCENDING },
+                _ -> selected
             }
         }
     }
@@ -3739,8 +3783,8 @@ public machine type_machine_body(
         match declaration.ranking_subjects.count != 0 || declaration.ranking_view_arguments.count != 0 || bounds.arena_index != 0 {
             false -> {},
             true -> {
-                type_ranking_list(source, tables, resolved, parameters, declaration.ranking_subjects, 0, @mutable stack, typed);
-                type_ranking_list(source, tables, resolved, parameters, declaration.ranking_view_arguments, 0, @mutable stack, typed);
+                let subject: u32 = type_ranking_list(source, tables, resolved, parameters, declaration.ranking_subjects, 0, @mutable stack, typed);
+                _ = type_ranking_list(source, tables, resolved, parameters, declaration.ranking_view_arguments, 0, @mutable stack, typed);
                 match {
                     bounds.arena_index == 0 || !|tside|::is_ok(typed) -> {},
                     bounds.generation != tables.text.sources[0].generation || bounds.generation == 0 ->
@@ -3753,9 +3797,10 @@ public machine type_machine_body(
                     owner == 0 || owner > typed.ranking_expression_custody.length || owner > resolved.ranking_views.length ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                     _ -> {
+                        let view: |rside|::RankingViewSelection = ranking_view(@declaration, resolved.ranking_views[owner - 1], subject, @typed.pool);
                         typed.ranking_expression_custody[owner - 1] = |tside|::RankingExpressionCustody {
                             subjects: declaration.ranking_subjects,
-                            view: resolved.ranking_views[owner - 1],
+                            view: view,
                             view_arguments: declaration.ranking_view_arguments,
                             rank_range: bounds
                         };

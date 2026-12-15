@@ -1,3 +1,4 @@
+use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
 use source-syntax/source_syntax.omg as syntax;
 use source-syntax/type_source_batch.omg as type_batch;
 use source-syntax/prepare_source_batch.omg as prepare;
@@ -314,6 +315,91 @@ public machine test_measure_body_diagnostics_precede_preparation()
                 check(prepared.refusal.span_start == 17 && prepared.refusal.span_end == 21);
             },
             false -> {}
+        }
+    }
+}
+
+public machine test_ranking_defaults_follow_the_typed_subject()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    let natural: u32 = |catalog|::RANKING_VIEW_NAT_DESCENDING;
+    let collection: u32 = |catalog|::RANKING_VIEW_SLICE_LENGTH;
+    let none: u32 = |catalog|::RANKING_VIEW_NULL;
+
+    // No declaration interns the name of the builtin observation.
+    let source: @[u8] = "machine count(xs: @[u8]) terminates by xs.length {} machine slice(xs: @[u8]) terminates by xs {} machine fixed(xs: [u8; 4]) terminates by xs {} machine written(xs: @[u8]) terminates by xs -> Slice::Length {}";
+    type_file(source, @mutable file, @mutable symbols, @mutable typed);
+    expect(@symbols, @typed, "count", natural);
+    expect(@symbols, @typed, "slice", collection);
+    expect(@symbols, @typed, "fixed", collection);
+    match view(@symbols, @typed, "written") {
+        |side|::RankingViewSelection::Builtin { view_id } -> check(view_id == collection),
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let values: @[u8] = "data Counter { length: i32; remaining: u64; } machine signed(c: @Counter) terminates by c.length {} machine field(c: Counter) terminates by c.remaining {} machine called(n: u64) terminates by later(n) {} machine later(n: u64) -> u64 { n } machine addr(n: address) terminates by n {} machine borrowed(n: @u64) terminates by n {}";
+    type_file(values, @mutable file, @mutable symbols, @mutable typed);
+    expect(@symbols, @typed, "signed", none);
+    expect(@symbols, @typed, "field", natural);
+    expect(@symbols, @typed, "called", natural);
+    expect(@symbols, @typed, "addr", natural);
+    expect(@symbols, @typed, "borrowed", natural);
+
+    let forms: @[u8] = "machine pair(n: u64, m: u64) terminates by (n, m) {} machine explicit(n: u64) terminates by n -> Unknown {} machine comparison(n: u64) terminates by n < 4u64 {} machine bounded(n: u64) terminates by n in 0..=n {}";
+    type_file(forms, @mutable file, @mutable symbols, @mutable typed);
+    expect(@symbols, @typed, "pair", none);
+    expect(@symbols, @typed, "explicit", none);
+    expect(@symbols, @typed, "comparison", none);
+    expect(@symbols, @typed, "bounded", natural);
+
+    machine type_file(
+        source: @[u8],
+        file: @mutable |syntax|::ParsedText,
+        symbols: @mutable |side|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    )
+        crashes? Trap
+    {
+        check(|syntax|::parse_text(source, file) in |syntax|::ParseResult::Complete);
+        |resolve_batch|::resolve_parsed_file(source, @file.roots, symbols);
+        check(|side|::is_ok(symbols));
+        |type_batch|::type_resolved_file(source, @file.roots, symbols, typed);
+        check(|types|::is_ok(typed));
+    }
+
+    machine view(
+        symbols: @|side|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        name: @[u8]
+    ) -> |side|::RankingViewSelection
+        crashes? Trap
+    {
+        let owner: u64 = |side|::lookup_lexical(symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, name), |side|::NS_VALUE) as u64;
+        check(owner > 0 && owner <= typed.ranking_expression_custody.length);
+        check(typed.ranking_expression_custody[owner - 1].subjects.count > 0);
+        typed.ranking_expression_custody[owner - 1].view
+    }
+
+    machine expect(
+        symbols: @|side|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        name: @[u8],
+        expected: u32
+    )
+        crashes? Trap
+    {
+        match view(symbols, typed, name) {
+            |side|::RankingViewSelection::CanonicalDefault { view_id } -> check(view_id == expected && expected != |catalog|::RANKING_VIEW_NULL),
+            |side|::RankingViewSelection::Unresolved -> check(expected == |catalog|::RANKING_VIEW_NULL),
+            _ -> {
+                crash Trap;
+            }
         }
     }
 }
