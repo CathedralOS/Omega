@@ -109,7 +109,7 @@ pub(crate) fn promote_packed_functions(
                     &packed_keys,
                     vec128_class,
                     gpr64_class,
-                    None,
+                    PromotionMode::Baseline,
                 )?;
             }
             Ok(())
@@ -124,7 +124,7 @@ pub(crate) fn promote_packed_functions(
                     &packed_keys,
                     vec128_class,
                     gpr64_class,
-                    None,
+                    PromotionMode::Baseline,
                 )?;
             }
         }
@@ -187,7 +187,7 @@ pub(crate) fn promote_and_simplify_with_contracts(
             &packed_keys,
             vec128_class,
             gpr64_class,
-            ranges,
+            PromotionMode::Explicit(ranges),
         )
     };
     if functions.len() > 1 && worker_budget::current_workers() > 1 {
@@ -1674,6 +1674,11 @@ fn ensure_edge_arg_source_value(
     None
 }
 
+enum PromotionMode<'a> {
+    Baseline,
+    Explicit(Option<crate::aegraph::EntryRanges<'a>>),
+}
+
 fn promote_function(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -1681,8 +1686,12 @@ fn promote_function(
     packed_keys: &PackedRegKeys,
     vec128_class: RegisterClassId,
     gpr64_class: RegisterClassId,
-    proved_value_ranges: Option<crate::aegraph::EntryRanges<'_>>,
+    mode: PromotionMode<'_>,
 ) -> Result<(), StructuralRewriteError> {
+    let (proved_value_ranges, fold_rotates) = match mode {
+        PromotionMode::Baseline => (None, false),
+        PromotionMode::Explicit(ranges) => (ranges, true),
+    };
     if function.blocks.is_empty() {
         return Ok(());
     }
@@ -2910,12 +2919,13 @@ fn promote_function(
         post_fold = true;
     }
     let pre_ext_multi_def = collect_multi_def_vregs(function);
-    let elided_ext = cleanup::eliminate_redundant_extensions(
+    let elided_ext = cleanup_passes::fold_known_widths(
         function,
         environment,
         keys,
         |v| pre_ext_multi_def.contains(&v),
         proved_value_ranges,
+        fold_rotates,
     );
     post_fold |= elided_ext;
     if post_fold {

@@ -807,3 +807,95 @@ fn dead_compare_refuses_to_delete_compare_anchored_by_surviving_origin() {
         crate::selected_rewrites::branch_and_compare_rewrites::dead_compare::DeadCompareError::UnsupportedInstruction
     );
 }
+
+#[test]
+fn word_rotate_needs_complementary_shifts_and_a_proved_zero_high_half() {
+    use SelectedInstructionKind as Kind;
+    for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
+        let environment =
+            register_environment::baseline_target_register_environment(target).unwrap();
+        let keys = environment.selected_keys();
+        let unary = keys.extend_integer_word;
+        let class = environment.constraint(unary).unwrap().operands[0].class;
+        let instruction = |index, kind, key, registers: &[u32]| {
+            mk_inst(
+                index,
+                kind,
+                key,
+                environment.constraint(key).unwrap(),
+                registers,
+            )
+        };
+        let example = |shift: u8| {
+            let mut registers = vec![entry_param_vreg(0, class, 0)];
+            registers
+                .extend((1..=5).map(|id| result_vreg(id, class, SelectedInstructionId(id - 1))));
+            base_function(
+                Vec::new(),
+                registers,
+                vec![
+                    instruction(0, Kind::ZeroExtendU32, unary, &[0, 1]),
+                    instruction(1, Kind::ShiftRightU64Immediate { shift }, unary, &[1, 2]),
+                    instruction(
+                        2,
+                        Kind::ShiftLeftI64Immediate { shift: 32 - shift },
+                        unary,
+                        &[1, 3],
+                    ),
+                    instruction(3, Kind::ZeroExtendU32, unary, &[3, 4]),
+                    instruction(4, Kind::BitwiseOrI64, keys.subtract_i64, &[2, 4, 5]),
+                ],
+                SelectedInstructionId(5),
+                keys.return_unit,
+            )
+        };
+        let fold = |mut function: SelectedFunction, explicit, repeated| {
+            super::super::cleanup_passes::fold_known_widths(
+                &mut function,
+                &environment,
+                &keys,
+                |register| repeated == Some(register),
+                None,
+                explicit,
+            );
+            function.blocks[0].instructions[4].clone()
+        };
+        for shift in 1..32 {
+            let result = fold(example(shift), true, None);
+            assert_eq!(
+                result.kind,
+                Kind::RotateRightI32Immediate { shift },
+                "{target:?}"
+            );
+            assert_eq!(result.operands[0].virtual_register, VirtualRegisterId(1));
+            assert_eq!(result.operands[1].virtual_register, VirtualRegisterId(5));
+        }
+        let mut reversed = example(7);
+        reversed.blocks[0].instructions.swap(1, 2);
+        reversed.blocks[0].instructions[4] =
+            instruction(4, Kind::BitwiseOrI64, keys.subtract_i64, &[4, 2, 5]);
+        assert_eq!(
+            fold(reversed, true, None).kind,
+            Kind::RotateRightI32Immediate { shift: 7 }
+        );
+
+        let mut unknown = example(7);
+        unknown.blocks[0].instructions[0] = instruction(0, Kind::CopyI64, keys.copy_i64, &[0, 1]);
+        let mut different = example(7);
+        different.blocks[0].instructions[2].operands[0].virtual_register = VirtualRegisterId(0);
+        let mut wrong_count = example(7);
+        wrong_count.blocks[0].instructions[2].kind = Kind::ShiftLeftI64Immediate { shift: 24 };
+        let mut unmasked = example(7);
+        unmasked.blocks[0].instructions[3] = instruction(3, Kind::CopyI64, keys.copy_i64, &[3, 4]);
+        for refused in [unknown, different, wrong_count, unmasked, example(0)] {
+            assert_eq!(fold(refused, true, None).kind, Kind::BitwiseOrI64);
+        }
+        assert_eq!(fold(example(7), false, None).kind, Kind::BitwiseOrI64);
+        for register in 1..=4 {
+            assert_eq!(
+                fold(example(7), true, Some(VirtualRegisterId(register))).kind,
+                Kind::BitwiseOrI64
+            );
+        }
+    }
+}
