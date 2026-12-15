@@ -1667,7 +1667,11 @@ machine publish_selected(
                                             unit -> source == |lowered_ir|::VALUE_NONE || is_unit_scalar(ty),
                                             _ -> value != 0 && |scalar_body|::same_type(ty, shape.carrier)
                                         };
-                                        transition valid {
+                                        transition valid && (shape.storage != 0 || |constructors|::return_discards(
+                                                @mutable workspace.input,
+                                                first_op,
+                                                output_block_slot
+                                            )) {
                                             false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                             true -> {
                                                 workspace.input.blocks.rows[output_block_slot] = |scalar_body|::ScalarBlock {
