@@ -534,6 +534,59 @@ public machine test_settle_paths()
     mutable no_cat: |si|::SettleInput = make_valid_settle_input();
     no_cat.boundaries[2].in_catalog = false;
     require_true(|si|::settle_static_interrupts(@no_cat).status == |si|::SI_ERR_CATALOG_ABSENT);
+
+    // 6. Over-capacity counts, execution buffer overflow, and invalid operation/interrupt kinds fail closed
+    mutable over_admit: |si|::AdmitInput = make_valid_admit_input();
+    over_admit.proposals_len = 17;
+    require_true(|si|::admit_static_interrupts(@over_admit).status == |si|::SI_ERR_CAPACITY);
+
+    mutable over_helpers: |si|::AdmitInput = make_valid_admit_input();
+    over_helpers.helpers_len = 17;
+    require_true(|si|::require_helper_associations(@over_helpers) == |si|::SI_ERR_CAPACITY);
+
+    mutable bad_admit_op_kind: |si|::AdmitInput = make_valid_admit_input();
+    bad_admit_op_kind.operations[2].kind = 9;
+    require_true(|si|::require_helper_associations(@bad_admit_op_kind) == |si|::SI_ERR_INVALID_KIND);
+
+    mutable bad_admit_si_op: |si|::AdmitInput = make_valid_admit_input();
+    bad_admit_si_op.boundaries[2].static_interrupt_op = 9;
+    require_true(|si|::admit_static_interrupts(@bad_admit_si_op).status == |si|::SI_ERR_INVALID_KIND);
+
+    mutable over_settle: |si|::SettleInput = make_valid_settle_input();
+    over_settle.plan_ops_len = 33;
+    require_true(|si|::settle_static_interrupts(@over_settle).status == |si|::SI_ERR_CAPACITY);
+
+    mutable bad_settle_op_kind: |si|::SettleInput = make_valid_settle_input();
+    bad_settle_op_kind.plan_ops[5].kind = 9;
+    require_true(|si|::settle_static_interrupts(@bad_settle_op_kind).status == |si|::SI_ERR_INVALID_KIND);
+
+    mutable bad_settle_si_op: |si|::SettleInput = make_valid_settle_input();
+    bad_settle_si_op.boundaries[4].static_interrupt_op = 9;
+    require_true(|si|::settle_static_interrupts(@bad_settle_si_op).status == |si|::SI_ERR_INVALID_KIND);
+
+    mutable over_execs: |si|::SettleInput = make_valid_settle_input();
+    over_execs.plan_ops[0] = over_execs.plan_ops[1];
+    over_execs.plan_ops[2] = over_execs.plan_ops[1];
+    over_execs.plan_ops[3] = over_execs.plan_ops[1];
+    over_execs.plan_ops[4] = over_execs.plan_ops[1];
+    over_execs.plan_ops[5] = over_execs.plan_ops[1];
+    over_execs.plan_ops[6] = over_execs.plan_ops[1];
+    over_execs.plan_ops[7] = over_execs.plan_ops[1];
+    over_execs.plan_ops[8] = over_execs.plan_ops[1];
+    over_execs.plan_ops[9] = over_execs.plan_ops[1];
+    over_execs.plan_ops[10] = over_execs.plan_ops[1];
+    over_execs.plan_ops[11] = over_execs.plan_ops[1];
+    over_execs.plan_ops[12] = over_execs.plan_ops[1];
+    over_execs.plan_ops[13] = over_execs.plan_ops[1];
+    over_execs.plan_ops[14] = over_execs.plan_ops[1];
+    over_execs.plan_ops[15] = over_execs.plan_ops[1];
+    over_execs.plan_ops[16] = over_execs.plan_ops[1];
+    over_execs.plan_ops_len = 17;
+    require_true(|si|::settle_static_interrupts(@over_execs).status == |si|::SI_ERR_CAPACITY);
+
+    mutable sorted_arr: [u64; 16];
+    sorted_arr[0] = 42;
+    require_true(!|si|::contains_sorted_u64(@sorted_arr, 17, 42));
 }
 
 public machine test_pre_install_reachability_csr()
