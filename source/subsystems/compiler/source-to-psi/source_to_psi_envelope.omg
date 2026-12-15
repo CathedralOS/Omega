@@ -1123,7 +1123,10 @@ machine scalar_index_parameters(
                         false -> false,
                         true -> {
                             let ty: u32 = workspace.typed.type_ref_types[reference - 1];
-                            transition ty == |tside|::TYPE_BOOL || unsigned_scalar(ty) {
+                            // Signed indices are folded constants. The carrier and every
+                            // operation in the predicate still have their own checks.
+                            transition ty == |tside|::TYPE_BOOL || unsigned_scalar(ty) || ty == |tside|::TYPE_I8 || ty == |tside|::TYPE_I16 || ty == |tside|::TYPE_I32
+                                    || ty == |tside|::TYPE_I64 {
                                 true -> scalar_index_parameters(workspace, first, remaining - 1),
                                 false -> false
                             }
