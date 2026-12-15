@@ -232,137 +232,89 @@ public machine unwrap_callable_contract(
     unwrap_callable_contract_loop(nodes, node_count, carrier_index, carrier_index, 0u64)
 }
 
-machine symbol_in_slice_loop(
+machine contains_symbol(
     symbols: @[u64],
-    symbol_count: u64,
-    scan_index: u64,
-    target_symbol: u64
+    target: u64,
+    position: u64
 ) -> bool
-    requires symbol_count <= symbols.length
-    requires scan_index <= symbol_count
-    terminates by symbol_count - scan_index
+    requires position <= symbols.length
+    terminates by symbols.length - position
 {
-    match scan_index < symbol_count {
+    transition position < symbols.length {
         false -> false,
         true ->
-            match symbols[scan_index] == target_symbol {
+            match symbols[position] == target {
                 true -> true,
-                false -> symbol_in_slice_loop(symbols, symbol_count, scan_index + 1u64, target_symbol)
+                false -> contains_symbol(symbols, target, position + 1u64)
             }
     }
 }
 
-machine tuple_equals_roster_row_loop(
-    static_tuple: @[u64],
-    arity: u64,
-    roster_values: @[u64],
-    row_offset: u64,
-    value_index: u64
+machine row_matches_arguments(
+    arguments: @[CallArgumentSpec],
+    row: @[u64],
+    position: u64
 ) -> bool
-    requires arity <= static_tuple.length
-    requires row_offset <= roster_values.length
-    requires arity <= roster_values.length - row_offset
-    requires value_index <= arity
-    terminates by arity - value_index
+    requires arguments.length == row.length, position <= arguments.length
+    terminates by arguments.length - position
 {
-    match value_index < arity {
+    transition position < arguments.length {
         false -> true,
         true ->
-            match static_tuple[value_index] == roster_values[row_offset + value_index] {
-                false -> false,
-                true -> tuple_equals_roster_row_loop(static_tuple, arity, roster_values, row_offset, value_index + 1u64)
+            match arguments[position].static_value == row[position] {
+                true -> row_matches_arguments(arguments, row, position + 1u64),
+                false -> false
             }
     }
 }
 
 machine find_roster_row_loop(
-    static_tuple: @[u64],
-    arity: u64,
+    arguments: @[CallArgumentSpec],
     roster_values: @[u64],
-    roster_row_count: u64,
+    row_count: u64,
     row_index: u64,
     row_offset: u64
 ) -> u64
-    requires arity <= static_tuple.length
-    requires row_index <= roster_row_count
-    requires row_offset <= roster_values.length
-    ensures result <= roster_row_count
-    terminates by roster_row_count - row_index
+    requires row_index <= row_count, row_offset <= roster_values.length
+    ensures result <= row_count
+    terminates by row_count - row_index
 {
-    match row_index < roster_row_count {
-        false -> roster_row_count,
-        true ->
-            match arity <= roster_values.length - row_offset {
-                false -> roster_row_count,
-                true ->
-                    match tuple_equals_roster_row_loop(static_tuple, arity, roster_values, row_offset, 0u64) {
-                        true -> row_index,
-                        false -> find_roster_row_loop(static_tuple, arity, roster_values, roster_row_count, row_index + 1u64, row_offset + arity)
-                    }
+    transition row_index < row_count && arguments.length <= roster_values.length - row_offset {
+        false -> row_count,
+        true -> {
+            let row_end: u64 = row_offset + arguments.length;
+            match row_matches_arguments(arguments, @roster_values[row_offset..row_end], 0u64) {
+                true -> row_index,
+                false -> find_roster_row_loop(arguments, roster_values, row_count, row_index + 1u64, row_end)
             }
+        }
     }
 }
 
 machine classify_arguments_loop(
     parameters: @[FamilyParameterSpec],
     arguments: @[CallArgumentSpec],
-    arity: u64,
-    arg_index: u64,
-    enclosing_static_params: @[u64],
-    enclosing_count: u64,
-    static_tuple: @mutable [u64],
+    enclosing_parameters: @[u64],
+    position: u64,
     has_runtime_argument: bool
 ) -> u64
-    requires arity <= parameters.length
-    requires arity <= arguments.length
-    requires arity <= static_tuple.length
-    requires arg_index <= arity
-    requires enclosing_count <= enclosing_static_params.length
-    terminates by arity - arg_index
+    requires arguments.length == parameters.length, position <= arguments.length
+    terminates by arguments.length - position
 {
-    match arg_index < arity {
+    transition position < arguments.length {
         false ->
             match has_runtime_argument {
                 true -> DISPATCH_RUNTIME_VALUES,
                 false -> DISPATCH_STATIC_ROW
             },
         true -> {
-            let param: FamilyParameterSpec = parameters[arg_index];
-            let arg: CallArgumentSpec = arguments[arg_index];
-            let is_enclosing: bool = arg.symbol_id > 0u64 && symbol_in_slice_loop(enclosing_static_params, enclosing_count, 0u64, arg.symbol_id);
-            match !arg.has_static_value && param.is_const && !is_enclosing {
-                true -> REFUSE_RUNTIME_FOR_CONST,
-                false ->
-                    match arg.has_static_value {
-                        true -> {
-                            static_tuple[arg_index] = arg.static_value;
-                            classify_arguments_loop(
-                                parameters,
-                                arguments,
-                                arity,
-                                arg_index + 1u64,
-                                enclosing_static_params,
-                                enclosing_count,
-                                static_tuple,
-                                has_runtime_argument
-                            )
-                        },
-                        false ->
-                            match arg.symbol_id > 0u64 || arg.has_const_expression {
-                                false -> REFUSE_INVALID_RUNTIME_EXPR,
-                                true ->
-                                    classify_arguments_loop(
-                                        parameters,
-                                        arguments,
-                                        arity,
-                                        arg_index + 1u64,
-                                        enclosing_static_params,
-                                        enclosing_count,
-                                        static_tuple,
-                                        true
-                                    )
-                            }
-                    }
+            let argument: CallArgumentSpec = arguments[position];
+            match {
+                argument.has_static_value -> classify_arguments_loop(parameters, arguments, enclosing_parameters, position + 1u64, has_runtime_argument),
+                parameters[position].is_const && (argument.symbol_id == 0u64 || !contains_symbol(enclosing_parameters, argument.symbol_id, 0u64)) ->
+                    REFUSE_RUNTIME_FOR_CONST,
+                argument.symbol_id == 0u64 && !argument.has_const_expression -> REFUSE_INVALID_RUNTIME_EXPR,
+                _ -> classify_arguments_loop(parameters, arguments, enclosing_parameters, position + 1u64, true)
             }
         }
     }
@@ -373,37 +325,32 @@ public machine classify_finite_family_call(
     parameter_count: u64,
     arguments: @[CallArgumentSpec],
     argument_count: u64,
-    enclosing_static_params: @[u64],
+    enclosing_static_parameters: @[u64],
     enclosing_count: u64,
     roster_values: @[u64],
     roster_row_count: u64
 ) -> ClassifyCallOutcome
     requires parameter_count <= parameters.length
-    requires parameter_count <= 16u64
     requires argument_count <= arguments.length
-    requires enclosing_count <= enclosing_static_params.length
+    requires enclosing_count <= enclosing_static_parameters.length
 {
     match argument_count != parameter_count {
-        true -> ClassifyCallOutcome { kind: REFUSE_ARITY_MISMATCH, row_index: 0u64 },
+        true -> ClassifyCallOutcome { kind: REFUSE_ARITY_MISMATCH, .. },
         false -> {
-            mutable static_tuple: [u64; 16];
             let classification: u64 = classify_arguments_loop(
-                parameters,
-                arguments,
-                parameter_count,
+                @parameters[..parameter_count],
+                @arguments[..argument_count],
+                @enclosing_static_parameters[..enclosing_count],
                 0u64,
-                enclosing_static_params,
-                enclosing_count,
-                @mutable static_tuple[..],
                 false
             );
             match classification == DISPATCH_STATIC_ROW {
-                false -> ClassifyCallOutcome { kind: classification, row_index: 0u64 },
+                false -> ClassifyCallOutcome { kind: classification, .. },
                 true -> {
-                    let matched_row: u64 = find_roster_row_loop(@static_tuple[..], parameter_count, roster_values, roster_row_count, 0u64, 0u64);
-                    match matched_row < roster_row_count {
-                        true -> ClassifyCallOutcome { kind: DISPATCH_STATIC_ROW, row_index: matched_row },
-                        false -> ClassifyCallOutcome { kind: REFUSE_NOT_IN_ROSTER, row_index: 0u64 }
+                    let selected: u64 = find_roster_row_loop(@arguments[..argument_count], roster_values, roster_row_count, 0u64, 0u64);
+                    match selected < roster_row_count {
+                        true -> ClassifyCallOutcome { kind: DISPATCH_STATIC_ROW, row_index: selected },
+                        false -> ClassifyCallOutcome { kind: REFUSE_NOT_IN_ROSTER, .. }
                     }
                 }
             }
