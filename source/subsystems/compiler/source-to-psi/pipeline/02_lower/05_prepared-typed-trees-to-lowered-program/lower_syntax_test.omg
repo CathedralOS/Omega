@@ -1,4 +1,5 @@
 use lower_syntax.omg as lowerer;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as machines;
@@ -95,7 +96,7 @@ public machine test_lower_add_machine_to_ssa()
             left: make_handle(0u64),
             operator: |exprs|::BinaryOperator::Add,
             right: make_handle(1u64),
-            policy: 0u8,
+            policy: |numeric|::ARITH_EXACT,
             negation: false
         }
     };
@@ -447,7 +448,7 @@ public machine test_lower_diamond_match_policy_and_field_writes()
             left: make_handle(5u64),
             operator: |exprs|::BinaryOperator::ShiftLeft,
             right: make_handle(8u64),
-            policy: 1u8,
+            policy: |numeric|::ARITH_WRAPPING,
             negation: false
         }
     };
@@ -597,7 +598,7 @@ public machine test_refuses_invalid_policy_shared_write_and_incomplete_match()
             left: make_handle(0u64),
             operator: |exprs|::BinaryOperator::Equal,
             right: make_handle(0u64),
-            policy: 1u8,
+            policy: |numeric|::ARITH_WRAPPING,
             negation: false
         }
     };
