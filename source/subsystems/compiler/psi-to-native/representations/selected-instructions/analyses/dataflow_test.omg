@@ -125,6 +125,19 @@ public machine test_tied_registers_union_find_and_early_clobber(
     require_true(!|tr|::is_only_early_definition(@bufs.tr_edges[..], 3u64, @bufs.tr_regs[..], @bufs.tr_comps[..], 5u64, 1u32, 2u32));
     // Component {10,11} has 1 early definition -> (10,11) is valid!
     require_true(|tr|::is_only_early_definition(@bufs.tr_edges[..], 3u64, @bufs.tr_regs[..], @bufs.tr_comps[..], 5u64, 10u32, 11u32));
+
+    // Negative twin: undersized register/component scratch fails closed with zero counts instead of truncating edges.
+    mutable tiny_regs: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable tiny_comps: [|tr|::TiedComponent; 4];
+    let ovf_counts: |tr|::TiedTableCounts = |tr|::build_tied_registers(
+        @mutable bufs.tr_edges[..],
+        3u64,
+        @bufs.tr_early[..],
+        3u64,
+        @mutable tiny_regs[..],
+        @mutable tiny_comps[..]
+    );
+    require_true(ovf_counts.edge_len == 0u64 && ovf_counts.reg_len == 0u64);
 }
 
 public machine test_register_writes_traversal_and_usage(

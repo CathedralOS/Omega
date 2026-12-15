@@ -374,7 +374,7 @@ machine collect_edge_regs_loop(
         false -> {
             let e: TiedEdge = edges[idx];
             transition (regs.length < 2u64 || out_len > regs.length - 2u64) {
-                true -> out_len,
+                true -> 18446744073709551615u64,
                 false -> {
                     regs[out_len] = e.source;
                     regs[out_len + 1u64] = e.definition;
@@ -610,7 +610,7 @@ public machine build_tied_registers(
                 false -> {
                     let raw_regs: u64 = collect_edge_regs_loop(edges, unique_edges, 0u64, 0u64, regs);
                     transition (raw_regs == 0u64 || raw_regs > regs.length) {
-                        true -> TiedTableCounts { edge_len: unique_edges, reg_len: 0u64 },
+                        true -> TiedTableCounts { edge_len: 0u64, reg_len: 0u64 },
                         false -> {
                             let unique_regs: u64 = match raw_regs <= 1u64 {
                                 true -> raw_regs,
@@ -620,7 +620,7 @@ public machine build_tied_registers(
                                 }
                             };
                             transition (unique_regs > regs.length) {
-                                true -> TiedTableCounts { edge_len: unique_edges, reg_len: 0u64 },
+                                true -> TiedTableCounts { edge_len: 0u64, reg_len: 0u64 },
                                 false -> {
                                     init_components_loop(comps, unique_regs, 0u64);
                                     union_edges_loop(edges, unique_edges, regs, unique_regs, 0u64, comps);
