@@ -1544,9 +1544,11 @@ machine index_single_machine(
             let constrained: bool = ret > 0 && ret <= tables.type_references.nodes.length && tables.type_references.nodes[ret - 1] in |types|::TypeReferenceNode::Constrained;
             // The key is the complete machine path within this source
             // and module. A qualified spelling is still a free machine.
+            // A fixed token also binds expression syntax to the same named
+            // machine. It does not distinguish named signatures.
             // Data ownership is checked after all pages have been indexed.
-            let free: bool = !is_nested && parent_symbol == resolved.active_module && !declaration.spelling.found && declaration.generics.type_parameters.count == 0
-                && !constrained && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED;
+            let free: bool = !is_nested && parent_symbol == resolved.active_module && declaration.generics.type_parameters.count == 0 && !constrained
+                && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED;
             let prior: u32 = find_direct_child_in_namespace(resolved, parent_symbol, name_id, NS_VALUE);
             let peer: bool = match {
                 prior == SYMBOL_NONE || (prior as u64) > MAX_SYMBOLS -> false,
