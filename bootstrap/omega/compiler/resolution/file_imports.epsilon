@@ -124,8 +124,14 @@ machine OmegaScalarCompiler::file_import_named(
     }
     machine range(start: i32, end: i32) {
         transition owner < self.parser.build_file_count {
-            true -> imports(self.parser.build_file_starts[owner].imports, self.parser.build_file_starts[owner + 1].imports, start, end)
+            true -> product(start, end)
             _ -> suffix(start, end)
+        }
+    }
+    machine product(start: i32, end: i32) {
+        transition self.parser.sources.unit_included(owner) {
+            1 -> imports(self.parser.build_file_starts[owner].imports, self.parser.build_file_starts[owner + 1].imports, start, end)
+            _ -> return -1
         }
     }
     machine suffix(start: i32, end: i32) {
@@ -205,8 +211,14 @@ machine OmegaScalarCompiler::unit_declaration(
 // operands (unit -1) still have to establish uniqueness across the package.
 machine OmegaScalarCompiler::file_declaration_boundary(@mutable self, unit: i32, kind: OmegaDeclarationKind, past: i32) -> i32 {
     transition (unit >= 0) && (unit < self.parser.build_file_count) {
-        true -> pooled(unit + past)
+        true -> product()
         _ -> full()
+    }
+    machine product() {
+        transition self.parser.sources.unit_included(unit) {
+            1 -> pooled(unit + past)
+            _ -> return 0
+        }
     }
     machine pooled(index: i32) {
         transition kind {

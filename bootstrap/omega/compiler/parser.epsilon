@@ -325,18 +325,6 @@ machine OmegaParser::begin_unit_set(@mutable self, defer_free_bodies: i32) {
     self.build_type_pool_active = defer_free_bodies;
 }
 
-// The Build checker has validated the entire set before discovering demand.
-// Hiding just its last row preserves the ordered Product intervals, package
-// identities and dependency graph. Restore the Build even on a parse failure.
-machine OmegaParser::parse_validated_products(@mutable self, source: @[u8], preflight: OmegaUnitPreflight) {
-    let count: i32 = self.sources.unit_count;
-    self.sources.unit_count = count - 1;
-    self.begin_unit_set(1);
-    self.parse_valid_units(source, preflight);
-    self.defer_free_bodies = 0;
-    self.sources.unit_count = count;
-}
-
 machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bodies: i32,
     preflight: OmegaUnitPreflight) {
     self.begin_unit_set(defer_free_bodies);
@@ -351,6 +339,25 @@ machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bod
     }
 }
 
+machine OmegaParser::record_build_start(@mutable self, index: i32) {
+    self.build_file_starts[index].imports = self.use_count;
+    self.build_file_starts[index].machines = self.machine_count;
+    self.build_file_starts[index].traits = self.ordinary_trait_count;
+}
+
+machine OmegaParser::parse_included_unit(@mutable self, source: @[u8], index: i32, preflight: OmegaUnitPreflight) {
+    self.unit_index = index;
+    self.retain_unit_namespace(source, index, self.sources.units[index].path);
+    transition self.status {
+        OmegaParserStatus::Complete -> declarations()
+        _ -> return
+    }
+    machine declarations() {
+        self.append_demanded_unit(source[0..self.sources.units[index].end],
+            self.sources.units[index].start, preflight);
+    }
+}
+
 machine OmegaParser::parse_valid_units(@mutable self, source: @[u8], preflight: OmegaUnitPreflight) {
     transition true { true -> unit(0) }
     machine unit(index: i32) {
@@ -359,9 +366,7 @@ machine OmegaParser::parse_valid_units(@mutable self, source: @[u8], preflight: 
     // Include skipped units as empty ranges. The closing row also marks
     // the first import available to the separately appended Build file.
     machine record_start(index: i32) {
-        self.build_file_starts[index].imports = self.use_count;
-        self.build_file_starts[index].machines = self.machine_count;
-        self.build_file_starts[index].traits = self.ordinary_trait_count;
+        self.record_build_start(index);
         transition true { true -> available(index) }
     }
     machine available(index: i32) {
@@ -377,16 +382,7 @@ machine OmegaParser::parse_valid_units(@mutable self, source: @[u8], preflight: 
         }
     }
     machine parse_unit(index: i32) {
-        self.unit_index = index;
-        self.retain_unit_namespace(source, index, self.sources.units[index].path);
-        transition self.status {
-            OmegaParserStatus::Complete -> declarations(index)
-            _ -> return
-        }
-    }
-    machine declarations(index: i32) {
-        self.append_demanded_unit(source[0..self.sources.units[index].end],
-            self.sources.units[index].start, preflight);
+        self.parse_included_unit(source, index, preflight);
         transition self.status {
             OmegaParserStatus::Complete -> parsed(index)
             _ -> return

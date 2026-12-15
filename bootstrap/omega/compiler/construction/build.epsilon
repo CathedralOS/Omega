@@ -683,6 +683,8 @@ machine OmegaScalarCompiler::check_build_scope(@mutable self, source: @[u8], con
     let result: i32 = self.check_ground_application_demanded(source, config, entry_unit, requested, application, target, validation);
     self.build.join_test_operands = 0;
     self.build.checking_scope = 0;
+    // Sparse file boundaries are meaningful only with this demand set.
+    self.parser.build_file_count = 0;
     self.parser.sources.demand_active = 0;
     return result;
 }
@@ -733,7 +735,7 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     machine products() {
         self.build.product_subject_package = self.parser.sources.units[entry_unit].package;
         let preflight: OmegaUnitPreflight = self.discover_build_demand(source, config);
-        self.parser.parse_validated_products(source, preflight);
+        self.parse_validated_products(source, preflight);
         transition self.parser.status {
             OmegaParserStatus::Complete -> scope(self.parser.machine_count, self.parser.use_count, self.parser.root_count, preflight)
             _ -> product_failure()
