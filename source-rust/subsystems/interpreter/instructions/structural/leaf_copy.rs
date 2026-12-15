@@ -348,30 +348,23 @@ impl TerminalExecution<'_> {
         let index = usize::try_from(index).map_err(|_| malformed())?;
         if !result.is_unrestricted_plain()
             || self.scalar_array_values.contains_key(&result.place)
-            || index >= view.len()
             || !matches!(self.structural_declaration(descriptor.structural_type)?.shape,
                 StructuralTypeShape::ElementView { element, .. } if element == result.structural_type)
         {
             return Err(malformed());
         }
         let types = self.structural_types();
-        let layout =
-            terminal_semantics::representation_element_layout(types, result.structural_type)
-                .ok_or(malformed())?;
+        let leaves = self.representation_element_leaves(view, index)?;
         if let Some((_, count)) = types.scalar_array_leaf_shape(result.structural_type) {
-            let values = layout
-                .leaves
-                .iter()
-                .map(|leaf| {
-                    self.read_element_view_scalar(view, index, &leaf.path, leaf.scalar_type)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            self.publish_packed_scalar_array(
-                result.place,
+            let packed = crate::storage::scalar_array::PackedScalarArrayValue::collect(
                 result.structural_type,
+                Vec::new(),
                 count,
-                values.into_iter().map(Ok),
+                leaves.map(|leaf| leaf.map(|(_, value)| value)),
+                self.account.as_ref(),
             )?;
+            self.scalar_array_values
+                .publish_packed(result.place, packed)?;
             return Ok(OperationFlow::Advance);
         }
 
@@ -383,12 +376,11 @@ impl TerminalExecution<'_> {
             Vec::new(),
         );
         let mut storage = ConstructorStorage::new(self.account.as_ref());
-        for leaf in layout.leaves {
-            let scalar =
-                self.read_element_view_scalar(view, index, &leaf.path, leaf.scalar_type)?;
+        for leaf in leaves {
+            let (path, scalar) = leaf?;
             let mut home = StructuralRuntimePlace {
                 opaque_identity: copied.opaque_identity,
-                path: leaf.path,
+                path: path.to_vec(),
             };
             let endpoint = if let Some(field) = terminal_semantics::runtime_structural_field(
                 types,
