@@ -1,0 +1,41 @@
+use taylor.omg;
+use {omega}/language/core/authority/process_authority.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/console.omg;
+
+machine main()
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    check(|taylor|::enclose(0, 1), 4, 4, 4);
+    check(|taylor|::enclose(1, 1), 10, 11, 4);
+    check(|taylor|::enclose(1, 2), 52, 53, 32);
+    check(|taylor|::enclose(1, 60), 878520, 878521, 864000);
+    check(|taylor|::enclose(5, 7), 2702, 2827, 1372);
+    check(|taylor|::enclose(4294967295, 4294967295), 792281624589241053853001973750, 871509787048165159238302171125, 316912649835696421541200789500);
+    check(|taylor|::enclose(1, 4294967295), 316912649909483397810269192190, 316912649909483397810269192191, 316912649835696421541200789500);
+    |console|::Console::write("Taylor enclosures passed");
+    |console|::Console::write_byte(10);
+}
+
+machine check(
+    actual: |taylor|::Enclosure,
+    lower: u128,
+    upper: u128,
+    denominator: u128
+)
+    reaches |process_exit|::ProcessExit
+{
+    transition {
+        actual.lower != lower -> fail(),
+        actual.upper != upper -> fail(),
+        actual.denominator != denominator -> fail(),
+        _ -> done()
+    }
+    machine fail()
+        reaches |process_exit|::ProcessExit
+    {
+        |process_exit|::ProcessExit::exit_process(1);
+    }
+    machine done() {
+    }
+}

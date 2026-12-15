@@ -8,18 +8,241 @@ public data Enclosure {
     denominator: u128;
 }
 
-public machine enclose(factor: u64, divisor: u64) -> Enclosure
-    requires factor <= divisor, divisor > 0, divisor <= 4294967295
-    ensures result.denominator > 0
+// The first ratio after the cubic term is factor / (4 * divisor).
+// Each new term adds divisor to the factorial multiplier.
+machine bottom(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
 {
-    let numerator: u128 = factor as u128;
-    let base: u128 = divisor as u128;
+    transition depth {
+        |nat|::Nat::Zero -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero },
+        |nat|::Nat::Succ { prev } ->
+            (|nat|::mul(|nat|::add(|nat|::add(|nat|::add(factor, factor), factor), offset), bottom(prev, factor, divisor, |nat|::add(offset, divisor))))
+    }
+}
+
+machine tail(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> |nat|::Nat::Zero,
+        |nat|::Nat::Succ { prev } ->
+            (|nat|::mul(
+                factor,
+                |nat|::add(bottom(prev, factor, divisor, |nat|::add(offset, divisor)), tail(prev, factor, divisor, |nat|::add(offset, divisor)))
+            ))
+    }
+}
+
+machine slack(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+) -> |nat|::Nat
+    terminates by depth
+{
+    transition depth {
+        |nat|::Nat::Zero -> |nat|::Nat::Succ { prev: |nat|::Nat::Zero },
+        |nat|::Nat::Succ { prev } ->
+            (|nat|::add(
+                |nat|::mul(offset, bottom(prev, factor, divisor, |nat|::add(offset, divisor))),
+                |nat|::mul(factor, slack(prev, factor, divisor, |nat|::add(offset, divisor)))
+            ))
+    }
+}
+
+// bottom = twice the tail plus a nonnegative remainder.
+machine bound(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    divisor: |nat|::Nat,
+    offset: |nat|::Nat
+)
+    terminates by depth
+    ensures |proof|::Identity::<|nat|::Nat>(bottom(depth, factor, divisor, offset), |nat|::add(|nat|::add(tail(depth, factor, divisor, offset), tail(depth, factor, divisor, offset)), slack(depth, factor, divisor, offset)))
+{
+    transition depth {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> bound(prev, factor, divisor, |nat|::add(offset, divisor))
+    }
+    machine base() {
+    }
+}
+
+machine combine(
+    lower: |nat|::Nat,
+    upper: |nat|::Nat,
+    width: |nat|::Nat,
+    product: |nat|::Nat,
+    rest: |nat|::Nat,
+    residual: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(upper, |nat|::add(lower, width)), |proof|::Identity::<|nat|::Nat>(product, |nat|::add(|nat|::add(rest, rest), residual))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, |nat|::add(|nat|::add(product, product), product)), |nat|::add(|nat|::add(|nat|::mul(lower, |nat|::add(|nat|::add(product, product), product)), |nat|::mul(|nat|::add(width, width), |nat|::add(product, rest))), |nat|::mul(width, residual)))
+{
+}
+
+public let Split(divisor: |nat|::Nat, factor: |nat|::Nat, gap: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(divisor, |nat|::add(factor, gap));
+
+public let Scale(divisor: |nat|::Nat, denominator: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(
+    denominator,
+    |nat|::add(
+        |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)),
+        |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor))
+    )
+);
+
+public let Quadratic(divisor: |nat|::Nat, factor: |nat|::Nat, denominator: |nat|::Nat, lower: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(
+    lower,
+    |nat|::add(
+        |nat|::add(
+            denominator,
+            |nat|::add(
+                |nat|::add(|nat|::mul(|nat|::mul(factor, divisor), divisor), |nat|::mul(|nat|::mul(factor, divisor), divisor)),
+                |nat|::add(|nat|::mul(|nat|::mul(factor, divisor), divisor), |nat|::mul(|nat|::mul(factor, divisor), divisor))
+            )
+        ),
+        |nat|::add(|nat|::mul(|nat|::mul(factor, factor), divisor), |nat|::mul(|nat|::mul(factor, factor), divisor))
+    )
+);
+
+public let Width(factor: |nat|::Nat, lower: |nat|::Nat, upper: |nat|::Nat): |proof|::Type<0> = |proof|::Identity::<|nat|::Nat>(
+    upper,
+    |nat|::add(lower, |nat|::mul(|nat|::mul(factor, factor), factor))
+);
+
+machine scaled_upper(
+    divisor: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    upper: |nat|::Nat,
+    depth: |nat|::Nat
+) -> |nat|::Nat {
+    let offset: |nat|::Nat = |nat|::add(divisor, |nat|::add(|nat|::add(gap, gap), gap));
+    let product: |nat|::Nat = bottom(depth, factor, divisor, offset);
+    |nat|::mul(upper, |nat|::add(|nat|::add(product, product), product))
+}
+
+machine extended_with_slack(
+    divisor: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    lower: |nat|::Nat,
+    depth: |nat|::Nat
+) -> |nat|::Nat {
+    let offset: |nat|::Nat = |nat|::add(divisor, |nat|::add(|nat|::add(gap, gap), gap));
+    let product: |nat|::Nat = bottom(depth, factor, divisor, offset);
+    let cube: |nat|::Nat = |nat|::mul(|nat|::mul(factor, factor), factor);
+    let prefix: |nat|::Nat = |nat|::mul(lower, |nat|::add(|nat|::add(product, product), product));
+    let extension: |nat|::Nat = |nat|::mul(|nat|::add(cube, cube), |nat|::add(product, tail(depth, factor, divisor, offset)));
+    |nat|::add(|nat|::add(prefix, extension), |nat|::mul(cube, slack(depth, factor, divisor, offset)))
+}
+
+// On denominator 3 * bottom * bounds.denominator, the cubic term
+// and all later terms add 2 * factor^3 * (bottom + tail).
+public machine enclosure_law(
+    bounds: Enclosure,
+    factor: u128,
+    divisor: u128,
+    gap: u128,
+    depth: |nat|::Nat
+)
+    requires Split(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap)), Scale(|projection|::from_u128(divisor), |projection|::from_u128(bounds.denominator)), Quadratic(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(bounds.denominator), |projection|::from_u128(bounds.lower)), Width(|projection|::from_u128(factor), |projection|::from_u128(bounds.lower), |projection|::from_u128(bounds.upper))
+    ensures |proof|::Identity::<|nat|::Nat>(scaled_upper(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.upper), depth), extended_with_slack(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.lower), depth))
+{
+    bound(
+        depth,
+        |projection|::from_u128(factor),
+        |projection|::from_u128(divisor),
+        |nat|::add(
+            |projection|::from_u128(divisor),
+            |nat|::add(|nat|::add(|projection|::from_u128(gap), |projection|::from_u128(gap)), |projection|::from_u128(gap))
+        )
+    );
+    combine(
+        |projection|::from_u128(bounds.lower),
+        |projection|::from_u128(bounds.upper),
+        |nat|::mul(|nat|::mul(|projection|::from_u128(factor), |projection|::from_u128(factor)), |projection|::from_u128(factor)),
+        bottom(
+            depth,
+            |projection|::from_u128(factor),
+            |projection|::from_u128(divisor),
+            |nat|::add(
+                |projection|::from_u128(divisor),
+                |nat|::add(|nat|::add(|projection|::from_u128(gap), |projection|::from_u128(gap)), |projection|::from_u128(gap))
+            )
+        ),
+        tail(
+            depth,
+            |projection|::from_u128(factor),
+            |projection|::from_u128(divisor),
+            |nat|::add(
+                |projection|::from_u128(divisor),
+                |nat|::add(|nat|::add(|projection|::from_u128(gap), |projection|::from_u128(gap)), |projection|::from_u128(gap))
+            )
+        ),
+        slack(
+            depth,
+            |projection|::from_u128(factor),
+            |projection|::from_u128(divisor),
+            |nat|::add(
+                |projection|::from_u128(divisor),
+                |nat|::add(|nat|::add(|projection|::from_u128(gap), |projection|::from_u128(gap)), |projection|::from_u128(gap))
+            )
+        )
+    );
+}
+
+machine discharge(
+    bounds: Enclosure,
+    factor: u128,
+    divisor: u128,
+    gap: u128
+)
+    requires Split(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap)), Scale(|projection|::from_u128(divisor), |projection|::from_u128(bounds.denominator)), Quadratic(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(bounds.denominator), |projection|::from_u128(bounds.lower)), Width(|projection|::from_u128(factor), |projection|::from_u128(bounds.lower), |projection|::from_u128(bounds.upper))
+    ensures |proof|::Identity::<|nat|::Nat>(scaled_upper(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.upper), |nat|::Nat::Zero), extended_with_slack(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(gap), |projection|::from_u128(bounds.lower), |nat|::Nat::Zero))
+{
+    enclosure_law(bounds, factor, divisor, gap, |nat|::Nat::Zero);
+}
+
+public machine enclose(
+    factor: u32,
+    divisor: u32
+) -> Enclosure
+    requires factor <= divisor, divisor > 0
+    ensures result.denominator > 0, Scale(embed(divisor) as |nat|::Nat, |projection|::from_u128(result.denominator)), Quadratic(embed(divisor) as |nat|::Nat, embed(factor) as |nat|::Nat, |projection|::from_u128(result.denominator), |projection|::from_u128(result.lower)), Width(embed(factor) as |nat|::Nat, |projection|::from_u128(result.lower), |projection|::from_u128(result.upper))
+{
+    transition {
+        _ -> wide(factor as u128, divisor as u128)
+    }
+}
+
+// u32 inputs give upper <= 11 * (2^32 - 1)^3, which fits in u128.
+machine wide(
+    factor: u128,
+    divisor: u128
+) -> Enclosure
+    requires factor <= 4294967295, factor <= divisor, divisor > 0, divisor <= 4294967295
+    ensures result.denominator > 0, Scale(|projection|::from_u128(divisor), |projection|::from_u128(result.denominator)), Quadratic(|projection|::from_u128(divisor), |projection|::from_u128(factor), |projection|::from_u128(result.denominator), |projection|::from_u128(result.lower)), Width(|projection|::from_u128(factor), |projection|::from_u128(result.lower), |projection|::from_u128(result.upper))
+{
+    let numerator: u128 = factor;
+    let base: u128 = divisor;
     let square: u128 = numerator * numerator;
     let scale: u128 = base * base * base * 4;
     let lower: u128 = scale + numerator * base * base * 4 + square * base * 2;
     let upper: u128 = lower + square * numerator;
+    discharge(Enclosure { lower: lower, upper: upper, denominator: scale }, factor, divisor, divisor - factor);
     transition {
         _ -> Enclosure { lower: lower, upper: upper, denominator: scale }
     }
 }
-
