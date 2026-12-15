@@ -69,6 +69,7 @@ public machine clear(
     roots.clauses.fact_count = 0;
     roots.clauses.realization_count = 0;
     roots.parameters.used = 0;
+    roots.parameters.callback_count = 0;
     roots.used = 0;
     roots.import_count = 0;
     |trees|::clear(@mutable roots.tables);

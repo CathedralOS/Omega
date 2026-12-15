@@ -101,6 +101,10 @@ data Reason [copy] {
     case Member(issue: MemberError);
     case Trait(issue: TraitError);
     case Conformance(issue: ConformanceError);
+    case ExpectedCallback;
+    case ExpectedFrom;
+    case DuplicateCallback(name: |tokens|::TokenSpan);
+    case CallbackOnMethod;
     case MutableInput;
     case RetiredSelf;
     case DuplicateErased;
@@ -533,6 +537,8 @@ machine expected_name(
     match reason {
         Reason::StableIdentity -> "stable identity",
         Reason::Identifier -> "identifier",
+        Reason::ExpectedCallback -> "`callback`",
+        Reason::ExpectedFrom -> "`from`",
         Reason::Domain { issue } ->
             match issue {
                 DomainError::ExpectedBy -> "`by`",
@@ -1235,6 +1241,14 @@ public machine error_message(
                 _ -> expected_token(source, error, out)
             }
         },
+        Reason::DuplicateCallback { name } -> {
+            let prefix: u64 = |src|::append_bytes(out, 0, "native callback parameter `");
+            let written: u64 = |src|::append_bytes(out, prefix, |text|::spelling(source, name));
+            |src|::append_bytes(out, written, "` is declared more than once")
+        },
+        Reason::CallbackOnMethod -> |src|::append_bytes(out, 0, "`native callback ... from ...` is permitted only on a bodyless boundary-trait requirement"),
+        Reason::ExpectedCallback -> expected_token(source, error, out),
+        Reason::ExpectedFrom -> expected_token(source, error, out),
         Reason::Identifier -> expected_token(source, error, out)
     }
 }
@@ -1459,6 +1473,10 @@ public machine binding_error(
 ) -> ParseError {
     match error {
         |callable|::Error::Type { issue } -> type_error(stream, cursor, issue),
+        |callable|::Error::CallbackOnMethod -> here(stream, cursor, Reason::CallbackOnMethod),
+        |callable|::Error::ExpectedCallback -> here(stream, cursor, Reason::ExpectedCallback),
+        |callable|::Error::ExpectedFrom -> here(stream, cursor, Reason::ExpectedFrom),
+        |callable|::Error::DuplicateCallback { name } -> here(stream, cursor, Reason::DuplicateCallback { name: name }),
         |callable|::Error::MutableInput -> here(stream, cursor, Reason::MutableInput),
         |callable|::Error::RetiredSelf -> here(stream, cursor, Reason::RetiredSelf),
         |callable|::Error::DuplicateErased -> here(stream, cursor, Reason::DuplicateErased),

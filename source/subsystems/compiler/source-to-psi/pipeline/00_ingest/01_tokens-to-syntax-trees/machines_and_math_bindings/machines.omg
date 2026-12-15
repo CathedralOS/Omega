@@ -9,6 +9,7 @@ use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/machine_declarations.omg as declarations;
 use {syntax_trees_text}/relocation.omg as spans;
 use clauses.omg;
+use {stage01_declarations}/traits_and_conformances.omg as traits;
 use {source_parser_expressions}/parse.omg as expressions;
 use {stage01_operators_and_postfix}/operators_and_postfix.omg as operators;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -280,20 +281,39 @@ machine parse_contracts(
 {
     transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, trait_name.kind != |ids|::IDENT_KIND_MISSING, page, table) {
         |clauses|::Result::Parsed { declaration, rest, explicit_reach } -> {
-            let requirement: bool = trait_name.kind != |ids|::IDENT_KIND_MISSING;
+            let status: u32 = match trait_name.kind == |ids|::IDENT_KIND_MISSING {
+                true -> |traits|::TRAIT_METHOD_OK,
+                false ->
+                    |traits|::validate_trait_method_clauses(
+                        declaration.boundary,
+                        |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE,
+                        declaration.admitted_same_stack_bytes,
+                        declaration.native_callback_parameters.count,
+                        explicit_reach,
+                        declaration.service_reach_is_installation_bound
+                    )
+            };
             transition {
-                requirement && initial.boundary && !explicit_reach ->
+                status == |traits|::TRAIT_METHOD_STACK_REQUIRES_BODYLESS_BOUNDARY ->
+                    MachineResult::InvalidClause {
+                        issue: |clauses|::Issue::StackOnRequirement,
+                        site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
+                    },
+                status == |traits|::TRAIT_METHOD_CALLBACK_REQUIRES_BODYLESS_BOUNDARY ->
+                    MachineResult::Signature { error: |callable|::Error::CallbackOnMethod, site: rest },
+                status == |traits|::TRAIT_METHOD_BOUNDARY_MISSING_REACHES ->
                     MachineResult::MissingReach {
                         site: rest,
                         owner: trait_name.source_span.span,
                         method: method
                     },
-                requirement && declaration.service_reach_is_installation_bound && (!initial.boundary || |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON) ->
+                status == |traits|::TRAIT_METHOD_BOUND_REACHES_REQUIRES_BODYLESS_BOUNDARY ->
                     MachineResult::InvalidClause {
                         issue: |clauses|::Issue::BoundOnMethod,
                         site: |input|::expected_one_of_here(stream, rest, 0u8).source_span
                     },
-                _ -> parse_body(source, table, stream, start, rest, declaration)
+                status == |traits|::TRAIT_METHOD_OK -> parse_body(source, table, stream, start, rest, declaration),
+                _ -> MachineResult::Incomplete
             }
         },
         |clauses|::Result::Type { error, site } -> MachineResult::Signature { error: |callable|::Error::Type { issue: error }, site: site },

@@ -176,9 +176,11 @@ machine scan(
     let end: bool = code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
     transition {
         first > index || (index as u64) > page.items.length -> Result::Incomplete,
-        end && declaration.admitted_same_stack_bytes != 0 && context.signature && (!declaration.boundary || code != |input|::PUNCT_SEMICOLON) ->
-            invalid(stream, cursor, Issue::StackOnRequirement),
-        end && declaration.admitted_same_stack_bytes != 0 && code == |input|::PUNCT_LEFT_BRACE -> invalid(stream, context.stack_site, Issue::StackOnBody),
+        // Callable aliases are bodyless on entry. Trait methods validate
+        // stack, callbacks and reach together once the signature is complete.
+        end && declaration.admitted_same_stack_bytes != 0 && context.signature && declaration.bodyless -> invalid(stream, cursor, Issue::StackOnRequirement),
+        !context.signature && declaration.admitted_same_stack_bytes != 0 && code == |input|::PUNCT_LEFT_BRACE ->
+            invalid(stream, context.stack_site, Issue::StackOnBody),
         end -> {
             mutable item: |syntax|::Machine = declaration;
             match index > first && first < 4294967295u32 {
