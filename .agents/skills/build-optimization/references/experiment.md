@@ -17,6 +17,25 @@ Copy this record to the run directory. Fill the plan before seeing the candidate
 
 Save build commands, raw logs, artifact hashes, diagnostic comparisons and the peak's owner evidence beside the rows. If profiling changes the executable, label those runs diagnostic. If experimenting with a trained compiler, record the training command, profile hash and matching LLVM tools. Check for discarded profile data. Retrain after a material source or toolchain change.
 
+## Verify the effective setting
+
+For each changed option, check what the tool actually applied. Use its configuration report or an independent counter that distinguishes the intended values. Record the default as well. If the check fails or cannot distinguish the values, mark the comparison unresolved. Keep the logs, correct the setup and repeat the whole pair.
+
+For example, set `compiler` to the absolute path of an Omega binary linked with mimalloc. This Linux probe checks how the allocator parses a size. The example value is for testing only. Save the log and require a zero exit status before proceeding.
+
+```bash
+(
+  set -eu
+  log=$(mktemp)
+  printf 'Configuration log %s\n' "$log"
+  timeout -k 2s 20s env MIMALLOC_VERBOSE=1 MIMALLOC_MINIMAL_PURGE_SIZE=2MiB \
+    "$compiler" --version </dev/null >"$log" 2>&1
+  grep -Ex "option 'minimal_purge_size': 2048 KiB[[:space:]]*" "$log"
+)
+```
+
+A bare `2048` can mean bytes and produce a report of `2 KiB`. Use explicit units, carry the verified setting into the timed command and leave diagnostic verbosity off during timing. For settings applied only during a build, probe the relevant build path.
+
 ## Capture a source publication
 
 Run from a pinned application checkout inside an acquired worker. Set `compiler` to the absolute path of the saved profiling binary, `entry` to the selected Build file and `limit` to the agreed wall limit in seconds. The [publication guide](../../../../wiki/development/publication_costs.md#collect-a-trace) gives the opt-in build and emitted Psi commands. For native builds or compiler construction, substitute the actual requested command and its own stage timers.

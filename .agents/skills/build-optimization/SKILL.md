@@ -16,6 +16,7 @@ Write the [experiment record](references/experiment.md) before changing code. Se
 
 - Freeze the compiler revision and its local diff separately from the application tree, imported sources, library root and dependency resolution. Keep a copy of each compiler. A change to the compiler may also change its self-hosting input. Run both binaries on one pinned input.
 - Match toolchain, profile, flags, target, allocator, machine, CPU affinity, worker count, memory limit, validators and output mode. Run each timed job alone. Compare ordinary builds first. Give any opt-in configuration its own measurements and reproduction instructions.
+- [Check effective settings](references/experiment.md#verify-the-effective-setting) on the saved binary before timing. Record the requested value, the value actually applied and its units. An environment variable alone cannot establish that the process honored it.
 - Use a new empty Omega cache for every cold observation. For a warm measurement, name the priming command and reuse only its cache. Distinguish an empty Omega cache from a cold filesystem or a clean Rust build. Hold the evaluation workload out of training and disclose shared dependencies. Charge training and build time separately when evaluating a deployment tradeoff.
 
 ## Find the next useful experiment
