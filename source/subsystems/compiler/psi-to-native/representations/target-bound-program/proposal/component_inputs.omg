@@ -369,7 +369,7 @@ machine collect_independent_imports_loop(
         },
         false -> {
             let choice: ProviderSelectionChoice = choices[choice_idx];
-            transition (choice.target_id != target_id || choice.composition_mode != COMP_MODE_INDEPENDENT) {
+            transition (choice.target_id != target_id) {
                 true ->
                     collect_independent_imports_loop(
                         receiver_psi,
@@ -385,33 +385,56 @@ machine collect_independent_imports_loop(
                         required
                     ),
                 false -> {
-                    let step: LocalAdaptersCheckOutcome = match_choice_plans_loop(
-                        receiver_psi,
-                        choice,
-                        plans,
-                        plan_count,
-                        imports,
-                        import_count,
-                        0u64,
-                        req_len,
-                        required
-                    );
-                    transition (step.status != COMP_OK || step.imported_len > required.length) {
-                        true -> step,
-                        false ->
-                            collect_independent_imports_loop(
-                                receiver_psi,
-                                target_id,
-                                choices,
-                                choice_count,
-                                plans,
-                                plan_count,
-                                imports,
-                                import_count,
-                                choice_idx + 1u64,
-                                step.imported_len,
-                                required
-                            )
+                    transition (choice.composition_mode > COMP_MODE_INDEPENDENT) {
+                        true -> LocalAdaptersCheckOutcome { status: COMP_ERR_INVALID_PLAN, imported_len: req_len },
+                        false -> {
+                            transition (choice.composition_mode != COMP_MODE_INDEPENDENT) {
+                                true ->
+                                    collect_independent_imports_loop(
+                                        receiver_psi,
+                                        target_id,
+                                        choices,
+                                        choice_count,
+                                        plans,
+                                        plan_count,
+                                        imports,
+                                        import_count,
+                                        choice_idx + 1u64,
+                                        req_len,
+                                        required
+                                    ),
+                                false -> {
+                                    let step: LocalAdaptersCheckOutcome = match_choice_plans_loop(
+                                        receiver_psi,
+                                        choice,
+                                        plans,
+                                        plan_count,
+                                        imports,
+                                        import_count,
+                                        0u64,
+                                        req_len,
+                                        required
+                                    );
+                                    transition (step.status != COMP_OK || step.imported_len > required.length) {
+                                        true -> step,
+                                        false ->
+                                            collect_independent_imports_loop(
+                                                receiver_psi,
+                                                target_id,
+                                                choices,
+                                                choice_count,
+                                                plans,
+                                                plan_count,
+                                                imports,
+                                                import_count,
+                                                choice_idx + 1u64,
+                                                step.imported_len,
+                                                required
+                                            )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

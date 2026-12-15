@@ -167,21 +167,28 @@ public machine validate_comparison_scope(
     }
 }
 
-machine find_realization_for_op(
+data RealizationLookup [copy] {
+    count: u64;
+    index: u64;
+}
+
+machine find_unique_realization_for_op(
     rows: @[RealizationRow],
     row_count: u64,
     op_id: u64,
-    idx: u64
-) -> u64
-    requires row_count <= rows.length && idx <= row_count
+    idx: u64,
+    found_count: u64,
+    found_idx: u64
+) -> RealizationLookup
+    requires row_count <= rows.length && idx <= row_count && found_count <= idx && found_idx <= row_count
     terminates by row_count - idx
 {
     transition (idx >= row_count) {
-        true -> row_count,
+        true -> RealizationLookup { count: found_count, index: found_idx },
         false -> {
             transition (rows[idx].terminal_operation == op_id) {
-                true -> idx,
-                false -> find_realization_for_op(rows, row_count, op_id, idx + 1u64)
+                true -> find_unique_realization_for_op(rows, row_count, op_id, idx + 1u64, found_count + 1u64, idx),
+                false -> find_unique_realization_for_op(rows, row_count, op_id, idx + 1u64, found_count, found_idx)
             }
         }
     }
@@ -309,6 +316,12 @@ machine find_unique_op_loop(
     }
 }
 
+machine is_float_scalar(
+    scalar: u8
+) -> bool {
+    scalar == CMP_SCALAR_F32 || scalar == CMP_SCALAR_F64
+}
+
 machine validate_float_roster_loop(
     ops: @[ComparisonOpRecord],
     op_count: u64,
@@ -341,13 +354,14 @@ machine validate_float_roster_loop(
                                         true -> CMP_ERR_OP_NOT_UNIQUE,
                                         false -> {
                                             let op: ComparisonOpRecord = ops[op_idx];
-                                            transition (op.op_kind != CMP_OP_IEEE_FLOAT || op.comparison_rel != occ.comparison) {
+                                            transition (op.op_kind != CMP_OP_IEEE_FLOAT || occ.comparison > CMP_REL_GE || op.comparison_rel != occ.comparison) {
                                                 true -> CMP_ERR_OP_KIND_CHANGED,
                                                 false -> {
                                                     transition (op.result_scalar != CMP_SCALAR_BOOL) {
                                                         true -> CMP_ERR_RESULT_NOT_BOOL,
                                                         false -> {
-                                                            transition (op.left_scalar != occ.format_scalar || op.right_scalar != occ.format_scalar) {
+                                                            transition (!is_float_scalar(occ.format_scalar) || op.left_scalar != occ.format_scalar
+                                                                    || op.right_scalar != occ.format_scalar) {
                                                                 true -> CMP_ERR_OPERAND_TYPE_MISMATCH,
                                                                 false ->
                                                                     validate_float_roster_loop(
@@ -716,91 +730,101 @@ machine settle_comparisons_loop(
                         int_occs
                     ),
                 false -> {
-                    let r_idx: u64 = find_realization_for_op(realizations, real_count, op.operation_id, 0u64);
-                    transition (r_idx >= real_count) {
-                        true -> {
-                            transition (op.op_kind == CMP_OP_IEEE_FLOAT) {
-                                true -> ComparisonSettlementOutcome {
-                                        status: CMP_ERR_MISSING_FLOAT_EXECUTION,
-                                        float_len: float_len,
-                                        int_len: int_len
-                                    },
-                                false ->
-                                    settle_comparisons_loop(
-                                        module_machines,
-                                        mod_len,
-                                        ops,
-                                        op_count,
-                                        plan_digests,
-                                        plan_count,
-                                        realizations,
-                                        real_count,
-                                        scope_machines,
-                                        scope_len,
-                                        idx + 1u64,
-                                        float_len,
-                                        int_len,
-                                        float_occs,
-                                        int_occs
-                                    )
-                            }
-                        },
+                    let real_hit: RealizationLookup = find_unique_realization_for_op(realizations, real_count, op.operation_id, 0u64, 0u64, real_count);
+                    transition (real_hit.count > 1u64) {
+                        true -> ComparisonSettlementOutcome {
+                                status: CMP_ERR_OP_NOT_UNIQUE,
+                                float_len: float_len,
+                                int_len: int_len
+                            },
                         false -> {
-                            let row: RealizationRow = realizations[r_idx];
-                            transition (!row.has_plan_digest) {
-                                true -> ComparisonSettlementOutcome {
-                                        status: CMP_ERR_NO_PLAN_DIGEST,
-                                        float_len: float_len,
-                                        int_len: int_len
-                                    },
-                                false -> {
-                                    let p_idx: u64 = find_unique_plan_digest(plan_digests, plan_count, row.plan_digest, 0u64, 0u64, plan_count);
-                                    transition (p_idx >= plan_count) {
+                            transition (real_hit.count == 0u64 || real_hit.index >= real_count) {
+                                true -> {
+                                    transition (op.op_kind == CMP_OP_IEEE_FLOAT) {
                                         true -> ComparisonSettlementOutcome {
-                                                status: CMP_ERR_ABSENT_OR_DUP_PLAN,
+                                                status: CMP_ERR_MISSING_FLOAT_EXECUTION,
+                                                float_len: float_len,
+                                                int_len: int_len
+                                            },
+                                        false ->
+                                            settle_comparisons_loop(
+                                                module_machines,
+                                                mod_len,
+                                                ops,
+                                                op_count,
+                                                plan_digests,
+                                                plan_count,
+                                                realizations,
+                                                real_count,
+                                                scope_machines,
+                                                scope_len,
+                                                idx + 1u64,
+                                                float_len,
+                                                int_len,
+                                                float_occs,
+                                                int_occs
+                                            )
+                                    }
+                                },
+                                false -> {
+                                    let row: RealizationRow = realizations[real_hit.index];
+                                    transition (!row.has_plan_digest) {
+                                        true -> ComparisonSettlementOutcome {
+                                                status: CMP_ERR_NO_PLAN_DIGEST,
                                                 float_len: float_len,
                                                 int_len: int_len
                                             },
                                         false -> {
-                                            transition (!row.is_exact_intrinsic) {
+                                            let p_idx: u64 = find_unique_plan_digest(plan_digests, plan_count, row.plan_digest, 0u64, 0u64, plan_count);
+                                            transition (p_idx >= plan_count) {
                                                 true ->
                                                     ComparisonSettlementOutcome {
-                                                        status: CMP_ERR_NOT_EXACT_INTRINSIC,
+                                                        status: CMP_ERR_ABSENT_OR_DUP_PLAN,
                                                         float_len: float_len,
                                                         int_len: int_len
                                                     },
                                                 false -> {
-                                                    let step: ComparisonSettlementOutcome = settle_one_comparison(
-                                                        plan_digests,
-                                                        plan_count,
-                                                        op,
-                                                        row,
-                                                        p_idx,
-                                                        float_len,
-                                                        int_len,
-                                                        float_occs,
-                                                        int_occs
-                                                    );
-                                                    transition (step.status != CMP_OK || step.float_len > float_occs.length || step.int_len > int_occs.length) {
-                                                        true -> step,
-                                                        false ->
-                                                            settle_comparisons_loop(
-                                                                module_machines,
-                                                                mod_len,
-                                                                ops,
-                                                                op_count,
+                                                    transition (!row.is_exact_intrinsic) {
+                                                        true ->
+                                                            ComparisonSettlementOutcome {
+                                                                status: CMP_ERR_NOT_EXACT_INTRINSIC,
+                                                                float_len: float_len,
+                                                                int_len: int_len
+                                                            },
+                                                        false -> {
+                                                            let step: ComparisonSettlementOutcome = settle_one_comparison(
                                                                 plan_digests,
                                                                 plan_count,
-                                                                realizations,
-                                                                real_count,
-                                                                scope_machines,
-                                                                scope_len,
-                                                                idx + 1u64,
-                                                                step.float_len,
-                                                                step.int_len,
+                                                                op,
+                                                                row,
+                                                                p_idx,
+                                                                float_len,
+                                                                int_len,
                                                                 float_occs,
                                                                 int_occs
-                                                            )
+                                                            );
+                                                            transition (step.status != CMP_OK || step.float_len > float_occs.length || step.int_len > int_occs.length) {
+                                                                true -> step,
+                                                                false ->
+                                                                    settle_comparisons_loop(
+                                                                        module_machines,
+                                                                        mod_len,
+                                                                        ops,
+                                                                        op_count,
+                                                                        plan_digests,
+                                                                        plan_count,
+                                                                        realizations,
+                                                                        real_count,
+                                                                        scope_machines,
+                                                                        scope_len,
+                                                                        idx + 1u64,
+                                                                        step.float_len,
+                                                                        step.int_len,
+                                                                        float_occs,
+                                                                        int_occs
+                                                                    )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -836,21 +860,29 @@ public machine settle_comparison_occurrences(
         && real_count <= realizations.length
         && scope_len <= scope_machines.length
 {
-    settle_comparisons_loop(
-        module_machines,
-        mod_len,
-        ops,
-        op_count,
-        plan_digests,
-        plan_count,
-        realizations,
-        real_count,
-        scope_machines,
-        scope_len,
-        0u64,
-        0u64,
-        0u64,
-        out_float_occs,
-        out_int_occs
-    )
+    transition (!validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)) {
+        true -> ComparisonSettlementOutcome {
+                status: CMP_ERR_INVALID_SCOPE,
+                float_len: 0u64,
+                int_len: 0u64
+            },
+        false ->
+            settle_comparisons_loop(
+                module_machines,
+                mod_len,
+                ops,
+                op_count,
+                plan_digests,
+                plan_count,
+                realizations,
+                real_count,
+                scope_machines,
+                scope_len,
+                0u64,
+                0u64,
+                0u64,
+                out_float_occs,
+                out_int_occs
+            )
+    }
 }

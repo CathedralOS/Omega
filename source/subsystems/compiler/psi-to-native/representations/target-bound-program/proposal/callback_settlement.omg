@@ -371,6 +371,25 @@ public machine build_callback_terminal_operations(
     }
 }
 
+machine requested_keys_strictly_sorted(
+    entries: @[RequestedCallbackOp],
+    table_len: u64,
+    i: u64
+) -> bool
+    requires table_len <= entries.length && i >= 1u64 && i <= table_len
+    terminates by table_len - i
+{
+    transition (i >= table_len) {
+        true -> true,
+        false -> {
+            transition (key_less(entries[i - 1u64].key, entries[i].key)) {
+                false -> false,
+                true -> requested_keys_strictly_sorted(entries, table_len, i + 1u64)
+            }
+        }
+    }
+}
+
 public machine find_callback_operation(
     entries: @[RequestedCallbackOp],
     table_len: u64,
@@ -379,15 +398,51 @@ public machine find_callback_operation(
 ) -> CallbackOpLookupResult
     requires table_len <= entries.length
 {
-    let key: CallbackOpKey = CallbackOpKey { machine_id: machine_id, operation_id: operation_id };
-    let pos: u64 = find_requested_key(entries, table_len, key);
-    transition (pos >= table_len) {
+    let ordered: bool = match table_len <= 1u64 {
+        true -> true,
+        false -> requested_keys_strictly_sorted(entries, table_len, 1u64)
+    };
+    transition (!ordered) {
         true -> CallbackOpLookupResult { found: false, op_index: 0u64, match_count: 0u64 },
         false -> {
-            let entry: RequestedCallbackOp = entries[pos];
-            transition (entry.match_count == 1u64 && entry.has_first) {
-                true -> CallbackOpLookupResult { found: true, op_index: entry.first_index, match_count: 1u64 },
-                false -> CallbackOpLookupResult { found: false, op_index: 0u64, match_count: entry.match_count }
+            let key: CallbackOpKey = CallbackOpKey { machine_id: machine_id, operation_id: operation_id };
+            let pos: u64 = find_requested_key(entries, table_len, key);
+            transition (pos >= table_len) {
+                true -> CallbackOpLookupResult { found: false, op_index: 0u64, match_count: 0u64 },
+                false -> {
+                    let entry: RequestedCallbackOp = entries[pos];
+                    transition (entry.match_count == 1u64 && entry.has_first) {
+                        true -> CallbackOpLookupResult { found: true, op_index: entry.first_index, match_count: 1u64 },
+                        false -> CallbackOpLookupResult { found: false, op_index: 0u64, match_count: entry.match_count }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_selection_for_boundary_loop(
+    selections: @[RegistrarSelectionInfo],
+    sel_count: u64,
+    boundary_id: u64,
+    idx: u64,
+    found_count: u64,
+    found_idx: u64
+) -> u64
+    requires sel_count <= selections.length && idx <= sel_count && found_count <= idx && found_idx <= sel_count
+    terminates by sel_count - idx
+{
+    transition (idx >= sel_count) {
+        true -> {
+            transition (found_count == 1u64) {
+                true -> found_idx,
+                false -> sel_count
+            }
+        },
+        false -> {
+            transition (selections[idx].boundary_id == boundary_id) {
+                true -> find_selection_for_boundary_loop(selections, sel_count, boundary_id, idx + 1u64, found_count + 1u64, idx),
+                false -> find_selection_for_boundary_loop(selections, sel_count, boundary_id, idx + 1u64, found_count, found_idx)
             }
         }
     }
@@ -400,17 +455,8 @@ machine find_selection_for_boundary(
     idx: u64
 ) -> u64
     requires sel_count <= selections.length && idx <= sel_count
-    terminates by sel_count - idx
 {
-    transition (idx >= sel_count) {
-        true -> sel_count,
-        false -> {
-            transition (selections[idx].boundary_id == boundary_id) {
-                true -> idx,
-                false -> find_selection_for_boundary(selections, sel_count, boundary_id, idx + 1u64)
-            }
-        }
-    }
+    find_selection_for_boundary_loop(selections, sel_count, boundary_id, idx, 0u64, sel_count)
 }
 
 machine match_calling_app(
@@ -541,9 +587,14 @@ public machine validate_private_materialization(
                                             }
                                         },
                                         false -> {
-                                            transition (!registrar.field_layout_matches) {
-                                                true -> CB_ERR_FIELD_LAYOUT_MISMATCH,
-                                                false -> CB_OK
+                                            transition (registrar.destination_kind != CB_DEST_FIELD) {
+                                                true -> CB_ERR_DESTINATION_NOT_UNIQUE,
+                                                false -> {
+                                                    transition (!registrar.field_layout_matches) {
+                                                        true -> CB_ERR_FIELD_LAYOUT_MISMATCH,
+                                                        false -> CB_OK
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -707,30 +758,13 @@ machine settle_native_callbacks_loop(
                                 true -> CallbackPlacementOutcome { status: CB_ERR_MISSING_BOUNDARY_DECL, len: out_len },
                                 false -> {
                                     let sel: RegistrarSelectionInfo = selections[sel_idx];
-                                    let skip_checked: bool = sel.binding_kind == CB_BINDING_CHECKED_ADAPTER;
-                                    let skip_unselected: bool = sel.binding_kind == CB_BINDING_NONE && !sel.has_native_binding;
-                                    transition (skip_checked || skip_unselected) {
-                                        true ->
-                                            settle_native_callbacks_loop(
-                                                apps,
-                                                app_count,
-                                                ops,
-                                                op_count,
-                                                table,
-                                                table_len,
-                                                selections,
-                                                sel_count,
-                                                calling,
-                                                calling_count,
-                                                idx + 1u64,
-                                                out_len,
-                                                out
-                                            ),
+                                    transition (sel.binding_kind > CB_BINDING_INTRINSIC) {
+                                        true -> CallbackPlacementOutcome { status: CB_ERR_MISSING_BOUNDARY_DECL, len: out_len },
                                         false -> {
-                                            let step: CallbackPlacementOutcome = settle_one_native_callback(app, sel, calling, calling_count, out_len, out);
-                                            transition (step.status != CB_OK || step.len > out.length) {
-                                                true -> step,
-                                                false ->
+                                            let skip_checked: bool = sel.binding_kind == CB_BINDING_CHECKED_ADAPTER;
+                                            let skip_unselected: bool = sel.binding_kind == CB_BINDING_NONE && !sel.has_native_binding;
+                                            transition (skip_checked || skip_unselected) {
+                                                true ->
                                                     settle_native_callbacks_loop(
                                                         apps,
                                                         app_count,
@@ -743,9 +777,38 @@ machine settle_native_callbacks_loop(
                                                         calling,
                                                         calling_count,
                                                         idx + 1u64,
-                                                        step.len,
+                                                        out_len,
                                                         out
-                                                    )
+                                                    ),
+                                                false -> {
+                                                    let step: CallbackPlacementOutcome = settle_one_native_callback(
+                                                        app,
+                                                        sel,
+                                                        calling,
+                                                        calling_count,
+                                                        out_len,
+                                                        out
+                                                    );
+                                                    transition (step.status != CB_OK || step.len > out.length) {
+                                                        true -> step,
+                                                        false ->
+                                                            settle_native_callbacks_loop(
+                                                                apps,
+                                                                app_count,
+                                                                ops,
+                                                                op_count,
+                                                                table,
+                                                                table_len,
+                                                                selections,
+                                                                sel_count,
+                                                                calling,
+                                                                calling_count,
+                                                                idx + 1u64,
+                                                                step.len,
+                                                                out
+                                                            )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
