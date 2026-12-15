@@ -18,7 +18,13 @@ pub(super) fn establish_native_access_view_inputs(
     entry: semantic_vocabulary::MachineId,
     establishments: &[TerminalAccessViewEstablishment],
 ) -> Result<Vec<TerminalAccessViewEstablishment>, ArtifactLoweringError> {
-    if module.access.access_view_inputs.is_empty() && establishments.is_empty() {
+    if establishments.is_empty()
+        && module
+            .access
+            .access_view_inputs
+            .iter()
+            .all(|row| row.machine != entry)
+    {
         return Ok(Vec::new());
     }
     let entry_rows = module
@@ -27,9 +33,6 @@ pub(super) fn establish_native_access_view_inputs(
         .iter()
         .filter(|row| row.machine == entry)
         .collect::<Vec<_>>();
-    if entry_rows.is_empty() && establishments.is_empty() {
-        return Ok(Vec::new());
-    }
     let mut matched: Vec<Option<&TerminalAccessViewEstablishment>> = vec![None; entry_rows.len()];
     for establishment in establishments {
         let Some(slot) = entry_rows

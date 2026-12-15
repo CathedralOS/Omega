@@ -10,6 +10,7 @@ public const EST_UNEXPECTED: u32 = 1u32;
 public const EST_DUPLICATE: u32 = 2u32;
 public const EST_MISSING: u32 = 3u32;
 public const EST_ALIASING: u32 = 4u32;
+public const EST_CAPACITY: u32 = 5u32;
 
 public const SLOT_UNSET: u64 = 18446744073709551615u64;
 
@@ -169,31 +170,38 @@ machine check_complete_and_aliasing_loop(
 public machine validate_access_view_establishments(
     entry_rows: @[AccessViewInputRow],
     ests: @[AccessViewEstRow]
-) -> u32
-    requires entry_rows.length <= 16u64
-{
-    mutable matched: [u64; 16] = [
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET,
-        SLOT_UNSET
-    ];
-    let match_status: u32 = match_establishments_loop(entry_rows, ests, 0u64, @mutable matched[..]);
-    match match_status != EST_OK {
-        true -> match_status,
-        _ -> check_complete_and_aliasing_loop(entry_rows, ests, @matched[..], 0u64)
+) -> u32 {
+    match entry_rows.length == 0u64 && ests.length == 0u64 {
+        true -> EST_OK,
+        _ ->
+            match entry_rows.length > 16u64 {
+                true -> EST_CAPACITY,
+                _ -> {
+                    mutable matched: [u64; 16] = [
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET,
+                        SLOT_UNSET
+                    ];
+                    let match_status: u32 = match_establishments_loop(entry_rows, ests, 0u64, @mutable matched[..]);
+                    match match_status != EST_OK {
+                        true -> match_status,
+                        _ -> check_complete_and_aliasing_loop(entry_rows, ests, @matched[..], 0u64)
+                    }
+                }
+            }
     }
 }
 
@@ -258,7 +266,7 @@ machine dedup_and_check_unknown_loop(
     transition idx < facts.length {
         true -> {
             let f: ReachingFact = facts[idx];
-            match f.kind == REACHING_UNKNOWN {
+            match f.kind != REACHING_INITIAL && f.kind != REACHING_ATOMIC && f.kind != REACHING_EFFECT {
                 true -> ResidencyEdgeSummary {
                         edge_kind: EDGE_ERROR,
                         single_op_id: 0u32,
@@ -292,11 +300,23 @@ machine dedup_and_check_unknown_loop(
                                 _ -> {
                                     match first_kind == REACHING_ATOMIC {
                                         true -> EDGE_WRITE,
-                                        _ -> EDGE_AFTER_EFFECT
+                                        _ -> {
+                                            match first_kind == REACHING_EFFECT {
+                                                true -> EDGE_AFTER_EFFECT,
+                                                _ -> EDGE_ERROR
+                                            }
+                                        }
                                     }
                                 }
                             };
-                            ResidencyEdgeSummary { edge_kind: ek, single_op_id: first_op, source_count: 1u64 }
+                            match ek == EDGE_ERROR {
+                                true -> ResidencyEdgeSummary {
+                                        edge_kind: EDGE_ERROR,
+                                        single_op_id: 0u32,
+                                        source_count: 0u64
+                                    },
+                                _ -> ResidencyEdgeSummary { edge_kind: ek, single_op_id: first_op, source_count: 1u64 }
+                            }
                         },
                         _ -> ResidencyEdgeSummary {
                                 edge_kind: EDGE_ALTERNATIVES,
