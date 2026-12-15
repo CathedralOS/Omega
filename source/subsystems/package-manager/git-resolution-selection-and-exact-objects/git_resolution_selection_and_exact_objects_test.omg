@@ -12,8 +12,7 @@ machine assert_eq_u64(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -27,8 +26,7 @@ machine assert_eq_bool(
     crashes? Trap
 {
     transition (actual == expected) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -153,4 +151,47 @@ public machine test_bounded_git_fetch_sentinel_plan()
 
     let overflow: |grse|::BoundedFetchPlan = |grse|::plan_bounded_git_fetch(|grse|::U64_MAX_VALUE);
     assert_eq_u64(overflow.status, |grse|::ERR_BYTE_LIMIT_OVERFLOW);
+}
+
+public machine test_fail_closed_unknown_algorithms_and_selection_kinds()
+    satisfies GitResolutionSelectionAndExactObjectsTests::run
+    crashes? Trap
+{
+    // Unknown or missing commit/tree hash algorithms fail closed.
+    assert_eq_u64(
+        |grse|::validate_exact_git_revision_spec(|grse|::ExactRevisionInput {
+            commit_algo: |grse|::ALGO_NONE,
+            has_tree: false,
+            tree_algo: |grse|::ALGO_NONE,
+            requested_rev_matches_commit: true
+        }),
+        |grse|::ERR_ALGORITHM_MISMATCH
+    );
+    assert_eq_u64(
+        |grse|::validate_exact_git_revision_spec(|grse|::ExactRevisionInput {
+            commit_algo: 99u64,
+            has_tree: true,
+            tree_algo: 99u64,
+            requested_rev_matches_commit: true
+        }),
+        |grse|::ERR_ALGORITHM_MISMATCH
+    );
+
+    // Unknown selection_kind >= 4 fails closed.
+    assert_eq_u64(|grse|::validate_selection_request(4u64, true), |grse|::ERR_PIN_MISMATCH);
+
+    // Unknown exact_algo returns ALGO_NONE instead of echoing bogus value.
+    assert_eq_u64(|grse|::selection_known_algorithm(|grse|::SEL_EXACT_OFFLINE, 99u64), |grse|::ALGO_NONE);
+
+    // Matching invalid/missing revision_algo and repo_config_algo fail closed in decide_exact_revision_fetch.
+    let bad_algos: |grse|::ExactFetchDecision = |grse|::decide_exact_revision_fetch(|grse|::ExactObjectProbeInput {
+        revision_algo: |grse|::ALGO_NONE,
+        repo_config_algo: |grse|::ALGO_NONE,
+        commit_probe: |grse|::OBJ_COMMIT,
+        has_tree_to_probe: true,
+        tree_probe: |grse|::OBJ_TREE,
+        allow_fetch: true
+    });
+    assert_eq_u64(bad_algos.status, |grse|::ERR_CONFIG_FORMAT_MISMATCH);
+    assert_eq_bool(bad_algos.needs_fetch, false);
 }

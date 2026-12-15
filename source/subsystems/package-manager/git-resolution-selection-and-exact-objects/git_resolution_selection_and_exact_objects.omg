@@ -61,11 +61,18 @@ public data BoundedFetchPlan [copy] {
     arg_count: u64;
 }
 
+machine is_valid_algo(
+    algo: u64
+) -> bool {
+    algo == ALGO_SHA1 || algo == ALGO_SHA256
+}
+
 // Mirrors `selection.rs::ExactGitRevision::new`.
 public machine validate_exact_git_revision_spec(
     input: ExactRevisionInput
 ) -> u64 {
-    transition (input.has_tree && input.commit_algo != input.tree_algo) {
+    let algo_invalid: bool = !is_valid_algo(input.commit_algo) || (input.has_tree && (!is_valid_algo(input.tree_algo) || input.commit_algo != input.tree_algo));
+    transition (algo_invalid) {
         true -> ERR_ALGORITHM_MISMATCH,
         false -> {
             transition (!input.requested_rev_matches_commit) {
@@ -81,7 +88,7 @@ public machine validate_selection_request(
     selection_kind: u64,
     pin_matches_request: bool
 ) -> u64 {
-    transition (selection_kind == SEL_ORDINARY_PINNED && !pin_matches_request) {
+    transition (selection_kind > SEL_EXACT_ALLOW_FETCH || (selection_kind == SEL_ORDINARY_PINNED && !pin_matches_request)) {
         true -> ERR_PIN_MISMATCH,
         false -> STATUS_OK
     }
@@ -99,7 +106,7 @@ public machine selection_known_algorithm(
     selection_kind: u64,
     exact_algo: u64
 ) -> u64 {
-    transition (selection_kind == SEL_EXACT_OFFLINE || selection_kind == SEL_EXACT_ALLOW_FETCH) {
+    transition ((selection_kind == SEL_EXACT_OFFLINE || selection_kind == SEL_EXACT_ALLOW_FETCH) && is_valid_algo(exact_algo)) {
         true -> exact_algo,
         false -> ALGO_NONE
     }
@@ -119,7 +126,8 @@ public machine selection_fetch_target(
 public machine decide_exact_revision_fetch(
     input: ExactObjectProbeInput
 ) -> ExactFetchDecision {
-    transition (input.repo_config_algo != input.revision_algo) {
+    let algo_mismatch: bool = !is_valid_algo(input.revision_algo) || !is_valid_algo(input.repo_config_algo) || input.repo_config_algo != input.revision_algo;
+    transition (algo_mismatch) {
         true -> ExactFetchDecision { status: ERR_CONFIG_FORMAT_MISMATCH, needs_fetch: false },
         false -> {
             let commit_wrong_kind: bool = input.commit_probe != OBJ_MISSING && input.commit_probe != OBJ_COMMIT;
