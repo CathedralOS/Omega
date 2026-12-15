@@ -1520,6 +1520,46 @@ public machine test_publish_integer_constant_words(
     ));
 }
 
+public machine test_physical_entry_storage(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    unit_program(bufs);
+    let address_start: u64 = |canon|::push_name_bytes(@mutable bufs.input, "named(name(address))");
+    let result_start: u64 = |canon|::push_name_bytes(@mutable bufs.input, "named(name(i32))");
+    let before: u64 = bufs.input.name_len;
+    let address_span: |ssw|::ByteSpan = |ssw|::ByteSpan { start: address_start, len: 20 };
+    mutable key: |entry_signatures|::Signature = |entry_signatures|::Signature {
+        physical: true,
+        id: 7,
+        parameter_count: 2,
+        requirement: address_span,
+        application: address_span,
+        result_type: |ssw|::ByteSpan { start: result_start, len: 16 },
+        ..
+    };
+    key.parameters[0] = |entry_signatures|::Parameter { identity: 17, type_name: address_span };
+    key.parameters[1] = |entry_signatures|::Parameter {
+        identity: 19,
+        type_name: |ssw|::ByteSpan { start: address_start, len: 19 }
+    };
+    require_ok(!|canon|::append_physical_abi(@mutable bufs.input, key));
+    require_ok(bufs.input.name_len == before && bufs.input.structural_type_count == 0);
+    require_ok(bufs.input.interfaces.calling.abi_count == 0 && bufs.input.interfaces.calling.parameter_count == 0);
+    key.parameters[1].type_name = address_span;
+    require_ok(|canon|::append_physical_abi(@mutable bufs.input, key));
+    require_ok(!|canon|::append_physical_abi(@mutable bufs.input, key));
+    require_ok(bufs.input.structural_type_count == 2 && bufs.input.interfaces.calling.parameter_count == 2);
+    require_ok(bufs.input.interfaces.calling.abis[0].result_type == 1 && bufs.input.interfaces.calling.abis[0].parameters.count == 2);
+    require_ok(bufs.input.structural_types[0].primitive_scalar.sub_tag == |places|::INT_WIRE_SIGNED && bufs.input.structural_types[0].primitive_scalar.width_bits == 32);
+    require_ok(bufs.input.structural_types[1].primitive_scalar.sub_tag == |places|::INT_WIRE_ADDRESS && bufs.input.structural_types[1].primitive_scalar.width_bits == 64);
+    require_ok(bufs.input.interfaces.calling.parameters[0].identity == 17 && bufs.input.interfaces.calling.parameters[1].identity == 19);
+    require_ok(bufs.input.interfaces.calling.parameters[0].access == |decl_tags|::ACCESS_OWNED && bufs.input.interfaces.calling.parameters[0].structural_type == 2
+        && bufs.input.interfaces.calling.parameters[1].structural_type == 2);
+}
+
 public machine test_canonical_entry_contracts(
     bufs: @mutable PublishTestBufs
 )

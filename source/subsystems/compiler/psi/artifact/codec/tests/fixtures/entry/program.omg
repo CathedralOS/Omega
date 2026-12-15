@@ -74,7 +74,7 @@ public machine add_calling(
 
 // The two saved targets share ProgramStorageEntry. Retain both sets of
 // signature references and publish the shared ABI once. Only this fixture
-// supplies empty storage layouts and uses the test body for the policy.
+// Only the shared storage record and policy body still come from this fixture.
 public machine add_installed_calling(
     input: @mutable |canon|::CanonicalPublishInput
 ) -> bool {
@@ -86,29 +86,30 @@ public machine add_installed_calling(
         !same(@input.name_pool[..], left.first.requirement, right.first.requirement) || !same(@input.name_pool[..], left.first.application, right.first.application) ->
             false,
         _ -> {
-            input.interfaces.calling.abi_count = 3;
+            input.interfaces.calling.abi_count = 1;
             input.interfaces.calling.abis[0] = abi(left.first);
             let ordered: bool = left.second.id < right.second.id;
-            input.interfaces.calling.abis[1] = abi(
-                match ordered {
-                    true -> left.second,
-                    false -> right.second
+            let earlier: |keys|::Signature = match ordered {
+                true -> left.second,
+                false -> right.second
+            };
+            let later: |keys|::Signature = match ordered {
+                true -> right.second,
+                false -> left.second
+            };
+            transition !|canon|::append_physical_abi(input, earlier) || !|canon|::append_physical_abi(input, later) {
+                true -> false,
+                false -> {
+                    input.interfaces.calling.signature_count = 4;
+                    input.interfaces.calling.signatures[0] = left.first.id;
+                    input.interfaces.calling.signatures[1] = left.second.id;
+                    input.interfaces.calling.signatures[2] = right.first.id;
+                    input.interfaces.calling.signatures[3] = right.second.id;
+                    bind_policy(input, 0, |policies|::Range { first: 0, count: 2 });
+                    bind_policy(input, 1, |policies|::Range { first: 2, count: 2 });
+                    true
                 }
-            );
-            input.interfaces.calling.abis[2] = abi(
-                match ordered {
-                    true -> right.second,
-                    false -> left.second
-                }
-            );
-            input.interfaces.calling.signature_count = 4;
-            input.interfaces.calling.signatures[0] = left.first.id;
-            input.interfaces.calling.signatures[1] = left.second.id;
-            input.interfaces.calling.signatures[2] = right.first.id;
-            input.interfaces.calling.signatures[3] = right.second.id;
-            bind_policy(input, 0, |policies|::Range { first: 0, count: 2 });
-            bind_policy(input, 1, |policies|::Range { first: 2, count: 2 });
-            true
+            }
         }
     }
 }

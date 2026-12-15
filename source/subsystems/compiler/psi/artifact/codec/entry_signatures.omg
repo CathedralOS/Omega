@@ -22,6 +22,7 @@ public data Parameter [copy] {
 }
 
 public data Signature [copy] {
+    physical: bool;
     parameter_count: u64;
     parameters: [Parameter; 4];
     result_type: |wire|::ByteSpan;
@@ -189,9 +190,9 @@ machine attach_layouts(
             transition {
                 entry.status != |codec|::CODEC_OK || inherited.status != |codec|::CODEC_OK || inherited.offset != surface.length -> false,
                 left == requirements[0] && right == requirements[1] ->
-                    bind(surface, base, names, entry, physical, first) && bind(surface, base, names, inherited, storage, second),
+                    bind(surface, base, names, entry, physical, true, first) && bind(surface, base, names, inherited, storage, false, second),
                 left == requirements[1] && right == requirements[0] ->
-                    bind(surface, base, names, entry, physical, second) && bind(surface, base, names, inherited, storage, first),
+                    bind(surface, base, names, entry, physical, true, second) && bind(surface, base, names, inherited, storage, false, first),
                 _ -> false
             }
         }
@@ -204,6 +205,7 @@ machine bind(
     names: @[|wire|::ByteSpan],
     row: |method_body|::Decoded,
     formals: Formals,
+    physical: bool,
     output: @mutable Signature
 ) -> bool {
     let result_id: u64 = row.result_type as u64;
@@ -215,6 +217,7 @@ machine bind(
         row.has_result != (result_id != 0) || result_id > names.length -> false,
         |wire|::load_identity_values(surface, row.header.parameter_types.start, @mutable types[..formals.count], 0) != |wire|::OK -> false,
         _ -> {
+            output.physical = physical;
             output.parameter_count = formals.count;
             match result_id > 0 && result_id <= names.length {
                 true -> {

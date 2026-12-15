@@ -324,6 +324,9 @@ public machine test_checked_saved_application_refusals(
     let missing: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
     require_ok(|application|::verify_portable_application(missing, |target_profile_mod|::PROFILE_LINUX_X64, @mutable buffers.application_workspace) in |application|::Outcome::MissingEntryContract);
     require_ok(|entry_fixture|::add_installed_calling(@mutable buffers.application_workspace.publication.publication.input));
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.parameter_count == 1);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.parameters[0].identity == 17083278440202919985u64);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.abis[1].result_type != 0 && buffers.application_workspace.publication.publication.input.interfaces.calling.abis[2].result_type != 0);
     let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
     let published: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
     mutable publication: |frontend|::ApplicationPublication = published;

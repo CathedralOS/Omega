@@ -2575,65 +2575,182 @@ machine fixed_array_type(
     };
     let used: u64 = writer.length;
     transition writer.ok && used <= 64 {
-        true -> intern(input, @text[0..used], scalar, element, length, 0),
+        true -> intern_storage_type(input, @text[0..used], |scalar|::scalar_type_to_wire(scalar), element, length, 0),
         false -> 0
     }
+}
 
-    machine intern(
-        input: @mutable CanonicalPublishInput,
-        description: @[u8],
-        scalar: |scalar|::ScalarType,
-        element: u64,
-        length: u64,
-        slot: u64
-    ) -> u64
-        requires slot <= CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by CANONICAL_MAX_STRUCTURAL_TYPES - slot
-    {
-        transition {
-            slot >= input.structural_types.length -> 0,
-            slot == input.structural_type_count -> {
-                let start: u64 = push_name_bytes(input, description);
-                transition start < CANONICAL_MAX_NAMES {
-                    false -> 0,
-                    true -> {
-                        let tag: u8 = match element == 0 {
-                            true -> |stype|::TAG_PRIMITIVE_SCALAR,
-                            false -> |stype|::TAG_FIXED_ARRAY
-                        };
-                        input.structural_types[slot] = PublishedStructuralTypeSpec {
-                            id: slot + 1,
-                            name_start: start,
-                            name_len: description.length,
-                            multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
-                            shape_tag: tag,
-                            target_type: element,
-                            array_length: length,
-                            primitive_scalar: |scalar|::scalar_type_to_wire(scalar),
-                            ..
-                        };
-                        input.structural_type_count = slot + 1;
-                        slot + 1
+machine intern_storage_type(
+    input: @mutable CanonicalPublishInput,
+    description: @[u8],
+    scalar: |places|::ScalarTypeWire,
+    element: u64,
+    length: u64,
+    slot: u64
+) -> u64
+    requires slot <= CANONICAL_MAX_STRUCTURAL_TYPES
+    terminates by CANONICAL_MAX_STRUCTURAL_TYPES - slot
+{
+    transition {
+        slot >= input.structural_types.length -> 0,
+        slot == input.structural_type_count -> {
+            let start: u64 = push_name_bytes(input, description);
+            transition start < CANONICAL_MAX_NAMES {
+                false -> 0,
+                true -> {
+                    let tag: u8 = match element == 0 {
+                        true -> |stype|::TAG_PRIMITIVE_SCALAR,
+                        false -> |stype|::TAG_FIXED_ARRAY
+                    };
+                    input.structural_types[slot] = PublishedStructuralTypeSpec {
+                        id: slot + 1,
+                        name_start: start,
+                        name_len: description.length,
+                        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                        shape_tag: tag,
+                        target_type: element,
+                        array_length: length,
+                        primitive_scalar: scalar,
+                        ..
+                    };
+                    input.structural_type_count = slot + 1;
+                    slot + 1
+                }
+            }
+        },
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[slot];
+            let start: u64 = row.name_start;
+            let size: u64 = row.name_len;
+            transition {
+                start > input.name_pool.length || size > input.name_pool.length - start -> 0,
+                bytes_equal(@input.name_pool[start..start + size], description, 0) -> {
+                    let kind: bool = match element == 0 {
+                        true ->
+                            row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && row.primitive_scalar.tag == scalar.tag && row.primitive_scalar.sub_tag == scalar.sub_tag
+                                && row.primitive_scalar.width_bits == scalar.width_bits && row.primitive_scalar.contract_id == scalar.contract_id,
+                        false -> row.shape_tag == |stype|::TAG_FIXED_ARRAY && row.target_type == element && row.array_length == length
+                    };
+                    transition kind && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED {
+                        true -> row.id,
+                        false -> 0
+                    }
+                },
+                _ -> intern_storage_type(input, description, scalar, element, length, slot + 1)
+            }
+        }
+    }
+}
+
+// Entry type spans already refer to the canonical service surface. Resolve
+// them against the supported hosted scalar carriers, independent of target
+// order. An address keeps its own wire kind even on a 64-bit host.
+machine entry_scalar(
+    input: @mutable CanonicalPublishInput,
+    span: |entry_wire|::ByteSpan
+) -> u64 {
+    let start: u64 = span.start;
+    let size: u64 = span.len;
+    transition {
+        start > input.name_len || input.name_len > input.name_pool.length || size > input.name_len - start -> 0,
+        _ -> {
+            let spec: PublishedScalarSpec = classify(@input.name_pool[start..start + size]);
+            transition spec.kind == SCALAR_KIND_NONE {
+                true -> 0,
+                false -> {
+                    mutable name: [u8; 64];
+                    transition size <= name.length {
+                        false -> 0,
+                        true -> {
+                            copy_bytes(@mutable name[..], 0, @input.name_pool[start..start + size], 0);
+                            intern_storage_type(input, @name[..size], scalar_spec_to_wire(spec), 0, 0, 0)
+                        }
                     }
                 }
-            },
+            }
+        }
+    }
+
+    machine classify(
+        name: @[u8]
+    ) -> PublishedScalarSpec {
+        match {
+            bytes_equal(name, "named(name(address))", 0) -> PublishedScalarSpec { kind: SCALAR_KIND_ADDRESS, width: 64 },
+            bytes_equal(name, "named(name(i32))", 0) -> PublishedScalarSpec { kind: SCALAR_KIND_SIGNED, width: 32 },
+            bytes_equal(name, "named(name(u32))", 0) -> PublishedScalarSpec { kind: SCALAR_KIND_UNSIGNED, width: 32 },
+            bytes_equal(name, "named(name(u64))", 0) -> PublishedScalarSpec { kind: SCALAR_KIND_UNSIGNED, width: 64 },
+            bytes_equal(name, "named(name(u8))", 0) -> PublishedScalarSpec { kind: SCALAR_KIND_UNSIGNED, width: 8 },
+            _ -> PublishedScalarSpec { .. }
+        }
+    }
+}
+
+// The calling catalog is ordered by signature ID. Publish a row only
+// after all its storage has been declared, including the result.
+public machine append_physical_abi(
+    input: @mutable CanonicalPublishInput,
+    key: |entry_signatures|::Signature
+) -> bool {
+    let slot: u64 = input.interfaces.calling.abi_count;
+    let first: u64 = input.interfaces.calling.parameter_count;
+    let names: u64 = input.name_len;
+    let types: u64 = input.structural_type_count;
+    transition {
+        !key.physical || key.id == 0 || key.parameter_count > key.parameters.length || key.result_type.len == 0 -> false,
+        slot >= input.interfaces.calling.abis.length || first > input.interfaces.calling.parameters.length || key.parameter_count > input.interfaces.calling.parameters.length - first ->
+            false,
+        slot > 0 && input.interfaces.calling.abis[slot - 1].id >= key.id -> false,
+        _ -> {
+            let result_type: u64 = entry_scalar(input, key.result_type);
+            transition result_type != 0 && arguments(input, key, first, 0) {
+                false -> {
+                    input.structural_type_count = types;
+                    input.name_len = names;
+                    false
+                },
+                true -> {
+                    input.interfaces.calling.abis[slot] = |policies|::Abi {
+                        id: key.id,
+                        requirement: key.requirement,
+                        application: key.application,
+                        default_eligible: true,
+                        parameters: |policies|::Range { first: first, count: key.parameter_count },
+                        result_type: result_type,
+                        ..
+                    };
+                    input.interfaces.calling.parameter_count = first + key.parameter_count;
+                    input.interfaces.calling.abi_count = slot + 1;
+                    true
+                }
+            }
+        }
+    }
+
+    machine arguments(
+        input: @mutable CanonicalPublishInput,
+        key: |entry_signatures|::Signature,
+        position: u64,
+        ordinal: u64
+    ) -> bool
+        requires ordinal <= 4
+        terminates by 4 - ordinal
+    {
+        transition {
+            ordinal == key.parameter_count -> true,
+            ordinal >= 4 || position >= input.interfaces.calling.parameters.length -> false,
             _ -> {
-                let row: PublishedStructuralTypeSpec = input.structural_types[slot];
-                let start: u64 = row.name_start;
-                let size: u64 = row.name_len;
-                transition {
-                    start > input.name_pool.length || size > input.name_pool.length - start -> 0,
-                    bytes_equal(@input.name_pool[start..start + size], description, 0) -> {
-                        let kind: bool = match element == 0 {
-                            true -> row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR,
-                            false -> row.shape_tag == |stype|::TAG_FIXED_ARRAY && row.target_type == element && row.array_length == length
+                let parameter: |entry_signatures|::Parameter = key.parameters[ordinal];
+                let storage: u64 = entry_scalar(input, parameter.type_name);
+                transition storage == 0 || parameter.identity == 0 {
+                    true -> false,
+                    false -> {
+                        input.interfaces.calling.parameters[position] = |policies|::Parameter {
+                            identity: parameter.identity,
+                            access: |decl_tags|::ACCESS_OWNED,
+                            structural_type: storage
                         };
-                        transition kind && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED {
-                            true -> row.id,
-                            false -> 0
-                        }
-                    },
-                    _ -> intern(input, description, scalar, element, length, slot + 1)
+                        arguments(input, key, position + 1, ordinal + 1)
+                    }
                 }
             }
         }
