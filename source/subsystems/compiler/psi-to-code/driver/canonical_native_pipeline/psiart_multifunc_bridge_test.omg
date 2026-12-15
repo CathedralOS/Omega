@@ -2,6 +2,7 @@
 // local calls (`SCALAR_CALL`) compiled through all 5 canonical `psi-to-code`
 // stages (00 admit -> 01 select -> 02 rewrite -> 03 allocate -> 04 emit).
 
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
@@ -72,40 +73,35 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
         argument_count: 0u64,
         argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     bufs.publish_input.ops[1] = |scalar_body|::ScalarOperation {
         id: 2u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_ty },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 1u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     bufs.publish_input.ops[2] = |scalar_body|::ScalarOperation {
         id: 3u64,
         result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_ty },
         kind: |scalar_body|::WRAPPING_INTEGER_ADD,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 1u64,
-        right: 2u64
+        right: 2u64,
+        ..
     };
     bufs.publish_input.ops[3] = |scalar_body|::ScalarOperation {
         id: 1u64,
         result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_ty },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 41u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     bufs.publish_input.op_count = 4u64;
 
@@ -2289,8 +2285,10 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
     let x64_widen_start: u64 = bufs.bridge_workspace.pipeline_workspace.selected_program.blocks[1].instructions_start;
     match x64_widen_start <= 60u64 {
         true -> {
-            require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[x64_widen_start].opcode == 36u8); // SEL_OP_SEXT_I8
-            require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[x64_widen_start + 1u64].opcode == 33u8); // SEL_OP_ZEXT_U16
+            let sign: |selected|::SelectedInstructionEntry = bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[x64_widen_start];
+            let next: |selected|::SelectedInstructionEntry = bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[x64_widen_start + 1];
+            require_ok(sign.opcode == |selected|::SEL_OP_SEXT_I8 && sign.source_left_vreg == 1 && sign.destination_vreg == 3);
+            require_ok(next.opcode == |selected|::SEL_OP_ZEXT_U16 && next.source_left_vreg == 2 && next.destination_vreg == 4);
         },
         false -> {
             crash Trap;
@@ -2307,11 +2305,13 @@ public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_nativ
     let arm_widen_start: u64 = bufs.bridge_workspace.pipeline_workspace.selected_program.blocks[1].instructions_start;
     match arm_widen_start <= 60u64 {
         true -> {
-            require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[arm_widen_start].opcode == 36u8);
-            // Stage 02 (#17872) fuses ZEXT_U16 into AArch64 extended-register ADD (UXTH: aux=9, shift_amount=1<<3=8) and DCEs the standalone ZEXT_U16.
-            require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[arm_widen_start + 1u64].opcode == 23u8);
-            require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[arm_widen_start + 1u64].auxiliary_kind == 9u8);
-            require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[arm_widen_start + 1u64].shift_amount == 8u8);
+            let sign: |selected|::SelectedInstructionEntry = bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[arm_widen_start];
+            let next: |selected|::SelectedInstructionEntry = bufs.bridge_workspace.pipeline_workspace.selected_program.instructions[arm_widen_start + 1];
+            require_ok(sign.opcode == |selected|::SEL_OP_SEXT_I8 && sign.source_left_vreg == 1 && sign.destination_vreg == 3);
+            // Stage 02 folds the u16 extension into ADD Xd, Xn, Wm, UXTH #0.
+            // Option 001 occupies the high three bits of the encoded shift.
+            require_ok(next.opcode == |selected|::SEL_OP_SHIFTED_ALU_RR && next.auxiliary_kind == 9 && next.shift_amount == 8);
+            require_ok(next.source_left_vreg == sign.destination_vreg && next.source_right_vreg == 2 && next.destination_vreg == 5);
         },
         false -> {
             crash Trap;

@@ -137,11 +137,9 @@ machine scalar_operation(
         result: |scalar_body|::ScalarValue { id: result_id, scalar_type: result_type },
         kind: operation_kind,
         constant: constant_value,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: left_operand,
-        right: right_operand
+        right: right_operand,
+        ..
     }
 }
 
@@ -331,7 +329,8 @@ machine publish_direct_call_module(
         argument_count: 1u64,
         argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
 
     // Machine 2 (helper): param 1 -> constant 1 -> add(1, 2) -> return 3.

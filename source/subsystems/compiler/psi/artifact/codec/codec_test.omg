@@ -1152,7 +1152,8 @@ public machine test_scalar_leaf_program(
             constant: 0,
             argument_count: 0,
             argument_start: 0,
-            callee: 0
+            callee: 0,
+            ..
         }
     }
 }
@@ -1755,29 +1756,26 @@ public machine test_canonical_publish_roundtrip(
         argument_count: 1u64,
         argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     bufs.input.ops[1u64] = |scalar|::ScalarOperation {
         id: 1u64,
         result: |scalar|::ScalarValue { id: 2u64, scalar_type: |scalar|::unsigned_type(32u16) },
         kind: |scalar|::INTEGER_CONSTANT,
         constant: 1u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     bufs.input.ops[2u64] = |scalar|::ScalarOperation {
         id: 2u64,
         result: |scalar|::ScalarValue { id: 3u64, scalar_type: |scalar|::unsigned_type(32u16) },
         kind: |scalar|::WRAPPING_INTEGER_ADD,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 1u64,
-        right: 2u64
+        right: 2u64,
+        ..
     };
     bufs.input.op_count = 3u64;
     bufs.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
@@ -2070,44 +2068,36 @@ public machine test_canonical_publish_cyclic_cfg(
         result: |scalar|::ScalarValue { id: 4u64, scalar_type: |scalar|::unsigned_type(32u16) },
         kind: |scalar|::INTEGER_CONSTANT,
         constant: 1u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     bufs.input.ops[1u64] = |scalar|::ScalarOperation {
         id: 2u64,
         result: |scalar|::ScalarValue { id: 5u64, scalar_type: |scalar|::unsigned_type(32u16) },
         kind: |scalar|::WRAPPING_INTEGER_ADD,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 3u64,
-        right: 4u64
+        right: 4u64,
+        ..
     };
     bufs.input.ops[2u64] = |scalar|::ScalarOperation {
         id: 3u64,
         result: |scalar|::ScalarValue { id: 6u64, scalar_type: |scalar|::unsigned_type(32u16) },
         kind: |scalar|::INTEGER_CONSTANT,
         constant: 10u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     bufs.input.ops[3u64] = |scalar|::ScalarOperation {
         id: 4u64,
         result: |scalar|::ScalarValue { id: 7u64, scalar_type: |scalar|::boolean_type() },
         kind: |scalar|::INTEGER_LESS_THAN,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 5u64,
-        right: 6u64
+        right: 6u64,
+        ..
     };
     bufs.input.op_count = 4u64;
     bufs.input.blocks.rows[0u64] = |scalar|::ScalarBlock {
@@ -2246,7 +2236,8 @@ public machine test_canonical_publish_crash_routes(
         argument_count: 1u64,
         argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     bufs.input.op_count = 1u64;
     // Machine 1 (caller): block 1 calls guard(ok) then ReturnUnit.
@@ -4671,22 +4662,18 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
         result: |scalar|::ScalarValue { id: 4u64, scalar_type: u32_t },
         kind: |scalar|::INTEGER_CONSTANT,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     bufs.input.ops[1] = |scalar|::ScalarOperation {
         id: 2u64,
         result: |scalar|::ScalarValue { id: 5u64, scalar_type: |scalar|::boolean_type() },
         kind: |scalar|::INTEGER_LESS_THAN,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 4u64,
-        right: 3u64
+        right: 3u64,
+        ..
     };
     // Ops in b3: v7 = 1u32; v8 = v6 -% v7
     bufs.input.ops[2] = |scalar|::ScalarOperation {
@@ -4694,22 +4681,18 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
         result: |scalar|::ScalarValue { id: 7u64, scalar_type: u32_t },
         kind: |scalar|::INTEGER_CONSTANT,
         constant: 1u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     bufs.input.ops[3] = |scalar|::ScalarOperation {
         id: 4u64,
         result: |scalar|::ScalarValue { id: 8u64, scalar_type: u32_t },
         kind: |scalar|::WRAPPING_INTEGER_SUBTRACT,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 6u64,
-        right: 7u64
+        right: 7u64,
+        ..
     };
     bufs.input.op_count = 4u64;
 
@@ -4976,11 +4959,9 @@ public machine test_canonical_publish_external_completion(
         result: |scalar|::ScalarValue { id: 1u64, scalar_type: |scalar|::signed_type(32u16) },
         kind: |scalar|::INTEGER_CONSTANT,
         constant: 42u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     bufs.input.op_count = 1u64;
     bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
@@ -6044,22 +6025,18 @@ public machine test_canonical_publish_conditional_structural_edges(
         result: unit_v,
         kind: |canon|::OP_STRUCTURAL_DISPATCH,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     bufs.input.ops[1] = |scalar|::ScalarOperation {
         id: 2u64,
         result: unit_v,
         kind: |canon|::OP_STRUCTURAL_DISPATCH,
         constant: 1u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     bufs.input.op_count = 2u64;
 

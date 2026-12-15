@@ -444,7 +444,7 @@ machine bodies(
                     transition {
                         !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
                             false,
-                        !|scalar|::supports_scalar_output(@body) && !(native_admission && body.has_trapping_shift && !body.has_empty_write_frame && (body.crash_mask & |scalar|::CRASH_MASK_TRAP) != 0) ->
+                        (native_admission && !|scalar|::supports_native_output(@body)) || (!native_admission && !|scalar|::supports_scalar_output(@body)) ->
                             false,
                         // Rust mints Trap coverage obligations at trapping operations
                         // as well as explicit exits. A declaration alone is insufficient.

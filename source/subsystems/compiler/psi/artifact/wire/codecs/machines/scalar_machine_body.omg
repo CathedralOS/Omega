@@ -198,6 +198,9 @@ public data ScalarOperation [copy] {
     // Literal bits, the TrappingInteger primitive, or the direct call's
     // decoded Truth continuation mask (checked against the callee).
     constant: u64;
+    constant_high: u64;
+    // The wire carries a distinct proof obligation ID on integer tags 21 through 32.
+    obligation: u64;
     callee: u64;
     argument_count: u64;
     argument_start: u64;
@@ -270,6 +273,7 @@ public data ScalarBodyResult [copy] {
     tail_count: u64;
     has_crash_exit: bool;
     has_trapping_shift: bool;
+    has_safety_obligations: bool;
     // None is the conservative ceiling. Only Some([]) proves an empty frame.
     has_empty_write_frame: bool;
     cyclic: bool;
@@ -534,7 +538,8 @@ machine write_operations(
                 }
             );
             let w2: |codec_bytes|::WriteResult = match {
-                prefix.code != |blocks|::OK -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+                prefix.code != |blocks|::OK || op.obligation != 0 || (op.kind != INTEGER_CONSTANT && op.constant_high != 0) ->
+                    |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 op.kind == UNIT_CALL ->
                     |codec_bytes|::WriteResult {
                         ok: op.result.id == 0 && same_type(op.result.scalar_type, unit_result_type()),
@@ -562,8 +567,7 @@ machine write_operations(
     }
 }
 
-// IntegerConstant has no call target. Its publication row stores the high
-// word in the otherwise unused callee slot for carriers wider than 64 bits.
+// Wide constants carry both words independently of call and proof IDs.
 // Single-word producers still supply only constant, including for i64.
 public machine integer_constant(
     id: u64,
@@ -580,7 +584,7 @@ public machine integer_constant(
             _ -> 0u8
         },
         constant: low,
-        callee: match wide {
+        constant_high: match wide {
             true -> high,
             _ -> 0u64
         },
@@ -609,12 +613,12 @@ public machine write_integer_constant(
         sign_tag: wire_type.sub_tag,
         low: op.constant,
         high: match carrier.width > 64u16 {
-            true -> op.callee,
+            true -> op.constant_high,
             _ -> extension(carrier, op.constant)
         }
     };
     transition {
-        op.kind != INTEGER_CONSTANT || carrier.tag != |places|::SCALAR_INTEGER || carrier.width > 128u16 || (carrier.width <= 64u16 && op.callee != 0u64) || !|integers|::admits(wire_type, value) ->
+        op.kind != INTEGER_CONSTANT || op.callee != 0 || op.obligation != 0 || carrier.tag != |places|::SCALAR_INTEGER || carrier.width > 128u16 || (carrier.width <= 64u16 && op.constant_high != 0u64) || !|integers|::admits(wire_type, value) ->
             |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             mutable writer: |wire|::WireWriter = |wire|::writer_new();
@@ -932,7 +936,9 @@ machine read_operations(
                         id: prefix.value.operation_id,
                         result: result,
                         kind: kind.value,
+                        obligation: 0,
                         constant: 0,
+                        constant_high: 0,
                         callee: 0,
                         argument_count: 0,
                         argument_start: body.argument_end,
@@ -947,6 +953,7 @@ machine read_operations(
                         op.argument_start > arguments.length || op.argument_count > arguments.length - op.argument_start -> false,
                         _ -> {
                             rows[op_index] = op;
+                            body.has_safety_obligations = body.has_safety_obligations || op.obligation != 0;
                             body.has_trapping_shift = body.has_trapping_shift || op.kind == |structural|::OP_TRAPPING_INTEGER;
                             body.argument_end = op.argument_start +% op.argument_count;
                             match direct_call(op.kind) && next_site < sites.length {
@@ -962,6 +969,14 @@ machine read_operations(
             }
         }
     }
+}
+
+// BlockRow integer operations with an OperationSafety site share the
+// scalar operand encoding. Their final ID belongs to the obligation table.
+machine needs_safety_obligation(
+    kind: u8
+) -> bool {
+    kind >= |structural|::OP_INTEGER_EXACT_CAST && kind <= |structural|::OP_SATURATING_INTEGER_REMAINDER
 }
 
 // Only the native path supplies record declarations. A place can never
@@ -1215,16 +1230,24 @@ machine operands(
                 }
             }
         },
-        leaf_arity(op.kind) > 0 -> {
+        leaf_arity(op.kind) > 0 || needs_safety_obligation(op.kind) -> {
             let left: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             op.left = left.value;
-            transition {
+            let operands_ok: bool = match {
                 !left.ok || left.value == 0 -> false,
-                leaf_arity(op.kind) == 1 -> true,
+                leaf_arity(op.kind) == 1 || op.kind == |structural|::OP_INTEGER_EXACT_CAST -> true,
                 _ -> {
                     let right: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
                     op.right = right.value;
                     right.ok && right.value != 0
+                }
+            };
+            transition operands_ok && needs_safety_obligation(op.kind) {
+                false -> operands_ok,
+                true -> {
+                    let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+                    op.obligation = obligation.value;
+                    obligation.ok && obligation.value != 0
                 }
             }
         },
@@ -2579,9 +2602,15 @@ machine valid_scalar_operation(
     left: ScalarType,
     right: ScalarType
 ) -> bool {
-    match is_trapping_shift(operation) {
-        true -> valid_shift(left, right, operation.result.scalar_type),
-        false -> valid_leaf(operation, left, right)
+    let kind: u8 = operation.kind;
+    let result: ScalarType = operation.result.scalar_type;
+    transition {
+        is_trapping_shift(operation) -> valid_shift(left, right, result),
+        !needs_safety_obligation(kind) -> valid_leaf(operation, left, right),
+        operation.obligation == 0 -> false,
+        kind == |structural|::OP_INTEGER_EXACT_CAST -> fixed_integer(left) && fixed_integer(result),
+        kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT -> valid_shift(left, right, result),
+        _ -> fixed_integer(left) && same_type(left, right) && same_type(left, result)
     }
 }
 
@@ -2593,33 +2622,46 @@ public machine valid_leaf(
     right: ScalarType
 ) -> bool {
     let result: ScalarType = operation.result.scalar_type;
-    transition leaf_operands(operation.kind) {
-        ScalarLeafOperands::IntegerLiteral -> {
-            transition {
-                !fixed_integer(result) || result.width == 0 -> false,
-                !result.signed -> constant_fits(operation.constant, result.width),
-                operation.constant <= 9223372036854775807u64 -> constant_fits(operation.constant, result.width - 1),
-                _ -> constant_fits(~operation.constant, result.width - 1)
+    transition operation.obligation == 0 && operation.constant_high == 0 {
+        false -> false,
+        true ->
+            match leaf_operands(operation.kind) {
+                ScalarLeafOperands::IntegerLiteral -> {
+                    transition {
+                        !fixed_integer(result) || result.width == 0 -> false,
+                        !result.signed -> constant_fits(operation.constant, result.width),
+                        operation.constant <= 9223372036854775807u64 -> constant_fits(operation.constant, result.width - 1),
+                        _ -> constant_fits(~operation.constant, result.width - 1)
+                    }
+                },
+                ScalarLeafOperands::BooleanLiteral -> (is_boolean(result) && operation.constant <= 1),
+                ScalarLeafOperands::UnaryBoolean -> (is_boolean(left) && is_boolean(result)),
+                ScalarLeafOperands::BinaryBoolean -> (is_boolean(left) && is_boolean(right) && is_boolean(result)),
+                ScalarLeafOperands::UnaryInteger -> (fixed_integer(left) && same_type(left, result)),
+                ScalarLeafOperands::BinaryInteger -> (fixed_integer(left) && same_type(left, right) && same_type(left, result)),
+                ScalarLeafOperands::IntegerComparison -> (fixed_integer(left) && fixed_integer(right) && is_boolean(result)),
+                ScalarLeafOperands::WideningInteger ->
+                    (fixed_integer(left) && fixed_integer(result) && left.width < result.width && (!left.signed || result.signed)),
+                ScalarLeafOperands::IntegerShift -> valid_shift(left, right, result),
+                ScalarLeafOperands::Unsupported -> false
             }
-        },
-        ScalarLeafOperands::BooleanLiteral -> (is_boolean(result) && operation.constant <= 1),
-        ScalarLeafOperands::UnaryBoolean -> (is_boolean(left) && is_boolean(result)),
-        ScalarLeafOperands::BinaryBoolean -> (is_boolean(left) && is_boolean(right) && is_boolean(result)),
-        ScalarLeafOperands::UnaryInteger -> (fixed_integer(left) && same_type(left, result)),
-        ScalarLeafOperands::BinaryInteger -> (fixed_integer(left) && same_type(left, right) && same_type(left, result)),
-        ScalarLeafOperands::IntegerComparison -> (fixed_integer(left) && fixed_integer(right) && is_boolean(result)),
-        ScalarLeafOperands::WideningInteger -> (fixed_integer(left) && fixed_integer(result) && left.width < result.width && (!left.signed || result.signed)),
-        ScalarLeafOperands::IntegerShift -> valid_shift(left, right, result),
-        ScalarLeafOperands::Unsupported -> false
     }
 }
 
 // Scalar leaf emitters require an explicit empty frame and cannot yet
-// preserve an operation crash site. A decoded body alone is not sufficient.
+// preserve an operation crash site or discharge an integer obligation.
 public machine supports_scalar_output(
     body: @ScalarBodyResult
 ) -> bool {
-    body.ok && body.has_empty_write_frame && !body.has_trapping_shift
+    body.ok && body.has_empty_write_frame && !body.has_trapping_shift && !body.has_safety_obligations
+}
+
+// Native lowering can carry a checked Trap route for a shift. This does
+// not supply the integer evidence required by other operations in the body.
+public machine supports_native_output(
+    body: @ScalarBodyResult
+) -> bool {
+    supports_scalar_output(body) || (body.ok && !body.has_safety_obligations && body.has_trapping_shift && !body.has_empty_write_frame && (body.crash_mask & CRASH_MASK_TRAP) != 0)
 }
 
 // The caller supplies a previously located checked declaration and the machine
@@ -2754,6 +2796,7 @@ public machine read_with_records(
         tail_count: 0,
         has_crash_exit: false,
         has_trapping_shift: false,
+        has_safety_obligations: false,
         has_empty_write_frame: false,
         cyclic: false,
         termination_guaranteed: false,

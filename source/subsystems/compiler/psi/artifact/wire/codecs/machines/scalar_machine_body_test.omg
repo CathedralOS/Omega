@@ -172,6 +172,10 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     let row: |body|::ScalarBodyResult = read(@encoded[..], @mutable operations, @mutable table);
     require_true(row.ok && row.next_offset == encoded.length && row.operation_count == 3 && row.has_trapping_shift && !row.has_crash_exit && row.crash_mask == |body|::CRASH_MASK_TRAP);
     require_true(!row.has_empty_write_frame && !|body|::supports_scalar_output(@row));
+    require_true(|body|::supports_native_output(@row));
+    mutable mixed: |body|::ScalarBodyResult = row;
+    mixed.has_safety_obligations = true;
+    require_true(!|body|::supports_native_output(@mixed));
     let op: |body|::ScalarOperation = operations[2];
     require_true(|body|::is_trapping_shift(@op) && op.id == 3 && op.kind == 91 && op.constant == 7 && op.left == 1 && op.right == 2);
     let word: |body|::ScalarType = |body|::unsigned_type(64);
@@ -235,6 +239,13 @@ public machine test_integer_constant_wire_bounds()
     mutable row: [u8; 18];
     let first: |body|::ScalarValue = |body|::ScalarValue { id: 1, scalar_type: |body|::unsigned_type(128) };
     mutable op: |body|::ScalarOperation = |body|::integer_constant(1, first, 0, 2);
+    require_true(op.constant_high == 2 && op.callee == 0 && op.obligation == 0);
+    op.callee = 2;
+    require_true(!|body|::write_integer_constant(@mutable row[..], 1, op).ok);
+    op.callee = 0;
+    op.obligation = 1;
+    require_true(!|body|::write_integer_constant(@mutable row[..], 1, op).ok);
+    op.obligation = 0;
     let encoded: |bytes|::WriteResult = |body|::write_integer_constant(@mutable row[..], 1, op);
     require_true(encoded.ok && encoded.next_pos == 18 && row[1] == 2 && row[10] == 2);
     require_true(!|body|::write_integer_constant(@mutable row[..17], 1, op).ok);
@@ -246,6 +257,177 @@ public machine test_integer_constant_wire_bounds()
     require_true(!|body|::write_integer_constant(@mutable row[..], 0, op).ok);
     op.result.scalar_type = |body|::boolean_type();
     require_true(!|body|::write_integer_constant(@mutable row[..], 0, op).ok);
+}
+
+// Rust --emit-psi for 23u64 and 7u64, exact cast to u8, both shifts,
+// arithmetic and exact, wrapping and saturating quotients and remainders.
+// SHA-256 cc1715fb8b7cfc70da8956cbf95a1ae30ac0aca63f3e5dee6e9a388a611f4b11.
+// Checked declaration 56650..56709 and machine 97568..98595.
+public machine test_integer_operations_keep_their_safety_obligations()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable encoded: [u8; 1086];
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        0,
+        "\x8f\x01\0\0\x90\x01\0\0\x8e\x01\0\0\0\0\0\0\x91\x01\0\0\x92\x01\0\0\xf5\xda\x7d\x56\xb6\x76\x8d\xc3\xd6\x1c\x40\x25\x12\xc9\x4c\x6c\xbb\x33\x70\x5f\xb7\x1a\x49\xc3\xb5\x06\x6e\x79\x16\x67\xa5\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        59,
+        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x0e\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        134,
+        "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x07\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        184,
+        "\x02\0\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x01\x02\x17\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        234,
+        "\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x08\0\0\0\0\0\0\0\0\0\x15\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        283,
+        "\x04\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x16\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        340,
+        "\x05\0\0\0\0\0\0\0\0\0\x01\x05\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x17\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        397,
+        "\x06\0\0\0\0\0\0\0\0\0\x01\x06\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x18\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        454,
+        "\x07\0\0\0\0\0\0\0\0\0\x01\x07\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x19\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        511,
+        "\x08\0\0\0\0\0\0\0\0\0\x01\x08\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x1a\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x06\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        568,
+        "\x09\0\0\0\0\0\0\0\0\0\x01\x09\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x1b\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x07\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        625,
+        "\x0a\0\0\0\0\0\0\0\0\0\x01\x0a\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x1c\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x08\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        682,
+        "\x0b\0\0\0\0\0\0\0\0\0\x01\x0b\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x1d\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x09\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        739,
+        "\x0c\0\0\0\0\0\0\0\0\0\x01\x0c\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x1e\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x0a\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        796,
+        "\x0d\0\0\0\0\0\0\0\0\0\x01\x0d\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x1f\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x0b\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        853,
+        "\x0e\0\0\0\0\0\0\0\0\0\x01\x0e\0\0\0\0\0\0\0\x02\x02\x40\0\0\0\0\0\0\0\0\0\x20\x02\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x0c\0\0\0\0\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(@mutable encoded[..], 910, "\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        933,
+        "\x8f\x01\0\0\x90\x01\0\0\x8e\x01\0\0\0\0\0\0\x91\x01\0\0\x92\x01\0\0\xf5\xda\x7d\x56\xb6\x76\x8d\xc3\xd6\x1c\x40\x25\x12\xc9\x4c\x6c\xbb\x33\x70\x5f\xb7\x1a\x49\xc3\xb5\x06\x6e\x79\x16\x67\xa5\0\0\0\0"
+    ).ok);
+    require_true(|bytes|::write_bytes(
+        @mutable encoded[..],
+        992,
+        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    mutable operations: [|body|::ScalarOperation; 14];
+    let row: |body|::ScalarBodyResult = read(@encoded[..], @mutable operations);
+    require_true(row.ok && row.next_offset == encoded.length && row.operation_count == operations.length);
+    require_true(row.has_empty_write_frame && row.has_safety_obligations && !|body|::supports_scalar_output(@row));
+    require_true(operations[0].obligation == 0 && operations[1].obligation == 0);
+    require_true(operations[2].result.scalar_type.width == 8 && operations[2].right == 0);
+    check_operations(@operations, 2);
+
+    // Neither a missing proof identity nor a malformed value reference
+    // can be interpreted as the next operation or terminator.
+    encoded[274] = 0;
+    require_true(!read(@encoded[..], @mutable operations).ok);
+    encoded[274] = 1;
+    encoded[616] = 0;
+    require_true(!read(@encoded[..], @mutable operations).ok);
+    encoded[616] = 7;
+    require_true(!read(@encoded[..623], @mutable operations).ok);
+    encoded[608] = 3;
+    require_true(!read(@encoded[..], @mutable operations).ok);
+    encoded[608] = 9;
+    require_true(!read(@encoded[..], @mutable operations).ok);
+    encoded[608] = 0;
+    require_true(!read(@encoded[..], @mutable operations).ok);
+
+    machine read(
+        raw: @[u8],
+        operations: @mutable [|body|::ScalarOperation; 14]
+    ) -> |body|::ScalarBodyResult {
+        mutable types: [u32; 1];
+        mutable parameters: [|body|::ScalarValue; 0];
+        mutable sites: [|body|::DirectCallSite; 0];
+        mutable arguments: [u64; 0];
+        mutable table: |body|::ScalarBlocks;
+        |body|::reset_blocks(@mutable table);
+        |body|::read(
+            raw,
+            59,
+            1,
+            0,
+            59,
+            @mutable types[..],
+            @mutable parameters[..],
+            @mutable operations[..],
+            @sites[..],
+            @mutable arguments[..],
+            0,
+            @mutable table
+        )
+    }
+
+    machine check_operations(
+        operations: @[|body|::ScalarOperation; 14],
+        index: u64
+    )
+        requires index >= 2 && index <= 14
+        terminates by 14 - index
+        crashes? Trap
+    {
+        transition index < 14 {
+            true -> {
+                let operation: |body|::ScalarOperation = operations[index];
+                require_true(operation.kind as u64 == index + 19 && operation.obligation == index - 1);
+                require_true(operation.left == 2 && (index == 2 || operation.right == 1));
+                require_true(|body|::leaf_arity(operation.kind) == 0);
+                check_operations(operations, index + 1)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine test_scalar_operand_types()
@@ -264,7 +446,8 @@ public machine test_scalar_operand_types()
         constant: 0,
         callee: 0,
         argument_start: 0,
-        argument_count: 0
+        argument_count: 0,
+        ..
     };
     require_true(|body|::valid_leaf(@op, word, signed));
     require_true(!|body|::valid_leaf(@op, word, flag));
