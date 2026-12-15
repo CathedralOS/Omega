@@ -32,6 +32,7 @@ public machine type_resolved_file(
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
             type_signatures(roots, resolved, @empty[..0], 0u64, item_count, typed);
             type_page_bodies(source, roots, resolved, @empty[..0], item_count, typed);
+            |stage03_type|::complete_stored_fields(resolved, typed);
         }
     }
 }
@@ -768,7 +769,13 @@ public machine type_with_entry(
         terminates by 3 - phase
     {
         transition phase < 3 {
-            false -> ModuleResult::Complete,
+            false -> {
+                |stage03_type|::complete_stored_fields(resolved, typed);
+                transition |tside|::is_ok(typed) {
+                    true -> ModuleResult::Complete,
+                    false -> ModuleResult::Refused { source_id: entry_binding.source_id, refusal: typed.refusal }
+                }
+            },
             true -> {
                 let first: ModuleResult = visit(entry, roots, entry_binding, phases[phase], resolved, typed, @mutable output[0]);
                 transition first in ModuleResult::Complete {
