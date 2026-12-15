@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -29,8 +28,7 @@ machine fill_oid_loop(
     terminates by len - pos
 {
     transition (pos >= len) {
-        true -> {
-        },
+        true -> {},
         false -> {
             out[pos] = fill_byte;
             fill_oid_loop(out, fill_byte, pos + 1u64, len)
@@ -72,8 +70,7 @@ machine write_repeated_loop(
     terminates by count - pos
 {
     transition (pos >= count || offset >= 128u64 || pos >= 128u64) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let idx: u64 = offset + pos;
             transition (idx < 128u64) {
@@ -81,8 +78,7 @@ machine write_repeated_loop(
                     buf[idx] = byte;
                     write_repeated_loop(buf, offset, byte, pos + 1u64, count)
                 },
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -139,6 +135,19 @@ public machine test_output_limit_and_request_bytes()
     assert_true(req.bytes[40u64] == 10u8);
     assert_true(req.bytes[41u64] == 98u8);
     assert_true(req.bytes[81u64] == 10u8);
+
+    // Masked oid_len (168 == 128 + 40) and unknown entry kind fail closed.
+    mutable bad_oid_entries: [|proto|::BatchEntry; 4] = entries;
+    bad_oid_entries[1u64].oid_len = 168u64;
+    assert_true(|proto|::git_batch_output_limit(@bad_oid_entries, 3u64, 100u64).err == |proto|::ERR_INVALID_OID);
+    let bad_req: |proto|::BatchRequestBuffer = |proto|::git_batch_request_bytes(@bad_oid_entries, 3u64);
+    assert_true(bad_req.len == 0u64 && bad_req.exact_capacity == 0u64);
+
+    mutable bad_kind_entries: [|proto|::BatchEntry; 4] = entries;
+    bad_kind_entries[0u64].kind = 99u64;
+    assert_true(|proto|::git_batch_output_limit(@bad_kind_entries, 3u64, 100u64).err == |proto|::ERR_HEADER_MISMATCH);
+    let bad_kind_req: |proto|::BatchRequestBuffer = |proto|::git_batch_request_bytes(@bad_kind_entries, 3u64);
+    assert_true(bad_kind_req.len == 0u64 && bad_kind_req.exact_capacity == 0u64);
 }
 
 public machine test_assign_batch_output_zero_alloc_header_and_fast_path()
@@ -210,6 +219,11 @@ public machine test_assign_batch_output_zero_alloc_header_and_fast_path()
     out[101u64] = 98u8;
     out[102u64] = 10u8;
 
+    // matches_blob_header rejects oid_len=168 (previously masked to 40).
+    let oid_a: [u8; 64] = make_oid(97u8, 40u64);
+    assert_true(|proto|::matches_blob_header(@out, 0u64, 47u64, @oid_a, 40u64, 3u64));
+    assert_true(!|proto|::matches_blob_header(@out, 0u64, 47u64, @oid_a, 168u64, 3u64));
+
     let ok: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 3u64, @out, 103u64);
     assert_true(ok.err == |proto|::ERR_OK);
     assert_true(ok.blob_entries == 2u64);
@@ -222,6 +236,20 @@ public machine test_assign_batch_output_zero_alloc_header_and_fast_path()
     out[103u64] = 10u8;
     let trail: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 3u64, @out, 104u64);
     assert_true(trail.err == |proto|::ERR_UNEXPECTED_TRAILING);
+
+    // Header failure on second entry must not partially mutate first entry's payload_start/payload_end.
+    entries[1u64].payload_start = 777u64;
+    entries[1u64].payload_end = 888u64;
+    out[98u64] = 57u8;
+    let bad_second: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 3u64, @out, 103u64);
+    assert_true(bad_second.err == |proto|::ERR_HEADER_MISMATCH);
+    assert_true(entries[1u64].payload_start == 777u64 && entries[1u64].payload_end == 888u64);
+    out[98u64] = 50u8;
+
+    // Unknown entry kind fails closed in assign_git_batch_output.
+    mutable unknown_kind_entries: [|proto|::BatchEntry; 4] = entries;
+    unknown_kind_entries[0u64].kind = 99u64;
+    assert_true(|proto|::assign_git_batch_output(@mutable unknown_kind_entries, 3u64, @out, 103u64).err == |proto|::ERR_HEADER_MISMATCH);
 
     out[46u64] = 52u8;
     let bad_hdr: |proto|::BatchAssignResult = |proto|::assign_git_batch_output(@mutable entries, 3u64, @out, 103u64);

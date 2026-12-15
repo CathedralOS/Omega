@@ -347,17 +347,16 @@ machine write_le_u64(
             buf[offset + 1u64] = u64_low_byte(value >> 8u64);
             buf[offset + 2u64] = u64_low_byte(value >> 16u64);
             buf[offset + 3u64] = u64_low_byte(value >> 24u64);
-            buf[offset + 4u64] = 0u8;
-            buf[offset + 5u64] = 0u8;
-            buf[offset + 6u64] = 0u8;
-            buf[offset + 7u64] = 0u8;
+            buf[offset + 4u64] = u64_low_byte(value >> 32u64);
+            buf[offset + 5u64] = u64_low_byte(value >> 40u64);
+            buf[offset + 6u64] = u64_low_byte(value >> 48u64);
+            buf[offset + 7u64] = u64_low_byte(value >> 56u64);
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
-machine read_le_u32_in_u64(
+machine read_le_u64(
     buf: @[u8; 96],
     offset: u64
 ) -> u64 {
@@ -367,7 +366,11 @@ machine read_le_u32_in_u64(
             let b1: u64 = byte_to_u64(buf[offset + 1u64]) & 255u64;
             let b2: u64 = byte_to_u64(buf[offset + 2u64]) & 255u64;
             let b3: u64 = byte_to_u64(buf[offset + 3u64]) & 255u64;
-            b0 + (b1 * 256u64) + (b2 * 65536u64) + (b3 * 16777216u64)
+            let b4: u64 = byte_to_u64(buf[offset + 4u64]) & 255u64;
+            let b5: u64 = byte_to_u64(buf[offset + 5u64]) & 255u64;
+            let b6: u64 = byte_to_u64(buf[offset + 6u64]) & 255u64;
+            let b7: u64 = byte_to_u64(buf[offset + 7u64]) & 255u64;
+            b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64) | (b4 << 32u64) | (b5 << 40u64) | (b6 << 48u64) | (b7 << 56u64)
         },
         false -> 0u64
     }
@@ -386,8 +389,7 @@ machine copy_id_into_buf(
             dst[28u64 + idx] = src[idx];
             copy_id_into_buf(src, dst, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -450,8 +452,7 @@ machine copy_id_out_loop(
             dst[idx] = buf[28u64 + idx];
             copy_id_out_loop(buf, dst, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -483,9 +484,9 @@ public machine parse_local_snapshot_metadata(
                             transition (len < 28u64) {
                                 true -> meta_err(ERR_INVALID_IDENTITY),
                                 false -> {
-                                    let file_count: u64 = read_le_u32_in_u64(buf, 4u64);
-                                    let byte_count: u64 = read_le_u32_in_u64(buf, 12u64);
-                                    let id_len: u64 = read_le_u32_in_u64(buf, 20u64);
+                                    let file_count: u64 = read_le_u64(buf, 4u64);
+                                    let byte_count: u64 = read_le_u64(buf, 12u64);
+                                    let id_len: u64 = read_le_u64(buf, 20u64);
                                     transition (id_len != IDENTITY_HEX_LEN || len < EXACT_META_BYTES || !check_hex64_loop(buf, 0u64)) {
                                         true -> meta_err(ERR_INVALID_IDENTITY),
                                         false -> {

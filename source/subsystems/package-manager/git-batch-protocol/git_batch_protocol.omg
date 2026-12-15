@@ -375,6 +375,12 @@ public machine format_decimal_u64(
     Decimal20 { bytes: buf, start: start, len: 20u64 - start }
 }
 
+machine is_valid_entry_kind(
+    kind: u64
+) -> bool {
+    kind >= KIND_FILE && kind <= KIND_GITLINK
+}
+
 machine git_batch_output_limit_loop(
     entries: @[BatchEntry; 4],
     idx: u64,
@@ -390,21 +396,30 @@ machine git_batch_output_limit_loop(
         true -> BatchLimitResult { err: ERR_OK, output_bytes: output_bytes },
         false -> {
             let entry: BatchEntry = entries[idx];
-            transition (carries_blob(entry.kind)) {
-                false -> git_batch_output_limit_loop(entries, idx + 1u64, count, max_bytes, payload_bytes, output_bytes),
-                true -> {
-                    transition (entry.size > max_bytes || payload_bytes > max_bytes - entry.size) {
-                        true -> BatchLimitResult { err: ERR_TOO_MANY_BYTES, output_bytes: 0u64 },
-                        false -> {
-                            let next_payload: u64 = payload_bytes + entry.size;
-                            let digits: u64 = decimal_digit_count(entry.size);
-                            let oid_len: u64 = entry.oid_len & 127u64;
-                            let frame_overhead: u64 = oid_len + 8u64 + digits;
-                            transition (output_bytes > 1000000000000u64 || entry.size > 1000000000000u64) {
-                                true -> BatchLimitResult { err: ERR_OVERFLOW, output_bytes: 0u64 },
+            transition (!is_valid_entry_kind(entry.kind)) {
+                true -> BatchLimitResult { err: ERR_HEADER_MISMATCH, output_bytes: 0u64 },
+                false -> {
+                    transition (carries_blob(entry.kind)) {
+                        false -> git_batch_output_limit_loop(entries, idx + 1u64, count, max_bytes, payload_bytes, output_bytes),
+                        true -> {
+                            transition (entry.oid_len == 0u64 || entry.oid_len > 64u64) {
+                                true -> BatchLimitResult { err: ERR_INVALID_OID, output_bytes: 0u64 },
                                 false -> {
-                                    let next_output: u64 = output_bytes + frame_overhead + entry.size;
-                                    git_batch_output_limit_loop(entries, idx + 1u64, count, max_bytes, next_payload, next_output)
+                                    transition (entry.size > max_bytes || payload_bytes > max_bytes - entry.size) {
+                                        true -> BatchLimitResult { err: ERR_TOO_MANY_BYTES, output_bytes: 0u64 },
+                                        false -> {
+                                            let next_payload: u64 = payload_bytes + entry.size;
+                                            let digits: u64 = decimal_digit_count(entry.size);
+                                            let frame_overhead: u64 = entry.oid_len + 8u64 + digits;
+                                            transition (output_bytes > 1000000000000u64 || entry.size > 1000000000000u64) {
+                                                true -> BatchLimitResult { err: ERR_OVERFLOW, output_bytes: 0u64 },
+                                                false -> {
+                                                    let next_output: u64 = output_bytes + frame_overhead + entry.size;
+                                                    git_batch_output_limit_loop(entries, idx + 1u64, count, max_bytes, next_payload, next_output)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -426,6 +441,31 @@ public machine git_batch_output_limit(
     }
 }
 
+machine validate_request_entries_loop(
+    entries: @[BatchEntry; 4],
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx <= count && count <= 4u64
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> true,
+        false -> {
+            let entry: BatchEntry = entries[idx];
+            transition (!is_valid_entry_kind(entry.kind)) {
+                true -> false,
+                false -> {
+                    transition (carries_blob(entry.kind) && (entry.oid_len == 0u64 || entry.oid_len > 64u64)) {
+                        true -> false,
+                        false -> validate_request_entries_loop(entries, idx + 1u64, count)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine sum_request_capacity_loop(
     entries: @[BatchEntry; 4],
     idx: u64,
@@ -442,10 +482,9 @@ machine sum_request_capacity_loop(
             transition (carries_blob(entry.kind)) {
                 false -> sum_request_capacity_loop(entries, idx + 1u64, count, acc),
                 true -> {
-                    let oid_len: u64 = entry.oid_len & 127u64;
-                    transition (acc <= 512u64) {
-                        true -> sum_request_capacity_loop(entries, idx + 1u64, count, acc + oid_len + 1u64),
-                        false -> acc
+                    transition (entry.oid_len == 0u64 || entry.oid_len > 64u64 || acc > 512u64) {
+                        true -> 999u64,
+                        false -> sum_request_capacity_loop(entries, idx + 1u64, count, acc + entry.oid_len + 1u64)
                     }
                 }
             }
@@ -464,8 +503,7 @@ machine copy_oid_to_request(
     terminates by oid_len - pos
 {
     transition (pos >= oid_len) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let dst: u64 = dst_base + pos;
             transition (dst < 128u64) {
@@ -473,8 +511,7 @@ machine copy_oid_to_request(
                     out[dst] = oid[pos];
                     copy_oid_to_request(oid, oid_len, pos + 1u64, out, dst_base)
                 },
-                false -> {
-                }
+                false -> {}
             }
         }
     }
@@ -497,12 +534,11 @@ machine git_batch_request_loop(
             transition (carries_blob(entry.kind)) {
                 false -> git_batch_request_loop(entries, idx + 1u64, count, out, cur),
                 true -> {
-                    let oid_len: u64 = entry.oid_len & 127u64;
-                    transition (oid_len > 64u64 || cur > 128u64 || oid_len + 1u64 > 128u64 - cur) {
+                    transition (entry.oid_len == 0u64 || entry.oid_len > 64u64 || cur > 128u64 || entry.oid_len + 1u64 > 128u64 - cur) {
                         true -> 999u64,
                         false -> {
-                            copy_oid_to_request(@entry.oid, oid_len, 0u64, out, cur);
-                            let nl_pos: u64 = cur + oid_len;
+                            copy_oid_to_request(@entry.oid, entry.oid_len, 0u64, out, cur);
+                            let nl_pos: u64 = cur + entry.oid_len;
                             transition (nl_pos < 128u64) {
                                 true -> {
                                     out[nl_pos] = 10u8;
@@ -531,13 +567,33 @@ public machine git_batch_request_bytes(
                 reallocs: 0u64
             },
         false -> {
-            let cap: u64 = sum_request_capacity_loop(entries, 0u64, count, 0u64);
-            let written: u64 = git_batch_request_loop(entries, 0u64, count, @mutable bytes, 0u64);
-            BatchRequestBuffer {
-                bytes: bytes,
-                len: written,
-                exact_capacity: cap,
-                reallocs: 0u64
+            transition (!validate_request_entries_loop(entries, 0u64, count)) {
+                true -> BatchRequestBuffer {
+                        bytes: bytes,
+                        len: 0u64,
+                        exact_capacity: 0u64,
+                        reallocs: 0u64
+                    },
+                false -> {
+                    let cap: u64 = sum_request_capacity_loop(entries, 0u64, count, 0u64);
+                    transition (cap > 128u64) {
+                        true -> BatchRequestBuffer {
+                                bytes: bytes,
+                                len: 0u64,
+                                exact_capacity: 0u64,
+                                reallocs: 0u64
+                            },
+                        false -> {
+                            let written: u64 = git_batch_request_loop(entries, 0u64, count, @mutable bytes, 0u64);
+                            BatchRequestBuffer {
+                                bytes: bytes,
+                                len: written,
+                                exact_capacity: cap,
+                                reallocs: 0u64
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -559,6 +615,25 @@ machine count_blob_entries_loop(
             transition (carries_blob(entry.kind) && acc < 4u64) {
                 true -> count_blob_entries_loop(entries, idx + 1u64, count, acc + 1u64),
                 false -> count_blob_entries_loop(entries, idx + 1u64, count, acc)
+            }
+        }
+    }
+}
+
+machine validate_assign_kinds_loop(
+    entries: @[BatchEntry; 4],
+    idx: u64,
+    count: u64
+) -> bool
+    requires idx <= count && count <= 4u64
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> true,
+        false -> {
+            transition (is_valid_entry_kind(entries[idx].kind)) {
+                false -> false,
+                true -> validate_assign_kinds_loop(entries, idx + 1u64, count)
             }
         }
     }
@@ -663,27 +738,24 @@ public machine matches_blob_header(
     size: u64
 ) -> bool {
     let dec: Decimal20 = format_decimal_u64(size);
-    let digits_start: u64 = dec.start & 31u64;
-    let digits_len: u64 = dec.len & 31u64;
-    let safe_oid_len: u64 = oid_len & 127u64;
-    transition (start > header_end || header_end >= 128u64 || safe_oid_len > 64u64 || digits_start > 20u64 || digits_len == 0u64 || digits_len > 20u64) {
+    transition (start > header_end || header_end >= 128u64 || oid_len == 0u64 || oid_len > 64u64 || dec.start > 20u64 || dec.len == 0u64 || dec.len > 20u64) {
         true -> false,
         false -> {
             let header_body_len: u64 = header_end - start;
-            let expected_body_len: u64 = safe_oid_len + 6u64 + digits_len;
+            let expected_body_len: u64 = oid_len + 6u64 + dec.len;
             transition (header_body_len != expected_body_len) {
                 true -> false,
                 false -> {
-                    transition (slice_eq_oid(buf, start, oid, safe_oid_len, 0u64)) {
+                    transition (slice_eq_oid(buf, start, oid, oid_len, 0u64)) {
                         false -> false,
                         true -> {
-                            let tag_start: u64 = start + safe_oid_len;
+                            let tag_start: u64 = start + oid_len;
                             transition (tag_start <= 121u64 && matches_blob_tag(buf, tag_start)) {
                                 false -> false,
                                 true -> {
                                     let digits_offset: u64 = tag_start + 6u64;
                                     transition (digits_offset <= 128u64) {
-                                        true -> slice_eq_digits(buf, digits_offset, @dec.bytes, digits_start, digits_len, 0u64),
+                                        true -> slice_eq_digits(buf, digits_offset, @dec.bytes, dec.start, dec.len, 0u64),
                                         false -> false
                                     }
                                 }
@@ -696,8 +768,8 @@ public machine matches_blob_header(
     }
 }
 
-machine assign_git_batch_loop(
-    entries: @mutable [BatchEntry; 4],
+machine validate_git_batch_loop(
+    entries: @[BatchEntry; 4],
     idx: u64,
     count: u64,
     output: @[u8; 128],
@@ -728,7 +800,7 @@ machine assign_git_batch_loop(
         true -> {
             let entry: BatchEntry = entries[idx];
             transition (carries_blob(entry.kind)) {
-                false -> assign_git_batch_loop(entries, idx + 1u64, count, output, offset, output_len, blob_entries),
+                false -> validate_git_batch_loop(entries, idx + 1u64, count, output, offset, output_len, blob_entries),
                 true -> {
                     let header_end: u64 = find_newline(output, offset, output_len);
                     transition (header_end >= output_len || header_end >= 128u64) {
@@ -777,18 +849,10 @@ machine assign_git_batch_loop(
                                                                 skipped_arc_alloc: false
                                                             },
                                                         false -> {
-                                                            entries[idx] = BatchEntry {
-                                                                kind: entry.kind,
-                                                                oid: entry.oid,
-                                                                oid_len: entry.oid_len,
-                                                                size: entry.size,
-                                                                payload_start: payload_start,
-                                                                payload_end: payload_end
-                                                            };
                                                             let next_offset: u64 = payload_end + 1u64;
                                                             transition (next_offset <= output_len) {
                                                                 true ->
-                                                                    assign_git_batch_loop(
+                                                                    validate_git_batch_loop(
                                                                         entries,
                                                                         idx + 1u64,
                                                                         count,
@@ -821,6 +885,61 @@ machine assign_git_batch_loop(
     }
 }
 
+machine write_git_batch_loop(
+    entries: @mutable [BatchEntry; 4],
+    idx: u64,
+    count: u64,
+    output: @[u8; 128],
+    offset: u64,
+    output_len: u64
+)
+    requires idx <= count, count <= 4u64, offset <= output_len, output_len <= 128u64
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> {},
+        true -> {
+            let entry: BatchEntry = entries[idx];
+            transition (carries_blob(entry.kind)) {
+                false -> write_git_batch_loop(entries, idx + 1u64, count, output, offset, output_len),
+                true -> {
+                    let header_end: u64 = find_newline(output, offset, output_len);
+                    transition (header_end < output_len && header_end < 128u64) {
+                        false -> {},
+                        true -> {
+                            let payload_start: u64 = header_end + 1u64;
+                            transition (payload_start <= output_len && entry.size <= 128u64 && entry.size <= output_len - payload_start) {
+                                false -> {},
+                                true -> {
+                                    let payload_end: u64 = payload_start + entry.size;
+                                    transition (payload_end < output_len) {
+                                        false -> {},
+                                        true -> {
+                                            entries[idx] = BatchEntry {
+                                                kind: entry.kind,
+                                                oid: entry.oid,
+                                                oid_len: entry.oid_len,
+                                                size: entry.size,
+                                                payload_start: payload_start,
+                                                payload_end: payload_end
+                                            };
+                                            let next_offset: u64 = payload_end + 1u64;
+                                            transition (next_offset <= output_len) {
+                                                true -> write_git_batch_loop(entries, idx + 1u64, count, output, next_offset, output_len),
+                                                false -> {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine assign_git_batch_output(
     entries: @mutable [BatchEntry; 4],
     count: u64,
@@ -835,25 +954,45 @@ public machine assign_git_batch_output(
                 skipped_arc_alloc: false
             },
         false -> {
-            let blob_entries: u64 = count_blob_entries_loop(entries, 0u64, count, 0u64);
-            transition (blob_entries == 0u64) {
-                true -> {
-                    transition (output_len == 0u64) {
-                        true -> BatchAssignResult {
-                                err: ERR_OK,
-                                blob_entries: 0u64,
-                                header_heap_allocs: 0u64,
-                                skipped_arc_alloc: true
-                            },
-                        false -> BatchAssignResult {
-                                err: ERR_UNEXPECTED_TRAILING,
-                                blob_entries: 0u64,
-                                header_heap_allocs: 0u64,
-                                skipped_arc_alloc: true
+            transition (!validate_assign_kinds_loop(entries, 0u64, count)) {
+                true -> BatchAssignResult {
+                        err: ERR_HEADER_MISMATCH,
+                        blob_entries: 0u64,
+                        header_heap_allocs: 0u64,
+                        skipped_arc_alloc: false
+                    },
+                false -> {
+                    let blob_entries: u64 = count_blob_entries_loop(entries, 0u64, count, 0u64);
+                    transition (blob_entries == 0u64) {
+                        true -> {
+                            transition (output_len == 0u64) {
+                                true -> BatchAssignResult {
+                                        err: ERR_OK,
+                                        blob_entries: 0u64,
+                                        header_heap_allocs: 0u64,
+                                        skipped_arc_alloc: true
+                                    },
+                                false ->
+                                    BatchAssignResult {
+                                        err: ERR_UNEXPECTED_TRAILING,
+                                        blob_entries: 0u64,
+                                        header_heap_allocs: 0u64,
+                                        skipped_arc_alloc: true
+                                    }
                             }
+                        },
+                        false -> {
+                            let checked: BatchAssignResult = validate_git_batch_loop(entries, 0u64, count, output, 0u64, output_len, blob_entries);
+                            transition (checked.err == ERR_OK) {
+                                false -> checked,
+                                true -> {
+                                    write_git_batch_loop(entries, 0u64, count, output, 0u64, output_len);
+                                    checked
+                                }
+                            }
+                        }
                     }
-                },
-                false -> assign_git_batch_loop(entries, 0u64, count, output, 0u64, output_len, blob_entries)
+                }
             }
         }
     }
@@ -1118,8 +1257,7 @@ public machine parse_availability_response(
                                         size: 0u64
                                     },
                                 false -> {
-                                    let safe_oid_len: u64 = oid_len & 127u64;
-                                    transition (safe_oid_len > 64u64 || line_end <= safe_oid_len) {
+                                    transition (oid_len == 0u64 || oid_len > 64u64 || line_end <= oid_len) {
                                         true -> AvailabilityResult {
                                                 err: ERR_INVALID_AVAILABILITY,
                                                 present: false,
@@ -1127,7 +1265,7 @@ public machine parse_availability_response(
                                                 size: 0u64
                                             },
                                         false -> {
-                                            transition (slice_eq_oid(stdout, 0u64, oid, safe_oid_len, 0u64) && stdout[safe_oid_len] == 32u8) {
+                                            transition (slice_eq_oid(stdout, 0u64, oid, oid_len, 0u64) && stdout[oid_len] == 32u8) {
                                                 false -> AvailabilityResult {
                                                         err: ERR_INVALID_AVAILABILITY,
                                                         present: false,
@@ -1135,21 +1273,11 @@ public machine parse_availability_response(
                                                         size: 0u64
                                                     },
                                                 true -> {
-                                                    let tail_start: u64 = safe_oid_len + 1u64;
-                                                    transition (line_end < tail_start) {
-                                                        true -> AvailabilityResult {
-                                                                err: ERR_INVALID_AVAILABILITY,
-                                                                present: false,
-                                                                kind: OBJ_NONE,
-                                                                size: 0u64
-                                                            },
-                                                        false -> {
-                                                            let tail_len: u64 = line_end - tail_start;
-                                                            transition (tail_len == 7u64 && matches_missing_tag(stdout, tail_start)) {
-                                                                true -> AvailabilityResult { err: ERR_OK, present: false, kind: OBJ_NONE, size: 0u64 },
-                                                                false -> parse_present_availability(stdout, tail_start, line_end)
-                                                            }
-                                                        }
+                                                    let tail_start: u64 = oid_len + 1u64;
+                                                    let tail_len: u64 = line_end - tail_start;
+                                                    transition (tail_len == 7u64 && matches_missing_tag(stdout, tail_start)) {
+                                                        true -> AvailabilityResult { err: ERR_OK, present: false, kind: OBJ_NONE, size: 0u64 },
+                                                        false -> parse_present_availability(stdout, tail_start, line_end)
                                                     }
                                                 }
                                             }
