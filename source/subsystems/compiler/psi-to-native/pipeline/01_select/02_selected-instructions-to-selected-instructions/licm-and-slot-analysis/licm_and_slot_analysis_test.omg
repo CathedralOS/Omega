@@ -309,3 +309,129 @@ public machine test_packed_id_bitset_across_word_boundaries()
         }
     }
 }
+
+public machine test_slot_analysis_long_chain_copy_dest_and_zero_width_loads()
+    satisfies LicmAndSlotAnalysisTests::run
+    crashes? Trap
+{
+    // 1. 10-hop reverse-ordered pointer chain (beyond old 8-round cap) propagates cleanly without escaping.
+    let empty_ptr: |sa|::SlotPtrEntry = |sa|::SlotPtrEntry { valid: false, block_idx: 0u32, slot: 0u32, offset: 0u32 };
+    mutable chain_table: [|sa|::SlotPtrEntry; 11] = [
+        |sa|::SlotPtrEntry { valid: true, block_idx: 0u32, slot: 0u32, offset: 0u32 },
+        empty_ptr,
+        empty_ptr,
+        empty_ptr,
+        empty_ptr,
+        empty_ptr,
+        empty_ptr,
+        empty_ptr,
+        empty_ptr,
+        empty_ptr,
+        empty_ptr
+    ];
+    let rev_edges: [|sa|::PtrEdge; 10] = [
+        |sa|::PtrEdge { block_idx: 0u32, src: 9u32, dst: 10u32, byte_offset: 4u32 },
+        |sa|::PtrEdge { block_idx: 0u32, src: 8u32, dst: 9u32, byte_offset: 4u32 },
+        |sa|::PtrEdge { block_idx: 0u32, src: 7u32, dst: 8u32, byte_offset: 4u32 },
+        |sa|::PtrEdge { block_idx: 0u32, src: 6u32, dst: 7u32, byte_offset: 4u32 },
+        |sa|::PtrEdge { block_idx: 0u32, src: 5u32, dst: 6u32, byte_offset: 4u32 },
+        |sa|::PtrEdge { block_idx: 0u32, src: 4u32, dst: 5u32, byte_offset: 4u32 },
+        |sa|::PtrEdge { block_idx: 0u32, src: 3u32, dst: 4u32, byte_offset: 4u32 },
+        |sa|::PtrEdge { block_idx: 0u32, src: 2u32, dst: 3u32, byte_offset: 4u32 },
+        |sa|::PtrEdge { block_idx: 0u32, src: 1u32, dst: 2u32, byte_offset: 4u32 },
+        |sa|::PtrEdge { block_idx: 0u32, src: 0u32, dst: 1u32, byte_offset: 4u32 }
+    ];
+    let chain_sizes: [u32; 1] = [64u32];
+    let chain_md: [bool; 11] = [
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable chain_esc: [bool; 1] = [false];
+    let chain_added: u64 = |sa|::propagate_local_slot_ptrs(@rev_edges[..], @chain_sizes[..], @chain_md[..], @mutable chain_table[..], @mutable chain_esc[..]);
+    require_true(chain_added == 10u64 && !chain_esc[0u64] && chain_table[10u64].valid && chain_table[10u64].offset == 40u32);
+
+    // 2. CopyOrAddrOffset use (kind=1): matching tracked dst passes; untracked or offset-mismatched dst escapes.
+    let no_const_flags: [bool; 1] = [false];
+    let no_const_vals: [u64; 1] = [0u64];
+    let good_copy_use: [|sa|::PtrUse; 1] = [|sa|::PtrUse { kind: 1u8, op_pos: 0u8, ptr_vreg: 0u32, aux_vreg: 1u32, byte_offset: 4u32, width: 0u32, in_count: 0u8 }];
+    require_true(|sa|::verify_local_slot_uses(
+        @good_copy_use[..],
+        @chain_table[..],
+        @chain_sizes[..],
+        @no_const_flags[..],
+        @no_const_vals[..],
+        @mutable chain_esc[..]
+    ) == 0u64);
+    require_true(!chain_esc[0u64]);
+
+    let bad_copy_use: [|sa|::PtrUse; 1] = [|sa|::PtrUse { kind: 1u8, op_pos: 0u8, ptr_vreg: 0u32, aux_vreg: 2u32, byte_offset: 4u32, width: 0u32, in_count: 0u8 }];
+    require_true(|sa|::verify_local_slot_uses(
+        @bad_copy_use[..],
+        @chain_table[..],
+        @chain_sizes[..],
+        @no_const_flags[..],
+        @no_const_vals[..],
+        @mutable chain_esc[..]
+    ) == 1u64);
+    require_true(chain_esc[0u64]);
+
+    // 3. Multi-def source pointer fails closed during propagation.
+    let md_src: [bool; 11] = [
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ];
+    mutable md_esc: [bool; 1] = [false];
+    let one_edge: [|sa|::PtrEdge; 1] = [|sa|::PtrEdge { block_idx: 0u32, src: 0u32, dst: 1u32, byte_offset: 0u32 }];
+    _ = |sa|::propagate_local_slot_ptrs(@one_edge[..], @chain_sizes[..], @md_src[..], @mutable chain_table[..], @mutable md_esc[..]);
+    require_true(md_esc[0u64]);
+
+    // 4. Zero load_width fails closed for ReadOnlyStatic, StructuralSharedBorrow, and StructuralOwned roots.
+    require_true(!|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
+        root_kind: 1u8,
+        base_off: 0u32,
+        byte_offset: 0u32,
+        load_width: 0u32,
+        slot_size: 0u64,
+        has_unknown_write: false,
+        is_written: false,
+        is_escaped: false
+    }));
+    require_true(!|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
+        root_kind: 2u8,
+        base_off: 0u32,
+        byte_offset: 0u32,
+        load_width: 0u32,
+        slot_size: 0u64,
+        has_unknown_write: false,
+        is_written: false,
+        is_escaped: false
+    }));
+    require_true(!|lc|::load_hoist_is_safe(|lc|::LoadHoistQuery {
+        root_kind: 3u8,
+        base_off: 0u32,
+        byte_offset: 0u32,
+        load_width: 0u32,
+        slot_size: 0u64,
+        has_unknown_write: false,
+        is_written: false,
+        is_escaped: false
+    }));
+}

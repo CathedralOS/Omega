@@ -158,7 +158,8 @@ public machine compute_dominators_64(
                 false -> 18446744073709551615u64 >>(64u64 - num_blocks)
             };
             init(num_blocks, entry_idx, all_mask, dom_bits, 0u64);
-            let iters: u64 = fixpoint(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, 0u64);
+            let max_iters: u64 = num_blocks * num_blocks + 1u64;
+            let iters: u64 = fixpoint(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, 0u64, max_iters);
             match iters == 0u64 {
                 true -> {
                     clear_u64_prefix(dom_bits, dom_len, 0u64);
@@ -311,18 +312,19 @@ public machine compute_dominators_64(
         preds: @[u64],
         reachable: @[bool],
         dom_bits: @mutable [u64],
-        iters: u64
+        iters: u64,
+        max_iters: u64
     ) -> u64
-        requires iters <= 65u64
-        terminates by 65u64 - iters
+        requires iters <= max_iters
+        terminates by max_iters - iters
     {
-        transition iters < 65u64 {
+        transition iters < max_iters {
             false -> 0u64,
             true -> {
                 let changed: bool = sweep(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, 0u64, false);
                 match changed {
                     false -> iters + 1u64,
-                    true -> fixpoint(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, iters + 1u64)
+                    true -> fixpoint(num_blocks, entry_idx, pred_starts, pred_ends, preds, reachable, dom_bits, iters + 1u64, max_iters)
                 }
             }
         }
@@ -539,14 +541,18 @@ public machine load_hoist_is_safe(
     q: LoadHoistQuery
 ) -> bool {
     let total_off: u64 = (q.base_off as u64) + (q.byte_offset as u64);
-    match q.root_kind {
-        1u8 -> total_off <= 4294967295u64,
-        2u8 -> !q.has_unknown_write && !q.is_written && total_off <= 4294967295u64,
-        3u8 -> !q.has_unknown_write && !q.is_escaped && !q.is_written && total_off <= 4294967295u64,
-        4u8 -> {
-            let end: u64 = total_off + (q.load_width as u64);
-            !q.has_unknown_write && !q.is_escaped && !q.is_written && q.load_width > 0u32 && total_off <= 4294967295u64 && end <= q.slot_size
-        },
-        _ -> false
+    match q.load_width > 0u32 && total_off <= 4294967295u64 {
+        false -> false,
+        true ->
+            match q.root_kind {
+                1u8 -> true,
+                2u8 -> !q.has_unknown_write && !q.is_written,
+                3u8 -> !q.has_unknown_write && !q.is_escaped && !q.is_written,
+                4u8 -> {
+                    let end: u64 = total_off + (q.load_width as u64);
+                    !q.has_unknown_write && !q.is_escaped && !q.is_written && end <= q.slot_size
+                },
+                _ -> false
+            }
     }
 }
