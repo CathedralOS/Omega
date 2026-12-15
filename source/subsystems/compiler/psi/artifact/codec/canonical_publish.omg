@@ -11,6 +11,7 @@ using the existing Omega wire and codec encoders.
 use {wire}/codec_bytes.omg;
 use division_evidence.omg as division;
 use program_interfaces.omg as interfaces;
+use entry_signatures.omg;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
 use calling_policy_requests.omg as policies;
 use {psi_application_identity}/encoding.omg as identity;
@@ -761,10 +762,12 @@ public machine append_toolchain_entry(
         surface.length == 0 || surface.length > CANONICAL_MAX_NAMES - start - declaration.length - application.length -> false,
         target.length > CANONICAL_MAX_NAMES - start - declaration.length - application.length - surface.length -> false,
         _ -> {
+            let surface_start: u64 = start + declaration.length + application.length + target.length;
+            let signatures: |entry_signatures|::Pair = |entry_signatures|::prepare(surface, surface_start);
             // Reserve the index for the entry. No schema or name bytes are
             // written on refusal, including a duplicate target.
             input.interfaces.schema_count = index + 1;
-            transition append_program_entry(input, target, index, physical_source_digest) {
+            transition signatures.first.id != 0 && append_program_entry(input, target, index, physical_source_digest) {
                 false -> {
                     input.interfaces.schema_count = index;
                     false
@@ -774,6 +777,7 @@ public machine append_toolchain_entry(
                     let applied: u64 = push_name_bytes(input, application);
                     let data_start: u64 = push_name_bytes(input, surface);
                     input.interfaces.schemas[index] = |interfaces|::ServiceSchema {
+                        entry_signatures: signatures,
                         declaration: |entry_wire|::ByteSpan { start: owner, len: declaration.length },
                         application: |entry_wire|::ByteSpan { start: applied, len: application.length },
                         surface: |entry_wire|::ByteSpan { start: data_start, len: surface.length },

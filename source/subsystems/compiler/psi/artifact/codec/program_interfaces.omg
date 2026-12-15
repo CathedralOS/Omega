@@ -9,8 +9,11 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_publication_records}/published_entry.omg as publication;
 use {wire}/codec_bytes.omg as bytes;
 use calling_policy_requests.omg as policies;
+use entry_signatures.omg;
 
 public data ServiceSchema [copy] {
+    // Preparation only. The calling policy links these keys to a checked body.
+    entry_signatures: |entry_signatures|::Pair;
     declaration: |wire|::ByteSpan;
     application: |wire|::ByteSpan;
     surface: |wire|::ByteSpan;

@@ -244,6 +244,11 @@ machine prepare_saved_targets(
     require_ok(buffers.application_workspace.publication.publication.input.interfaces.entries[1].schema_index == 1);
     require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[0].surface.len == 4648);
     require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[1].surface.len == 4567);
+    // Rust --emit-psi on an empty main. Both applications inherit the same storage entry.
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[0].entry_signatures.first.id == 1433601028826102168u64);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[0].entry_signatures.second.id == 15350951604359561639u64);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[1].entry_signatures.first.id == 1433601028826102168u64);
+    require_ok(buffers.application_workspace.publication.publication.input.interfaces.schemas[1].entry_signatures.second.id == 4382190995507478815u64);
     let name_length: u64 = buffers.application_workspace.publication.publication.input.name_len;
     require_ok(!|installed|::append_installed_target(
         primary,
@@ -288,7 +293,7 @@ public machine test_checked_saved_application_refusals(
     let entry_machine_id: u64 = prepare_saved_targets(buffers);
     let missing: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
     require_ok(|application|::verify_portable_application(missing, |target_profile_mod|::PROFILE_LINUX_X64, @mutable buffers.application_workspace) in |application|::Outcome::MissingEntryContract);
-    |entry_fixture|::add_calling(@mutable buffers.application_workspace.publication.publication.input);
+    require_ok(|entry_fixture|::add_installed_calling(@mutable buffers.application_workspace.publication.publication.input));
     let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
     let published: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
     mutable publication: |frontend|::ApplicationPublication = published;
@@ -306,7 +311,7 @@ public machine test_checked_saved_application_targets(
     crashes? Trap
 {
     let entry_machine_id: u64 = prepare_saved_targets(buffers);
-    |entry_fixture|::add_calling(@mutable buffers.application_workspace.publication.publication.input);
+    require_ok(|entry_fixture|::add_installed_calling(@mutable buffers.application_workspace.publication.publication.input));
     let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
     let publication: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
     match |application|::verify_portable_application(publication, linux, @mutable buffers.application_workspace) {
