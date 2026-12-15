@@ -4,6 +4,7 @@ use structural_operation_encode.omg as structural;
 use {wire}/cursor.omg;
 use {control_graph}/control_graph.omg as graph;
 use {wire}/codec_bytes.omg;
+use {psi_declaration_encoding}/integer_values.omg as integers;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as err;
@@ -464,6 +465,72 @@ machine write_operations(
     }
 }
 
+// IntegerConstant has no call target. Its publication row stores the high
+// word in the otherwise unused callee slot for carriers wider than 64 bits.
+// Single-word producers still supply only constant, including for i64.
+public machine integer_constant(
+    id: u64,
+    result: ScalarValue,
+    low: u64,
+    high: u64
+) -> ScalarOperation {
+    let wide: bool = result.scalar_type.width > 64u16;
+    ScalarOperation {
+        id: id,
+        result: result,
+        kind: match wide || high == extension(result.scalar_type, low) {
+            true -> INTEGER_CONSTANT,
+            _ -> 0u8
+        },
+        constant: low,
+        callee: match wide {
+            true -> high,
+            _ -> 0u64
+        },
+        ..
+    }
+}
+
+machine extension(
+    carrier: ScalarType,
+    low: u64
+) -> u64 {
+    match carrier.signed && low > 9223372036854775807u64 {
+        true -> 18446744073709551615u64,
+        _ -> 0u64
+    }
+}
+
+public machine write_integer_constant(
+    out: @mutable [u8],
+    offset: u64,
+    op: ScalarOperation
+) -> |codec_bytes|::WriteResult {
+    let carrier: ScalarType = op.result.scalar_type;
+    let wire_type: |places|::ScalarTypeWire = scalar_type_to_wire(carrier);
+    let value: |integers|::IntegerValue = |integers|::IntegerValue {
+        sign_tag: wire_type.sub_tag,
+        low: op.constant,
+        high: match carrier.width > 64u16 {
+            true -> op.callee,
+            _ -> extension(carrier, op.constant)
+        }
+    };
+    transition {
+        op.kind != INTEGER_CONSTANT || carrier.tag != |places|::SCALAR_INTEGER || carrier.width > 128u16 || (carrier.width <= 64u16 && op.callee != 0u64) || !|integers|::admits(wire_type, value) ->
+            |codec_bytes|::WriteResult { ok: false, next_pos: offset },
+        _ -> {
+            mutable writer: |wire|::WireWriter = |wire|::writer_new();
+            writer.offset = offset;
+            let st: u8 = |integers|::write_value(@mutable writer, out, value);
+            match st == |err|::CODEC_OK {
+                true -> |codec_bytes|::WriteResult { ok: true, next_pos: writer.offset },
+                _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
+            }
+        }
+    }
+}
+
 machine write_op_operands(
     arguments: @[u64],
     out: @mutable [u8],
@@ -471,25 +538,7 @@ machine write_op_operands(
     op: ScalarOperation
 ) -> |codec_bytes|::WriteResult {
     transition {
-        op.kind == INTEGER_CONSTANT -> {
-            let lit_tag: u8 = match op.result.scalar_type.signed {
-                true -> 1u8,
-                _ -> 2u8
-            };
-            let high: u64 = match op.result.scalar_type.signed && op.constant > 9223372036854775807u64 {
-                true -> 18446744073709551615u64,
-                _ -> 0u64
-            };
-            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, lit_tag);
-            let w1: |codec_bytes|::WriteResult = match w0.ok {
-                true -> |codec_bytes|::write_u64(out, w0.next_pos, op.constant),
-                _ -> w0
-            };
-            match w1.ok {
-                true -> |codec_bytes|::write_u64(out, w1.next_pos, high),
-                _ -> w1
-            }
-        },
+        op.kind == INTEGER_CONSTANT -> write_integer_constant(out, offset, op),
         op.kind == BOOLEAN_CONSTANT && op.constant <= 1 && is_boolean(op.result.scalar_type) -> |codec_bytes|::write_byte(out, offset, op.constant as u8),
         leaf_arity(op.kind) == 1 && op.left != 0 -> |codec_bytes|::write_u64(out, offset, op.left),
         leaf_arity(op.kind) == 2 && op.left != 0 && op.right != 0 -> {

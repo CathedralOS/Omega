@@ -228,6 +228,26 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     }
 }
 
+public machine test_integer_constant_wire_bounds()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable row: [u8; 18];
+    let first: |body|::ScalarValue = |body|::ScalarValue { id: 1, scalar_type: |body|::unsigned_type(128) };
+    mutable op: |body|::ScalarOperation = |body|::integer_constant(1, first, 0, 2);
+    let encoded: |bytes|::WriteResult = |body|::write_integer_constant(@mutable row[..], 1, op);
+    require_true(encoded.ok && encoded.next_pos == 18 && row[1] == 2 && row[10] == 2);
+    require_true(!|body|::write_integer_constant(@mutable row[..17], 1, op).ok);
+    op.result.scalar_type = |body|::unsigned_type(65);
+    require_true(!|body|::write_integer_constant(@mutable row[..], 0, op).ok);
+    op.result.scalar_type = |body|::unsigned_type(64);
+    require_true(!|body|::write_integer_constant(@mutable row[..], 0, op).ok);
+    op.result.scalar_type = |body|::unsigned_type(129);
+    require_true(!|body|::write_integer_constant(@mutable row[..], 0, op).ok);
+    op.result.scalar_type = |body|::boolean_type();
+    require_true(!|body|::write_integer_constant(@mutable row[..], 0, op).ok);
+}
+
 public machine test_scalar_operand_types()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap
