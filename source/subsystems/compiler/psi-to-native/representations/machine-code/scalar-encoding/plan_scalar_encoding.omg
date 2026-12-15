@@ -253,10 +253,10 @@ public machine run_step_plan(
         reaches none
         terminates by fuel
     {
-        transition pc >= steps.length {
+        transition pc == steps.length {
             true -> true,
             _ -> {
-                transition fuel == 0u64 {
+                transition pc > steps.length || fuel == 0u64 {
                     true -> false,
                     _ -> {
                         let s: Step = steps[pc];
@@ -285,8 +285,15 @@ public machine run_step_plan(
                             s.op == STEP_BYTE_COUNT -> {
                                 transition a < regs.length && b < regs.length {
                                     true -> {
-                                        regs[a] = regs[b] & 255u64;
-                                        exec(steps, regs, mem, pc + 1u64, less_flag, fuel - 1u64)
+                                        let codec: u64 = regs[b];
+                                        let count: u64 = codec & 255u64;
+                                        transition count >= 1u64 && count <= 8u64 && (codec >> 9u64) == 0u64 {
+                                            true -> {
+                                                regs[a] = count;
+                                                exec(steps, regs, mem, pc + 1u64, less_flag, fuel - 1u64)
+                                            },
+                                            _ -> false
+                                        }
                                     },
                                     _ -> false
                                 }
@@ -403,7 +410,7 @@ public machine run_step_plan(
                                 }
                             },
                             s.op == STEP_TEST_SIGNED -> {
-                                transition a < regs.length {
+                                transition a < regs.length && s.target <= steps.length {
                                     true -> {
                                         let is_signed: bool = (regs[a] & 256u64) != 0u64;
                                         let next_pc: u64 = match is_signed {
@@ -416,7 +423,7 @@ public machine run_step_plan(
                                 }
                             },
                             s.op == STEP_ZERO_BRANCH -> {
-                                transition a < regs.length {
+                                transition a < regs.length && s.target <= steps.length {
                                     true -> {
                                         let next_pc: u64 = match regs[a] == 0u64 {
                                             true -> s.target,
@@ -428,13 +435,24 @@ public machine run_step_plan(
                                 }
                             },
                             s.op == STEP_LESS_BRANCH -> {
-                                let next_pc: u64 = match less_flag {
-                                    true -> s.target,
-                                    false -> pc + 1u64
-                                };
-                                exec(steps, regs, mem, next_pc, less_flag, fuel - 1u64)
+                                transition s.target <= steps.length {
+                                    true -> {
+                                        let next_pc: u64 = match less_flag {
+                                            true -> s.target,
+                                            false -> pc + 1u64
+                                        };
+                                        exec(steps, regs, mem, next_pc, less_flag, fuel - 1u64)
+                                    },
+                                    _ -> false
+                                }
                             },
-                            _ -> exec(steps, regs, mem, s.target, less_flag, fuel - 1u64)
+                            s.op == STEP_BRANCH -> {
+                                transition s.target <= steps.length {
+                                    true -> exec(steps, regs, mem, s.target, less_flag, fuel - 1u64),
+                                    _ -> false
+                                }
+                            },
+                            _ -> false
                         }
                     }
                 }

@@ -14,8 +14,7 @@ machine require_true(
     reaches none
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -91,4 +90,33 @@ machine test_step_program_roundtrips_signed_and_unsigned_scalars()
     let neg1_ok: bool = regs[5] == 18446744073709551615u64;
 
     require_true(st_ok && bytes_ok && ld_signed_ok && signed_val_ok && ld_unsigned_ok && unsigned_val_ok && ld_1b_ok && neg1_ok);
+}
+
+machine test_fail_closed_unknown_opcode_branch_target_and_codec_word()
+    satisfies EncodedScalarPlanTests::run
+    crashes? Trap
+{
+    mutable regs: [u64; 6];
+    mutable mem: [u8; 8];
+
+    // Unknown opcode must fail closed instead of falling through to STEP_BRANCH.
+    let bad_op: [|se|::Step; 1] = [|se|::Step { op: 99u8, a: 0u8, b: 0u8, c: 0u8, target: 1u64 }];
+    require_true(!|se|::run_step_plan(@bad_op[..], @mutable regs[..], @mutable mem[..], 10u64));
+
+    // Out-of-range branch target (> steps.length) must fail closed instead of returning true.
+    let bad_branch: [|se|::Step; 1] = [|se|::step_branch(5u64)];
+    require_true(!|se|::run_step_plan(@bad_branch[..], @mutable regs[..], @mutable mem[..], 10u64));
+
+    let bad_zbranch: [|se|::Step; 1] = [|se|::step_zero_branch(0u8, 5u64)];
+    regs[0] = 0u64;
+    require_true(!|se|::run_step_plan(@bad_zbranch[..], @mutable regs[..], @mutable mem[..], 10u64));
+
+    // Invalid codec words (0 bytes, 9 bytes, or stray upper bits above bit 8) must fail closed.
+    let byte_count_plan: [|se|::Step; 1] = [|se|::step_byte_count(0u8, 1u8)];
+    regs[1] = 0u64;
+    require_true(!|se|::run_step_plan(@byte_count_plan[..], @mutable regs[..], @mutable mem[..], 10u64));
+    regs[1] = 9u64;
+    require_true(!|se|::run_step_plan(@byte_count_plan[..], @mutable regs[..], @mutable mem[..], 10u64));
+    regs[1] = 515u64;
+    require_true(!|se|::run_step_plan(@byte_count_plan[..], @mutable regs[..], @mutable mem[..], 10u64));
 }
