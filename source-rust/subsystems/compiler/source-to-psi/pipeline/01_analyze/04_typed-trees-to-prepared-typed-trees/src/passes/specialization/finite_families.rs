@@ -1010,14 +1010,13 @@ fn ensure_dispatch_machine(
     if let Some(existing) = dispatch_machines.get(contract) {
         return Ok(existing.clone());
     }
-    let (origin, orig_params, declared_lifetimes) = {
+    let (origin, ordinary_parameters) = {
         let declared = program.runtime_callable_contracts.get(contract);
         (
             declared.signature.symbol,
             program
                 .state_signature_parameters(&declared.signature)
                 .to_vec(),
-            declared.signature.lifetime_parameters.clone(),
         )
     };
     let spelling = format!("$finite_dispatch_{}", dispatch_machines.len());
@@ -1038,41 +1037,43 @@ fn ensure_dispatch_machine(
             name: record.record_name.clone(),
         });
 
-    let total_params = 1 + info.family.parameters.len() + orig_params.len();
-    let mut param_names: Vec<String> = Vec::with_capacity(total_params);
-    param_names.push("$callee".to_owned());
-    for idx in 0..info.family.parameters.len() {
-        param_names.push(format!("$idx_{idx}"));
+    let parameter_count = 1 + info.family.parameters.len() + ordinary_parameters.len();
+    let mut parameter_names: Vec<String> = Vec::with_capacity(parameter_count);
+    parameter_names.push("$callee".to_owned());
+    for index in 0..info.family.parameters.len() {
+        parameter_names.push(format!("$idx_{index}"));
     }
-    for param in &orig_params {
-        param_names.push(param.name.as_str().to_owned());
+    for parameter in &ordinary_parameters {
+        parameter_names.push(parameter.name.as_str().to_owned());
     }
 
-    let param_symbols: Vec<SymbolHandle> = program
+    let parameter_symbols: Vec<SymbolHandle> = program
         .symbols
         .insert_generated_children_from(
             entry_symbol,
-            param_names
+            parameter_names
                 .iter()
                 .map(|name| (origin, SymbolKind::Parameter, name.as_str())),
         )
         .handles()
         .collect();
 
-    let callee_sym = param_symbols[0];
-    let idx_syms = &param_symbols[1..1 + info.family.parameters.len()];
-    let orig_param_syms = &param_symbols[1 + info.family.parameters.len()..];
+    let callee_symbol = parameter_symbols[0];
+    let index_symbols = &parameter_symbols[1..1 + info.family.parameters.len()];
+    let ordinary_parameter_symbols = &parameter_symbols[1 + info.family.parameters.len()..];
 
     // Substitute the contract's signature (contracts, return_type, reaches,
     // invokes, crashes) replacing family parameters with `$idx_k` and ordinary
     // parameters with the dispatch machine's parameters.
-    let mut symbol_pairs: Vec<(SymbolHandle, SymbolHandle)> = Vec::with_capacity(total_params);
+    let mut symbol_pairs: Vec<(SymbolHandle, SymbolHandle)> = Vec::with_capacity(parameter_count);
     symbol_pairs.push((origin, entry_symbol));
-    for (fparam, &idx_sym) in info.family.parameters.iter().zip(idx_syms) {
-        symbol_pairs.push((fparam.symbol, idx_sym));
+    for (family_parameter, &index_symbol) in info.family.parameters.iter().zip(index_symbols) {
+        symbol_pairs.push((family_parameter.symbol, index_symbol));
     }
-    for (orig_param, &new_sym) in orig_params.iter().zip(orig_param_syms) {
-        symbol_pairs.push((orig_param.symbol, new_sym));
+    for (ordinary_parameter, &new_symbol) in
+        ordinary_parameters.iter().zip(ordinary_parameter_symbols)
+    {
+        symbol_pairs.push((ordinary_parameter.symbol, new_symbol));
     }
 
     let substituted = program
@@ -1084,13 +1085,13 @@ fn ensure_dispatch_machine(
         )
         .map_err(unserved)?;
 
-    let mut param_types: Vec<TypeReferenceHandle> = Vec::with_capacity(total_params);
-    param_types.push(callee_type);
-    for fparam in &info.family.parameters {
-        param_types.push(fparam.type_reference);
+    let mut parameter_types: Vec<TypeReferenceHandle> = Vec::with_capacity(parameter_count);
+    parameter_types.push(callee_type);
+    for family_parameter in &info.family.parameters {
+        parameter_types.push(family_parameter.type_reference);
     }
-    for sub_param in program.state_signature_parameters(&substituted) {
-        param_types.push(sub_param.type_reference);
+    for substituted_parameter in program.state_signature_parameters(&substituted) {
+        parameter_types.push(substituted_parameter.type_reference);
     }
 
     let origin_span = program
@@ -1100,30 +1101,36 @@ fn ensure_dispatch_machine(
 
     // Build the body expression: match over `($idx_0, ...)` dispatching to
     // `($callee.row_i)(p_0, ...)`.
-    let make_row_call = |program: &mut TypedTrees, row_idx: usize| -> ExpressionHandle {
+    let make_row_call = |program: &mut TypedTrees, row_index: usize| -> ExpressionHandle {
         let callee_path = NamePath::resolved(
             vec![Identifier::generated("$callee")],
-            callee_sym,
-            callee_sym,
+            callee_symbol,
+            callee_symbol,
         );
-        let callee_expr = program.expression_table.insert_name_path(&callee_path);
-        let member_expr =
+        let callee_expression = program.expression_table.insert_name_path(&callee_path);
+        let member_expression =
             program
                 .expression_table
                 .insert(ExpressionNode::Member(TableMemberExpression {
-                    receiver: callee_expr,
-                    selection: MemberSelection::Field(record.field_symbols[row_idx]),
-                    member: record.field_names[row_idx].clone(),
+                    receiver: callee_expression,
+                    selection: MemberSelection::Field(record.field_symbols[row_index]),
+                    member: record.field_names[row_index].clone(),
                     case_variant: None,
                 }));
-        let mut call_args = Vec::with_capacity(orig_params.len());
-        for (orig_param, &new_sym) in orig_params.iter().zip(orig_param_syms) {
-            let arg_path = NamePath::resolved(vec![orig_param.name.clone()], new_sym, new_sym);
-            call_args.push(program.expression_table.insert_name_path(&arg_path));
+        let mut arguments = HandleSpan::empty();
+        for (ordinary_parameter, &new_symbol) in
+            ordinary_parameters.iter().zip(ordinary_parameter_symbols)
+        {
+            let argument_path = NamePath::resolved(
+                vec![ordinary_parameter.name.clone()],
+                new_symbol,
+                new_symbol,
+            );
+            let argument = program.expression_table.insert_name_path(&argument_path);
+            program
+                .expression_table
+                .push_expression_handle(&mut arguments, argument);
         }
-        let args_span = program
-            .expression_table
-            .insert_expression_handles(call_args);
         let occurrence = program
             .record_late_bound_authored_declaration_selection(
                 origin_span,
@@ -1132,57 +1139,61 @@ fn ensure_dispatch_machine(
                 source_declarations::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedCall,
             )
             .ok();
-        let call_expr = program
+        let call_expression = program
             .expression_table
             .insert(ExpressionNode::Call(Box::new(TableCallExpression {
                 runtime_call: Some(RuntimeCallBinding {
-                    callee: member_expr,
-                    contract: record.row_contracts[row_idx],
+                    callee: member_expression,
+                    contract: record.row_contracts[row_index],
                 }),
                 authored_call_selection: occurrence,
                 target: Identifier::generated("$callable"),
-                arguments: args_span,
+                arguments,
                 ..Default::default()
             })));
         if let Some(occurrence) = occurrence {
             program
                 .expression_table
-                .attach_authored_selection_occurrences(call_expr, [occurrence]);
+                .attach_authored_selection_occurrences(call_expression, [occurrence]);
         }
-        call_expr
+        call_expression
     };
 
-    let body_expr = if record.row_contracts.len() == 1 {
+    let body_expression = if record.row_contracts.len() == 1 {
         make_row_call(program, 0)
     } else {
-        let mut captures = Vec::with_capacity(idx_syms.len());
-        for (i, &idx_sym) in idx_syms.iter().enumerate() {
-            let idx_path = NamePath::resolved(
-                vec![Identifier::generated(&param_names[1 + i])],
-                idx_sym,
-                idx_sym,
+        let mut captures = Vec::with_capacity(index_symbols.len());
+        for (position, &index_symbol) in index_symbols.iter().enumerate() {
+            let index_path = NamePath::resolved(
+                vec![Identifier::generated(&parameter_names[1 + position])],
+                index_symbol,
+                index_symbol,
             );
-            let idx_expr = program.expression_table.insert_name_path(&idx_path);
-            captures.push(program.expression_table.insert_match_subject(idx_expr));
+            let index_expression = program.expression_table.insert_name_path(&index_path);
+            captures.push(
+                program
+                    .expression_table
+                    .insert_match_subject(index_expression),
+            );
         }
         let subjects_span = program.expression_table.insert_match_captures(captures);
         let last_row = record.row_contracts.len() - 1;
         let mut arms = Vec::with_capacity(record.row_contracts.len());
-        for (row_idx, row) in info.family.rows.iter().enumerate() {
-            let patterns: Vec<MatchPattern> = if row_idx == last_row {
+        for (row_index, row) in info.family.rows.iter().enumerate() {
+            let patterns: Vec<MatchPattern> = if row_index == last_row {
                 vec![MatchPattern::Wildcard; info.family.parameters.len()]
             } else {
                 info.family
                     .parameters
                     .iter()
                     .zip(&row.values)
-                    .map(|(fparam, val)| {
-                        MatchPattern::Value(val.to_expression(program, fparam.carrier))
+                    .map(|(family_parameter, value)| {
+                        MatchPattern::Value(value.to_expression(program, family_parameter.carrier))
                     })
                     .collect()
             };
             let patterns_span = program.expression_table.insert_match_patterns(patterns);
-            let value = make_row_call(program, row_idx);
+            let value = make_row_call(program, row_index);
             arms.push(TableMatchArm {
                 patterns: patterns_span,
                 guard: ExpressionHandle::invalid(),
@@ -1200,19 +1211,20 @@ fn ensure_dispatch_machine(
     };
 
     let mut statement_nodes = HandleSpan::empty();
-    program
-        .statement_table
-        .push_statement(&mut statement_nodes, StatementNode::Expression(body_expr));
+    program.statement_table.push_statement(
+        &mut statement_nodes,
+        StatementNode::Expression(body_expression),
+    );
 
     let parameters = program.state_parameters.insert_many(
-        param_names
+        parameter_names
             .into_iter()
-            .zip(param_types)
-            .zip(param_symbols)
-            .map(|((name, ty), sym)| StateParameter {
-                symbol: sym,
+            .zip(parameter_types)
+            .zip(parameter_symbols)
+            .map(|((name, parameter_type), symbol)| StateParameter {
+                symbol,
                 name: Identifier::generated(&name),
-                type_reference: ty,
+                type_reference: parameter_type,
                 ..Default::default()
             }),
     );
@@ -1225,19 +1237,10 @@ fn ensure_dispatch_machine(
         ..Default::default()
     };
     let states = program.machine_states.insert_many([entry]);
-    let machine_lifetime_parameters: Vec<Identifier> = if info.free_lifetimes.is_empty() {
-        declared_lifetimes
-    } else {
-        let mut merged: Vec<Identifier> =
-            Vec::with_capacity(info.free_lifetimes.len() + declared_lifetimes.len());
-        merged.extend(info.free_lifetimes.iter().map(|(lt, _)| lt.clone()));
-        for lt in declared_lifetimes {
-            if !merged.contains(&lt) {
-                merged.push(lt);
-            }
-        }
-        merged
-    };
+    let machine_lifetime_parameters = dispatch_lifetime_parameters(
+        info.free_lifetimes.iter().map(|(name, _)| name.clone()),
+        substituted.lifetime_parameters,
+    );
     program.push_machine(Machine {
         symbol: machine_symbol,
         name: machine_name.clone(),
@@ -1258,6 +1261,25 @@ fn ensure_dispatch_machine(
 
     dispatch_machines.insert(contract, (machine_symbol, machine_name.clone()));
     Ok((machine_symbol, machine_name))
+}
+
+/// Rigid lifetime remapping assigns ordinals in free-lifetime order.
+/// Keep that prefix and move the remaining signature binders after it.
+fn dispatch_lifetime_parameters(
+    free: impl ExactSizeIterator<Item = Identifier>,
+    declared: Vec<Identifier>,
+) -> Vec<Identifier> {
+    if free.len() == 0 {
+        return declared;
+    }
+    let mut merged = Vec::with_capacity(free.len() + declared.len());
+    merged.extend(free);
+    for lifetime in declared {
+        if !merged.contains(&lifetime) {
+            merged.push(lifetime);
+        }
+    }
+    merged
 }
 
 /// Each constrained type has one successor. A repeated handle proves a cycle.
@@ -1291,6 +1313,22 @@ mod tests {
     use super::{ContractTable, callable_contract_of};
     use crate::source_state::callable_values::RuntimeCallableContractHandle;
     use crate::source_state::types::{TypeReferenceNode, TypeReferenceTable};
+
+    #[test]
+    fn dispatch_lifetime_parameters_preserve_free_ordinals_and_reuse_declared_storage() {
+        use super::{Identifier, dispatch_lifetime_parameters};
+        let outer = Identifier::generated("outer");
+        let shared = Identifier::generated("shared");
+        let local = Identifier::generated("local");
+        let declared = vec![shared.clone(), local.clone(), local.clone()];
+        let storage = declared.as_ptr();
+        let direct = dispatch_lifetime_parameters(std::iter::empty(), declared);
+        assert_eq!(direct.as_ptr(), storage);
+        assert_eq!(direct, [shared.clone(), local.clone(), local.clone()]);
+        let free = [outer.clone(), shared.clone()];
+        let merged = dispatch_lifetime_parameters(free.into_iter(), direct);
+        assert_eq!(merged, [outer, shared, local]);
+    }
 
     #[test]
     fn family_arguments_reuse_storage_across_wide_static_and_runtime_calls() {

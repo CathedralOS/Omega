@@ -72,23 +72,18 @@ public data DispatchMachineLayout [copy] {
 }
 
 machine copy_u32_slice(
-    src: @[u32],
-    dst: @mutable [u32],
-    dst_offset: u64,
-    cursor: u64
-) -> u64
-    requires src.length <= 1048576u64
-    requires dst.length <= 1048576u64
-    requires dst_offset <= dst.length
-    requires src.length <= dst.length - dst_offset
-    requires cursor <= src.length
-    terminates by src.length - cursor
+    source: @[u32],
+    destination: @mutable [u32],
+    position: u64
+)
+    requires position <= source.length, source.length <= destination.length
+    terminates by source.length - position
 {
-    transition cursor == src.length {
-        true -> cursor,
-        false -> {
-            dst[dst_offset + cursor] = src[cursor];
-            copy_u32_slice(src, dst, dst_offset, cursor + 1u64)
+    transition position < source.length {
+        false -> {},
+        true -> {
+            destination[position] = source[position];
+            copy_u32_slice(source, destination, position + 1u64)
         }
     }
 }
@@ -130,7 +125,7 @@ public machine pool_append_static_params(
                         ok: false
                     },
                 true -> {
-                    _ = copy_u32_slice(machine_static_params, symbols, symbol_count, 0u64);
+                    copy_u32_slice(machine_static_params, @mutable symbols[symbol_count..], 0u64);
                     entries[entry_count] = StaticParamPoolEntry { offset: symbol_count as u32, len: param_len as u32 };
                     PoolAppendResult {
                         entry_index: entry_count as u32,
@@ -261,56 +256,105 @@ public machine plan_call_rewrite(
     }
 }
 
-machine contains_u32_prefix(
-    values: @[u32],
-    len: u64,
-    needle: u32,
-    cursor: u64
+machine contains_lifetime(
+    lifetimes: @[u32],
+    lifetime: u32,
+    position: u64
 ) -> bool
-    requires values.length <= 1048576u64
-    requires len <= values.length
-    requires cursor <= len
-    terminates by len - cursor
+    requires position <= lifetimes.length
+    terminates by lifetimes.length - position
 {
-    transition cursor == len {
-        true -> false,
-        false -> {
-            transition values[cursor] == needle {
+    transition position < lifetimes.length {
+        false -> false,
+        true ->
+            match lifetimes[position] == lifetime {
                 true -> true,
-                false -> contains_u32_prefix(values, len, needle, cursor + 1u64)
+                false -> contains_lifetime(lifetimes, lifetime, position + 1u64)
+            }
+    }
+}
+
+// Only a tight output needs a separate capacity scan. Free lifetimes are
+// already unique and ordered by their rigid parameter ordinals.
+machine declared_lifetimes_fit(
+    free: @[u32],
+    declared: @[u32],
+    position: u64,
+    remaining: u64
+) -> bool
+    requires position <= declared.length
+    terminates by declared.length - position
+{
+    transition position < declared.length {
+        false -> true,
+        true -> {
+            let lifetime: u32 = declared[position];
+            match {
+                contains_lifetime(free, lifetime, 0u64) || contains_lifetime(@declared[..position], lifetime, 0u64) ->
+                    declared_lifetimes_fit(free, declared, position + 1u64, remaining),
+                remaining == 0u64 -> false,
+                _ -> declared_lifetimes_fit(free, declared, position + 1u64, remaining - 1u64)
             }
         }
     }
 }
 
-machine dedup_append_u32(
-    src: @[u32],
-    dst: @mutable [u32],
-    dst_len: u64,
-    cursor: u64
-) -> u64
-    requires src.length <= 1048576u64
-    requires dst.length <= 1048576u64
-    requires dst_len <= dst.length
-    requires cursor <= src.length
-    ensures result <= dst.length
-    terminates by src.length - cursor
+data LifetimeMergeResult [copy] {
+    complete: bool;
+    count: u64;
+}
+
+machine append_declared_lifetimes(
+    declared: @[u32],
+    output: @mutable [u32],
+    position: u64,
+    written: u64
+) -> LifetimeMergeResult
+    requires position <= declared.length, written <= output.length
+    ensures result.count <= output.length
+    terminates by declared.length - position
 {
-    transition cursor == src.length {
-        true -> dst_len,
-        false -> {
-            let val: u32 = src[cursor];
-            let already: bool = contains_u32_prefix(@dst[..], dst_len, val, 0u64);
-            transition already {
-                true -> dedup_append_u32(src, dst, dst_len, cursor + 1u64),
-                false -> {
-                    transition dst_len < dst.length {
-                        true -> {
-                            dst[dst_len] = val;
-                            dedup_append_u32(src, dst, dst_len + 1u64, cursor + 1u64)
-                        },
-                        false -> dst_len
-                    }
+    transition position < declared.length {
+        false -> LifetimeMergeResult { complete: true, count: written },
+        true -> {
+            let lifetime: u32 = declared[position];
+            match {
+                contains_lifetime(@output[..written], lifetime, 0u64) -> append_declared_lifetimes(declared, output, position + 1u64, written),
+                written < output.length -> {
+                    output[written] = lifetime;
+                    append_declared_lifetimes(declared, output, position + 1u64, written + 1u64)
+                },
+                _ -> LifetimeMergeResult { .. }
+            }
+        }
+    }
+}
+
+machine merge_dispatch_lifetimes(
+    free: @[u32],
+    declared: @[u32],
+    output: @mutable [u32]
+) -> LifetimeMergeResult
+    ensures result.count <= output.length
+{
+    let plan: DispatchLifetimeMergePlan = plan_dispatch_lifetime_merge(free.length, declared.length);
+    match {
+        plan.reuses_declared_directly ->
+            match declared.length <= output.length {
+                false -> LifetimeMergeResult { .. },
+                true -> {
+                    copy_u32_slice(declared, output, 0u64);
+                    LifetimeMergeResult { complete: true, count: declared.length }
+                }
+            },
+        free.length > output.length -> LifetimeMergeResult { .. },
+        _ -> {
+            let remaining: u64 = output.length - free.length;
+            match declared.length <= remaining || declared_lifetimes_fit(free, declared, 0u64, remaining) {
+                false -> LifetimeMergeResult { .. },
+                true -> {
+                    copy_u32_slice(free, output, 0u64);
+                    append_declared_lifetimes(declared, output, 0u64, free.length)
                 }
             }
         }
@@ -434,76 +478,75 @@ public machine plan_dispatch_machine_layout(
     entry_symbol: u32,
     callee_symbol: u32,
     callee_type: u32,
-    family_param_symbols: @[u32],
-    family_param_types: @[u32],
-    idx_param_symbols: @[u32],
-    orig_param_symbols: @[u32],
-    substituted_orig_types: @[u32],
-    new_orig_param_symbols: @[u32],
+    family_parameter_symbols: @[u32],
+    family_parameter_types: @[u32],
+    index_parameter_symbols: @[u32],
+    ordinary_parameter_symbols: @[u32],
+    substituted_ordinary_types: @[u32],
+    new_ordinary_symbols: @[u32],
     free_lifetimes: @[u32],
     declared_lifetimes: @[u32],
     row_contracts: @[u32],
     field_symbols: @[u32],
-    params_out: @mutable [DispatchParamSlot],
+    parameters_out: @mutable [DispatchParamSlot],
     remaps_out: @mutable [SymbolRemapPair],
     lifetimes_out: @mutable [u32],
     arms_out: @mutable [DispatchArmPlan]
 ) -> DispatchMachineLayout
-    requires family_param_symbols.length <= 64u64
-    requires family_param_types.length == family_param_symbols.length
-    requires idx_param_symbols.length == family_param_symbols.length
-    requires orig_param_symbols.length <= 256u64
-    requires substituted_orig_types.length == orig_param_symbols.length
-    requires new_orig_param_symbols.length == orig_param_symbols.length
-    requires free_lifetimes.length <= 256u64
-    requires declared_lifetimes.length <= 256u64
+    requires family_parameter_symbols.length <= 64u64
+    requires family_parameter_types.length == family_parameter_symbols.length
+    requires index_parameter_symbols.length == family_parameter_symbols.length
+    requires ordinary_parameter_symbols.length <= 256u64
+    requires substituted_ordinary_types.length == ordinary_parameter_symbols.length
+    requires new_ordinary_symbols.length == ordinary_parameter_symbols.length
     requires row_contracts.length <= 4096u64
     requires field_symbols.length == row_contracts.length
-    requires params_out.length <= 1048576u64
+    requires parameters_out.length <= 1048576u64
     requires remaps_out.length <= 1048576u64
-    requires lifetimes_out.length <= 1048576u64
     requires arms_out.length <= 1048576u64
 {
-    let fam_len: u64 = family_param_symbols.length;
-    let orig_len: u64 = orig_param_symbols.length;
-    let total_params: u64 = 1u64 + fam_len + orig_len;
-    let row_len: u64 = row_contracts.length;
-    let params_fit: bool = total_params <= params_out.length && total_params <= remaps_out.length;
-    let arms_fit: bool = row_len <= arms_out.length;
-    transition params_fit && arms_fit {
-        false ->
-            DispatchMachineLayout {
-                param_count: 0u64,
-                remap_count: 0u64,
-                lifetime_count: 0u64,
-                body_kind: DISPATCH_BODY_EMPTY,
-                arm_count: 0u64,
-                ok: false
-            },
+    let family_count: u64 = family_parameter_symbols.length;
+    let ordinary_count: u64 = ordinary_parameter_symbols.length;
+    let parameter_count: u64 = 1u64 + family_count + ordinary_count;
+    let row_count: u64 = row_contracts.length;
+    let parameters_fit: bool = parameter_count <= parameters_out.length && parameter_count <= remaps_out.length;
+    let arms_fit: bool = row_count <= arms_out.length;
+    let lifetimes: LifetimeMergeResult = match parameters_fit && arms_fit {
+        true -> merge_dispatch_lifetimes(free_lifetimes, declared_lifetimes, lifetimes_out),
+        false -> LifetimeMergeResult { .. }
+    };
+    transition parameters_fit && arms_fit && lifetimes.complete {
+        false -> DispatchMachineLayout { .. },
         true -> {
-            params_out[0u64] = DispatchParamSlot {
+            parameters_out[0u64] = DispatchParamSlot {
                 kind: PARAM_KIND_CALLEE,
                 param_symbol: callee_symbol,
                 type_ref: callee_type,
                 source_index: 0u32
             };
             remaps_out[0u64] = SymbolRemapPair { from_symbol: origin_symbol, to_symbol: entry_symbol };
-            _ = fill_index_params_and_remaps(family_param_symbols, family_param_types, idx_param_symbols, params_out, remaps_out, 0u64);
-            _ = fill_orig_params_and_remaps(orig_param_symbols, substituted_orig_types, new_orig_param_symbols, 1u64 + fam_len, params_out, remaps_out, 0u64);
-            let lt_after_free: u64 = dedup_append_u32(free_lifetimes, lifetimes_out, 0u64, 0u64);
-            let lt_total: u64 = dedup_append_u32(declared_lifetimes, lifetimes_out, lt_after_free, 0u64);
-            transition row_len == 0u64 {
+            _ = fill_index_params_and_remaps(family_parameter_symbols, family_parameter_types, index_parameter_symbols, parameters_out, remaps_out, 0u64);
+            _ = fill_orig_params_and_remaps(
+                ordinary_parameter_symbols,
+                substituted_ordinary_types,
+                new_ordinary_symbols,
+                1u64 + family_count,
+                parameters_out,
+                remaps_out,
+                0u64
+            );
+            transition row_count == 0u64 {
                 true ->
                     DispatchMachineLayout {
-                        param_count: total_params,
-                        remap_count: total_params,
-                        lifetime_count: lt_total,
+                        param_count: parameter_count,
+                        remap_count: parameter_count,
+                        lifetime_count: lifetimes.count,
                         body_kind: DISPATCH_BODY_EMPTY,
                         arm_count: 0u64,
                         ok: true
                     },
                 false -> {
-                    transition row_len == 1u64 {
+                    transition row_count == 1u64 {
                         true -> {
                             arms_out[0u64] = DispatchArmPlan {
                                 row_index: 0u32,
@@ -512,9 +555,9 @@ public machine plan_dispatch_machine_layout(
                                 field_symbol: field_symbols[0u64]
                             };
                             DispatchMachineLayout {
-                                param_count: total_params,
-                                remap_count: total_params,
-                                lifetime_count: lt_total,
+                                param_count: parameter_count,
+                                remap_count: parameter_count,
+                                lifetime_count: lifetimes.count,
                                 body_kind: DISPATCH_BODY_DIRECT_ROW,
                                 arm_count: 1u64,
                                 ok: true
@@ -523,11 +566,11 @@ public machine plan_dispatch_machine_layout(
                         false -> {
                             _ = fill_dispatch_arms(row_contracts, field_symbols, arms_out, 0u64);
                             DispatchMachineLayout {
-                                param_count: total_params,
-                                remap_count: total_params,
-                                lifetime_count: lt_total,
+                                param_count: parameter_count,
+                                remap_count: parameter_count,
+                                lifetime_count: lifetimes.count,
                                 body_kind: DISPATCH_BODY_MATCH_ARMS,
-                                arm_count: row_len,
+                                arm_count: row_count,
                                 ok: true
                             }
                         }
