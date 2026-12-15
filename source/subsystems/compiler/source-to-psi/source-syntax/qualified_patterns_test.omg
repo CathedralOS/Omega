@@ -1,0 +1,175 @@
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve_batch;
+
+public trait QualifiedPatternTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+machine contains(
+    entries: @[u32],
+    symbol: u32,
+    index: u64
+) -> bool
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    transition {
+        index >= entries.length -> false,
+        entries[index] == symbol -> true,
+        _ -> contains (entries, symbol, index + 1)
+    }
+}
+
+// The entry has a payload pattern and a payload-free case. Both heads
+// must retain the case symbol of the imported declaration.
+machine fixture(
+    bytes: @[u8],
+    split: u64,
+    same_scope: bool,
+    accepted: bool
+)
+    requires split <= bytes.length
+    crashes? Trap
+{
+    mutable files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
+    match same_scope {
+        true -> {},
+        false -> {
+            files[1].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+        }
+    };
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+    mutable first: |resolve_batch|::ResolvedPage;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    match |resolve_batch|::resolve_imported_with_entry(
+            @bytes[..split],
+            files[0],
+            @pages[0].parsed.roots,
+            bytes,
+            @pages[1..],
+            0,
+            @imports[..],
+            @mutable first,
+            @mutable bindings[..],
+            @mutable symbols
+        ) {
+        |resolve_batch|::ModuleResult::Complete -> {
+            check(accepted);
+            let mode: u32 = bindings[0].root_syms[0];
+            let ready: u32 = |side|::find_child_by_name_and_kind(@symbols, mode, |side|::lookup_name_id(@symbols.names, "Ready"), |side|::KIND_VARIANT);
+            let idle: u32 = |side|::find_child_by_name_and_kind(@symbols, mode, |side|::lookup_name_id(@symbols.names, "Idle"), |side|::KIND_VARIANT);
+            check(mode != 0 && ready != 0 && idle != 0 && ready != idle);
+            let count: u64 = pages[0].parsed.roots.tables.expressions.count;
+            match count <= first.expr_syms.length {
+                true -> {
+                    check(contains (@first.expr_syms[..count], ready, 0));
+                    check(contains (@first.expr_syms[..count], idle, 0));
+                },
+                false -> {
+                    crash Trap;
+                }
+            };
+        },
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } ->
+            check(!accepted && source_id == 0 && refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER),
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_qualified_pattern_selected()
+    satisfies QualifiedPatternTests::run
+    crashes? Trap
+{
+    fixture(
+        "use a.omg as src; machine inspect(x: |src|::Mode) -> bool { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Ready(ok: bool); case Idle; }",
+        176,
+        true,
+        true
+    );
+    fixture(
+        "use a.omg as src; data Mode { case Ready(ok: bool); case Idle; } machine inspect(x: |src|::Mode) -> bool { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Ready(ok: bool); case Idle; }",
+        223,
+        true,
+        true
+    );
+    fixture(
+        "use a.omg as src; machine inspect(x: |src|::Mode) -> bool { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}data Mode { case Ready(ok: bool); case Idle; }",
+        176,
+        true,
+        true
+    );
+}
+
+public machine test_qualified_pattern_refused()
+    satisfies QualifiedPatternTests::run
+    crashes? Trap
+{
+    fixture(
+        "use a.omg as src; data Mode { case Ready(ok: bool); case Idle; } machine inspect(x: |src|::Mode) -> bool { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Pending(ok: bool); case Idle; }",
+        223,
+        true,
+        false
+    );
+    fixture(
+        "use a.omg as src; data Mode { case Ready(ok: bool); case Idle; } machine inspect(x: |src|::Mode) -> bool { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Ready(ok: bool); case Away; }",
+        223,
+        true,
+        false
+    );
+    fixture(
+        "use a.omg as src; data Mode { case Ready(ok: bool); case Idle; } machine inspect(x: Mode) -> bool { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Other { case Ready(ok: bool); case Idle; }",
+        216,
+        true,
+        false
+    );
+    fixture(
+        "use a.omg as src; machine inspect(x: |src|::Mode) -> bool { transition x { | who | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Ready(ok: bool); case Idle; }",
+        176,
+        true,
+        false
+    );
+    fixture(
+        "use a.omg as src; data Mode { case Ready(ok: bool); case Idle; } machine inspect(x: Mode) -> bool { transition x { | src | :: Mode :: Ready { ok as answer } -> answer, |src|::Mode::Idle -> false } } machine main() {}public data Mode { case Ready(ok: bool); case Idle; }",
+        216,
+        false,
+        false
+    );
+}
