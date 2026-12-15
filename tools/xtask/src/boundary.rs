@@ -1490,8 +1490,18 @@ fn source_rust_audit_violations(root: &Path) -> Vec<String> {
 const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
     (
         "source/subsystems/compiler/facade",
-        &["omega"],
-        "the compiler facade owns request and outcome data only",
+        &[
+            "omega",
+            "wire",
+            "compiler_build_manifest_planner",
+            "build_inputs",
+            "psi_artifact_codec",
+            "psi_artifact_wire",
+            "psi_publication_records",
+            "backend_target",
+            "native_driver_saved_psi_to_native",
+        ],
+        "the compiler facade orchestrates build planning, Psi inspection, and native compilation without depending on the interpreter or package manager",
     ),
     (
         "source/subsystems/compiler/build",
@@ -4158,6 +4168,102 @@ mod tests {
                 .iter()
                 .any(|v| v.contains("bad_source.omg:2") && v.contains("{omega_interpreter}")),
             "expected omega_source -> omega_interpreter violation: {violations:?}"
+        );
+    }
+
+    #[test]
+    fn compiler_facade_allows_canonical_orchestration_and_forbids_interpreter_and_pm() {
+        let dir = std::env::temp_dir().join(format!(
+            "omega-boundary-compiler-facade-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let facade_dir = dir.join("source/subsystems/compiler/facade");
+        let planner_dir = dir.join("source/subsystems/compiler/build/manifest-planner");
+        let codec_dir = dir.join("source/subsystems/compiler/psi/artifact/codec");
+        let target_dir = dir.join("source/subsystems/compiler/psi-to-native/targets/target");
+        let saved_native_dir =
+            dir.join("source/subsystems/compiler/psi-to-native/driver/saved_psi_to_native");
+        for directory in [
+            &facade_dir,
+            &planner_dir,
+            &codec_dir,
+            &target_dir,
+            &saved_native_dir,
+        ] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        fs::write(
+            planner_dir.join("build.omg"),
+            build_fixture("compiler_build_manifest_planner", &[]),
+        )
+        .unwrap();
+        fs::write(planner_dir.join("manifest_planner.omg"), "").unwrap();
+        fs::write(
+            codec_dir.join("build.omg"),
+            build_fixture("psi_artifact_codec", &[]),
+        )
+        .unwrap();
+        fs::write(codec_dir.join("closed_module.omg"), "").unwrap();
+        fs::write(
+            target_dir.join("build.omg"),
+            build_fixture("backend_target", &[]),
+        )
+        .unwrap();
+        fs::write(target_dir.join("target_profile.omg"), "").unwrap();
+        fs::write(
+            saved_native_dir.join("build.omg"),
+            build_fixture("native_driver_saved_psi_to_native", &[]),
+        )
+        .unwrap();
+        fs::write(saved_native_dir.join("saved_psi_to_native.omg"), "").unwrap();
+
+        fs::write(
+            facade_dir.join("build.omg"),
+            build_fixture(
+                "compiler_facade",
+                &[
+                    "../build/manifest-planner",
+                    "../psi/artifact/codec",
+                    "../psi-to-native/targets/target",
+                    "../psi-to-native/driver/saved_psi_to_native",
+                ],
+            ),
+        )
+        .unwrap();
+        fs::write(
+            facade_dir.join("compiler.omg"),
+            "use {compiler_build_manifest_planner}/manifest_planner.omg;\n\
+             use {psi_artifact_codec}/closed_module.omg;\n\
+             use {backend_target}/target_profile.omg;\n\
+             use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg;\n",
+        )
+        .unwrap();
+        let clean = source_subsystem_violations(&dir);
+        assert!(
+            clean.is_empty(),
+            "expected clean compiler/facade canonical orchestration imports to pass: {clean:?}"
+        );
+
+        fs::write(
+            facade_dir.join("bad_facade.omg"),
+            "use {omega_interpreter}/engine.omg;\n\
+             use {omega_package_manager}/package_manager_envelope.omg;\n",
+        )
+        .unwrap();
+        let violations = source_subsystem_violations(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_facade.omg:1") && v.contains("{omega_interpreter}")),
+            "expected compiler/facade -> omega_interpreter violation: {violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_facade.omg:2") && v.contains("{omega_package_manager}")),
+            "expected compiler/facade -> omega_package_manager violation: {violations:?}"
         );
     }
 }

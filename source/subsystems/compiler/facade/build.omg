@@ -1,8 +1,18 @@
+use {omega}/build/dependency.omg;
 use compiler_facade_test.omg as facade_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_facade" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build/manifest-planner" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../build/inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/publication" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-native/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-native/driver/saved_psi_to_native" }));
     _ = builder.tests.group::<|facade_tests|::CompilerFacadeTests::run>();
+    _ = builder.tests.group::<|facade_tests|::CompilerFacadePipelineTests::run, |facade_tests|::with_facade_test_buffers>();
 }
