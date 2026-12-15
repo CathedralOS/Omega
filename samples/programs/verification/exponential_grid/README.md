@@ -46,6 +46,18 @@ natural-number identities with nonnegative remainders to express inequalities.
 * `rounding_cell` transports the two strict margins checked by `inside` to any
   rational in the resulting interval. The executable checks the actual value
   before printing it. Reject any nonzero exit even if a prefix was printed.
+* `stable_rounding` combines the squared enclosure and the rounding cell.
+  It takes the two original margins as successors, so neither can be zero.
+  Each resulting margin includes the original margin multiplied by the
+  squared tail denominator, plus a natural remainder. For a positive
+  denominator the original gap therefore persists after division at every
+  depth. This uniform gap matters because a sequence can otherwise approach
+  a rounding midpoint from one side.
+
+For the executable scale S = 10^15, the center in the squared identities
+is answer × 10^6 × S and half is 500000 × S. A common denominator for
+the exact partial sum and term multiplies both by its square. The check
+in `inside` uses the smaller integer scale after the outward square divisions.
 
 The sequence of squared partial sums stays inside the same closed interval,
 so its limit does too. This last passage to a real limit and the connection

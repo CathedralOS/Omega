@@ -426,3 +426,73 @@ public machine rounding_cell(
     ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(exact, |nat|::mul(half, scale)), |nat|::add(|nat|::mul(center, scale), |nat|::add(|nat|::mul(left_margin, scale), below))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), scale), |nat|::add(exact, |nat|::add(above, |nat|::mul(right_margin, scale))))
 {
 }
+
+machine transfer_square_margins(
+    lower: |nat|::Nat,
+    upper: |nat|::Nat,
+    center: |nat|::Nat,
+    half: |nat|::Nat,
+    left_margin: |nat|::Nat,
+    right_margin: |nat|::Nat,
+    base: |nat|::Nat,
+    exact: |nat|::Nat,
+    below: |nat|::Nat,
+    above: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::add(square(lower), half), |nat|::add(center, left_margin)), |proof|::Identity::<|nat|::Nat>(|nat|::add(center, half), |nat|::add(square(upper), right_margin)), |proof|::Identity::<|nat|::Nat>(square(exact), |nat|::add(square(|nat|::mul(lower, base)), below)), |proof|::Identity::<|nat|::Nat>(square(|nat|::mul(upper, base)), |nat|::add(square(exact), above))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(exact), |nat|::mul(half, square(base))), |nat|::add(|nat|::mul(center, square(base)), |nat|::add(|nat|::mul(left_margin, square(base)), below))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(base)), |nat|::add(square(exact), |nat|::add(above, |nat|::mul(right_margin, square(base)))))
+{
+    rounding_cell(center, half, square(lower), square(upper), left_margin, right_margin, square(exact), square(base), below, above);
+}
+
+// center and half are in squared, denominator-cleared units. The
+// successor margins keep a strict gap that survives every extension.
+// A positive tail denominator cancels after dividing by its square.
+public machine stable_rounding(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat,
+    unit: |nat|::Nat,
+    term: |nat|::Nat,
+    lower: |nat|::Nat,
+    below: |nat|::Nat,
+    above: |nat|::Nat,
+    term_room: |nat|::Nat,
+    center: |nat|::Nat,
+    half: |nat|::Nat,
+    left_margin: |nat|::Nat,
+    right_margin: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::add(square(lower), half), |nat|::add(center, |nat|::Nat::Succ { prev: left_margin })), |proof|::Identity::<|nat|::Nat>(|nat|::add(center, half), |nat|::add(square(|nat|::add(|nat|::add(|nat|::add(lower, below), above), |nat|::add(term, term_room))), |nat|::Nat::Succ { prev: right_margin }))
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(square(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::mul(half, square(denominator(depth, factor, gap, stride, unit)))), |nat|::add(|nat|::mul(center, square(denominator(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(|nat|::Nat::Succ { prev: left_margin }, square(denominator(depth, factor, gap, stride, unit))), |nat|::mul(|nat|::add(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)), |nat|::mul(lower, denominator(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit))))))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::add(center, half), square(denominator(depth, factor, gap, stride, unit))), |nat|::add(square(extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(|nat|::add(scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit)), extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))), |nat|::add(|nat|::mul(|nat|::add(above, term_room), denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, slack(depth, factor, gap, stride, unit)))), |nat|::mul(|nat|::Nat::Succ { prev: right_margin }, square(denominator(depth, factor, gap, stride, unit))))))
+{
+    squared_enclosure(depth, factor, gap, stride, unit, term, lower, below, above, term_room);
+    transfer_square_margins(
+        lower,
+        |nat|::add(|nat|::add(|nat|::add(lower, below), above), |nat|::add(term, term_room)),
+        center,
+        half,
+        |nat|::Nat::Succ { prev: left_margin },
+        |nat|::Nat::Succ { prev: right_margin },
+        denominator(depth, factor, gap, stride, unit),
+        extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)),
+        |nat|::mul(
+            |nat|::add(
+                extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit)),
+                |nat|::mul(lower, denominator(depth, factor, gap, stride, unit))
+            ),
+            |nat|::add(|nat|::mul(below, denominator(depth, factor, gap, stride, unit)), |nat|::mul(term, tail(depth, factor, gap, stride, unit)))
+        ),
+        |nat|::mul(
+            |nat|::add(
+                scaled_upper(lower, below, above, term, term_room, denominator(depth, factor, gap, stride, unit)),
+                extended_sum(lower, below, denominator(depth, factor, gap, stride, unit), term, tail(depth, factor, gap, stride, unit))
+            ),
+            |nat|::add(
+                |nat|::mul(|nat|::add(above, term_room), denominator(depth, factor, gap, stride, unit)),
+                |nat|::mul(term, slack(depth, factor, gap, stride, unit))
+            )
+        )
+    );
+}
