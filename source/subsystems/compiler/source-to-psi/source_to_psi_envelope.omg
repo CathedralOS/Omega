@@ -1193,10 +1193,14 @@ machine closed_domain_indices(
                 false -> false,
                 true -> {
                     let argument: u64 = typed.domain_indices[slot].value.arena_index as u64;
-                    transition {
-                        argument == 0 || argument > prepared.expr_const.length -> false,
-                        prepared.expr_const[argument - 1].kind == |pside|::CONST_NONE -> false,
-                        _ -> closed_domain_indices(typed, prepared, first, remaining - 1)
+                    transition argument > 0 && argument <= prepared.expr_const.length {
+                        false -> false,
+                        true -> {
+                            transition prepared.expr_const[argument - 1].kind != |pside|::CONST_NONE {
+                                true -> closed_domain_indices(typed, prepared, first, remaining - 1),
+                                false -> false
+                            }
+                        }
                     }
                 }
             }
@@ -1213,17 +1217,19 @@ machine supported_domain(
 ) -> bool {
     let symbol: u32 = |rside|::find_child_by_decl_and_kind(@workspace.resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DOMAIN);
     let carrier: u32 = |stage03_type|::get_sym_type(@workspace.typed, symbol);
+    let direct: bool = match symbol > 0 && (symbol as u64) <= workspace.typed.domain_predicates.length {
+        true -> workspace.typed.domain_predicates[(symbol - 1) as u64].direct_const_indices,
+        false -> false
+    };
     let fact: u64 = declaration.requires_facts.start.arena_index as u64;
     transition {
-        symbol == 0 || (symbol as u64) > workspace.typed.domain_predicates.length -> false,
-        !workspace.typed.domain_predicates[(symbol - 1) as u64].direct_const_indices || declaration.generics.lifetime_parameters.count != 0 -> false,
+        !direct || declaration.generics.lifetime_parameters.count != 0 -> false,
         !(declaration.classification in |syntax_decl|::DomainClassification::Absent) || declaration.cleanup_selection.arena_index != 0 || declaration.access_policy.arena_index != 0 ->
             false,
         carrier != |tside|::TYPE_BOOL && !unsigned_scalar(carrier) -> false,
         !scalar_index_parameters(workspace, declaration.generics.type_parameters.start.arena_index, declaration.generics.type_parameters.count) -> false,
         declaration.requires_facts.count == 0 -> true,
-        declaration.requires_facts.count != 1 || fact == 0 || fact > workspace.typed.fact_targets.length || fact > workspace.typed.fact_indices.length -> false,
-        _ -> {
+        declaration.requires_facts.count == 1 && fact > 0 && fact <= workspace.typed.fact_targets.length && fact <= workspace.typed.fact_indices.length -> {
             // Direct membership facts have no Membership node in the expression table.
             let target: u32 = workspace.typed.fact_targets[fact - 1];
             let indices: |rel|::PageHandleSpan = workspace.typed.fact_indices[fact - 1];
@@ -1233,7 +1239,8 @@ machine supported_domain(
                 indices.start.arena_index,
                 indices.count
             ))
-        }
+        },
+        _ -> false
     }
 }
 
