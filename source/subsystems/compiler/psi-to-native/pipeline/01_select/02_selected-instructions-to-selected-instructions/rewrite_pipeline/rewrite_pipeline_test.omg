@@ -2486,3 +2486,69 @@ public machine test_folds_and_reassociates_x86_64_sel_op_mul_ri(
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MUL_RI
         && bufs.selected_program.instructions[0u64].source_left_vreg == 0u64 && bufs.selected_program.instructions[0u64].immediate_value == 77u64);
 }
+
+public machine test_fuses_single_bit_and_branch_to_test_bit_branch(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    // 1. v2 = AND_RI(v0, 8) (bit 3) + COND_BRANCH(v2, NE=2, B1, B2)
+    //    -> SEL_TERM_TEST_BIT_BRANCH(v0, 64|3 = 67, B1, B2), dead AND_RI swept -> 0 instructions in B0!
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    bufs.selected_program.block_count = 3u64;
+    bufs.selected_program.functions[0u64].blocks_len = 3u64;
+    bufs.selected_program.instruction_count = 1u64;
+    bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 0u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64,
+        branch_clone_plan: 0u8,
+        conditional_bool_source: 0u8
+    };
+    bufs.selected_program.blocks[1u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 1u64,
+        instructions_len: 0u64,
+        branch_clone_plan: 0u8,
+        conditional_bool_source: 0u8
+    };
+    bufs.selected_program.blocks[2u64] = |selected_ir|::SelectedBlockEntry {
+        block_id: 2u64,
+        instructions_start: 1u64,
+        instructions_len: 0u64,
+        branch_clone_plan: 0u8,
+        conditional_bool_source: 0u8
+    };
+    bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 2u64,
+        source_left_vreg: 0u64,
+        immediate_value: 8u64,
+        ..
+    };
+    bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 2u64,
+        branch_condition_kind: 2u64, // NE
+        taken_target_block: 1u64,
+        fallthrough_target_block: 2u64,
+        ..
+    };
+    bufs.selected_program.terminators[1u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 0u64,
+        ..
+    };
+    bufs.selected_program.terminators[2u64] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 1u64,
+        ..
+    };
+    let status_fuse: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status_fuse == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 0u64);
+    require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH && bufs.selected_program.terminators[0u64].condition_vreg == 0u64
+        && bufs.selected_program.terminators[0u64].branch_condition_kind == 67u64);
+}
