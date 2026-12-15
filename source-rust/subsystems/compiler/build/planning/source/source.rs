@@ -278,7 +278,14 @@ impl PlannedProduct {
         let inputs = self
             .package_inputs()
             .ok_or_else(|| refusal("dependency has no acquired package graph".into()))?;
-        let subject = self.handoff_subject()?;
+        let subject = timings.record_result(
+            artifacts::compile_timings::StageMeta::new(
+                "dependency handoff / bind sources",
+                "PlannedProduct",
+                "PackageCompilationSubject",
+            ),
+            || self.handoff_subject(),
+        )?;
         let build = &self.evaluated.configuration;
         let handoff = package_compilation::PackageBuildHandoff::from_checked(
             inputs.root(),
@@ -297,7 +304,14 @@ impl PlannedProduct {
         {
             return Ok(handoff);
         }
-        let stage = self.product_stage(&[profile])?;
+        let stage = timings.record_result(
+            artifacts::compile_timings::StageMeta::new(
+                "dependency handoff / select Product",
+                "PlannedProduct",
+                "ProductStage",
+            ),
+            || self.product_stage(&[profile]),
+        )?;
         let declarations = source_compiler::package_handoff_declarations_with_timings(
             stage.source(),
             &build.native_formations,

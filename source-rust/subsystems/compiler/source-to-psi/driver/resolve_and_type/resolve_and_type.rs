@@ -1300,8 +1300,11 @@ fn try_prepare_via_prechecked_base(
         return Ok(None);
     };
 
-    if let Some(loaded) =
-        core_store::load_prechecked_base_by_key(base_key, &activation_sources, will_retain)
+    // Compare the exact base projection on both paths. The active catalogue can
+    // have a longer unselected tail. Rebind to it before extending the base.
+    let base_sources_arc = Arc::new(base_sources);
+    if let Some(mut loaded) =
+        core_store::load_prechecked_base_by_key(base_key, &base_sources_arc, will_retain)
     {
         let mut pre_checks = loaded.pending_pre_checks;
         let rejoined = pre_checks.iter_mut().all(|pending| {
@@ -1312,6 +1315,9 @@ fn try_prepare_via_prechecked_base(
         if rejoined {
             syntax.drop_deferred_matching(|id| activation_sources.source_is_selected(id));
             syntax.materialize_deferred(sources, source_items, timings)?;
+            loaded
+                .typing
+                .replace_sources(Arc::clone(&activation_sources));
             let typing = loaded.typing.activate_sources(
                 Arc::clone(&activation_sources),
                 Arc::clone(sources),
@@ -1336,7 +1342,6 @@ fn try_prepare_via_prechecked_base(
     let mut base_syntax = syntax.trees.as_ref().clone();
     activation::remove_syntax_for_sources(&mut base_syntax, source_items, &remaining_sources);
 
-    let base_sources_arc = Arc::new(base_sources);
     let base_pre_check = PreCheckEvaluation::new(context.declaration_scope.clone());
     let Ok(base_frontier) = resolve_eager_bodies(
         resolution::ResolutionRequest {

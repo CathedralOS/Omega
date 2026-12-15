@@ -188,12 +188,41 @@ pub trait InvocationSourceConsent: Send + Sync {
     }
 }
 
+/// Immutable admission data shared by catalogue snapshots. Selection, routing
+/// and rejoin evidence belong to each SourceMap, never to this record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct AdmittedSource {
+    file: SourceFile,
+    bundled: Option<AdmittedBundledFile>,
+    logical_filename: Result<String, String>,
+    digest: Result<[u8; 32], String>,
+}
+
+impl AdmittedSource {
+    fn new(file: SourceFile) -> Self {
+        let digest = if file.origin.is_toolchain() {
+            source_admission::source_identity::toolchain_source_identity_digest(&file)
+        } else {
+            Ok(source_provenance::source_content_digest(
+                file.source.as_bytes(),
+            ))
+        };
+        Self {
+            bundled: recognize_bundled_file(&file),
+            logical_filename: file.logical_filename(),
+            file,
+            digest,
+        }
+    }
+
+    fn toolchain_digest(&self) -> Option<&Result<[u8; 32], String>> {
+        self.file.origin.is_toolchain().then_some(&self.digest)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceMap {
-    files: Vec<SourceFile>,
-    bundled_files: Vec<Option<AdmittedBundledFile>>, // Recognized once per file at admission; parallel to `files`.
-    toolchain_digests: Vec<Option<Result<[u8; 32], String>>>, // Computed once per toolchain file at admission; parallel to `files`.
-    logical_filenames: Vec<Result<String, String>>, // Computed once per file at admission; parallel to `files`.
+    files: Vec<Arc<AdmittedSource>>,
     selected_toolchain_identities: Result<Vec<(SourceId, [u8; 32])>, String>, // Selected toolchain identities in `SourceId` order.
     selection: SourceSelection,
     source_rejoins: Vec<(SourceId, SourceId)>, // Producer-issued correspondence when an anonymous Build capture becomes a Product instance.
@@ -206,9 +235,6 @@ impl Default for SourceMap {
     fn default() -> Self {
         Self {
             files: Vec::new(),
-            bundled_files: Vec::new(),
-            toolchain_digests: Vec::new(),
-            logical_filenames: Vec::new(),
             selected_toolchain_identities: Ok(Vec::new()),
             selection: SourceSelection::default(),
             source_rejoins: Vec::new(),
@@ -222,7 +248,15 @@ impl Default for SourceMap {
 impl Record for SourceMap {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.record(|output| {
-            self.files.write(output)?;
+            // Keep the SourceFile sequence on the wire. Sharing and its derived
+            // metadata are local to this invocation and rebuilt on decode.
+            output.record(|output| {
+                output.sequence(self.files.len())?;
+                for source in &self.files {
+                    source.file.write(output)?;
+                }
+                Ok(())
+            })?;
             self.selection.write(output)?;
             self.source_rejoins.write(output)?;
             self.product_dependencies.write(output)?;
@@ -241,16 +275,14 @@ impl Record for SourceMap {
             let query_dependencies = Option::<(PathBuf, DependencyEdges)>::read(input)?;
             let returned_product = Option::<ReturnedBuildProduct>::read(input)?;
             // Re-verify bundled files and toolchain digests against admitted bytes on decode.
-            let bundled_files = files.iter().map(recognize_bundled_file).collect();
-            let toolchain_digests: Vec<_> = files.iter().map(admit_toolchain_digest).collect();
-            let logical_filenames = files.iter().map(SourceFile::logical_filename).collect();
+            let files: Vec<_> = files
+                .into_iter()
+                .map(|file| Arc::new(AdmittedSource::new(file)))
+                .collect();
             let selected_toolchain_identities =
-                build_selected_toolchain_identities(&files, &toolchain_digests, &selection);
+                build_selected_toolchain_identities(&files, &selection);
             Ok(Self {
                 files,
-                bundled_files,
-                toolchain_digests,
-                logical_filenames,
                 selected_toolchain_identities,
                 selection,
                 source_rejoins,
@@ -278,23 +310,17 @@ fn recognize_bundled_file(file: &SourceFile) -> Option<AdmittedBundledFile> {
         })
 }
 
-fn admit_toolchain_digest(file: &SourceFile) -> Option<Result<[u8; 32], String>> {
-    file.origin
-        .is_toolchain()
-        .then(|| source_admission::source_identity::toolchain_source_identity_digest(file))
-}
-
 fn build_selected_toolchain_identities(
-    files: &[SourceFile],
-    digests: &[Option<Result<[u8; 32], String>>],
+    files: &[Arc<AdmittedSource>],
     selection: &SourceSelection,
 ) -> Result<Vec<(SourceId, [u8; 32])>, String> {
     let mut identities = Vec::new();
-    for (file, digest) in files.iter().zip(digests) {
+    for source in files {
+        let file = &source.file;
         if !selection.includes(file.source_id) {
             continue;
         }
-        if let Some(digest) = digest {
+        if let Some(digest) = source.toolchain_digest() {
             identities.push((file.source_id, digest.clone()?));
         }
     }
@@ -341,9 +367,6 @@ impl SourceCatalogue {
     pub fn begin_selection(&self) -> SourceMap {
         SourceMap {
             files: self.backing.files.clone(),
-            bundled_files: self.backing.bundled_files.clone(),
-            toolchain_digests: self.backing.toolchain_digests.clone(),
-            logical_filenames: self.backing.logical_filenames.clone(),
             selected_toolchain_identities: Ok(Vec::new()),
             selection: SourceSelection::Explicit(vec![false; self.backing.files.len()]),
             source_rejoins: Vec::new(),
@@ -393,7 +416,7 @@ impl SourceCatalogue {
                 );
             }
             if let Some(existing) = existing {
-                return Ok(&selection.files[existing.0]);
+                return Ok(&selection.files[existing.0].file);
             }
         }
         let admitted = if resolution_stratum == SourceResolutionStratum::CurrentActivationExtension
@@ -460,23 +483,14 @@ impl SourceCatalogue {
         selection
             .files
             .extend_from_slice(&self.backing.files[previous_length..]);
-        selection
-            .bundled_files
-            .extend_from_slice(&self.backing.bundled_files[previous_length..]);
-        selection
-            .toolchain_digests
-            .extend_from_slice(&self.backing.toolchain_digests[previous_length..]);
-        selection
-            .logical_filenames
-            .extend_from_slice(&self.backing.logical_filenames[previous_length..]);
         if let SourceSelection::Explicit(selected) = &mut selection.selection {
             selected.resize(self.backing.files.len(), false);
             selected[admitted.0] = true;
         }
-        if selection.toolchain_digests[admitted.0].is_some() {
+        if selection.files[admitted.0].file.origin.is_toolchain() {
             selection.insert_selected_toolchain_identity(admitted);
         }
-        &selection.files[admitted.0]
+        &selection.files[admitted.0].file
     }
 }
 
@@ -491,17 +505,14 @@ impl SourceSelection {
 
 impl SourceMap {
     pub fn from_files(files: Vec<SourceFile>) -> Self {
-        let bundled_files = files.iter().map(recognize_bundled_file).collect();
-        let toolchain_digests: Vec<_> = files.iter().map(admit_toolchain_digest).collect();
-        let logical_filenames = files.iter().map(SourceFile::logical_filename).collect();
+        let files: Vec<_> = files
+            .into_iter()
+            .map(|file| Arc::new(AdmittedSource::new(file)))
+            .collect();
         let selection = SourceSelection::All;
-        let selected_toolchain_identities =
-            build_selected_toolchain_identities(&files, &toolchain_digests, &selection);
+        let selected_toolchain_identities = build_selected_toolchain_identities(&files, &selection);
         Self {
             files,
-            bundled_files,
-            toolchain_digests,
-            logical_filenames,
             selected_toolchain_identities,
             selection,
             source_rejoins: Vec::new(),
@@ -615,8 +626,7 @@ impl SourceMap {
 
     pub fn retain_selected_sources(&mut self, mut keep: impl FnMut(&SourceFile) -> bool) {
         self.selection = SourceSelection::Explicit(
-            self.files
-                .iter()
+            self.files()
                 .map(|file| self.source_is_selected(file.source_id) && keep(file))
                 .collect(),
         );
@@ -644,7 +654,7 @@ impl SourceMap {
 
     pub fn retains_source_storage(&self, predecessor: &Self) -> bool {
         self.files.len() >= predecessor.files.len()
-            && self.files.iter().zip(&predecessor.files).all(|(a, b)| {
+            && self.files().zip(predecessor.files()).all(|(a, b)| {
                 a.source_id == b.source_id
                     && a.origin == b.origin
                     && a.dependency_scope == b.dependency_scope
@@ -667,7 +677,8 @@ impl SourceMap {
         dependency_scope: DependencyScope,
     ) -> &SourceFile {
         let source = source.into();
-        let retained = self.files.iter().rposition(|file| {
+        let retained = self.files.iter().rposition(|row| {
+            let file = &row.file;
             file.dependency_scope == dependency_scope
                 && file.origin == origin
                 && file.resolution_stratum == resolution_stratum
@@ -681,11 +692,11 @@ impl SourceMap {
                 && !selected[position]
             {
                 selected[position] = true;
-                if self.toolchain_digests[position].is_some() {
+                if self.files[position].file.origin.is_toolchain() {
                     self.insert_selected_toolchain_identity(SourceId(position));
                 }
             }
-            return &self.files[position];
+            return &self.files[position].file;
         }
         self.add_checked_instance(
             path,
@@ -715,14 +726,15 @@ impl SourceMap {
             }
         }
         let selection = &self.selection;
-        for (file, bundled) in self.files.iter_mut().zip(&mut self.bundled_files) {
+        for row in &mut self.files {
+            let file = &row.file;
             if !selection.includes(file.source_id) {
                 continue;
             }
             if file.origin == SourceOrigin::User && file.package_identity.is_none() {
-                file.package_identity = Some(identity);
-                // Re-check bundled match after updating the package owner.
-                *bundled = recognize_bundled_file(file);
+                let source = Arc::make_mut(row);
+                source.file.package_identity = Some(identity);
+                source.bundled = recognize_bundled_file(&source.file);
             }
         }
         Ok(())
@@ -875,7 +887,7 @@ impl SourceMap {
         overrides: &[(SourceId, Arc<str>)],
     ) -> Result<Self, String> {
         for (id, _) in overrides {
-            let Some(file) = self.files.get(id.0) else {
+            let Some(file) = self.get(*id) else {
                 return Err(format!("unknown source id {} in staged rewrite", id.0));
             };
             if file.origin != SourceOrigin::User
@@ -889,7 +901,11 @@ impl SourceMap {
         }
         let mut cloned = self.clone();
         for (id, new_source) in overrides {
-            cloned.files[id.0].source = Arc::clone(new_source);
+            let row = Arc::make_mut(&mut cloned.files[id.0]);
+            row.file.source = Arc::clone(new_source);
+            row.digest = Ok(source_provenance::source_content_digest(
+                new_source.as_bytes(),
+            ));
         }
         Ok(cloned)
     }
@@ -1005,7 +1021,8 @@ impl SourceMap {
         let reused_metadata = origin
             .is_toolchain()
             .then(|| {
-                self.files.iter().rposition(|existing| {
+                self.files.iter().rposition(|row| {
+                    let existing = &row.file;
                     existing.origin == origin
                         && existing.resolution_stratum == resolution_stratum
                         && existing.package_identity == package_identity
@@ -1015,7 +1032,7 @@ impl SourceMap {
                 })
             })
             .flatten();
-        let source = reused_metadata.map_or(source, |idx| Arc::clone(&self.files[idx].source));
+        let source = reused_metadata.map_or(source, |idx| Arc::clone(&self.files[idx].file.source));
         let file = SourceFile {
             source_id: SourceId(self.files.len()),
             path,
@@ -1026,64 +1043,41 @@ impl SourceMap {
             resolution_stratum,
             source,
         };
-        let (bundled, digest, logical_filename) = match reused_metadata {
-            Some(idx) => (
-                self.bundled_files[idx],
-                self.toolchain_digests[idx].clone(),
-                self.logical_filenames[idx].clone(),
-            ),
-            None => (
-                recognize_bundled_file(&file),
-                admit_toolchain_digest(&file),
-                file.logical_filename(),
-            ),
-        };
         let source_id = file.source_id;
-        self.files.push(file);
-        self.bundled_files.push(bundled);
-        self.toolchain_digests.push(digest.clone());
-        self.logical_filenames.push(logical_filename);
+        let admitted = match reused_metadata {
+            Some(index) => {
+                let previous = &self.files[index];
+                AdmittedSource {
+                    file,
+                    bundled: previous.bundled,
+                    digest: previous.digest.clone(),
+                    logical_filename: previous.logical_filename.clone(),
+                }
+            }
+            None => AdmittedSource::new(file),
+        };
+        self.files.push(Arc::new(admitted));
         if let SourceSelection::Explicit(selected) = &mut self.selection {
             selected.push(true);
         }
-        if let Some(digest) = digest {
-            match (&mut self.selected_toolchain_identities, digest) {
-                (Ok(identities), Ok(hash)) => {
-                    if identities
-                        .last()
-                        .is_none_or(|(last_id, _)| last_id.0 <= source_id.0)
-                    {
-                        identities.push((source_id, hash));
-                    } else {
-                        self.refresh_selected_toolchain_identities();
-                    }
-                }
-                (Ok(_), Err(error)) => {
-                    self.selected_toolchain_identities = Err(error);
-                }
-                (Err(_), _) => {}
-            }
-        }
-
-        self.files
-            .last()
-            .expect("source map should contain added file")
+        self.insert_selected_toolchain_identity(source_id);
+        &self.files[source_id.0].file
     }
 
     pub fn get(&self, source_id: SourceId) -> Option<&SourceFile> {
-        self.files.get(source_id.0)
+        self.files.get(source_id.0).map(|source| &source.file)
     }
 
     /// Returns the precomputed logical filename for `source_id`, if admitted.
     pub fn logical_filename(&self, source_id: SourceId) -> Option<Result<&str, &str>> {
-        self.logical_filenames
+        self.files
             .get(source_id.0)
-            .map(|entry| entry.as_deref().map_err(String::as_str))
+            .map(|entry| entry.logical_filename.as_deref().map_err(String::as_str))
     }
 
     /// Returns the recognized bundled core file for `source_id`, if any.
     pub fn bundled_core_file(&self, source_id: SourceId) -> Option<BundledFile> {
-        match self.bundled_files.get(source_id.0).copied().flatten()? {
+        match self.files.get(source_id.0)?.bundled? {
             AdmittedBundledFile::Core(file) => Some(file),
             AdmittedBundledFile::BuildCompanion(_) => None,
         }
@@ -1091,7 +1085,7 @@ impl SourceMap {
 
     /// Returns the recognized Build companion file for `source_id`, if any.
     pub fn build_companion_file(&self, source_id: SourceId) -> Option<BuildCompanionFile> {
-        match self.bundled_files.get(source_id.0).copied().flatten()? {
+        match self.files.get(source_id.0)?.bundled? {
             AdmittedBundledFile::BuildCompanion(file) => Some(file),
             AdmittedBundledFile::Core(_) => None,
         }
@@ -1187,7 +1181,7 @@ impl SourceMap {
     }
 
     pub fn files(&self) -> impl Iterator<Item = &SourceFile> {
-        self.files.iter()
+        self.files.iter().map(|row| &row.file)
     }
 
     /*
@@ -1197,24 +1191,20 @@ impl SourceMap {
     */
 
     pub fn selected_files(&self) -> impl Iterator<Item = &SourceFile> {
-        self.files
-            .iter()
+        self.files()
             .filter(|file| self.selection.includes(file.source_id))
     }
 
     fn refresh_selected_toolchain_identities(&mut self) {
-        self.selected_toolchain_identities = build_selected_toolchain_identities(
-            &self.files,
-            &self.toolchain_digests,
-            &self.selection,
-        );
+        self.selected_toolchain_identities =
+            build_selected_toolchain_identities(&self.files, &self.selection);
     }
 
     fn insert_selected_toolchain_identity(&mut self, source_id: SourceId) {
         let Some(digest) = self
-            .toolchain_digests
+            .files
             .get(source_id.0)
-            .and_then(Option::as_ref)
+            .and_then(|source| source.toolchain_digest())
         else {
             return;
         };
@@ -1245,13 +1235,12 @@ impl SourceMap {
         source_id: SourceId,
     ) -> Result<[u8; 32], String> {
         let file = self
-            .files
-            .get(source_id.0)
+            .get(source_id)
             .ok_or_else(|| format!("source `{}` is absent from the source map", source_id.0))?;
         match self
-            .toolchain_digests
+            .files
             .get(source_id.0)
-            .and_then(Option::as_ref)
+            .and_then(|source| source.toolchain_digest())
         {
             Some(digest) => digest.clone(),
             None => source_admission::source_identity::toolchain_source_identity_digest(file),
@@ -1274,8 +1263,7 @@ impl SourceMap {
     }
 
     pub fn matching_source_ids(&self, path: &std::path::Path) -> Vec<u64> {
-        self.files
-            .iter()
+        self.files()
             .filter(|file| file.path == path)
             .map(|file| file.source_id.0 as u64)
             .collect()
@@ -1345,7 +1333,8 @@ impl SourceMap {
 
         let mut distinct_roots: Vec<&std::path::Path> = Vec::new();
         let mut files = Vec::with_capacity(self.files.len());
-        for (index, file) in self.files.iter().enumerate() {
+        for row in &self.files {
+            let file = &row.file;
             let location = if file.origin.is_toolchain() {
                 CanonicalLocation::Toolchain {
                     path: file.path.to_string_lossy().into_owned(),
@@ -1353,8 +1342,8 @@ impl SourceMap {
                 }
             } else {
                 let root_ordinal = root_ordinal_for(&mut distinct_roots, &file.package_root);
-                match self.logical_filenames.get(index) {
-                    Some(Ok(logical_filename)) => CanonicalLocation::Logical {
+                match &row.logical_filename {
+                    Ok(logical_filename) => CanonicalLocation::Logical {
                         root_ordinal,
                         logical_filename: logical_filename.clone(),
                     },
@@ -1364,14 +1353,9 @@ impl SourceMap {
                     },
                 }
             };
-            let source_digest = if file.origin.is_toolchain() {
-                match self.toolchain_digests.get(index) {
-                    Some(Some(Ok(digest))) => *digest,
-                    _ => source_provenance::source_content_digest(file.source.as_bytes()),
-                }
-            } else {
+            let source_digest = row.digest.as_ref().copied().unwrap_or_else(|_| {
                 source_provenance::source_content_digest(file.source.as_bytes())
-            };
+            });
             files.push(CanonicalFile {
                 source_id: file.source_id,
                 package_identity: file.package_identity,
@@ -1430,7 +1414,9 @@ impl SourceMap {
             return false;
         }
         let mut root_pairs: Vec<(&std::path::Path, &std::path::Path)> = Vec::new();
-        for ((index, left), right) in self.files.iter().enumerate().zip(&other.files) {
+        for (current, candidate) in self.files.iter().zip(&other.files) {
+            let left = &current.file;
+            let right = &candidate.file;
             if left.source_id != right.source_id
                 || left.origin != right.origin
                 || left.dependency_scope != right.dependency_scope
@@ -1463,11 +1449,8 @@ impl SourceMap {
             } else {
                 root_pairs.push((left_root, right_root));
             }
-            let same_name = match (
-                self.logical_filenames.get(index),
-                other.logical_filenames.get(index),
-            ) {
-                (Some(Ok(a)), Some(Ok(b))) => a == b,
+            let same_name = match (&current.logical_filename, &candidate.logical_filename) {
+                (Ok(a), Ok(b)) => a == b,
                 _ => left.path == right.path && left.package_root == right.package_root,
             };
             if !same_name {
@@ -1511,31 +1494,30 @@ impl SourceMap {
     }
 
     /// Build a base `SourceMap` keeping only files accepted by `keep`, while
-    /// replacing unselected slots with neutral placeholders so `SourceId`s stay aligned
-    /// without baking local paths or temporary root package keys into base keys.
+    /// replacing interior gaps with neutral placeholders so `SourceId`s stay aligned.
+    /// Later catalogue admissions cannot change any coordinate in this base.
     pub fn masked_for_base(&self, mut keep: impl FnMut(&SourceFile) -> bool) -> Self {
-        let len = self.files.len();
-        let mut kept_flags = Vec::with_capacity(len);
+        let mut kept_flags: Vec<_> = self
+            .files()
+            .map(|file| self.source_is_selected(file.source_id) && keep(file))
+            .collect();
+        let len = kept_flags
+            .iter()
+            .rposition(|selected| *selected)
+            .map_or(0, |last| last + 1);
+        kept_flags.truncate(len);
         let mut files = Vec::with_capacity(len);
-        let mut bundled_files = Vec::with_capacity(len);
-        let mut toolchain_digests = Vec::with_capacity(len);
-        let mut logical_filenames = Vec::with_capacity(len);
         let mut kept_packages = Vec::new();
         let empty_source: Arc<str> = Arc::from("");
-        let mut placeholder_logical_filename: Option<Result<String, String>> = None;
-        for (index, file) in self.files.iter().enumerate() {
-            let selected = self.source_is_selected(file.source_id) && keep(file);
-            kept_flags.push(selected);
-            if selected {
+        for (index, row) in self.files[..len].iter().enumerate() {
+            let file = &row.file;
+            if kept_flags[index] {
                 if let Some(pkg) = file.package_identity
                     && kept_packages.last() != Some(&pkg)
                 {
                     kept_packages.push(pkg);
                 }
-                files.push(file.clone());
-                bundled_files.push(self.bundled_files[index]);
-                toolchain_digests.push(self.toolchain_digests[index].clone());
-                logical_filenames.push(self.logical_filenames[index].clone());
+                files.push(Arc::clone(row));
             } else {
                 let placeholder = SourceFile {
                     source_id: file.source_id,
@@ -1547,19 +1529,12 @@ impl SourceMap {
                     resolution_stratum: SourceResolutionStratum::Base,
                     source: Arc::clone(&empty_source),
                 };
-                let logical = placeholder_logical_filename
-                    .get_or_insert_with(|| placeholder.logical_filename())
-                    .clone();
-                files.push(placeholder);
-                bundled_files.push(None);
-                toolchain_digests.push(None);
-                logical_filenames.push(logical);
+                files.push(Arc::new(AdmittedSource::new(placeholder)));
             }
         }
         finalize_sorted_package_identities(&mut kept_packages);
         let selection = SourceSelection::Explicit(kept_flags);
-        let selected_toolchain_identities =
-            build_selected_toolchain_identities(&files, &toolchain_digests, &selection);
+        let selected_toolchain_identities = build_selected_toolchain_identities(&files, &selection);
         let source_rejoins = self
             .source_rejoins
             .iter()
@@ -1577,9 +1552,6 @@ impl SourceMap {
         };
         Self {
             files,
-            bundled_files,
-            toolchain_digests,
-            logical_filenames,
             selected_toolchain_identities,
             selection,
             source_rejoins,
@@ -1603,7 +1575,7 @@ impl SourceMap {
             return false;
         }
         let mut kept_packages = Vec::new();
-        for (index, (left, right)) in self.files.iter().zip(&other.files).enumerate() {
+        for (index, (left, right)) in self.files().zip(other.files()).enumerate() {
             if !self.selection.includes(SourceId(index)) {
                 continue;
             }
@@ -2497,6 +2469,53 @@ mod identity_tests {
         .collect();
         let collected: Vec<(u32, &str)> = map.iter().map(|(&k, &v)| (k, v)).collect();
         assert_eq!(collected, vec![(1, "one-b"), (2, "two"), (3, "three-b")]);
+    }
+
+    #[test]
+    fn base_keeps_interior_coordinates_and_ignores_unselected_catalogue_growth() {
+        let mut sources = SourceMap::default();
+        sources.add("pkg/first.omg".into(), "first".into());
+        sources.add("pkg/other.omg".into(), "other".into());
+        sources.add("pkg/last.omg".into(), "last".into());
+        let base =
+            |sources: &SourceMap| sources.masked_for_base(|file| file.source_id != SourceId(1));
+        let initial = base(&sources);
+        assert!(!initial.source_is_selected(SourceId(1)));
+        assert_eq!(initial.get(SourceId(2)).unwrap().source.as_ref(), "last");
+        sources.add("pkg/extra.omg".into(), "later".into());
+        assert_ne!(initial, base(&sources));
+        sources.retain_selected_sources(|file| file.source_id != SourceId(3));
+        let grown = base(&sources);
+        assert_eq!(initial, grown);
+        assert_eq!(sources.len(), 4);
+        let limits = record_storage::RecordLimits::default();
+        assert_eq!(
+            initial.canonical_core_inputs_bytes(limits).unwrap(),
+            grown.canonical_core_inputs_bytes(limits).unwrap()
+        );
+    }
+
+    #[test]
+    fn rewritten_snapshots_replace_only_the_changed_admission_and_its_digest() {
+        let mut sources = SourceMap::default();
+        sources.add("pkg/first.omg".into(), "first".into());
+        sources.add("pkg/other.omg".into(), "other".into());
+        let rewritten = sources
+            .with_replaced_sources(&[(SourceId(0), Arc::from("new"))])
+            .unwrap();
+        assert!(Arc::ptr_eq(&sources.files[1], &rewritten.files[1]));
+        assert_eq!(sources.get(SourceId(0)).unwrap().source.as_ref(), "first");
+        let limits = record_storage::RecordLimits::default();
+        let previous = sources.canonical_core_inputs_bytes(limits).unwrap();
+        let updated = rewritten.canonical_core_inputs_bytes(limits).unwrap();
+        assert_ne!(previous, updated);
+        let bytes = record_storage::encode(&rewritten, limits).unwrap();
+        let restored: SourceMap = record_storage::decode(&bytes, limits).unwrap();
+        assert_eq!(
+            restored.canonical_core_inputs_bytes(limits).unwrap(),
+            updated
+        );
+        assert_eq!(restored, rewritten);
     }
 
     #[test]

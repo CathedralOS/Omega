@@ -682,10 +682,8 @@ pub(super) fn load_prechecked_base_by_key(
             .source_map()
             .is_some_and(|stored| stored.equivalent_selected_for_base_reuse(activation_sources))
     {
-        let mut typing = entry.typing.clone();
-        typing.replace_sources(Arc::clone(activation_sources));
         return Some(PrecheckedBaseEntry {
-            typing,
+            typing: entry.typing.clone(),
             pending_pre_checks: entry.pending_pre_checks.clone(),
         });
     }
