@@ -1626,6 +1626,34 @@ def verify_forwarded_order(native: Path, rebuilt: Path) -> None:
             check_resolution(native, rebuilt, packet, status, 42 if not status else None, source)
 
 
+def verify_subword_initializers(native: Path, rebuilt: Path) -> None:
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases/unsigned_subwords"
+    names = {f"u{bits}-overflow" for bits in (1, 2, 7, 9, 13, 16, 24, 31)}
+    names.add("small-fold-overflow")
+    for name, packet, _, _ in fixture_rows(directory):
+        if name in names:
+            check_resolution(native, rebuilt, packet, 249, None, name)
+            names.remove(name)
+    assert not names, names
+
+    def check(bits: int, expression: str, status: int) -> None:
+        source = f"machine main()->u8 {{ let x:u{bits} = {expression}; 42 }}"
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(native, rebuilt, packet, status, None if status else 42, source)
+
+    for bits in range(1, 32):
+        if bits != 8:
+            check(bits, str((1 << bits) - 1), 0)
+            check(bits, f"(({1 << bits}))", 249)
+    for bits, expression, status in (
+        (1, "2-1", 0), (2, "4-1", 0), (2, "1+1+1", 0),
+        (2, "-1", 249), (7, "127+1", 249), (7, "128-1", 0),
+        (9, "0x1ff", 0), (9, "0x200", 249), (16, "255+1", 247),
+        (31, "9223372036854775808", 249), (31, "18446744073709551615", 249),
+    ):
+        check(bits, expression, status)
+
+
 def verify_byte_casts(native: Path, rebuilt: Path) -> None:
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases/boolean_integer_casts"
     packet = next(packet for name, packet, _, _ in fixture_rows(directory) if name == "unproved")
@@ -1649,6 +1677,7 @@ def verify_byte_casts(native: Path, rebuilt: Path) -> None:
 def verify_word_returns(native: Path, rebuilt: Path) -> None:
     verify_ordered_returns(native, rebuilt)
     verify_forwarded_order(native, rebuilt)
+    verify_subword_initializers(native, rebuilt)
     verify_byte_casts(native, rebuilt)
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
     for suite, names in (

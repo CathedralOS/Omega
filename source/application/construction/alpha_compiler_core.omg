@@ -3586,14 +3586,78 @@ machine word_field(
     s: u64,
     l: u64
 ) -> bool {
-    transition {
-        span_is(st, s, l, "i8") || span_is(st, s, l, "i16") || span_is(st, s, l, "i64") -> true,
-        s < PKT_CAP && pkt_at(st, s) == 117 && (l == 2 || l == 3) -> {
+    span_is(st, s, l, "i8") || span_is(st, s, l, "i16") || span_is(st, s, l, "i64") || subword_width(st, s, l) != 0
+}
+
+// A canonical u1 through u31 has one or two decimal digits and no
+// leading zero. The ordinary scalar checker already handles u8.
+public machine subword_width(
+    st: @CompilerState,
+    s: u64,
+    l: u64
+) -> u64 {
+    transition s < PKT_CAP && (l == 2 || l == 3) && pkt_at(st, s) == 117 {
+        true -> {
             let first: u8 = pkt_at(st, s + 1);
             let last: u8 = pkt_at(st, s + 2);
-            first >= 49 && first <= 57 && (l == 2 || (is_digit(last) && (first < 51 || (first == 51 && last <= 49))))
+            let digit: u64 = first as u64 % 16;
+            transition {
+                first < 49 || first > 57 -> 0,
+                l == 2 -> digit,
+                is_digit(last) && (first < 51 || (first == 51 && last <= 49)) -> digit * 10 + last as u64 % 16,
+                _ -> 0
+            }
         },
+        _ -> 0
+    }
+}
+
+machine fits_subword(
+    value: u64,
+    bits: u64
+) -> bool
+    terminates by bits
+{
+    transition {
+        value == 0 -> true,
+        bits > 0 -> fits_subword(value / 2, bits - 1),
         _ -> false
+    }
+}
+
+// Check the folded result before considering the source spelling.
+// For larger magnitudes require the whole initializer to be a literal,
+// since a prefix need not have the same range as the final result.
+public machine check_subword_initializer(
+    st: @mutable CompilerState,
+    start: u64,
+    bits: u64
+) {
+    let kind: u64 = st.last_expr_kind;
+    let small: u64 = byte_value(kind);
+    transition {
+        negative_i32(kind) -> set_err(st, ERR_TYPING),
+        small < 256 -> {
+            match !fits_subword(small, bits) {
+                true -> set_err(st, ERR_TYPING),
+                _ -> {}
+            };
+        },
+        kind == FOLDED_WIDE -> set_err(st, ERR_CHECKING),
+        _ -> {
+            let end: u64 = st.tok_start;
+            st.pos = start;
+            rank_token(st, end, MAX_OPS);
+            let literal: bool = st.tok_kind == TK_INT;
+            let value: u64 = st.tok_val;
+            rank_token(st, end, MAX_OPS);
+            match literal && st.tok_start == end && (value != normalized_limb(value) || !fits_subword(value, bits)) {
+                true -> set_err(st, ERR_TYPING),
+                _ -> {}
+            };
+            st.pos = end;
+            next_tok(st);
+        }
     }
 }
 
