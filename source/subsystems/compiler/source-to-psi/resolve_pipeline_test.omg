@@ -320,6 +320,66 @@ public machine test_membership_respects_fixed_carriers_and_written_indices()
     require_ok(|envelope|::parse_through_prepare_text(excess, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
 }
 
+public machine test_domain_predicates_bind_the_subject_and_forward_names()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let bounds: @[u8] = "domain u8::Small requires self > zero, self < 9; const zero: u8 = 0;";
+    require_ok(|envelope|::parse_resolve_and_type_text(bounds, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let subject: u32 = workspace.resolved.expr_syms[0];
+    require_ok(subject > 0 && subject == workspace.resolved.expr_syms[3] && (subject as u64) <= workspace.typed.sym_types.length);
+    require_ok(workspace.typed.sym_types[(subject - 1) as u64] == workspace.typed.expr_types[0]);
+    require_ok(workspace.typed.expr_types[2] == |envelope|::STAGE03_TYPE_BOOL && workspace.typed.expr_types[5] == |envelope|::STAGE03_TYPE_BOOL);
+    let field: @[u8] = "data Player { health: u64; } domain Player::Alive requires self.health > 0;";
+    require_ok(|envelope|::parse_resolve_and_type_text(field, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let nested: @[u8] = "domain bool::Maybe requires (self in Live) || false; domain bool::Live requires self;";
+    require_ok(|envelope|::parse_resolve_and_type_text(nested, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+}
+
+public machine test_unused_domain_predicates_are_checked_in_their_own_scope()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let missing: @[u8] = "domain u8::Bad requires missing > 0;";
+    match |envelope|::parse_resolve_and_type_text(missing, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER),
+        _ -> require_ok(false)
+    };
+    let numeric: @[u8] = "domain u8::Bad requires self;";
+    match |envelope|::parse_resolve_and_type_text(numeric, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_NON_BOOL_CONDITION),
+        _ -> require_ok(false)
+    };
+    let leak: @[u8] = "domain u8::Small requires self < 9; machine f() -> u8 { self }";
+    require_ok(|envelope|::parse_resolve_and_type_text(leak, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
+}
+
+public machine test_domain_membership_facts_keep_separate_targets_for_one_subject()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let shared: @[u8] = "domain u8::Both requires self in Small & Odd; domain u8::Small; domain u8::Odd;";
+    require_ok(|envelope|::parse_resolve_and_type_text(shared, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let first: u32 = workspace.typed.fact_targets[0];
+    let second: u32 = workspace.typed.fact_targets[1];
+    require_ok(first > 0 && second > 0 && first != second);
+    require_ok(workspace.resolved.fact_syms[0] == first && workspace.resolved.fact_syms[1] == second);
+    require_ok(workspace.resolved.expr_syms[0] != first && workspace.resolved.expr_syms[0] != second);
+    let tag: @[u8] = "data Player { case Alive; case Dead; } domain Player::Ready requires self in Player::Alive;";
+    require_ok(|envelope|::parse_resolve_and_type_text(tag, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    require_ok(workspace.typed.fact_targets[0] > 0 && workspace.typed.fact_targets[1] == 0 && workspace.resolved.fact_syms[1] == 0);
+    let wrong: @[u8] = "domain u8::Other requires self in Small; domain u16::Small;";
+    match |envelope|::parse_resolve_and_type_text(wrong, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_DOMAIN_CARRIER),
+        _ -> require_ok(false)
+    };
+    let unknown: @[u8] = "domain u8::Small requires self > 0; domain u8::Other requires self in Small & Missing;";
+    require_ok(|envelope|::parse_resolve_and_type_text(unknown, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
+
 public machine test_domain_constraints_require_the_complete_domain_name()
     satisfies ResolvePipelineTests::run
     crashes? Trap

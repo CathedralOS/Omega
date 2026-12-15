@@ -2466,6 +2466,7 @@ public machine resolve_domain_declaration(
     tables: @|trees|::SyntaxTreeTables,
     signatures: @|machines|::MachinePage,
     parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
     declaration: |decl|::DomainDefinition,
     sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
@@ -2489,6 +2490,50 @@ public machine resolve_domain_declaration(
             enqueue_handle_slice(@tables.type_references.arguments[..used], arguments, WORK_TYPE, sym, @mutable stack, resolved);
             push_work(@mutable stack, WORK_TYPE, declaration.target_type, sym, resolved);
             drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+            resolve_domain_facts(source, tables, signatures, parameters, clauses, declaration.requires_facts, sym, 0, 0, @mutable stack, resolved);
+        }
+    }
+}
+
+machine resolve_domain_facts(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    facts: |rel|::PageHandleSpan,
+    sym: u32,
+    offset: u32,
+    previous: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+)
+    requires offset <= facts.count
+    terminates by facts.count - offset
+{
+    let row: u64 = (facts.start.arena_index as u64) + (offset as u64);
+    transition {
+        offset == facts.count || !is_ok(resolved) -> {},
+        row == 0 || row >(clauses.fact_count as u64) || row > clauses.facts.length || row > resolved.fact_syms.length ->
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
+        _ -> {
+            let slot: u64 = row - 1;
+            let value: |rel|::PageHandle = match clauses.facts[slot] {
+                |machines|::ProofFact::Expression { value } -> value,
+                |machines|::ProofFact::Membership { test } -> {
+                    resolved.fact_syms[slot] = select_membership(source, tables, test.domain, resolved);
+                    enqueue_handle_slice(@tables.type_references.arguments[..], test.domain_arguments, WORK_TYPE, sym, stack, resolved);
+                    test.value
+                }
+            };
+            // The parser shares one subject across the rows of 'x in A & B'.
+            match {
+                value.arena_index == 0 -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
+                value.arena_index != previous -> push_work(stack, WORK_EXPR, value, sym, resolved),
+                _ -> {}
+            };
+            drain_worklist(source, tables, signatures, parameters, stack, resolved);
+            resolve_domain_facts(source, tables, signatures, parameters, clauses, facts, sym, offset + 1, value.arena_index, stack, resolved)
         }
     }
 }
