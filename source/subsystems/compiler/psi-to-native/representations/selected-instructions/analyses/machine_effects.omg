@@ -988,16 +988,55 @@ machine find_constraint_spec(
 ) -> u64
     requires idx <= specs.length
     ensures result <= specs.length
-    terminates by specs.length - idx
 {
-    transition idx < specs.length {
-        true -> {
-            transition specs[idx].key == key {
-                true -> idx,
-                _ -> find_constraint_spec(specs, key, idx + 1u64)
+    scan(specs, key, idx, false, specs.length)
+
+    machine scan(
+        rows: @[ConstraintSpec],
+        target_key: u32,
+        i: u64,
+        found: bool,
+        found_idx: u64
+    ) -> u64
+        requires i <= rows.length && found_idx <= rows.length
+        ensures result <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            true -> {
+                transition rows[i].key == target_key {
+                    true -> {
+                        transition found {
+                            true -> rows.length,
+                            _ -> scan(rows, target_key, i + 1u64, true, i)
+                        }
+                    },
+                    _ -> scan(rows, target_key, i + 1u64, found, found_idx)
+                }
+            },
+            _ -> found_idx
+        }
+    }
+}
+
+machine decl_index_strictly_sorted(
+    index: @[DeclIndexEntry],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= index.length && idx <= count
+    terminates by count - idx
+{
+    transition count <= 1u64 || idx >= count - 1u64 {
+        true -> true,
+        _ -> {
+            let cur: DeclIndexEntry = index[idx];
+            let nxt: DeclIndexEntry = index[idx + 1u64];
+            transition decl_key_lt(cur.semantic_kind, cur.constraint_key, nxt.semantic_kind, nxt.constraint_key) {
+                true -> decl_index_strictly_sorted(index, count, idx + 1u64),
+                _ -> false
             }
-        },
-        _ -> specs.length
+        }
     }
 }
 
@@ -1027,29 +1066,38 @@ public machine compute_function_machine_effects(
                 emitted_count: 0u64
             },
         _ -> {
-            let call_chk: MachineEffectOutcome = sort_and_check_call_contracts(calls, call_count);
-            transition call_chk.status != ME_OK {
-                true -> call_chk,
+            transition !decl_index_strictly_sorted(decl_index, decl_index_count, 0u64) {
+                true -> MachineEffectOutcome {
+                        status: ME_ERR_AMBIGUOUS_DECLARATION,
+                        offending_instruction: 0u32,
+                        emitted_count: 0u64
+                    },
                 _ -> {
-                    let fcount: u64 = index_foreign_call_ids(fcalls, scratch_fcall_ids);
-                    walk_insns(
-                        insns,
-                        vregs,
-                        insn_ops,
-                        constraints,
-                        req_ops,
-                        decls,
-                        decl_index,
-                        decl_index_count,
-                        @calls[..],
-                        call_count,
-                        fcalls,
-                        @scratch_fcall_ids[..],
-                        fcount,
-                        owner,
-                        out_effects,
-                        0u64
-                    )
+                    let call_chk: MachineEffectOutcome = sort_and_check_call_contracts(calls, call_count);
+                    transition call_chk.status != ME_OK {
+                        true -> call_chk,
+                        _ -> {
+                            let fcount: u64 = index_foreign_call_ids(fcalls, scratch_fcall_ids);
+                            walk_insns(
+                                insns,
+                                vregs,
+                                insn_ops,
+                                constraints,
+                                req_ops,
+                                decls,
+                                decl_index,
+                                decl_index_count,
+                                @calls[..],
+                                call_count,
+                                fcalls,
+                                @scratch_fcall_ids[..],
+                                fcount,
+                                owner,
+                                out_effects,
+                                0u64
+                            )
+                        }
+                    }
                 }
             }
         }

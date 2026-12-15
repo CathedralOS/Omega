@@ -359,6 +359,16 @@ public machine test_fixed_views_zero_alloc_ambiguity_and_transitions(
     let pinned: |fv|::FixedViewResult = |fv|::pinned_execution_owner(true, 12u16, @bufs.allowlist[..], 0u64, 2u64, @bufs.constraints[..], 4u64, 2u64);
     require_true(pinned.status == |fv|::FIXED_ONE);
     require_true(pinned.view == 12u16);
+
+    // Negative: unsorted available slice hiding owner=12, OOB available slice, and unknown site_kind must fail closed.
+    bufs.allowlist[0u64] = 12u16;
+    bufs.allowlist[1u64] = 1u16;
+    require_true(|fv|::pinned_execution_owner(true, 12u16, @bufs.allowlist[..], 0u64, 2u64, @bufs.constraints[..], 4u64, 2u64).status == |fv|::FIXED_NONE);
+    require_true(|fv|::pinned_execution_owner(true, 12u16, @bufs.allowlist[..], 0u64, 99u64, @bufs.constraints[..], 4u64, 2u64).status == |fv|::FIXED_NONE);
+    bufs.allowlist[0u64] = 0u16;
+    bufs.allowlist[1u64] = 1u16;
+    bufs.constraints[5u64].site_kind = 99u8;
+    require_true(|fv|::pinned_execution_owner(true, 12u16, @bufs.allowlist[..], 0u64, 2u64, @bufs.constraints[..], 4u64, 2u64).status == |fv|::FIXED_NONE);
 }
 
 public machine test_allocation_legality_spans_reuse_and_counts(
