@@ -3,6 +3,7 @@ use type_calls_and_items.omg as call_item;
 use type_domains_and_patterns.omg as dom_pat;
 use type_packages_and_borrows.omg as pkg_bor;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
@@ -289,6 +290,102 @@ public machine test_type_alias_cycle_refusal()
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_ALIAS_CYCLE);
 }
 
+public machine test_comparisons_keep_distinct_fixed_integer_operands()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "compare");
+    let left: u32 = |rside|::intern_name(@mutable resolved.names, "a");
+    let right: u32 = |rside|::intern_name(@mutable resolved.names, "b");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 7);
+    let a_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, left, false, 0, 8, 9);
+    let b_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, right, false, 1, 10, 11);
+    resolved.expr_syms[0] = a_sym;
+    resolved.expr_syms[1] = b_sym;
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(8, 9), .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(10, 11), .. };
+    tables.expressions.count = 3;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2) };
+    tables.statements.count = 1;
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.handle_count = 1;
+
+    mutable parameters: |machines|::ParameterPage;
+    parameters.items[0] = |machines|::StateParameterNode { type_reference: make_handle(0), .. };
+    parameters.items[1] = |machines|::StateParameterNode { type_reference: make_handle(1), .. };
+    parameters.used = 2;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } };
+    tables.type_references.nodes[1] = tables.type_references.nodes[0];
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(0), constraints: make_span(0, 1) };
+    tables.type_references.count = 3;
+    resolved.type_syms[0] = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "u8"), |rside|::NS_TYPE);
+    resolved.type_syms[1] = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "u64"), |rside|::NS_TYPE);
+    // The unrelated constrained reference must not disqualify these two parameters.
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Equal, |tside|::TYPE_U8, |tside|::TYPE_U64, true);
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::NotEqual, |tside|::TYPE_U64, |tside|::TYPE_U8, true);
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Less, |tside|::TYPE_I32, |tside|::TYPE_U32, true);
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::LessOrEqual, |tside|::TYPE_U32, |tside|::TYPE_I32, true);
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Greater, |tside|::TYPE_U64, |tside|::TYPE_I64, true);
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::GreaterOrEqual, |tside|::TYPE_I16, |tside|::TYPE_I64, true);
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Add, |tside|::TYPE_U8, |tside|::TYPE_U64, false);
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Equal, |tside|::TYPE_BOOL, |tside|::TYPE_U8, false);
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Less, |tside|::TYPE_USIZE, |tside|::TYPE_U64, false);
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Equal, |tside|::TYPE_F32, |tside|::TYPE_F64, false);
+    parameters.items[0].type_reference = make_handle(2);
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Less, |tside|::TYPE_U8, |tside|::TYPE_U64, false);
+    parameters.items[0].type_reference = make_handle(0);
+    resolved.expr_syms[2] = owner;
+    check(@mutable tables, @resolved, @parameters, owner, |exprs|::BinaryOperator::Equal, |tside|::TYPE_U8, |tside|::TYPE_U64, false);
+
+    machine check(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parameters: @|machines|::ParameterPage,
+        owner: u32,
+        operator: |exprs|::BinaryOperator,
+        lhs: u32,
+        rhs: u32,
+        accepted: bool
+    )
+        crashes? Trap
+    {
+        tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+            expression: |exprs|::TableBinaryExpression {
+                left: make_handle(0),
+                right: make_handle(1),
+                operator: operator,
+                policy: |numeric|::ARITH_EXACT,
+                ..
+            }
+        };
+        mutable typed: |tside|::TypedSyntaxSideTable;
+        |typer|::init_typed_side_table(resolved, @mutable typed);
+        let a: u64 = resolved.expr_syms[0] as u64;
+        let b: u64 = resolved.expr_syms[1] as u64;
+        transition a > 0 && a <= typed.sym_types.length && b > 0 && b <= typed.sym_types.length {
+            false -> require_ok(false),
+            true -> {
+                typed.sym_types[a - 1] = lhs;
+                typed.sym_types[b - 1] = rhs;
+                let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+                |typer|::type_machine_body("compare a b", tables, resolved, parameters, declaration, owner, @mutable typed);
+                require_ok(typed.expr_types[0] == lhs && typed.expr_types[1] == rhs);
+                match accepted {
+                    true -> require_ok(|typer|::is_ok(@typed) && typed.expr_types[2] == |tside|::TYPE_BOOL),
+                    false -> {
+                        require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+                        require_ok(typed.refusal.expected_type == lhs && typed.refusal.found_type == rhs);
+                    }
+                };
+            }
+        }
+    }
+}
+
 public machine test_dispatch_subjects_are_expression_handles()
     satisfies TypeSyntaxTests::run
     crashes? Trap
@@ -325,25 +422,27 @@ public machine test_dispatch_subjects_are_expression_handles()
 
     mutable typed: |tside|::TypedSyntaxSideTable;
     |typer|::init_typed_side_table(@resolved, @mutable typed);
-    |typer|::type_machine_body("choose", @tables, @resolved, declaration, symbol, @mutable typed);
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 0;
+    |typer|::type_machine_body("choose", @tables, @resolved, @parameters, declaration, symbol, @mutable typed);
     require_ok(|typer|::is_ok(@typed));
     require_ok(typed.expr_types[0] == |tside|::TYPE_NONE);
     require_ok(typed.expr_types[1] == |tside|::TYPE_BOOL && typed.expr_types[2] == |tside|::TYPE_BOOL);
 
     tables.statements.dispatches.subjects[1] = |rel|::PageHandle { .. };
     |typer|::init_typed_side_table(@resolved, @mutable typed);
-    |typer|::type_machine_body("choose", @tables, @resolved, declaration, symbol, @mutable typed);
+    |typer|::type_machine_body("choose", @tables, @resolved, @parameters, declaration, symbol, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 
     tables.statements.dispatches.subjects[1] = make_handle(3);
     |typer|::init_typed_side_table(@resolved, @mutable typed);
-    |typer|::type_machine_body("choose", @tables, @resolved, declaration, symbol, @mutable typed);
+    |typer|::type_machine_body("choose", @tables, @resolved, @parameters, declaration, symbol, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 
     tables.statements.dispatches.subjects[1] = make_handle(2);
     tables.statements.dispatches.used.subjects = 1;
     |typer|::init_typed_side_table(@resolved, @mutable typed);
-    |typer|::type_machine_body("choose", @tables, @resolved, declaration, symbol, @mutable typed);
+    |typer|::type_machine_body("choose", @tables, @resolved, @parameters, declaration, symbol, @mutable typed);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_HANDLE);
 }
 
@@ -477,7 +576,9 @@ public machine test_local_types_lowered_index_and_typing_queries_twins()
     let decl_machine: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 2u64), .. };
     mutable typed: |tside|::TypedSyntaxSideTable;
     |typer|::init_typed_side_table(@resolved, @mutable typed);
-    |typer|::type_machine_body(source, @tables, @resolved, decl_machine, step_sym, @mutable typed);
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 0;
+    |typer|::type_machine_body(source, @tables, @resolved, @parameters, decl_machine, step_sym, @mutable typed);
     require_ok(|typer|::is_ok(@typed));
     require_ok(typed.metrics.local_bindings_indexed == 1u32);
     require_ok(typed.metrics.lowered_expressions_indexed == 2u32);
