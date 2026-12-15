@@ -311,15 +311,18 @@ public machine can_fuse_movemask_pair(
     has_vec_bitwise_op && lhs_vreg != rhs_vreg && lhs_has_mm_def && rhs_has_mm_def && !any_chain_deleted
 }
 
-/// 1:1 port of bitset backward chunk liveness in `vector_promotion::compute_chunk_liveness`.
-/// Each `u64` entry is a 64-chunk bitmask for that block.
-public machine compute_chunk_liveness(
+/// 1:1 port of bitset backward chunk liveness in `vector_promotion::compute_chunk_liveness`
+/// over caller-supplied scratch slices (cleared in place over `0..num_blocks`).
+public machine compute_chunk_liveness_with_scratch(
     num_blocks: u64,
     succ_masks: @[u64],
     chunk_use_masks: @[u64],
     chunk_kill_masks: @[u64],
     edge_read_masks: @[u64],
-    live_in_out: @mutable [u64]
+    live_in_out: @mutable [u64],
+    pred_masks: @mutable [u64],
+    worklist: @mutable [u64],
+    in_worklist: @mutable [bool]
 )
     requires num_blocks <= 64u64
         && num_blocks <= succ_masks.length
@@ -327,40 +330,42 @@ public machine compute_chunk_liveness(
         && num_blocks <= chunk_kill_masks.length
         && num_blocks <= edge_read_masks.length
         && num_blocks <= live_in_out.length
+        && num_blocks <= pred_masks.length
+        && num_blocks <= worklist.length
+        && num_blocks <= in_worklist.length
 {
-    init_live(num_blocks, live_in_out, 0u64);
-    mutable pred_masks: [u64; 64];
-    build_pred_masks(num_blocks, succ_masks, 0u64, @mutable pred_masks);
-    mutable worklist: [u64; 64];
-    mutable in_worklist: [bool; 64];
-    seed_worklist(num_blocks, 0u64, @mutable worklist, @mutable in_worklist);
+    init_live_and_preds(num_blocks, live_in_out, pred_masks, 0u64);
+    build_pred_masks(num_blocks, succ_masks, 0u64, pred_masks);
+    seed_worklist(num_blocks, 0u64, worklist, in_worklist);
     let step_budget: u64 = num_blocks * 65u64;
     drain_worklist(
         num_blocks,
         succ_masks,
-        @pred_masks,
+        @pred_masks[..],
         chunk_use_masks,
         chunk_kill_masks,
         edge_read_masks,
-        @mutable worklist,
-        @mutable in_worklist,
+        worklist,
+        in_worklist,
         num_blocks,
         step_budget,
         live_in_out
     );
 
-    machine init_live(
+    machine init_live_and_preds(
         num_blocks: u64,
         live_in_out: @mutable [u64],
+        pred_masks: @mutable [u64],
         block_index: u64
     )
-        requires num_blocks <= live_in_out.length && block_index <= num_blocks
+        requires num_blocks <= live_in_out.length && num_blocks <= pred_masks.length && block_index <= num_blocks
         terminates by num_blocks - block_index
     {
         transition block_index < num_blocks {
             true -> {
                 live_in_out[block_index] = 0u64;
-                init_live(num_blocks, live_in_out, block_index + 1u64)
+                pred_masks[block_index] = 0u64;
+                init_live_and_preds(num_blocks, live_in_out, pred_masks, block_index + 1u64)
             },
             false -> {}
         }
@@ -371,9 +376,9 @@ public machine compute_chunk_liveness(
         succ_mask: u64,
         pred_block: u64,
         target_block: u64,
-        pred_masks: @mutable [u64; 64]
+        pred_masks: @mutable [u64]
     )
-        requires num_blocks <= 64u64 && pred_block < num_blocks && target_block <= num_blocks
+        requires num_blocks <= 64u64 && num_blocks <= pred_masks.length && pred_block < num_blocks && target_block <= num_blocks
         terminates by num_blocks - target_block
     {
         transition target_block < num_blocks {
@@ -394,9 +399,9 @@ public machine compute_chunk_liveness(
         num_blocks: u64,
         succ_masks: @[u64],
         block_index: u64,
-        pred_masks: @mutable [u64; 64]
+        pred_masks: @mutable [u64]
     )
-        requires num_blocks <= 64u64 && num_blocks <= succ_masks.length && block_index <= num_blocks
+        requires num_blocks <= 64u64 && num_blocks <= succ_masks.length && num_blocks <= pred_masks.length && block_index <= num_blocks
         terminates by num_blocks - block_index
     {
         transition block_index < num_blocks {
@@ -411,10 +416,10 @@ public machine compute_chunk_liveness(
     machine seed_worklist(
         num_blocks: u64,
         block_index: u64,
-        worklist: @mutable [u64; 64],
-        in_worklist: @mutable [bool; 64]
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool]
     )
-        requires num_blocks <= 64u64 && block_index <= num_blocks
+        requires num_blocks <= 64u64 && num_blocks <= worklist.length && num_blocks <= in_worklist.length && block_index <= num_blocks
         terminates by num_blocks - block_index
     {
         transition block_index < num_blocks {
@@ -431,18 +436,18 @@ public machine compute_chunk_liveness(
         num_blocks: u64,
         pred_mask: u64,
         pred_index: u64,
-        worklist: @mutable [u64; 64],
-        in_worklist: @mutable [bool; 64],
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool],
         worklist_len: u64
     ) -> u64
-        requires num_blocks <= 64u64 && pred_index <= num_blocks && worklist_len <= 64u64
-        ensures result <= 64u64
+        requires num_blocks <= 64u64 && num_blocks <= in_worklist.length && pred_index <= num_blocks && worklist_len <= worklist.length
+        ensures result <= worklist.length
         terminates by num_blocks - pred_index
     {
         transition pred_index < num_blocks {
             false -> worklist_len,
             true -> {
-                let next_len: u64 = match (pred_mask & bit_u64(pred_index)) != 0u64 && !in_worklist[pred_index] && worklist_len < 64u64 {
+                let next_len: u64 = match (pred_mask & bit_u64(pred_index)) != 0u64 && !in_worklist[pred_index] && worklist_len < worklist.length {
                     true -> {
                         in_worklist[pred_index] = true;
                         worklist[worklist_len] = pred_index;
@@ -480,23 +485,25 @@ public machine compute_chunk_liveness(
     machine drain_worklist(
         num_blocks: u64,
         succ_masks: @[u64],
-        pred_masks: @[u64; 64],
+        pred_masks: @[u64],
         chunk_use_masks: @[u64],
         chunk_kill_masks: @[u64],
         edge_read_masks: @[u64],
-        worklist: @mutable [u64; 64],
-        in_worklist: @mutable [bool; 64],
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool],
         worklist_len: u64,
         remaining_steps: u64,
         live_in_out: @mutable [u64]
     )
         requires num_blocks <= 64u64
             && num_blocks <= succ_masks.length
+            && num_blocks <= pred_masks.length
             && num_blocks <= chunk_use_masks.length
             && num_blocks <= chunk_kill_masks.length
             && num_blocks <= edge_read_masks.length
             && num_blocks <= live_in_out.length
-            && worklist_len <= 64u64
+            && num_blocks <= in_worklist.length
+            && worklist_len <= worklist.length
         terminates by remaining_steps
     {
         transition remaining_steps > 0u64 && worklist_len > 0u64 {
@@ -535,6 +542,39 @@ public machine compute_chunk_liveness(
             }
         }
     }
+}
+
+/// 1:1 port of bitset backward chunk liveness in `vector_promotion::compute_chunk_liveness`.
+/// Each `u64` entry is a 64-chunk bitmask for that block.
+public machine compute_chunk_liveness(
+    num_blocks: u64,
+    succ_masks: @[u64],
+    chunk_use_masks: @[u64],
+    chunk_kill_masks: @[u64],
+    edge_read_masks: @[u64],
+    live_in_out: @mutable [u64]
+)
+    requires num_blocks <= 64u64
+        && num_blocks <= succ_masks.length
+        && num_blocks <= chunk_use_masks.length
+        && num_blocks <= chunk_kill_masks.length
+        && num_blocks <= edge_read_masks.length
+        && num_blocks <= live_in_out.length
+{
+    mutable pred_masks: [u64; 64];
+    mutable worklist: [u64; 64];
+    mutable in_worklist: [bool; 64];
+    compute_chunk_liveness_with_scratch(
+        num_blocks,
+        succ_masks,
+        chunk_use_masks,
+        chunk_kill_masks,
+        edge_read_masks,
+        live_in_out,
+        @mutable pred_masks[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
 }
 
 public data VecBlockParamSpan [copy] {
@@ -591,36 +631,42 @@ data TarjanDfsResult [copy] {
     in_call_cycle_mask: u64;
 }
 
-/// 1:1 port of `compute_in_call_cycle_scc` in `vector_promotion::analyze_cfg`:
-/// single-pass iterative Tarjan SCC over up to 64 blocks returning the exact
-/// bitmask of blocks lying on a directed cycle passing through a call block.
-public machine compute_in_call_cycle_scc(
+/// 1:1 port of `compute_in_call_cycle_scc` in `vector_promotion::analyze_cfg`
+/// over caller-supplied scratch slices (cleared in place over `0..num_blocks`).
+public machine compute_in_call_cycle_scc_with_scratch(
     num_blocks: u64,
     succ_masks: @[u64],
-    has_call_mask: u64
+    has_call_mask: u64,
+    disc: @mutable [u64],
+    low: @mutable [u64],
+    on_stack: @mutable [bool],
+    dfs_node: @mutable [u64],
+    dfs_next_target: @mutable [u64],
+    tarjan_stack: @mutable [u64]
 ) -> u64
-    requires num_blocks <= succ_masks.length && num_blocks <= 64u64
+    requires num_blocks <= 64u64
+        && num_blocks <= succ_masks.length
+        && num_blocks <= disc.length
+        && num_blocks <= low.length
+        && num_blocks <= on_stack.length
+        && num_blocks <= dfs_node.length
+        && num_blocks <= dfs_next_target.length
+        && num_blocks <= tarjan_stack.length
 {
     match num_blocks == 0u64 || has_call_mask == 0u64 {
         true -> 0u64,
         false -> {
-            mutable disc: [u64; 64];
-            mutable low: [u64; 64];
-            mutable on_stack: [bool; 64];
-            mutable dfs_node: [u64; 64];
-            mutable dfs_next_target: [u64; 64];
-            mutable tarjan_stack: [u64; 64];
-            init_state(@mutable disc, @mutable low, @mutable on_stack, 0u64);
+            init_state(num_blocks, disc, low, on_stack, 0u64);
             outer_loop(
                 num_blocks,
                 succ_masks,
                 has_call_mask,
-                @mutable disc,
-                @mutable low,
-                @mutable on_stack,
-                @mutable dfs_node,
-                @mutable dfs_next_target,
-                @mutable tarjan_stack,
+                disc,
+                low,
+                on_stack,
+                dfs_node,
+                dfs_next_target,
+                tarjan_stack,
                 0u64,
                 1u64,
                 0u64
@@ -629,21 +675,22 @@ public machine compute_in_call_cycle_scc(
     }
 
     machine init_state(
-        disc: @mutable [u64; 64],
-        low: @mutable [u64; 64],
-        on_stack: @mutable [bool; 64],
+        num_blocks: u64,
+        disc: @mutable [u64],
+        low: @mutable [u64],
+        on_stack: @mutable [bool],
         block_index: u64
     )
-        requires block_index <= 64u64
-        terminates by 64u64 - block_index
+        requires num_blocks <= disc.length && num_blocks <= low.length && num_blocks <= on_stack.length && block_index <= num_blocks
+        terminates by num_blocks - block_index
     {
-        transition block_index < 64u64 {
+        transition block_index < num_blocks {
             false -> {},
             true -> {
                 disc[block_index] = 0u64;
                 low[block_index] = 0u64;
                 on_stack[block_index] = false;
-                init_state(disc, low, on_stack, block_index + 1u64)
+                init_state(num_blocks, disc, low, on_stack, block_index + 1u64)
             }
         }
     }
@@ -669,13 +716,14 @@ public machine compute_in_call_cycle_scc(
 
     machine pop_scc_members(
         root_node: u64,
-        tarjan_stack: @[u64; 64],
-        on_stack: @mutable [bool; 64],
+        num_blocks: u64,
+        tarjan_stack: @[u64],
+        on_stack: @mutable [bool],
         tarjan_depth: u64,
         scc_mask: u64,
         scc_size: u64
     ) -> PopSccResult
-        requires tarjan_depth <= 64u64 && scc_size <= 64u64
+        requires num_blocks <= 64u64 && num_blocks <= on_stack.length && tarjan_depth <= tarjan_stack.length && scc_size <= 64u64
         ensures result.tarjan_depth <= tarjan_depth
         terminates by tarjan_depth
     {
@@ -684,7 +732,7 @@ public machine compute_in_call_cycle_scc(
             false -> {
                 let top_index: u64 = tarjan_depth - 1u64;
                 let member: u64 = tarjan_stack[top_index];
-                let next_mask: u64 = match member < 64u64 {
+                let next_mask: u64 = match member < num_blocks && member < on_stack.length {
                     true -> {
                         on_stack[member] = false;
                         scc_mask | bit_u64(member)
@@ -701,7 +749,7 @@ public machine compute_in_call_cycle_scc(
                             scc_mask: next_mask,
                             scc_size: next_size
                         },
-                    false -> pop_scc_members(root_node, tarjan_stack, on_stack, top_index, next_mask, next_size)
+                    false -> pop_scc_members(root_node, num_blocks, tarjan_stack, on_stack, top_index, next_mask, next_size)
                 }
             }
         }
@@ -711,20 +759,27 @@ public machine compute_in_call_cycle_scc(
         num_blocks: u64,
         succ_masks: @[u64],
         has_call_mask: u64,
-        disc: @mutable [u64; 64],
-        low: @mutable [u64; 64],
-        on_stack: @mutable [bool; 64],
-        dfs_node: @mutable [u64; 64],
-        dfs_next_target: @mutable [u64; 64],
-        tarjan_stack: @mutable [u64; 64],
+        disc: @mutable [u64],
+        low: @mutable [u64],
+        on_stack: @mutable [bool],
+        dfs_node: @mutable [u64],
+        dfs_next_target: @mutable [u64],
+        tarjan_stack: @mutable [u64],
         dfs_depth: u64,
         tarjan_depth: u64,
         next_disc: u64,
         in_call_cycle_mask: u64,
         budget: u64
     ) -> TarjanDfsResult
-        requires num_blocks <= succ_masks.length && num_blocks <= 64u64
-        requires dfs_depth <= 64u64 && tarjan_depth <= 64u64 && next_disc <= 128u64 && budget <= 5000u64
+        requires num_blocks <= 64u64
+            && num_blocks <= succ_masks.length
+            && num_blocks <= disc.length
+            && num_blocks <= low.length
+            && num_blocks <= on_stack.length
+            && num_blocks <= dfs_node.length
+            && num_blocks <= dfs_next_target.length
+            && num_blocks <= tarjan_stack.length
+        requires dfs_depth <= num_blocks && tarjan_depth <= num_blocks && next_disc <= 128u64 && budget <= 5000u64
         ensures result.next_disc <= 128u64
         terminates by budget
     {
@@ -757,7 +812,7 @@ public machine compute_in_call_cycle_scc(
                         match target < num_blocks {
                             true -> {
                                 dfs_next_target[top_index] = target + 1u64;
-                                match disc[target] == 0u64 && dfs_depth < 64u64 && tarjan_depth < 64u64 && next_disc < 128u64 {
+                                match disc[target] == 0u64 && dfs_depth < num_blocks && tarjan_depth < num_blocks && next_disc < 128u64 {
                                     true -> {
                                         disc[target] = next_disc;
                                         low[target] = next_disc;
@@ -823,7 +878,7 @@ public machine compute_in_call_cycle_scc(
                                 };
                                 match low[node] == disc[node] {
                                     true -> {
-                                        let popped: PopSccResult = pop_scc_members(node, tarjan_stack, on_stack, tarjan_depth, 0u64, 0u64);
+                                        let popped: PopSccResult = pop_scc_members(node, num_blocks, @tarjan_stack[..], on_stack, tarjan_depth, 0u64, 0u64);
                                         let scc_has_call: bool = (popped.scc_mask & has_call_mask) != 0u64;
                                         let has_self_loop: bool = (succ_masks[node] & bit_u64(node)) != 0u64;
                                         let next_cycle_mask: u64 = match scc_has_call && (popped.scc_size > 1u64 || has_self_loop) {
@@ -877,17 +932,25 @@ public machine compute_in_call_cycle_scc(
         num_blocks: u64,
         succ_masks: @[u64],
         has_call_mask: u64,
-        disc: @mutable [u64; 64],
-        low: @mutable [u64; 64],
-        on_stack: @mutable [bool; 64],
-        dfs_node: @mutable [u64; 64],
-        dfs_next_target: @mutable [u64; 64],
-        tarjan_stack: @mutable [u64; 64],
+        disc: @mutable [u64],
+        low: @mutable [u64],
+        on_stack: @mutable [bool],
+        dfs_node: @mutable [u64],
+        dfs_next_target: @mutable [u64],
+        tarjan_stack: @mutable [u64],
         start_node: u64,
         next_disc: u64,
         in_call_cycle_mask: u64
     ) -> u64
-        requires num_blocks <= succ_masks.length && num_blocks <= 64u64 && start_node <= num_blocks && next_disc <= 128u64
+        requires num_blocks <= 64u64
+            && num_blocks <= succ_masks.length
+            && num_blocks <= disc.length
+            && num_blocks <= low.length
+            && num_blocks <= on_stack.length
+            && num_blocks <= dfs_node.length
+            && num_blocks <= dfs_next_target.length
+            && num_blocks <= tarjan_stack.length
+        requires start_node <= num_blocks && next_disc <= 128u64
         terminates by num_blocks - start_node
     {
         transition start_node < num_blocks {
@@ -950,4 +1013,33 @@ public machine compute_in_call_cycle_scc(
                 }
         }
     }
+}
+
+/// 1:1 port of `compute_in_call_cycle_scc` in `vector_promotion::analyze_cfg`:
+/// single-pass iterative Tarjan SCC over up to 64 blocks returning the exact
+/// bitmask of blocks lying on a directed cycle passing through a call block.
+public machine compute_in_call_cycle_scc(
+    num_blocks: u64,
+    succ_masks: @[u64],
+    has_call_mask: u64
+) -> u64
+    requires num_blocks <= succ_masks.length && num_blocks <= 64u64
+{
+    mutable disc: [u64; 64];
+    mutable low: [u64; 64];
+    mutable on_stack: [bool; 64];
+    mutable dfs_node: [u64; 64];
+    mutable dfs_next_target: [u64; 64];
+    mutable tarjan_stack: [u64; 64];
+    compute_in_call_cycle_scc_with_scratch(
+        num_blocks,
+        succ_masks,
+        has_call_mask,
+        @mutable disc[..],
+        @mutable low[..],
+        @mutable on_stack[..],
+        @mutable dfs_node[..],
+        @mutable dfs_next_target[..],
+        @mutable tarjan_stack[..]
+    )
 }
