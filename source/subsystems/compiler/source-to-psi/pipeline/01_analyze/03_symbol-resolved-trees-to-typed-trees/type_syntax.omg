@@ -1987,19 +1987,6 @@ machine unify_match_arms(
     }
 }
 
-machine reference_carrier(
-    pool: @|tside|::TypePool,
-    subject: u32,
-    fuel: u64
-) -> u32
-    terminates by fuel
-{
-    transition fuel > 0 && |tside|::type_kind(pool, subject) == |tside|::TY_KIND_REFERENCE {
-        true -> reference_carrier(pool, |tside|::type_data_a(pool, subject), fuel - 1),
-        false -> subject
-    }
-}
-
 // Resolution retains unique declarations. For an overload, an exact
 // spelling takes precedence over relative spellings. Only a bare leaf
 // without an exact declaration needs a search by carrier.
@@ -2230,7 +2217,7 @@ machine membership_target(
     // Rust selects overloads on the declared operand type. A test of the
     // chosen declaration may then read the value through a borrow.
     let operand: u32 = get_expr_type(typed, expression.value);
-    let subject: u32 = reference_carrier(@typed.pool, operand, |tside|::MAX_TYPES);
+    let subject: u32 = |tside|::reference_carrier(@typed.pool, operand);
     let arity: u32 = expression.domain_arguments.count;
     let selected: u32 = match candidate == 0 {
         true -> late_membership_domain(source, tables, resolved, expression.domain, operand, arity, typed),
@@ -2948,7 +2935,7 @@ machine finish_expression_type(
                         },
                         |exprs|::ExpressionNode::Member { value } -> {
                             let raw_recv_ty: u32 = get_expr_type(typed, value.receiver);
-                            let recv_ty: u32 = reference_carrier(@typed.pool, raw_recv_ty, |tside|::MAX_TYPES);
+                            let recv_ty: u32 = |tside|::reference_carrier(@typed.pool, raw_recv_ty);
                             let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv_ty);
                             match {
                                 (recv_kind == |tside|::TY_KIND_SLICE || recv_kind == |tside|::TY_KIND_ARRAY) && is_collection_length(source, @tables.expressions.path_text, value.member) ->
@@ -3841,7 +3828,7 @@ machine ranking_view(
         true -> {
             // Type lowering already erased constraints. Collection length
             // has the unsigned result type, while a field keeps its declared type.
-            let ty: u32 = reference_carrier(pool, subject, |tside|::MAX_TYPES);
+            let ty: u32 = |tside|::reference_carrier(pool, subject);
             let kind: u8 = |tside|::type_kind(pool, ty);
             match {
                 kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY ->
