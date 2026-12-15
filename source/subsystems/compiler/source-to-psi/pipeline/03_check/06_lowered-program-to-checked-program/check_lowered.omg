@@ -733,7 +733,7 @@ machine check_write_against_active_loans(
             let active_count: u64 = workspace.loan_count;
             match active_count <= MAX_ACTIVE_LOANS {
                 true -> scan_loans(0u64, active_count, write_region, root_local, machine_idx, block_idx, inst_id, workspace, verdict),
-                false -> {}
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, root_local)
             };
             workspace.loan_segment_count = saved_seg_count;
         }
@@ -869,7 +869,8 @@ machine register_and_check_borrow(
                                                 false -> {}
                                             };
                                         },
-                                        false -> {}
+                                        false ->
+                                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, machine_idx, block_idx, inst_id, root_local)
                                     };
                                 }
                             };
@@ -1152,7 +1153,8 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_LOAD_LOCAL -> {
-            match inst.arg_a == |lpir|::LOCAL_NONE || ((inst.arg_a - 1u32) as u64) >= |lpir|::MAX_LOWERED_LOCALS {
+            let local_end: u64 = (local_start as u64) + (local_count as u64);
+            match inst.arg_a == |lpir|::LOCAL_NONE || (inst.arg_a - 1u32) < local_start || ((inst.arg_a - 1u32) as u64) >= local_end || ((inst.arg_a - 1u32) as u64) >= |lpir|::MAX_LOWERED_LOCALS {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a),
                 false -> {
                     let local_slot: u64 = (inst.arg_a - 1u32) as u64;
@@ -1179,7 +1181,8 @@ machine check_instruction(
             check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             match |cverdict|::is_ok(verdict) {
                 true -> {
-                    match inst.arg_a == |lpir|::LOCAL_NONE || ((inst.arg_a - 1u32) as u64) >= |lpir|::MAX_LOWERED_LOCALS {
+                    let local_end: u64 = (local_start as u64) + (local_count as u64);
+                    match inst.arg_a == |lpir|::LOCAL_NONE || (inst.arg_a - 1u32) < local_start || ((inst.arg_a - 1u32) as u64) >= local_end || ((inst.arg_a - 1u32) as u64) >= |lpir|::MAX_LOWERED_LOCALS {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a),
                         false -> {
                             let local_slot: u64 = (inst.arg_a - 1u32) as u64;
@@ -1545,48 +1548,70 @@ machine check_instruction(
             match callee_id == |lpir|::MACHINE_NONE || ((callee_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_MACHINES {
                 true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
                 false -> {
-                    let callee: |lpir|::LoweredMachine = program.machines[(callee_id - 1u32) as u64];
-                    let arg_count: u32 = match inst.imm_u64 <= 4294967295u64 {
-                        true -> inst.imm_u64 as u32,
-                        false -> 4294967295u32
-                    };
-                    match arg_count != callee.param_count {
-                        true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, arg_count),
+                    match inst.imm_u64 > 4294967295u64 {
+                        true ->
+                            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, 4294967295u32),
                         false -> {
-                            check_arg_list(program, inst.arg_b, arg_count, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
-                            let caller: CrashContract = contract_for(workspace, machine_idx);
-                            let called: CrashContract = contract_for(workspace, callee_id);
-                            match {
-                                !workspace.normal_path -> {},
-                                called.trap.may_crash && !caller.trap.unconditional ->
+                            let callee: |lpir|::LoweredMachine = program.machines[(callee_id - 1u32) as u64];
+                            let arg_count: u32 = inst.imm_u64 as u32;
+                            match arg_count != callee.param_count {
+                                true ->
                                     |cverdict|::record_refusal(
                                         verdict,
-                                        |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                        |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET,
                                         machine_idx,
                                         block_idx,
                                         inst_id,
-                                        |lpir|::CRASH_TRAP
+                                        arg_count
                                     ),
-                                called.abort.may_crash && !caller.abort.unconditional ->
-                                    |cverdict|::record_refusal(
-                                        verdict,
-                                        |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                false -> {
+                                    check_arg_list(
+                                        program,
+                                        inst.arg_b,
+                                        arg_count,
+                                        inst_id,
+                                        block_local_slot,
                                         machine_idx,
                                         block_idx,
                                         inst_id,
-                                        |lpir|::CRASH_ABORT
-                                    ),
-                                called.guaranteed -> {
-                                    workspace.normal_path = false;
-                                },
-                                _ -> {}
+                                        workspace,
+                                        verdict
+                                    );
+                                    let caller: CrashContract = contract_for(workspace, machine_idx);
+                                    let called: CrashContract = contract_for(workspace, callee_id);
+                                    match {
+                                        !workspace.normal_path -> {},
+                                        called.trap.may_crash && !caller.trap.unconditional ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                                machine_idx,
+                                                block_idx,
+                                                inst_id,
+                                                |lpir|::CRASH_TRAP
+                                            ),
+                                        called.abort.may_crash && !caller.abort.unconditional ->
+                                            |cverdict|::record_refusal(
+                                                verdict,
+                                                |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH,
+                                                machine_idx,
+                                                block_idx,
+                                                inst_id,
+                                                |lpir|::CRASH_ABORT
+                                            ),
+                                        called.guaranteed -> {
+                                            workspace.normal_path = false;
+                                        },
+                                        _ -> {}
+                                    };
+                                }
                             };
                         }
                     };
                 }
             };
         },
-        _ -> {}
+        _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, op as u32)
     };
 
     match |cverdict|::is_ok(verdict) {
@@ -1712,7 +1737,19 @@ machine collect_machine_cfg_edges(
                             }
                         }
                     },
-                    _ -> append_edge(source_local_id, 0u64, edge_count, machine_idx, block_id, workspace, verdict)
+                    blk.terminator_kind == |lpir|::TERM_RETURN || blk.terminator_kind == |lpir|::TERM_CRASH ->
+                        append_edge(source_local_id, 0u64, edge_count, machine_idx, block_id, workspace, verdict),
+                    _ -> {
+                        |cverdict|::record_refusal(
+                            verdict,
+                            |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR,
+                            machine_idx,
+                            block_id,
+                            0u32,
+                            blk.terminator_kind as u32
+                        );
+                        edge_count
+                    }
                 };
                 collect_step(program, machine_idx, block_start, offset + 1u64, block_count, min_block_id, max_block_id, next_edges, workspace, verdict)
             }
@@ -1837,7 +1874,7 @@ machine check_block(
                         false -> {}
                     };
                 },
-                _ -> {}
+                _ -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR, machine_idx, block_id, 0u32, blk.terminator_kind as u32)
             };
         },
         false -> {}
@@ -2169,24 +2206,37 @@ public machine check_lowered_program(
                                                     @mutable workspace.out_cyclic[..]
                                                 );
                                                 scan_for_cyclic_block(0u64, block_count, block_start, machine_id, workspace, verdict);
-                                                match |cverdict|::is_ok(verdict) && ordered_len <= block_count && entry_local_slot < block_count {
-                                                    true ->
-                                                        loop_rpo_blocks(
-                                                            program,
-                                                            typed,
-                                                            machine_id,
-                                                            block_start,
-                                                            block_count,
-                                                            entry_local_slot,
-                                                            0u64,
-                                                            ordered_len,
-                                                            lowered_machine.return_type,
-                                                            lowered_machine.local_start,
-                                                            lowered_machine.local_count,
-                                                            states,
-                                                            workspace,
-                                                            verdict
-                                                        ),
+                                                match |cverdict|::is_ok(verdict) {
+                                                    true -> {
+                                                        match ordered_len == block_count && entry_local_slot < block_count {
+                                                            true ->
+                                                                loop_rpo_blocks(
+                                                                    program,
+                                                                    typed,
+                                                                    machine_id,
+                                                                    block_start,
+                                                                    block_count,
+                                                                    entry_local_slot,
+                                                                    0u64,
+                                                                    ordered_len,
+                                                                    lowered_machine.return_type,
+                                                                    lowered_machine.local_start,
+                                                                    lowered_machine.local_count,
+                                                                    states,
+                                                                    workspace,
+                                                                    verdict
+                                                                ),
+                                                            false ->
+                                                                |cverdict|::record_refusal(
+                                                                    verdict,
+                                                                    |cverdict|::CHECK_REFUSAL_CAPACITY,
+                                                                    machine_id,
+                                                                    0u32,
+                                                                    0u32,
+                                                                    0u32
+                                                                )
+                                                        };
+                                                    },
                                                     false -> {}
                                                 };
                                             }
@@ -2279,7 +2329,7 @@ public machine check_lowered_program(
                             false -> {}
                         };
                     },
-                    false -> {}
+                    false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_BLOCK_TARGET, machine_idx, 0u32, 0u32, 0u32)
                 };
                 loop_rpo_blocks(
                     program,

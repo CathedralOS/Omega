@@ -753,3 +753,132 @@ public machine test_requires_unconditional_same_cause_coverage_for_explicit_exit
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_NORMAL_RETURN);
 }
+
+public machine test_fail_closed_opcodes_terminators_cross_machine_locals_and_calls()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+
+    // 1. Positive / negative twin: valid opcode admitted; unknown opcode (99u8 and OP_NONE) refused.
+    mutable prog_op: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_op);
+    let b_op: u32 = |lpir|::append_block(@mutable prog_op);
+    let v_op: u32 = |lpir|::append_inst(@mutable prog_op, b_op, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 7u64);
+    |lpir|::set_block_terminator(@mutable prog_op, b_op, |lpir|::TERM_RETURN, v_op, 0u32, 0u32, 0u32);
+    prog_op.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 101u32,
+        spec_id: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b_op,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    prog_op.machine_count = 1u32;
+    |checker|::check_lowered_program(@prog_op, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    prog_op.insts[0].op = 99u8;
+    |checker|::check_lowered_program(@prog_op, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    prog_op.insts[0].op = |lpir|::OP_NONE;
+    |checker|::check_lowered_program(@prog_op, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // 2. Positive / negative twin: TERM_RETURN admitted; unrecognized terminator (99u8) refused.
+    prog_op.insts[0].op = |lpir|::OP_CONST_UINT;
+    |lpir|::set_block_terminator(@mutable prog_op, b_op, 99u8, v_op, 0u32, 0u32, 0u32);
+    |checker|::check_lowered_program(@prog_op, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_MISSING_TERMINATOR);
+
+    // 3. Positive / negative twin: machine accessing its own local admitted; accessing another machine's local refused.
+    mutable prog_cross: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_cross);
+    let m0_loc: u32 = |lpir|::append_local(@mutable prog_cross, 1u32, |tside|::TYPE_U64, true, true);
+    let m1_loc: u32 = |lpir|::append_local(@mutable prog_cross, 2u32, |tside|::TYPE_U64, true, true);
+    let b0: u32 = |lpir|::append_block(@mutable prog_cross);
+    let v0: u32 = |lpir|::append_inst(@mutable prog_cross, b0, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, m0_loc, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_cross, b0, |lpir|::TERM_RETURN, v0, 0u32, 0u32, 0u32);
+    let b1: u32 = |lpir|::append_block(@mutable prog_cross);
+    let v1_const: u32 = |lpir|::append_inst(@mutable prog_cross, b1, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 5u64);
+    let _st1: u32 = |lpir|::append_inst(@mutable prog_cross, b1, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_UNIT, m1_loc, v1_const, 0u64);
+    let v1_load: u32 = |lpir|::append_inst(@mutable prog_cross, b1, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, m1_loc, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_cross, b1, |lpir|::TERM_RETURN, v1_load, 0u32, 0u32, 0u32);
+    prog_cross.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 201u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+    prog_cross.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 202u32,
+        spec_id: 2u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b1,
+        block_start: 1u32,
+        block_count: 1u32,
+        local_start: 1u32,
+        local_count: 1u32
+    };
+    prog_cross.machine_count = 2u32;
+    |checker|::check_lowered_program(@prog_cross, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Machine 1 attempting to store into machine 0's local must be refused.
+    prog_cross.insts[2].arg_a = m0_loc;
+    |checker|::check_lowered_program(@prog_cross, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+
+    // Machine 1 attempting to load machine 0's local must also be refused.
+    prog_cross.insts[2].arg_a = m1_loc;
+    prog_cross.insts[3].arg_a = m0_loc;
+    |checker|::check_lowered_program(@prog_cross, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
+
+    // 4. Positive / negative twin: OP_CALL with valid arg_count admitted; oversized imm_u64 (> u32::MAX) refused.
+    mutable prog_call: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_call);
+    let bc0: u32 = |lpir|::append_block(@mutable prog_call);
+    let vc0: u32 = |lpir|::append_inst(@mutable prog_call, bc0, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable prog_call, bc0, |lpir|::TERM_RETURN, vc0, 0u32, 0u32, 0u32);
+    let bc1: u32 = |lpir|::append_block(@mutable prog_call);
+    let vcall: u32 = |lpir|::append_inst(@mutable prog_call, bc1, |lpir|::OP_CALL, |tside|::TYPE_U64, 1u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_call, bc1, |lpir|::TERM_RETURN, vcall, 0u32, 0u32, 0u32);
+    prog_call.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 301u32,
+        spec_id: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: bc0,
+        block_start: 0u32,
+        block_count: 1u32,
+        ..
+    };
+    prog_call.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 302u32,
+        spec_id: 2u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: bc1,
+        block_start: 1u32,
+        block_count: 1u32,
+        ..
+    };
+    prog_call.machine_count = 2u32;
+    |checker|::check_lowered_program(@prog_call, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    prog_call.insts[1].imm_u64 = 4294967296u64;
+    |checker|::check_lowered_program(@prog_call, @typed, @mutable verdict);
+    require_ok(!|checker|::is_admitted(@verdict) && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+}
