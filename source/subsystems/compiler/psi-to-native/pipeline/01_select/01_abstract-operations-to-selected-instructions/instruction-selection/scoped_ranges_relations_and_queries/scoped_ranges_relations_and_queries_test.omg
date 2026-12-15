@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition condition {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -151,6 +150,89 @@ public machine test_value_order_and_checked_access()
         }
     );
     assert_true(!broken.decided && !broken.next_state.has_active);
+}
+
+machine step(
+    kind: |core|::CheckedAccessKind,
+    input: u64,
+    output: u64,
+    result_id: u32
+) -> |core|::CheckedAccessObservation {
+    let sealed: bool = match kind {
+        |core|::CheckedAccessKind::ByteRead { source } -> true,
+        |core|::CheckedAccessKind::ByteWrite { destination } -> true,
+        _ -> false
+    };
+    |core|::CheckedAccessObservation {
+        kind: kind,
+        effect_input: input,
+        effect_output: output,
+        has_ownership: false,
+        has_result: result_id != 0u32,
+        result_value_id: result_id,
+        result_is_boolean: match kind {
+            |core|::CheckedAccessKind::Unsigned64Compare -> true,
+            _ -> false
+        },
+        is_sealed_order: sealed,
+        index_value_id: 1u32,
+        length_value_id: 3u32,
+        fact_identity: 71u64,
+        compare_left_value_id: 1u32,
+        compare_right_value_id: 7u32,
+        compare_predicate: |core|::OrderComparisonPredicate::LessThan
+    }
+}
+
+public machine test_checked_byte_comparison()
+    satisfies ScopedRangesRelationsAndQueriesTests::run
+    crashes? Trap
+{
+    let whole: |core|::CheckedByteView = |core|::CheckedByteView { place: 1u32, path: 2u32, indices: 3u32 };
+    let other: |core|::CheckedByteView = |core|::CheckedByteView { place: 2u32, path: 2u32, indices: 3u32 };
+    let first: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: whole, offset: 8u32 }, 0, 1, 3u32);
+    let read: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::ByteRead { source: whole }, 1, 2, 4u32);
+    let widen: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::PureEffectChainCarrier, 2, 3, 5u32);
+    let shorter: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: other, offset: 8u32 }, 3, 4, 6u32);
+    let repeated: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::SharedByteLength { view: whole, offset: 8u32 }, 4, 5, 7u32);
+    let compare: |core|::CheckedAccessObservation = step(|core|::CheckedAccessKind::Unsigned64Compare, 5, 6, 8u32);
+    mutable steps: [|core|::CheckedAccessObservation; 5] = [first, read, widen, shorter, repeated];
+    let result: |core|::CheckedAccessResult = |core|::checked_byte_comparison(@steps[..], compare);
+    assert_true(result.decided && result.answer && result.fact_identity == 71u64 && result.next_state.length_value_id == 3u32);
+    mutable query: |core|::CheckedAccessObservation = compare;
+    query.compare_right_value_id = 6u32;
+    assert_true(!|core|::checked_byte_comparison(@steps[..], query).decided);
+    query.compare_right_value_id = 3u32;
+    assert_true(|core|::checked_byte_comparison(@steps[..], query).decided);
+    query.compare_left_value_id = 7u32;
+    query.compare_right_value_id = 1u32;
+    let reversed: |core|::CheckedAccessResult = |core|::checked_byte_comparison(@steps[..], query);
+    assert_true(reversed.decided && !reversed.answer && reversed.fact_identity == 71u64);
+    steps[1] = step(|core|::CheckedAccessKind::ByteWrite { destination: whole }, 1, 2, 0u32);
+    let store: |core|::CheckedAccessResult = |core|::checked_byte_comparison(@steps[..], compare);
+    assert_true(store.decided && store.answer && store.fact_identity == 71u64);
+    steps[1] = step(|core|::CheckedAccessKind::ByteWrite { destination: other }, 1, 2, 0u32);
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[1] = read;
+    steps[4] = step(|core|::CheckedAccessKind::SharedByteLength { view: whole, offset: 0u32 }, 4, 5, 7u32);
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    let field: |core|::CheckedByteView = |core|::CheckedByteView { place: 1u32, path: 4u32, indices: 3u32 };
+    let item: |core|::CheckedByteView = |core|::CheckedByteView { place: 1u32, path: 2u32, indices: 4u32 };
+    steps[4] = step(|core|::CheckedAccessKind::SharedByteLength { view: field, offset: 8u32 }, 4, 5, 7u32);
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[4] = step(|core|::CheckedAccessKind::SharedByteLength { view: item, offset: 8u32 }, 4, 5, 7u32);
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[4] = repeated;
+    steps[3].has_ownership = true;
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[3] = shorter;
+    steps[3].effect_input = 99u64;
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[3] = step(|core|::CheckedAccessKind::ByteRead { source: whole }, 3, 4, 6u32);
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
+    steps[3] = shorter;
+    steps[1].is_sealed_order = false;
+    assert_true(!|core|::checked_byte_comparison(@steps[..], compare).decided);
 }
 
 public machine test_comparison_facts_and_queries()

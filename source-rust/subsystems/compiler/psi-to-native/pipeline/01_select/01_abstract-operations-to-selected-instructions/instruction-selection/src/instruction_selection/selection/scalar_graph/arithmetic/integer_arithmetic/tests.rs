@@ -2432,6 +2432,96 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
     reread.blocks[0].instructions[2] = length_at(6, 1, 4);
     assert_eq!(proof(&reread), None);
 
+    // A shared observation of another slice has no effect on the first
+    // descriptor. Its length cannot replace the sealed length, even if a
+    // later read of the original descriptor is in scope.
+    let ClosedScalarType::Integer(source_type) = u8_type() else {
+        unreachable!()
+    };
+    let mut widen = inst(
+        13,
+        Some(def(13, u64_type())),
+        LegalizedScalarInstructionKind::IntegerWiden {
+            operand: value(5),
+            source_type,
+        },
+    );
+    widen.effect = EffectLink {
+        input: 3,
+        output: 4,
+    };
+    let mut distinct = reread.clone();
+    let rows = &mut distinct.blocks[0].instructions;
+    rows.truncate(2);
+    rows.extend([
+        widen,
+        length_at(14, 2, 4),
+        length_at(15, 1, 5),
+        compare(9, LessThan, index, value(15)),
+        compare(10, LessThan, index, value(14)),
+        compare(11, LessThan, index, value(12)),
+    ]);
+    let checked = analyze(&distinct, vec![sealed]);
+    let proved_less = Some((true, accepted_fact));
+    assert_eq!(checked.sealed_index_decision(value(9)), proved_less);
+    assert_eq!(checked.sealed_index_decision(value(10)), None);
+    assert_eq!(checked.sealed_index_decision(value(11)), proved_less);
+    assert_eq!(
+        analyze(&distinct, vec![order]).sealed_index_decision(value(9)),
+        None
+    );
+    let mut broken = distinct.clone();
+    broken.blocks[0].instructions[3].effect.input = 99;
+    assert_eq!(
+        analyze(&broken, vec![sealed]).sealed_index_decision(value(9)),
+        None
+    );
+    let LegalizedScalarInstructionKind::ByteSequenceLength {
+        length_byte_offset, ..
+    } = &mut distinct.blocks[0].instructions[4].kind
+    else {
+        unreachable!()
+    };
+    *length_byte_offset = 0;
+    assert_eq!(
+        analyze(&distinct, vec![sealed]).sealed_index_decision(value(9)),
+        None
+    );
+
+    // A checked store changes one byte. Its bound relates to the exact
+    // destination, even though the length is observed by a shared borrow.
+    let mut store = reread.clone();
+    let rows = &mut store.blocks[0].instructions;
+    let mut byte = inst(
+        13,
+        Some(def(13, u8_type())),
+        LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(7)),
+    );
+    byte.effect = EffectLink {
+        input: 0,
+        output: 1,
+    };
+    rows[1].kind = LegalizedScalarInstructionKind::ByteSequenceWrite {
+        destination: StructuralArgument::whole(
+            PlaceId::new(1).unwrap(),
+            StructuralAccess::MutableBorrow,
+        ),
+        indices: Vec::new(),
+        index,
+        value: value(13),
+        length: value(12),
+        obligation,
+        accepted_fact,
+    };
+    rows[1].result = None;
+    rows[2] = length_at(6, 1, 3);
+    rows.insert(0, byte);
+    assert_eq!(proof(&store), proved_less);
+    store.blocks[0].instructions[3] = length_at(6, 2, 3);
+    assert_eq!(proof(&store), None);
+    store.blocks[0].instructions[1] = length_at(12, 2, 1);
+    assert_eq!(proof(&store), None);
+
     let mut interrupted = function;
     interrupted.blocks[0]
         .instructions

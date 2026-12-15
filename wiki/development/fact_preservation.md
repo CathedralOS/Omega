@@ -20,6 +20,7 @@ This ledger records individual native code experiments. The [transport inventory
 | [12](https://github.com/CathedralOS/Omega/pull/17674) | A countdown carries a bounded word to a helper. The back edge can also replace it with 256. | Match the checked call to its legalized argument and join every incoming transfer for surviving parameters. | The bounded helper fell from 5 instructions / 14 bytes to 2 / 4. The wider and changed cases stayed at 5 / 14. | `heat_grid` returned 45. |
 | [13](https://github.com/CathedralOS/Omega/pull/17674) | The pair 9 and 255 stays inside [9, 255] under a swap. Replace 255 with 256 and odd trip counts expose bit eight. | Prove a common interval from independent arrivals and all the internal copies, then publish both results together. | The bounded helper fell from 5 instructions / 14 bytes to 2 / 4. The control stayed at 5 / 14. | `heat_grid` returned 45. |
 | [14](https://github.com/CathedralOS/Omega/pull/17674) | A write to a borrowed slice can change a byte and keep its length fixed. | Reconcile the two length reads feeding the exact subtraction in the loop rank. Change the target place and require rejection. | The original 66 encoded instructions and the entire image were unchanged. | `euclid_gcd` and `fibonacci_golden` returned 12 and 161. |
+| [15](https://github.com/CathedralOS/Omega/pull/17674) | A checked byte access establishes the index bound for that view. A prefix ending at the same index excludes it. | Preserve the seal through widening and other shared length observations. Keep the two lengths distinct even at one address. | The read helper fell from 9 instructions / 24 bytes to 5 / 15. The write helper fell from 9 / 26 to 5 / 17. Both controls kept their bytes. | `masked_pattern_search` exited zero. |
 
 ## Run 1. Guarded masks
 
@@ -33,7 +34,7 @@ This ledger records individual native code experiments. The [transport inventory
 
 - **Masks.** The selector knew both endpoints. Its old query rejected any interval extending above the mask’s first zero bit. The new query checks whether every bit in the complement is zero throughout the interval. The interval 0–512 is a counterexample to checking only the endpoints. The regression enumerates all 8,421,376 byte interval and mask combinations.
 - **Order.** Both requirements survived as exact, separate rows. The comparison query can use two rows sharing an immutable formal when the table has at most 16 pairs. The original lookup still reports a missing direct row. Tests cover all 64 combinations of possible orders against concrete triples, reverse lookups, contradictory premises and the search limit.
-- **Bounds.** The accepted seal named the index and the first length. In the trace the checked read used `ValueId(3)` for length, then the same descriptor produced `ValueId(5)`. Selection accepts a fresh ID only for an adjacent length, shared read and identical length with one effect chain and no ownership changes. It still requires the exact admitted seal. A different place, effect gap or stale seal closes the window. The deleted comparison implemented a source conditional after the read. The checked access remains.
+- **Bounds.** The accepted seal named the index and the first length. In the trace the checked read used `ValueId(3)` for length, then the same descriptor produced `ValueId(5)`. In run 4 selection accepted a fresh ID only for an adjacent length, shared read and identical length with one effect chain and no ownership changes. A different place, effect gap or stale seal ended the proof. [Run 15](fact_preservation.md#run-15-two-views-starting-at-the-same-byte) lets another shared observation intervene and still requires the exact admitted seal. The deleted comparison implemented a source conditional after the read. The checked access remains.
 - **Storage.** Two reads of offset 8 shared a pointer and carried work. The intervening store wrote offset 0. Local load elimination now transfers that work through the existing cleanup and keeps disjoint windows on the same base. A different pointer can alias. The remaining first load and self-XOR are a separate optimization opportunity.
 - **Loops.** The selected shift used an unchanged input. Baseline scalar normalization now calls the existing loop analysis for shifts and extensions. On x86-64 the shift clobbers the flags. It can cross the preheader jump only when that jump ignores them and a comparison replaces them before use. The shift and extension move above the loop without a spill. Including setup and return, the loop function fell from 45 to 35 bytes with alignment. The second loop still shifts the input on the back edge. This experiment measures scalar motion. Vectorization of a reduction needs a separate test.
 
@@ -370,9 +371,74 @@ All three validators passed on Linux, macOS and Windows for x86-64 and Arm64. We
 
 Euclid and Fibonacci then passed all three validators on Linux x86-64. Their binaries and output matched the ordinary baseline builds byte for byte. Their exit codes were 12 and 161. These checks cover compilation of the console routine. The small slice case exercises the writes directly.
 
-### Next question
+### The question for run 15
 
 Can the audit distinguish two views starting at the same byte with different lengths? Use a three-byte backing array, compare a two-byte prefix with the whole view and subtract position 1 from each length. The answers must be 1 and 2. Replacing one length with the other while retaining the exact proof must fail.
+
+## Run 15. Two views starting at the same byte
+
+### An identity check and a missed use
+
+The [fixture](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/distinct_views/main.omg) passes a two-byte prefix and the entire three-byte view to `remaining`. Subtracting position 1 from their lengths must give 1 and 2. Swapping the arguments changes the result. On [`f6e3bb851bc`](https://github.com/CathedralOS/Omega/commit/f6e3bb851bc241453096be76e1c2631ca7bd6142) these checks already passed. The [test](../../source-rust/subsystems/compiler/tests/fact_transport/tier4_corpus_and_telemetry.rs) also substitutes the length register from one subtraction into the other, without changing its position operand or proof. The verifier must report a silent substitution and still account for every input.
+
+The same views expose a separate problem. In `full_check`, a successful read at `index` proves `index < whole.length`. After widening the byte and measuring the prefix, the function compares the original index with the whole length again. In `prefix_check`, only the descriptor used in that last comparison changes. For [5, 6, 8] and index 2, the first helper returns 8 XOR 2, or 10. The second must return zero.
+
+All three native validators passed for the baseline. In the Psi dump the read used `ValueId(3)` for the length and `ValueId(1)` for the index. The conversion produced `ValueId(5)`. The prefix length was `ValueId(6)`. The final comparison used `ValueId(7)`, a fresh observation of the whole view in the first helper and of the prefix in the second. Both helpers still compared at run time. The [selector](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/scalar_graph/arithmetic/scoped_ranges/relations.rs) had required the length, read and repeated length to be adjacent.
+
+### What can change between observations
+
+A [byte write](../spec/terminal-psi/byte_views.md#values-and-observations) changes one byte and preserves the length. The second pair of helpers writes 7 to a separate mutable array, observes the length of another slice and compares the index with one of those lengths. At index 2 the write must occur in both helpers. Only `write_here` may return the other length, 2, unconditionally. `write_other` must return zero at that index.
+
+Selection checks the machine, operation, obligation, proof identity, index and original length against the seal. To use a later length it also checks that the preceding shared observation supplied this access, including the place, path and runtime index operands. The read must borrow that view for shared access. The write needs mutable access to its destination.
+
+The selector keeps the original length while tracking later shared observations of that same descriptor. Each must have the same path, indices and byte offset and yield an unsigned 64-bit value. A shared observation of a different descriptor can intervene without becoming a substitute. The sequence must stay in the same block, with continuous effect links and no ownership changes. An unknown operation or a new access ends the previous proof.
+
+The [unit test](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/scalar_graph/arithmetic/integer_arithmetic/tests.rs) now checks the original length and the fresh length independently against the same accepted proof. The original selector returned no decision for the fresh length. A different descriptor, a different offset, an interrupted effect chain or a missing seal must never provide that proof.
+
+### Effects on the executable
+
+| Linux helper | x86-64 before | x86-64 after | Arm64 before | Arm64 after |
+| --- | ---: | ---: | ---: | ---: |
+| `full_check` | 9 instructions / 24 bytes | 5 / 15 | 8 / 32 | 5 / 20 |
+| `prefix_check` | 8 / 25 | 8 / 25 | 8 / 32 | 8 / 32 |
+| `write_here` | 9 / 26 | 5 / 17 | 11 / 44 | 5 / 20 |
+| `write_other` | 9 / 25 | 9 / 25 | 10 / 40 | 10 / 40 |
+| `remaining` | 13 / 44 | 13 / 44 | 8 / 32 | 8 / 32 |
+
+All six control bodies retained their original bytes. The two shorter paths kept the requested load and store. Both dropped the second comparison and the choice of a fallback. Counts cover the whole function including both arms, with alignment padding excluded.
+
+Across Linux, Windows and macOS, x86-64 selection went from 378 instructions to 368. The optimized, framed and encoded plans went from 348 to 340. On Arm64 the respective counts went from 371 to 361 and 339 to 331. Linux images shrank from 5,672 to 5,656 bytes on x86-64 and from 5,152 to 5,104 on Arm64.
+
+Before and after the change, all three validators passed on all six targets. We executed the Linux images on native x86-64 and via QEMU on Arm64. The x86-64 tests agreed with Psi.
+
+The [prefix sweep](fact_preservation.md#replay-the-prefix-sweep) exercised 65,792 pairs of index and prefix length per Linux target before and after. The new compiler also passed the six earlier sweeps. All twelve earlier sweep binaries matched run 14 byte for byte. The seven sweeps covered 920,320 inputs per architecture and 1,840,640 input and target combinations in total.
+
+The [masked pattern search](../../samples/programs/collections/masked_pattern_search/main.omg) also uses overlapping slices and empty prefixes. Its Linux x86-64 executable retained the same bytes, exited zero and produced no output. The smaller helpers establish a code-size improvement. We did not measure an application speedup.
+
+### Compilation cost for the two views
+
+Each row summarizes six cold pairs for the unmodified fixture. We alternated which compiler ran first, starting with the baseline on CPUs 1 and 2 and the patch on CPU 1. Each cell gives medians for baseline → patch. We summed the stage times for each build before taking the combined median.
+
+| CPU affinity | Selection (ms) | Optimization (ms) | Combined (ms) | Wall time (s) | Process CPU (s) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 and 2 | 68.37 → 45.37 | 52.18 → 37.92 | 119.31 → 88.56 | 18.52 → 18.72 | 21.71 → 21.99 |
+| 1 | 37.00 → 45.19 | 31.71 → 32.61 | 68.12 → 77.01 | 20.83 → 18.67 | 20.30 → 18.10 |
+
+On two CPUs, selection and optimization together took less time in four pairs. The paired median change was −51.39 ms with the baseline first and +6.66 ms with the patch first. Product resolution, which runs before selection, moved from 11.15 to 12.02 seconds. On CPU 1 the combined stages took less time in three pairs. The paired median change was +29.17 ms with the baseline first and −8.64 ms with the patch first. Product resolution moved from 11.65 to 10.96 seconds.
+
+The Build and product frontends each recorded a miss and no restore for every build. All 24 programs exited zero and matched the corresponding validated executable byte for byte. The sign of the change depended on build order and CPU affinity. Neither experiment gives a stable estimate of the compilation cost.
+
+### The Omega package
+
+The [Omega comparison package](../../source/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scoped_ranges_relations_and_queries/scoped_ranges_relations_and_queries.omg) already carried the original index, length and proof identity through scalar steps. It had no representation for a later observation of the same length. The package now takes explicit view identities for the place, path and runtime index list, with the byte offset on each length observation. These identify the view inside one machine. A shared address cannot establish that two lengths are equal.
+
+The Rust selector collects the matching SSA values during a block walk. The Omega query follows the same effect chain for one comparison, so it need only normalize its two operands. It returns the original identity and length. The [test](../../source/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scoped_ranges_relations_and_queries/scoped_ranges_relations_and_queries_test.omg) checks both operand orders and varies one premise at a time.
+
+All three registered tests in this package and the five in [scoped_ranges](../../source/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scoped_ranges/build.omg) passed on Linux x86-64 with the same results in native execution and Psi. The new test supplies its own observations. The CLI rejected a separate request for `TargetOperationCorrespondence` on the source package because it produces no target operations. The six-target checks above apply to the executable fixture. Compiling the package with the Rust compiler cannot establish agreement with a self-hosted compiler.
+
+### Next question
+
+An intervening access ends the current proof. What survives if two independent shared byte reads have separate seals and the later comparison needs the first one? Pass the same index into both reads, then change just the second index. Check which seal justified the comparison, including the operation and obligation. A shorter helper alone would miss a substituted identity.
 
 ## Live fact accounting
 
@@ -396,20 +462,34 @@ These counts come from the Linux x86-64 [fact transport tests](../../source-rust
 | `carried_range` | 47 | 0 | 32 | 0 | 79 |
 | `rotating_range` | 41 | 0 | 27 | 0 | 68 |
 | `view_extent` | 29 | 0 | 21 | 0 | 50 |
-| **Total** | **869** | **37** | **880** | **0** | **1,786** |
+| `distinct_views` | 39 | 0 | 39 | 0 | 78 |
+| **Total** | **908** | **37** | **919** | **0** | **1,864** |
 
-The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These fourteen workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
+The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These fifteen workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
 timeout 2400 mbx test --locked -p compiler --test fact_transport -- --nocapture --test-threads=2 </dev/null
 ```
 
-The live native tests require complete accounting even in a normal test run. The separate comparison with the Omega-written compiler left ten seals unresolved during runs 13 and 14 because no self-hosted binary was available. For the additional cross-compiler check, set `OMEGA_SELF_HOST_BIN` to a built Omega-written compiler and `OMEGA_FACT_TRANSPORT_STRICT=1`. The differential compares individual seal fingerprints with multiplicity and checks that the self-host rejects a tampered artifact.
+The live native tests require complete accounting even in a normal test run. The separate comparison with the Omega-written compiler left ten seals unresolved during runs 13–15 because no self-hosted binary was available. For the additional cross-compiler check, set `OMEGA_SELF_HOST_BIN` to a built Omega-written compiler and `OMEGA_FACT_TRANSPORT_STRICT=1`. Export both variables before running the suite. The differential compares individual seal fingerprints with multiplicity.
+
+### Why ten seals remain unresolved
+
+The [differential test](../../source-rust/subsystems/compiler/tests/fact_transport/tier4_corpus_and_telemetry.rs) needs the Omega-written compiler to inspect Rust output, reject a damaged artifact and independently emit Psi from [the floor manifest](../../tools/bench/workloads/floor/build.omg). The manifest has an explicit `build` machine. In this checkout [`plan_target`](../../source/application/commands/build_command.omg) prepares that machine and returns false because execution is unavailable. [The command driver](../../source/application/commands/compile.omg) stops before `save_portable` if any target fails. [Upstream at `fec45439824`](https://github.com/CathedralOS/Omega/blob/fec4543982448fb58074bd2cf14e0adc76ddfeec/source/application/commands/build_command.omg#L617-L621) also stops at this point.
+
+This is a source inspection. No Omega-written executable was supplied to the test. When a compiler with Build execution is available, use the exact manifest and a fresh output path. Compiling `main.omg` on its own would change the program being measured.
+
+```sh
+out=$(mktemp -d)
+timeout 240 "$OMEGA_SELF_HOST_BIN" --emit-psi "$out/floor.psi" --target linux_x86_64 tools/bench/workloads/floor/build.omg </dev/null &&
+    test -s "$out/floor.psi" &&
+    OMEGA_FACT_TRANSPORT_STRICT=1 timeout 1200 mbx test --locked -p compiler --test fact_transport tier4_rust_vs_omega_self_host_differential -- --nocapture </dev/null
+```
 
 ## Reproduction
 
-From a clean worker, set `case_name=range_sweep` for the first run, `case_name=fact_probes` for runs 2–6, `case_name=returned_range` for run 7, `case_name=private_range` for run 8, `case_name=forwarded_range` for run 9, `case_name=guarded_argument` for run 10, `case_name=mixed_argument` for run 11, `case_name=carried_range` for run 12, `case_name=rotating_range` for run 13 or `case_name=view_extent` for run 14. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
+From a clean worker, set `case_name=range_sweep` for the first run, `case_name=fact_probes` for runs 2–6, `case_name=returned_range` for run 7, `case_name=private_range` for run 8, `case_name=forwarded_range` for run 9, `case_name=guarded_argument` for run 10, `case_name=mixed_argument` for run 11, `case_name=carried_range` for run 12, `case_name=rotating_range` for run 13, `case_name=view_extent` for run 14 or `case_name=distinct_views` for run 15. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
@@ -521,3 +601,36 @@ Replace the `let same` statement inside `visit` with these two statements. Keep 
             && wide(256, word, salt, left) == expected(salt, even)
             && wide(word, 256, salt, left) == expected(salt, !even);
 ```
+
+### Replay the prefix sweep
+
+In a temporary copy of `distinct_views`, keep `check` and its helpers. Replace the entry with a call to `check()`, create two 256-byte arrays and pass them as a shared and a mutable slice to `visit` with trial 65,791. Byte `i` in the first array is `255 - i`. Fill the second with zeros. Reuse `finish`, `done` and `wrong` from the countdown sweep.
+
+```omega
+    machine visit(bytes: @[u8], dest: @mutable [u8], trial: u64)
+        crashes? Trap
+        requires bytes.length == 256 && dest.length == 256 && trial <= 65791
+        terminates by trial
+    {
+        let size: u64 = trial >> 8;
+        let index: u64 = trial & 255;
+        let prefix: @[u8] = @bytes[..size];
+        let expected: u64 = (index ^ 255) ^ size;
+        let full: u64 = full_check(bytes, prefix, index);
+        let short: u64 = prefix_check(bytes, prefix, index);
+        dest[index] = 5;
+        let here: u64 = write_here(@mutable dest[..], prefix, index);
+        let touched: bool = dest[index] == 7;
+        dest[index] = 5;
+        let other: u64 = write_other(@mutable dest[..], prefix, index);
+        let ok: bool = full == expected && here == size && touched && dest[index] == 7
+            && ((index < size && short == expected && other == size)
+            || (index >= size && short == 0 && other == 0));
+        transition ok && trial > 0 {
+            true -> visit(bytes, dest, trial - 1),
+            false -> finish(ok)
+        }
+    }
+```
+
+The expected byte comes directly from the index. The two resets to 5 ensure one successful store cannot hide a missing store in the other helper. There are 257 prefix lengths and 256 valid indices in the whole view. Each combination calls all four helpers. Use the published entry to execute the loop, check for exit zero with empty output, and keep the original fixture for timing and code size.

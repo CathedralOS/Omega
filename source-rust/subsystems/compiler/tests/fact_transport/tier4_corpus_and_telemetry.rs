@@ -379,6 +379,108 @@ fn tier4_native_fact_transport_view_extent() {
 }
 
 #[test]
+fn tier4_native_fact_transport_distinct_views() {
+    let (bundle, retained) =
+        verify_live_workload("distinct_views", &fact_probe_manifest("distinct_views"));
+    let module = bundle.psi.semantic_module();
+    let machine = |name: &str| {
+        module
+            .machines
+            .iter()
+            .find(|m| machine_has_name(module, m, name))
+            .unwrap_or_else(|| panic!("missing {name}"))
+            .id
+    };
+    let root = retained.archive.root().expect("retained views");
+    let current = root.target_operations.target_for_correspondence();
+    let audit = |plan| {
+        published_object_verification::fact_transport::audit_fact_transport_snapshot(
+            current.lowering_facts().module(),
+            current.optimized().plan(),
+            current.execution_plan().plan(),
+            plan,
+            true,
+        )
+    };
+    // The two exact subtractions share a position, but read different
+    // descriptor lengths. Replace only one input, leaving both proofs intact.
+    let original = audit(root.selection.selected.as_ref());
+    assert_eq!(original.silent_substitution_count(), 0, "{original:?}");
+    let mut selected = (*root.selection.selected).clone();
+    {
+        let remaining = selected
+            .functions
+            .iter_mut()
+            .find(|f| f.machine == machine("remaining"))
+            .unwrap();
+        let mut differences = remaining
+            .blocks
+            .iter_mut()
+            .flat_map(|b| &mut b.instructions)
+            .filter(|i| !i.provenance.obligations.is_empty() && i.vreg_uses().count() == 2);
+        let first = differences.next().expect("first subtraction");
+        let second = differences.next().expect("second subtraction");
+        assert!(differences.next().is_none());
+        let prefix = first.vreg_uses().next().unwrap();
+        let whole = second.vreg_uses().next().unwrap();
+        assert_ne!(prefix, whole);
+        assert_eq!(first.vreg_uses().nth(1), second.vreg_uses().nth(1));
+        second
+            .operands
+            .iter_mut()
+            .find(|op| op.access.reads())
+            .unwrap()
+            .virtual_register = prefix;
+    }
+    let rejected = audit(&selected);
+    assert!(rejected.silent_substitution_count() > 0, "{rejected:?}");
+    assert!(rejected.denominators_conserved());
+
+    let arm = emit_retained_native_body_for_audit(
+        bundle.psi.clone(),
+        TargetProfile::LinuxArm64,
+        &OptimizationSelections::default(),
+    );
+    for body in [&retained, &arm] {
+        let selection = &body.archive.root().unwrap().selection;
+        for plan in [
+            &selection.after_addressing,
+            &selection.after_structural,
+            &selection.optimized,
+        ] {
+            let work = |name| {
+                plan.function(machine(name))
+                    .unwrap()
+                    .blocks
+                    .iter()
+                    .map(|block| block.instructions.len() + 1)
+                    .sum::<usize>()
+            };
+            for (same, other) in [
+                ("full_check", "prefix_check"),
+                ("write_here", "write_other"),
+            ] {
+                let bounded = work(same);
+                let control = work(other);
+                assert!(
+                    bounded < control,
+                    "{:?}: {same}={bounded}, {other}={control}",
+                    plan.target
+                );
+            }
+        }
+    }
+    let result = run_psi_artifact(&bundle.psi, false).expect("run distinct views");
+    assert_eq!(result.0, 0);
+    assert!(result.1.is_empty() && result.2.is_empty());
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    assert_eq!(
+        crate::harness::run_native_executable(&bundle.native_bytes),
+        result
+    );
+}
+
+#[test]
 fn tier4_native_fact_transport_mixed_argument() {
     check_private_probes(
         "mixed_argument",
