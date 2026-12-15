@@ -274,7 +274,7 @@ machine try_cancel_rr_chain(
                         lhs: r_a,
                         rhs: 0u64
                     },
-                // (a + b) - b -> a ; (a + b) - a -> b
+                // (a + b) - b -> a ; (a + b) - a -> b ; (a - b) - a -> -b
                 inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && lhs_rr && l_op == |selected_ir|::SEL_OP_ADD_RR && l_b == rhs ->
                     RrCancelResult {
                         matched: true,
@@ -286,6 +286,13 @@ machine try_cancel_rr_chain(
                     RrCancelResult {
                         matched: true,
                         opcode: |selected_ir|::SEL_OP_COPY_I64,
+                        lhs: l_b,
+                        rhs: 0u64
+                    },
+                inst.opcode == |selected_ir|::SEL_OP_SUB_RR && is_wrapping && lhs_rr && l_op == |selected_ir|::SEL_OP_SUB_RR && l_a == rhs ->
+                    RrCancelResult {
+                        matched: true,
+                        opcode: |selected_ir|::SEL_OP_NEG,
                         lhs: l_b,
                         rhs: 0u64
                     },
@@ -1752,7 +1759,7 @@ machine try_fold_constant_or_self_cancel(
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
         op == |selected_ir|::SEL_OP_AND_RR && ((inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_right_vreg] == inst.source_left_vreg) || (inst.source_left_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_left_vreg] == inst.source_right_vreg)) ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
-        (op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR) && ((inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_right_vreg] == inst.source_left_vreg) || (inst.source_left_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_left_vreg] == inst.source_right_vreg)) ->
+        (op == |selected_ir|::SEL_OP_OR_RR || op == |selected_ir|::SEL_OP_XOR_RR || (op == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING)) && ((inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_right_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_right_vreg] == inst.source_left_vreg) || (inst.source_left_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_left_vreg] && constants.imm_def_opcode[inst.source_left_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[inst.source_left_vreg] == ALL_ONES_U64 && constants.imm_def_src[inst.source_left_vreg] == inst.source_right_vreg)) ->
             ConstantFoldOutcome { kind: 1u8, value: ALL_ONES_U64, copy_src: 0u64 },
         _ -> none_res
     }
@@ -2413,6 +2420,14 @@ machine rewrite_block_instructions_loop(
                                             program.instructions[cursor].source_right_vreg = 0u64;
                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                         },
+                                        inst.opcode == |selected_ir|::SEL_OP_SUB_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_left_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_left_vreg] && constants.values[inst.source_left_vreg] == ALL_ONES_U64 -> {
+                                            // `-1 -% x == ~x` -> single `MVN`/`NOT` (`XOR_RI(x, !0)`).
+                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_XOR_RI;
+                                            program.instructions[cursor].source_left_vreg = inst.source_right_vreg;
+                                            program.instructions[cursor].source_right_vreg = 0u64;
+                                            program.instructions[cursor].immediate_value = ALL_ONES_U64;
+                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                        },
                                         inst.opcode == |selected_ir|::SEL_OP_ADD_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING && inst.source_right_vreg < MAX_REWRITE_VREGS && constants.has_imm_def[inst.source_right_vreg] && constants.imm_def_opcode[inst.source_right_vreg] == |selected_ir|::SEL_OP_NEG -> {
                                             let neg_src: u64 = constants.imm_def_src[inst.source_right_vreg];
                                             match neg_src == inst.source_left_vreg {
@@ -2740,13 +2755,9 @@ machine rewrite_block_instructions_loop(
                                         true -> cur_inst.source_left_vreg,
                                         false -> cur_inst.source_right_vreg
                                     };
-                                    let imm_val: u64 = match rhs_const && cur_inst.source_right_vreg < MAX_REWRITE_VREGS {
+                                    let imm_val: u64 = match rhs_const {
                                         true -> constants.values[cur_inst.source_right_vreg],
-                                        false ->
-                                            match cur_inst.source_left_vreg < MAX_REWRITE_VREGS {
-                                                true -> constants.values[cur_inst.source_left_vreg],
-                                                false -> 0u64
-                                            }
+                                        false -> constants.values[cur_inst.source_left_vreg]
                                     };
                                     match cur_inst.opcode == |selected_ir|::SEL_OP_AND_RR && (imm_val == 255u64 || imm_val == 65535u64 || imm_val == 4294967295u64) {
                                         true -> {
