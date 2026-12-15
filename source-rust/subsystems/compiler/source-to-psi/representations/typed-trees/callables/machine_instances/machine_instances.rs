@@ -83,7 +83,9 @@ impl MachineInstantiation<'_> {
         let (Some(mapping), None) = (selected.next(), selected.next()) else {
             return Err("executable application has no unique entry correspondence");
         };
-        if !instance_states.iter().any(|state| state.symbol == entry)
+        if !entry.is_valid()
+            || !mapping.template.is_valid()
+            || !instance_states.iter().any(|state| state.symbol == entry)
             || !source_states
                 .iter()
                 .any(|state| state.symbol == mapping.template)
@@ -584,16 +586,14 @@ impl TypedTrees {
         &self,
         mut owner: SymbolHandle,
     ) -> Result<Vec<EnclosingInvocationFrame<'_>>, &'static str> {
-        let mut frames = Vec::new();
-        let mut visited = Vec::new();
+        let mut frames: Vec<EnclosingInvocationFrame<'_>> = Vec::new();
         while owner.is_valid() {
-            if visited.contains(&owner) {
+            if frames.iter().any(|frame| frame.instance == owner) {
                 return Err("enclosing invocation applications contain a cycle");
             }
             let Some(receipt) = self.machine_instantiation(owner)? else {
                 break;
             };
-            visited.push(owner);
             let frame = self.invocation_frame(receipt)?;
             let source = self.static_machine_application(frame.application);
             frames.push(frame);
@@ -753,14 +753,12 @@ impl TypedTrees {
         template: SymbolHandle,
     ) -> Option<Vec<MachineInstantiation<'_>>> {
         let mut current = instance;
-        let mut visited = Vec::new();
-        let mut path = Vec::new();
+        let mut path: Vec<MachineInstantiation<'_>> = Vec::new();
         while current != template {
-            if !current.is_valid() || visited.contains(&current) {
+            if !current.is_valid() || path.iter().any(|receipt| receipt.instance() == current) {
                 return None;
             }
             let receipt = self.machine_instantiation(current).ok()??;
-            visited.push(current);
             current = receipt.template();
             path.push(receipt);
         }
@@ -797,17 +795,33 @@ impl TypedTrees {
         source_state: SymbolHandle,
         instance_state: SymbolHandle,
     ) -> bool {
-        let Some(path) = self.machine_instantiation_path(instance, template) else {
+        if !instance.is_valid()
+            || !template.is_valid()
+            || !source_state.is_valid()
+            || !instance_state.is_valid()
+        {
             return false;
-        };
-        let mut current = instance_state;
-        for receipt in path {
-            let Ok(template) = receipt.entry_template(self, current) else {
+        }
+        // Each successful entry lookup resolves a machine and its unique
+        // receipt. A longer path would repeat a machine and never reach the target.
+        let mut remaining = self.machines().len();
+        let mut machine = instance;
+        let mut state = instance_state;
+        while machine != template {
+            if remaining == 0 {
+                return false;
+            }
+            let Ok(Some(receipt)) = self.machine_instantiation(machine) else {
                 return false;
             };
-            current = template;
+            let Ok(mapped) = receipt.entry_template(self, state) else {
+                return false;
+            };
+            machine = receipt.template();
+            state = mapped;
+            remaining -= 1;
         }
-        current == source_state
+        state == source_state
     }
 }
 
@@ -936,6 +950,212 @@ mod tests {
     use crate::source_state::machine::Machine;
     use crate::source_symbols::SymbolTableBuilder;
     use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn entry_template_checks_each_receipt_and_state_generation() {
+        use crate::source_state::{CapturedMachineState, state::State};
+        let mut symbols = SymbolTableBuilder::default();
+        let mut declare = |name| {
+            let machine = symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static(name));
+            let states = symbols.insert_children(
+                machine,
+                [
+                    (SymbolKind::State, SymbolNameRef::Static("start")),
+                    (SymbolKind::State, SymbolNameRef::Static("finish")),
+                ],
+            );
+            (machine, [states.start(), states.handle_at(1)])
+        };
+        let (source, source_states) = declare("prepare");
+        let (middle, middle_states) = declare("prepare_values");
+        let (copy, copy_states) = declare("prepare_bytes");
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        for (symbol, states) in [
+            (source, source_states),
+            (middle, middle_states),
+            (copy, copy_states),
+        ] {
+            let states = program
+                .machine_states
+                .insert_many(states.map(|symbol| State {
+                    symbol,
+                    ..Default::default()
+                }));
+            program.push_machine(Machine {
+                symbol,
+                states,
+                ..Default::default()
+            });
+        }
+        let mapping = |template, instance| CapturedMachineState { template, instance };
+        let add_receipt =
+            |program: &mut TypedTrees, template, instance, rows: [CapturedMachineState; 2]| {
+                let states = program.captured_machine_states.insert_many(rows);
+                program.machine_specializations.push(MachineSpecialization {
+                    template,
+                    instance,
+                    states,
+                    ..Default::default()
+                });
+            };
+        add_receipt(
+            &mut program,
+            source,
+            middle,
+            [
+                mapping(source_states[1], middle_states[0]),
+                mapping(source_states[0], middle_states[1]),
+            ],
+        );
+        add_receipt(
+            &mut program,
+            middle,
+            copy,
+            [
+                mapping(middle_states[1], copy_states[1]),
+                mapping(middle_states[0], copy_states[0]),
+            ],
+        );
+        let matches = |program: &TypedTrees, state| {
+            program.instantiated_machine_state_matches(copy, source, source_states[1], state)
+        };
+        assert!(matches(&program, copy_states[0]));
+        assert!(!matches(&program, copy_states[1]));
+        let stale = SymbolHandle::from_parts(
+            copy_states[0].arena_index(),
+            copy_states[0].generation() + 1,
+        );
+        assert!(!matches(&program, stale));
+        assert!(!program.instantiated_machine_state_matches(
+            source,
+            source,
+            Default::default(),
+            Default::default()
+        ));
+
+        let original = program.machine_specializations[0].states;
+        for (broken, expected_error) in [
+            (
+                [
+                    mapping(source_states[0], middle_states[0]),
+                    mapping(source_states[1], middle_states[0]),
+                ],
+                "executable application has no unique entry correspondence",
+            ),
+            (
+                [
+                    mapping(copy_states[0], middle_states[0]),
+                    mapping(source_states[0], middle_states[1]),
+                ],
+                "executable application entry belongs to another template",
+            ),
+        ] {
+            let states = program.captured_machine_states.insert_many(broken);
+            program
+                .machine_specializations
+                .edit(|rows| rows[0].states = states);
+            let receipt = MachineInstantiation::Specialization(&program.machine_specializations[0]);
+            assert_eq!(
+                receipt.entry_template(&program, middle_states[0]),
+                Err(expected_error)
+            );
+            assert!(!matches(&program, copy_states[0]));
+        }
+        program
+            .machine_specializations
+            .edit(|rows| rows[0].states = original);
+        add_receipt(
+            &mut program,
+            copy,
+            source,
+            [
+                mapping(copy_states[0], source_states[0]),
+                mapping(copy_states[1], source_states[1]),
+            ],
+        );
+        let unreachable = SymbolHandle::from_parts(500, 1);
+        assert!(!program.instantiated_machine_state_matches(
+            copy,
+            unreachable,
+            source_states[1],
+            copy_states[0]
+        ));
+        assert!(
+            program
+                .machine_instantiation_path(copy, unreachable)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn enclosing_frames_distinguish_missing_and_ambiguous_receipts() {
+        let mut symbols = SymbolTableBuilder::default();
+        let mut declare =
+            |name| symbols.insert_root(SymbolKind::Machine, SymbolNameRef::Static(name));
+        let template = declare("prepare");
+        let middle = declare("prepare_values");
+        let instance = declare("prepare_bytes");
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        for symbol in [template, middle, instance] {
+            program.push_machine(Machine {
+                symbol,
+                ..Default::default()
+            });
+        }
+        let mut retain =
+            |instance| {
+                let binding_application = program
+                    .expression_table
+                    .retain_static_machine_application(template, Default::default(), &[]);
+                let application = program
+                    .expression_table
+                    .static_machine_application_mut(binding_application);
+                application.lexical_owner = middle;
+                application.binding_declaration = template;
+                program.machine_specializations.push(MachineSpecialization {
+                    instance,
+                    template,
+                    binding_application,
+                    ..Default::default()
+                });
+                binding_application
+            };
+        retain(instance);
+        let terminal = retain(middle);
+        assert!(
+            program
+                .enclosing_invocation_frames(template)
+                .unwrap()
+                .is_empty()
+        );
+        let frames = program.enclosing_invocation_frames(instance).unwrap();
+        assert!(
+            frames
+                .iter()
+                .map(|frame| frame.instance)
+                .eq([instance, middle])
+        );
+        program
+            .expression_table
+            .static_machine_application_mut(terminal)
+            .lexical_owner = instance;
+        assert_eq!(
+            program.enclosing_invocation_frames(instance).err(),
+            Some("enclosing invocation applications contain a cycle")
+        );
+        let duplicate = program.machine_specializations[1].clone();
+        program.machine_specializations.push(duplicate);
+        assert_eq!(
+            program.enclosing_invocation_frames(instance).err(),
+            Some("callable has multiple capture or specialization receipts")
+        );
+    }
 
     #[test]
     fn specialization_binding_follows_the_templates_lexical_inheritance_path() {

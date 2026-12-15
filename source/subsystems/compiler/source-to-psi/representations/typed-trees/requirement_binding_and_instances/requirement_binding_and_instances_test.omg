@@ -108,24 +108,120 @@ public machine test_specialization_binding_follows_the_templates_lexical_inherit
     require_true(!|storage|::sym_handle_is_valid_shape(invalid));
 }
 
+machine symbol(
+    index: u32
+) -> |storage|::SymbolHandle {
+    |storage|::SymbolHandle { arena_index: index, generation: 7u32 }
+}
+
+machine pair(
+    start: u32
+) -> |mim|::StateSpan {
+    |mim|::StateSpan { start: start, count: 2u32 }
+}
+
+public machine test_entry_template_checks_each_receipt_and_state_generation()
+    satisfies RequirementBindingAndInstancesTests::run
+    crashes? Trap
+{
+    let source: |storage|::SymbolHandle = symbol(10u32);
+    let middle: |storage|::SymbolHandle = symbol(20u32);
+    let instance: |storage|::SymbolHandle = symbol(30u32);
+    let entry: |storage|::SymbolHandle = symbol(301u32);
+    let target: |storage|::SymbolHandle = symbol(102u32);
+    let stale: |storage|::SymbolHandle = |storage|::SymbolHandle { arena_index: 301u32, generation: 6u32 };
+    let states: [|storage|::SymbolHandle; 6] = [
+        symbol(101u32),
+        target,
+        symbol(201u32),
+        symbol(202u32),
+        entry,
+        symbol(302u32)
+    ];
+    let receipts: [|mim|::InstantiationReceipt; 3] = [
+        |mim|::InstantiationReceipt {
+            instance: middle,
+            template: source,
+            source_states: pair(1u32),
+            instance_states: pair(3u32),
+            correspondence: pair(1u32),
+            ..
+        },
+        |mim|::InstantiationReceipt {
+            instance: instance,
+            template: middle,
+            source_states: pair(3u32),
+            instance_states: pair(5u32),
+            correspondence: pair(3u32),
+            ..
+        },
+        |mim|::InstantiationReceipt {
+            instance: source,
+            template: instance,
+            source_states: pair(5u32),
+            instance_states: pair(1u32),
+            correspondence: pair(5u32),
+            ..
+        }
+    ];
+    mutable mappings: [|mim|::CapturedMachineState; 6] = [
+        |mim|::CapturedMachineState { template: target, instance: states[2] },
+        |mim|::CapturedMachineState { template: states[0], instance: states[3] },
+        |mim|::CapturedMachineState { template: states[3], instance: states[5] },
+        |mim|::CapturedMachineState { template: states[2], instance: entry },
+        |mim|::CapturedMachineState { template: entry, instance: states[0] },
+        |mim|::CapturedMachineState { template: states[5], instance: target }
+    ];
+    let resolved: |mim|::EntryTemplateResult = |mim|::entry_template(@mappings[..2], @states[..2], @states[2..4], states[2]);
+    require_true(resolved.status == |mim|::ENTRY_OK && resolved.template_state.arena_index == 102u32 && resolved.template_state.generation == 7u32);
+    let incomplete: |mim|::EntryTemplateResult = |mim|::entry_template(@mappings[..1], @states[..2], @states[2..4], states[2]);
+    require_true(incomplete.status == |mim|::ENTRY_ERR_INCOMPLETE);
+    require_true(|mim|::instantiated_machine_state_matches(@receipts[..2], @states[..], @mappings[..4], instance, source, target, entry));
+    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..2], @states[..], @mappings[..4], instance, source, states[0], entry));
+    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..2], @states[..], @mappings[..4], instance, source, target, stale));
+    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..2], @states[..], @mappings[..3], instance, source, target, entry));
+    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..], @states[..], @mappings[..], instance, symbol(40u32), target, entry));
+    let invalid: |storage|::SymbolHandle = |storage|::sym_handle_invalid();
+    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..0], @states[..], @mappings[..], source, source, invalid, invalid));
+
+    mappings[0] = |mim|::CapturedMachineState { template: entry, instance: states[2] };
+    let foreign: |mim|::EntryTemplateResult = |mim|::entry_template(@mappings[..2], @states[..2], @states[2..4], states[2]);
+    require_true(foreign.status == |mim|::ENTRY_ERR_FOREIGN_STATE && !|storage|::sym_handle_is_valid_shape(foreign.template_state));
+    require_true(!|mim|::instantiated_machine_state_matches(@receipts[..2], @states[..], @mappings[..4], instance, source, entry, entry));
+    mappings[1] = |mim|::CapturedMachineState { template: target, instance: states[2] };
+    let duplicate: |mim|::EntryTemplateResult = |mim|::entry_template(@mappings[..2], @states[..2], @states[2..4], states[2]);
+    require_true(duplicate.status == |mim|::ENTRY_ERR_NOT_UNIQUE);
+}
+
+public machine test_enclosing_frames_distinguish_missing_and_ambiguous_receipts()
+    satisfies RequirementBindingAndInstancesTests::run
+    crashes? Trap
+{
+    let middle: |storage|::SymbolHandle = symbol(20u32);
+    let instance: |storage|::SymbolHandle = symbol(30u32);
+    mutable receipts: [|mim|::InstantiationReceipt; 3] = [
+        |mim|::InstantiationReceipt { instance: instance, lexical_owner: middle, .. },
+        |mim|::InstantiationReceipt { instance: middle, lexical_owner: middle, .. },
+        |mim|::InstantiationReceipt { instance: middle, lexical_owner: instance, .. }
+    ];
+    mutable owners: [|storage|::SymbolHandle; 2];
+    let chain: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..2], instance, @mutable owners[..]);
+    require_true(chain.status == |mim|::FRAMES_OK && chain.count == 2u64 && owners[0].arena_index == 30u32 && owners[1].arena_index == 20u32);
+    let absent: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..], symbol(99u32), @mutable owners[..0]);
+    require_true(absent.status == |mim|::FRAMES_OK && absent.count == 0u64);
+    let short: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..2], instance, @mutable owners[..1]);
+    require_true(short.status == |mim|::FRAMES_OUTPUT_TOO_SMALL && short.count == 0u64);
+    let duplicate: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..], instance, @mutable owners[..]);
+    require_true(duplicate.status == |mim|::FRAMES_AMBIGUOUS && duplicate.count == 0u64);
+    receipts[1] = |mim|::InstantiationReceipt { instance: middle, lexical_owner: instance, .. };
+    let cyclic: |mim|::FrameWalkResult = |mim|::enclosing_invocation_frames(@receipts[..2], instance, @mutable owners[..]);
+    require_true(cyclic.status == |mim|::FRAMES_CYCLE && cyclic.count == 0u64);
+}
+
 public machine test_machine_instance_matching()
     satisfies RequirementBindingAndInstancesTests::run
     crashes? Trap
 {
-    // Entry correspondence resolves unique template state and rejects incomplete/duplicate rows.
-    let rows: [|mim|::StateCorrespondenceRow; 2] = [
-        |mim|::StateCorrespondenceRow { template_state: 10u64, instance_state: 100u64 },
-        |mim|::StateCorrespondenceRow { template_state: 20u64, instance_state: 200u64 }
-    ];
-    let src_states: [u64; 2] = [10u64, 20u64];
-    let inst_states: [u64; 2] = [100u64, 200u64];
-    let e_ok: |mim|::EntryTemplateResult = |mim|::resolve_entry_template(@rows[..], @src_states[..], @inst_states[..], 200u64);
-    require_true(e_ok.status == |mim|::ENTRY_OK && e_ok.template_state == 20u64);
-
-    let bad_src: [u64; 2] = [10u64, 99u64];
-    let e_foreign: |mim|::EntryTemplateResult = |mim|::resolve_entry_template(@rows[..], @bad_src[..], @inst_states[..], 200u64);
-    require_true(e_foreign.status == |mim|::ENTRY_ERR_FOREIGN_STATE);
-
     // Parameter kind vs binding value compatibility.
     require_true(|mim|::binding_matches_parameter_kind(|mim|::PARAM_TYPE, |mim|::BIND_TYPE));
     require_true(|mim|::binding_matches_parameter_kind(|mim|::PARAM_VALUE, |mim|::BIND_CONST));
