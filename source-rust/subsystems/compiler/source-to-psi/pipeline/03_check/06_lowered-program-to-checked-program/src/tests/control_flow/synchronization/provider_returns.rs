@@ -212,6 +212,44 @@ machine arm_entry() crashes? Trap {
 "#;
     assert_eq!(selected(target_body), None);
 
+    // A portable choice can be inspected before selection. It grants no
+    // authority to execute synchronous reentry or omit a candidate.
+    let crate::RouteVerdict::Accepted(accepted) = judge_build_published(
+        target_body,
+        &[],
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .unwrap() else {
+        panic!("expected checked provider choices")
+    };
+    let artifact = accepted.publish().unwrap().artifact;
+    let module = artifact.semantic_module();
+    assert!(matches!(
+        terminal_codec::first_unreviewed_row(module, module.entry),
+        Some((_, 38))
+    ));
+    assert!(matches!(
+        terminal_codec::first_unreviewed_publication_row(module, module.entry),
+        Some((_, 38))
+    ));
+    let outer = module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .find(|requirement| !requirement.published_synchronous_entries.is_empty())
+        .unwrap();
+    let mut unresolved = module.clone();
+    unresolved
+        .interfaces
+        .provider_candidates
+        .retain(|candidate| candidate.boundary == outer.id);
+    assert!(!unresolved.interfaces.provider_candidates.is_empty());
+    assert!(
+        terminal_codec::admit_psi_publication(&unresolved)
+            .unwrap_err()
+            .contains("tag 38")
+    );
+
     // Plain AtomicU32 without a resident domain behaves identically.
     let plain = "data Cell { value: AtomicU32; }
 machine mutate(cell: @Cell, mask: u32) -> u32 {
