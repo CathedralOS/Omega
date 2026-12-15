@@ -163,9 +163,9 @@ public machine reach_build(
     boundaries: @[u64],
     callbacks: @[ReachedCallback]
 ) -> bool {
-    reach_init(r);
     match machines.length <= REACH_MAX_MACHINES && boundaries.length <= REACH_MAX_BOUNDARIES && callbacks.length <= REACH_MAX_CALLBACKS {
         true -> {
+            reach_init(r);
             copy_u64(@mutable r.machines, machines, 0u64);
             r.machine_count = machines.length;
             sort_u64(@mutable r.machines, machines.length);
@@ -214,12 +214,74 @@ public machine reach_build(
     }
 }
 
+machine is_non_decreasing_u64_arr(
+    arr: @[u64; 128],
+    n: u64
+) -> bool
+    requires n <= 128u64
+{
+    match n <= 1u64 {
+        true -> true,
+        _ -> step(arr, n, 1u64)
+    }
+
+    machine step(
+        arr: @[u64; 128],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires n <= 128u64 && idx >= 1u64 && idx <= n
+        terminates by n - idx
+    {
+        transition idx < n {
+            false -> true,
+            true ->
+                match arr[idx] < arr[idx - 1u64] {
+                    true -> false,
+                    _ -> step(arr, n, idx + 1u64)
+                }
+        }
+    }
+}
+
+machine linear_contains_u64_arr(
+    arr: @[u64; 128],
+    n: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires n <= 128u64 && idx <= n
+    terminates by n - idx
+{
+    transition idx < n {
+        false -> false,
+        true ->
+            match arr[idx] == target {
+                true -> true,
+                _ -> linear_contains_u64_arr(arr, n, target, idx + 1u64)
+            }
+    }
+}
+
+machine contains_u64_checked(
+    arr: @[u64; 128],
+    n: u64,
+    target: u64
+) -> bool
+    requires n <= 128u64
+{
+    match is_non_decreasing_u64_arr(arr, n) {
+        true -> binary_search_u64(arr, n, target),
+        _ -> linear_contains_u64_arr(arr, n, target, 0u64)
+    }
+}
+
 public machine reach_contains_machine(
     r: @ExecutionReach,
     machine_id: u64
 ) -> bool {
     match r.machine_count <= REACH_MAX_MACHINES {
-        true -> binary_search_u64(@r.machines, r.machine_count, machine_id),
+        true -> contains_u64_checked(@r.machines, r.machine_count, machine_id),
         _ -> false
     }
 }
@@ -229,7 +291,7 @@ public machine reach_contains_boundary(
     boundary_id: u64
 ) -> bool {
     match r.boundary_count <= REACH_MAX_BOUNDARIES {
-        true -> binary_search_u64(@r.boundaries, r.boundary_count, boundary_id),
+        true -> contains_u64_checked(@r.boundaries, r.boundary_count, boundary_id),
         _ -> false
     }
 }
