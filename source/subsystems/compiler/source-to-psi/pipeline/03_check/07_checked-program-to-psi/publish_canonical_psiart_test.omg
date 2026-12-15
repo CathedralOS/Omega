@@ -1619,6 +1619,63 @@ machine declare_symbol(
     |resolved_table|::insert_symbol_raw(table, kind, owner, name, true, 0, 0, text.length)
 }
 
+public machine test_sum_parameters_share_the_lifetime_across_case_payloads(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Choice");
+    let empty: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, owner, "Empty");
+    let full: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, owner, "Full");
+    let payload: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, full, "value");
+    let ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, owner, 0, 0);
+    let slice: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0, 0);
+    let bytes: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, slice, |typed_table|::REF_ACCESS_SHARED, 0);
+    require_ok(owner > 0 && (owner as u64) <= program.records.length);
+    require_ok(empty > 0 && (empty as u64) <= typed.variant_owner.length && full > 0 && (full as u64) <= typed.variant_owner.length);
+    require_ok(payload > 0 && (payload as u64) <= typed.sym_types.length);
+    require_ok((owner as u64) <= typed.data_parameters.length);
+    resolved.data_lifetime_count[(owner - 1) as u64] = 1;
+    typed.data_parameters[(owner - 1) as u64].lifetimes = 1;
+    resolved.stored_view_owner[(payload - 1) as u64] = owner;
+    typed.variant_owner[(empty - 1) as u64] = owner;
+    typed.variant_owner[(full - 1) as u64] = owner;
+    typed.variant_arity[(full - 1) as u64] = 1;
+    typed.sym_types[(empty - 1) as u64] = ty;
+    typed.sym_types[(full - 1) as u64] = ty;
+    typed.sym_types[(payload - 1) as u64] = bytes;
+    program.records[(owner - 1) as u64] = |lowered_ir|::SourceRecord::Cases { first: 0, count: 2 };
+    program.cases[0] = |lowered_ir|::SourceCase { symbol: empty, .. };
+    program.cases[1] = |lowered_ir|::SourceCase { symbol: full, count: 1, .. };
+    program.case_count = 2;
+    program.fields[0] = |lowered_ir|::SourceField { symbol: payload, type_id: bytes, .. };
+    program.field_count = 1;
+    _ = |lowered_ir|::append_local(@mutable program, 100, ty, true, false);
+    program.machines[0].local_count = 1;
+    program.machines[0].param_count = 1;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.structural_type_count == 2 && bufs.workspace.input.structural_case_count == 2);
+    require_ok(bufs.workspace.input.structural_cases[0].field_count == 0 && bufs.workspace.input.structural_cases[1].field_count == 1);
+    require_ok(bufs.workspace.input.structural_fields[0].inline_carrier == 1);
+
+    // The case is the lookup parent, never the lifetime binder.
+    resolved.stored_view_owner[(payload - 1) as u64] = full;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    resolved.stored_view_owner[(payload - 1) as u64] = 0;
+    typed.sym_types[(payload - 1) as u64] = |typed_table|::TYPE_U64;
+    program.fields[0].type_id = |typed_table|::TYPE_U64;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_sum_parameters_publish_case_payload_partitions(
     bufs: @mutable CanonicalPsiartTestBufs
 )
