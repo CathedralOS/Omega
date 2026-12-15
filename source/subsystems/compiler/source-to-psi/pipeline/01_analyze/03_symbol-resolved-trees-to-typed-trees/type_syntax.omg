@@ -3811,7 +3811,7 @@ machine classify_expr_meaning_and_route(
 machine type_build_selection(
     expressions: @|exprs|::ExpressionTable,
     resolved: @|rside|::ResolvedSyntaxSideTable,
-    args: |rel|::PageHandleSpan,
+    site: |exprs|::TableCallExpression,
     slot: u64,
     start: u64,
     end: u64,
@@ -3819,6 +3819,7 @@ machine type_build_selection(
 ) -> u32
     requires slot < resolved.call_routes.length && slot < typed.call_targets.length
 {
+    let args: |rel|::PageHandleSpan = site.arguments;
     let at: u64 = args.start.arena_index as u64;
     let route: |rside|::CallRoute = resolved.call_routes[slot];
     let root: bool = route.kind != |rside|::CALL_PRODUCT;
@@ -3844,6 +3845,9 @@ machine type_build_selection(
     let result_type: u32 = |tside|::type_data_c(@typed.pool, call);
     let used: u64 = expressions.handle_count as u64;
     transition {
+        !root && !static_arity(route.operation, site.machine_arguments.count as u64) ->
+            refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, site.machine_arguments.count),
+        !root && !product_names(expressions, site, route.operation) -> refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, 0),
         plan.protocol_op == |selections|::PROTO_INVALID -> refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, args.count),
         at == 0 || at > expressions.expression_handles.length || arity == 0 || args.count == 0 || (root && args.count != 3) || used > expressions.expression_handles.length || at > used || (args.count as u64) > used - at + 1 ->
             refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0),
@@ -3858,6 +3862,71 @@ machine type_build_selection(
                     typed.call_targets[slot] = commit;
                     result_type
                 }
+            }
+        }
+    }
+
+    // product_selections.rs checks declaration roles before invoking the
+    // protocol. Readiness additionally designates a Build-side requirement.
+    machine static_arity(
+        operation: u8,
+        count: u64
+    ) -> bool {
+        transition operation == |build_ops|::BUILD_OP_PROVIDER_READINESS {
+            true -> count == 2,
+            false -> |build_ops|::build_op_product_operand_count_valid(operation, count)
+        }
+    }
+
+    machine product_names(
+        expressions: @|exprs|::ExpressionTable,
+        site: |exprs|::TableCallExpression,
+        operation: u8
+    ) -> bool {
+        let span: |rel|::PageHandleSpan = site.machine_arguments;
+        let first: u64 = span.start.arena_index as u64;
+        let count: u64 = span.count as u64;
+        let used: u64 = expressions.static_count as u64;
+        transition {
+            // These require an authenticated boundary or unsafe atom from
+            // Build scope. An unresolved Product spelling cannot supply one.
+            operation == |build_ops|::BUILD_OP_PROVIDER_READINESS || operation == |build_ops|::BUILD_OP_ENABLE_UNSAFE -> false,
+            site.evidence_arguments.count != 0 || site.lifetime_arguments.count != 0 || span.start.generation != site.callee.generation -> false,
+            used > expressions.static_arguments.length || first == 0 || first > used || count > used - first + 1 -> false,
+            _ -> names(expressions, operation, span.start.generation, first - 1, 0, count)
+        }
+
+        machine names(
+            expressions: @|exprs|::ExpressionTable,
+            operation: u8,
+            generation: u32,
+            base: u64,
+            index: u64,
+            count: u64
+        ) -> bool
+            requires base <= expressions.static_arguments.length && index <= count && count <= 4294967295u64
+            terminates by count - index
+        {
+            transition {
+                index == count -> true,
+                base + index >= expressions.static_arguments.length -> false,
+                _ ->
+                    match expressions.static_arguments[base + index] {
+                        |exprs|::StaticMachineArgument::Name { path, application } -> {
+                            let at: u64 = path.start.arena_index as u64;
+                            let length: u64 = path.count as u64;
+                            let limit: u64 = expressions.path_count as u64;
+                            let role: |build_ops|::ProductOperandRoleResult = |build_ops|::build_op_product_operand_role(operation, index);
+                            let nominal: bool = role.found && (role.role == |build_ops|::ROLE_BOUNDARY_SUBJECT || role.role == |build_ops|::ROLE_PROVIDER
+                                || role.role == |build_ops|::ROLE_ROOT_GRANT_SUBJECT || role.role == |build_ops|::ROLE_TEST_REQUIREMENT || role.role == |build_ops|::ROLE_REQUIREMENT);
+                            transition {
+                                limit > expressions.path_members.length || at == 0 || at > limit || length == 0 || length > limit - at + 1 -> false,
+                                path.start.generation != generation || !role.found || (|exprs|::has_application(application) && !nominal) -> false,
+                                _ -> names(expressions, operation, generation, base, index + 1, count)
+                            }
+                        },
+                        _ -> false
+                    }
             }
         }
     }
@@ -4252,7 +4321,7 @@ machine finish_expression_type(
                         },
                         |exprs|::ExpressionNode::Call { value } -> {
                             match |rside|::is_selection(resolved.call_routes[slot]) {
-                                true -> type_build_selection(@tables.expressions, resolved, value.arguments, slot, span_start, span_end, typed),
+                                true -> type_build_selection(@tables.expressions, resolved, value, slot, span_start, span_end, typed),
                                 false -> {
                                     let group: u32 = resolved.expr_syms[slot];
                                     let callee_sym: u32 = match |rside|::overloaded(resolved, group) {

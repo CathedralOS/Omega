@@ -156,7 +156,8 @@ public machine test_product_calls_require_the_installed_namespace_and_static_ari
 {
     let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan {}";
     verify_pages("machine f(b: u64) { Build::accept_boundary::<|app|::Roots>(b); }", false, "", 0, bytes, 50, false, |side|::REFUSAL_UNDECLARED_IDENTIFIER);
-    verify_pages("machine f(b: u64) { Build::select_provider::<|app|::Only>(b); }", false, "", 0, bytes, 50, true, |side|::REFUSAL_INVALID_HANDLE);
+    product("machine f(b: @mutable Plan) { Build::select_provider::<|app|::Only>(b); }", "", |types|::TYPE_REFUSAL_ARITY_MISMATCH);
+    product("machine f(b: @mutable Plan) { Build::accept_boundary::<1u64>(b); }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
 }
 
 machine verify_pages(

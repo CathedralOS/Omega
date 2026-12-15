@@ -2542,8 +2542,6 @@ machine resolve_namespace_call(
                                     match {
                                         !op.found || !|build_ops|::build_op_has_designated_operands(op.op) ->
                                             record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0),
-                                        !valid_operands(@tables.expressions, call, op.op) ->
-                                            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
                                         _ -> {
                                             resolved.call_routes[slot] = |rside|::CallRoute { kind: |rside|::CALL_PRODUCT, operation: op.op };
                                         }
@@ -2557,23 +2555,6 @@ machine resolve_namespace_call(
                 },
                 _ -> false
             }
-    }
-
-    machine valid_operands(
-        expressions: @|exprs|::ExpressionTable,
-        call: |exprs|::TableCallExpression,
-        operation: u8
-    ) -> bool {
-        let args: |rel|::PageHandleSpan = call.machine_arguments;
-        let first: u64 = args.start.arena_index as u64;
-        let count: u64 = args.count as u64;
-        let limit: u64 = expressions.static_count as u64;
-        transition {
-            call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 || args.start.generation != call.callee.generation -> false,
-            limit > expressions.static_arguments.length || first == 0 || first > limit || count == 0 || count > limit - first + 1 -> false,
-            operation == |build_ops|::BUILD_OP_PROVIDER_READINESS -> count == 1,
-            _ -> |build_ops|::build_op_product_operand_count_valid(operation, count)
-        }
     }
 }
 
