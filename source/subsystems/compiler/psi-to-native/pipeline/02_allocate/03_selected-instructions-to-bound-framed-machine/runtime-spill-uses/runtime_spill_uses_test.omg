@@ -1090,3 +1090,304 @@ public machine test_runtime_spill_uses_fail_closed_guards()
     );
     require_ok(r_zero_tail.retained_inst_count == 1u64 && r_zero_tail.remaining_reloaded == 3u64);
 }
+
+public machine test_oob_operands_and_spill_constraint_operand_counts()
+    satisfies RuntimeSpillUsesTests::run
+    crashes? Trap
+{
+    // 1. snapshot_copy_source_use fails closed when an intervening instruction has an OOB operand span.
+    let ops_snap: [|scp|::SpillInstOperand; 6] = [
+        |scp|::SpillInstOperand {
+            operand_ordinal: 0u16,
+            virtual_register: 2u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 0u16,
+            virtual_register: 0u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 1u16,
+            virtual_register: 1u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 2u16,
+            virtual_register: 2u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 3u16,
+            virtual_register: 3u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 4u16,
+            virtual_register: 4u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        }
+    ];
+    let insts_oob_snap: [|scp|::SpillBlockInst; 3] = [
+        |scp|::SpillBlockInst {
+            inst_id: 1u32,
+            kind: |scp|::SNAP_KIND_MATERIALIZE_I64_UNSIGNED,
+            constraint_key: 0u32,
+            byte_offset: 0u32,
+            slot_id: 0u32,
+            imm_u64: 64u64,
+            edge_count: 0u8,
+            edge0: 0u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 0u32,
+            operands_len: 1u32
+        },
+        |scp|::SpillBlockInst {
+            inst_id: 2u32,
+            kind: |scp|::SNAP_KIND_OTHER,
+            constraint_key: 0u32,
+            byte_offset: 0u32,
+            slot_id: 0u32,
+            imm_u64: 0u64,
+            edge_count: 0u8,
+            edge0: 0u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 5u32,
+            operands_len: 3u32
+        },
+        |scp|::SpillBlockInst {
+            inst_id: 3u32,
+            kind: |scp|::SNAP_KIND_COPY_BYTES,
+            constraint_key: 0u32,
+            byte_offset: 0u32,
+            slot_id: 0u32,
+            imm_u64: 0u64,
+            edge_count: 0u8,
+            edge0: 0u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 1u32,
+            operands_len: 5u32
+        }
+    ];
+    mutable steps: u64 = 0u64;
+    require_ok(|scp|::snapshot_copy_source_use(@insts_oob_snap[..], @ops_snap[..], 2u64, 0u32, 0u32, 64u32, @mutable steps, 64u64).status == |scp|::SNAP_STATUS_UNSUPPORTED_USE);
+
+    // 2. case_payload_address_corresponds fails closed for CASE_SRC_BORROWED when an earlier instruction
+    //    has an OOB operand span (could hide a redefinition of borrowed_pointer).
+    let ops_case: [|scp|::SpillInstOperand; 2] = [
+        |scp|::SpillInstOperand {
+            operand_ordinal: 0u16,
+            virtual_register: 10u32,
+            access: |scp|::SNAP_ACCESS_USE
+        },
+        |scp|::SpillInstOperand {
+            operand_ordinal: 1u16,
+            virtual_register: 11u32,
+            access: |scp|::SNAP_ACCESS_DEF
+        }
+    ];
+    let insts_oob_case: [|scp|::SpillBlockInst; 2] = [
+        |scp|::SpillBlockInst {
+            inst_id: 1u32,
+            kind: |scp|::SNAP_KIND_OTHER,
+            constraint_key: 0u32,
+            byte_offset: 0u32,
+            slot_id: 0u32,
+            imm_u64: 0u64,
+            edge_count: 0u8,
+            edge0: 0u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 1u32,
+            operands_len: 2u32
+        },
+        |scp|::SpillBlockInst {
+            inst_id: 2u32,
+            kind: |scp|::SNAP_KIND_LOAD,
+            constraint_key: 0u32,
+            byte_offset: 0u32,
+            slot_id: 0u32,
+            imm_u64: 0u64,
+            edge_count: 1u8,
+            edge0: 77u64,
+            implicit_uses_mask: 0u64,
+            implicit_defs_mask: 0u64,
+            clobbers_mask: 0u64,
+            operands_start: 0u32,
+            operands_len: 2u32
+        }
+    ];
+    let accs_case: [|scp|::CaseMemoryAccess; 1] = [|scp|::CaseMemoryAccess { inst_id: 2u32, origin_edge: 77u64, is_read_place: true, place_id: 9u32, byte_offset: 8u32, byte_count: 8u32 }];
+    let borrowed_src: |scp|::CaseDispatchSourceSpec = |scp|::CaseDispatchSourceSpec {
+        source_kind: |scp|::CASE_SRC_BORROWED,
+        has_place: true,
+        place_id: 9u32,
+        local_slot_id: 0u32,
+        local_slot_found: false,
+        borrowed_pointer: 10u32,
+        byte_size: 16u32
+    };
+    let no_fc: |scp|::FrameAddressConstraintSpec = |scp|::FrameAddressConstraintSpec {
+        valid: false,
+        constraint_key: 0u32,
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 0u64,
+        clobbers_mask: 0u64
+    };
+    // Positive control without the corrupted prefix instruction succeeds.
+    require_ok(|scp|::case_payload_address_corresponds(
+        @insts_oob_case[1u64..2u64],
+        @ops_case[..],
+        @accs_case[..],
+        0u64,
+        borrowed_src,
+        no_fc,
+        77u64,
+        8u32,
+        8u32,
+        8u32
+    ));
+    // With corrupted prefix instruction, fails closed.
+    require_ok(!|scp|::case_payload_address_corresponds(@insts_oob_case[..], @ops_case[..], @accs_case[..], 1u64, borrowed_src, no_fc, 77u64, 8u32, 8u32, 8u32));
+
+    // 3. preserve_or_defer_live_units rejects truncated UnitBlockLiveness instruction span.
+    let trunc_blocks: [|uec|::UnitBlockLiveness; 1] = [|uec|::UnitBlockLiveness { inst_start: 0u32, inst_len: 3u32, unit_live_in_mask: 0u64, has_terminator: true, term_live_in_mask: 0u64, term_live_out_mask: 0u64 }];
+    let short_insts: [|uec|::UnitInstLiveness; 1] = [|uec|::UnitInstLiveness { inst_id: 1u32, unit_live_in_mask: 1u64, unit_live_out_mask: 1u64, touches_victim_reg: true }];
+    let one_def: [|uec|::UnitDefSpec; 1] = [|uec|::UnitDefSpec { block_index: 0u64, position_kind: |uec|::STORAGE_POS_AFTER_INST, inst_index: 0u64, register: 7u32 }];
+    let one_use: [|uec|::UnitUseSite; 1] = [|uec|::UnitUseSite { block_index: 0u64, inst_index: 0u64, is_end_of_block: true }];
+    mutable defers: [|uec|::DeferredDefUpdate; 1] = [|uec|::DeferredDefUpdate { def_ordinal: 0u64, deferred_inst_id: 0u32, anchor_index: 0u64 }];
+    mutable defer_count: u64 = 0u64;
+    require_ok(|uec|::preserve_or_defer_live_units(
+        true,
+        @trunc_blocks[..],
+        @short_insts[..],
+        @one_def[..],
+        @one_use[..],
+        1u64,
+        1u64,
+        @mutable defers[..],
+        @mutable defer_count
+    ) == |uec|::UNIT_STATUS_SOURCE_MISMATCH);
+
+    // 4. derive_spill_access_plan matches Rust constraints.rs operand counts:
+    //    Direct float frame and Packed128 direct frame allow 1 or 2 load/store operands (optional scratch),
+    //    while store_operand_count == 3 and indirect packed store_operand_count == 1 fail closed.
+    let ok_direct_float_2op: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
+        |uec|::SPILL_ARCH_AARCH64,
+        |uec|::SPILL_WIDTH_WORD,
+        1u16,
+        true,
+        0u16,
+        true,
+        false,
+        false,
+        false,
+        4u64,
+        0u64,
+        4u64,
+        0u64,
+        2u64,
+        4u64,
+        0u64,
+        2u64,
+        1u64
+    );
+    require_ok(ok_direct_float_2op.status == |uec|::CONSTRAINT_STATUS_OK && ok_direct_float_2op.transfer_kind == |uec|::SPILL_TRANSFER_FLOAT_WORD_DIRECT_FRAME
+        && ok_direct_float_2op.store_cost == 2u64);
+
+    let ok_direct_p128_2op: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
+        |uec|::SPILL_ARCH_AARCH64,
+        |uec|::SPILL_WIDTH_PACKED128,
+        2u16,
+        false,
+        0u16,
+        false,
+        false,
+        true,
+        true,
+        4u64,
+        0u64,
+        4u64,
+        0u64,
+        2u64,
+        4u64,
+        0u64,
+        2u64,
+        1u64
+    );
+    require_ok(ok_direct_p128_2op.status == |uec|::CONSTRAINT_STATUS_OK && ok_direct_p128_2op.transfer_kind == |uec|::SPILL_TRANSFER_PACKED128_DIRECT_FRAME
+        && ok_direct_p128_2op.store_cost == 2u64);
+
+    let bad_direct_float_3op: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
+        |uec|::SPILL_ARCH_AARCH64,
+        |uec|::SPILL_WIDTH_WORD,
+        1u16,
+        true,
+        0u16,
+        true,
+        false,
+        false,
+        false,
+        4u64,
+        0u64,
+        4u64,
+        0u64,
+        1u64,
+        4u64,
+        0u64,
+        3u64,
+        1u64
+    );
+    require_ok(bad_direct_float_3op.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+
+    let bad_direct_p128_3op: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
+        |uec|::SPILL_ARCH_AARCH64,
+        |uec|::SPILL_WIDTH_PACKED128,
+        2u16,
+        false,
+        0u16,
+        false,
+        false,
+        true,
+        true,
+        4u64,
+        0u64,
+        4u64,
+        0u64,
+        1u64,
+        4u64,
+        0u64,
+        3u64,
+        1u64
+    );
+    require_ok(bad_direct_p128_3op.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+
+    let bad_indirect_p128_1op: |uec|::SpillAccessPlan = |uec|::derive_spill_access_plan(
+        |uec|::SPILL_ARCH_AARCH64,
+        |uec|::SPILL_WIDTH_PACKED128,
+        2u16,
+        false,
+        0u16,
+        false,
+        false,
+        false,
+        false,
+        4u64,
+        0u64,
+        0u64,
+        0u64,
+        2u64,
+        0u64,
+        0u64,
+        1u64,
+        1u64
+    );
+    require_ok(bad_indirect_p128_1op.status == |uec|::CONSTRAINT_STATUS_MISMATCH);
+}

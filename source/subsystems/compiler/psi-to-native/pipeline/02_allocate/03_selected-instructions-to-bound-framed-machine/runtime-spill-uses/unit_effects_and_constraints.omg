@@ -174,7 +174,7 @@ machine check_defs_live_units_loop(
                                     },
                                 _ -> {
                                     let pos: u64 = index_in_bounds(istart, def_spec.inst_index, insts.length);
-                                    match def_spec.inst_index < ilen && pos < insts.length {
+                                    match istart <= insts.length && ilen <= insts.length - istart && def_spec.inst_index < ilen && pos < insts.length {
                                         false -> UNIT_STATUS_SOURCE_MISMATCH,
                                         true -> {
                                             let row: UnitInstLiveness = insts[pos];
@@ -451,7 +451,7 @@ public machine derive_spill_access_plan(
         store_cost: 0u64,
         has_access_clobbers: false
     };
-    match arch > SPILL_ARCH_AARCH64 || width > SPILL_WIDTH_PACKED512 || store_operand_count == 0u64 || store_operand_count > 8u64 {
+    match arch > SPILL_ARCH_AARCH64 || width > SPILL_WIDTH_PACKED512 || store_operand_count == 0u64 || store_operand_count > 2u64 {
         true -> mismatch,
         _ -> {
             let packed: bool = width != SPILL_WIDTH_WORD;
@@ -507,12 +507,16 @@ public machine derive_spill_access_plan(
                     }
             };
             let load_operands_ok: bool = match direct_frame_load {
-                true -> load_operand_count == 1u64,
+                true ->
+                    match direct_float_frame || direct_packed_load {
+                        true -> load_operand_count == 1u64 || load_operand_count == 2u64,
+                        _ -> load_operand_count == 1u64
+                    },
                 _ -> load_operand_count == 2u64
             };
-            let store_operands_ok: bool = match !packed && !direct_float_frame {
-                true -> store_operand_count == 1u64 || store_operand_count == 2u64,
-                _ -> true
+            let store_operands_ok: bool = match packed && !direct_frame_store {
+                true -> store_operand_count == 2u64,
+                _ -> store_operand_count == 1u64 || store_operand_count == 2u64
             };
             let all_uses: u64 = addr_uses_mask | load_uses_mask | store_uses_mask;
             let all_raw_clobbers: u64 = addr_clobbers_mask | load_clobbers_mask | store_clobbers_mask;

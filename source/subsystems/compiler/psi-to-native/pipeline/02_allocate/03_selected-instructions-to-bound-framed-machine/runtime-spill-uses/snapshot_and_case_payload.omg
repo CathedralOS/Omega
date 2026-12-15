@@ -93,6 +93,14 @@ machine index_in_bounds(
     }
 }
 
+machine operand_span_in_bounds(
+    ostart: u64,
+    olen: u64,
+    limit: u64
+) -> bool {
+    ostart <= limit && olen <= limit - ostart
+}
+
 machine inst_defines_reg_loop(
     operands: @[SpillInstOperand],
     ostart: u64,
@@ -154,9 +162,19 @@ machine find_definition_budgeted_loop(
                         _ -> {
                             let idx: u64 = remaining - 1u64;
                             let row: SpillBlockInst = insts[idx];
-                            match inst_defines_reg_loop(operands, row.operands_start as u64, row.operands_len as u64, target_reg, 0u64) {
-                                true -> DefWalkResult { status: SNAP_STATUS_OK, found: true, def_index: idx },
-                                _ -> find_definition_budgeted_loop(insts, operands, target_reg, remaining - 1u64, steps, ceiling)
+                            let ostart: u64 = row.operands_start as u64;
+                            let olen: u64 = row.operands_len as u64;
+                            match operand_span_in_bounds(ostart, olen, operands.length) {
+                                false -> DefWalkResult {
+                                        status: SNAP_STATUS_UNSUPPORTED_USE,
+                                        found: false,
+                                        def_index: 0u64
+                                    },
+                                true ->
+                                    match inst_defines_reg_loop(operands, ostart, olen, target_reg, 0u64) {
+                                        true -> DefWalkResult { status: SNAP_STATUS_OK, found: true, def_index: idx },
+                                        _ -> find_definition_budgeted_loop(insts, operands, target_reg, remaining - 1u64, steps, ceiling)
+                                    }
                             }
                         }
                     }
@@ -338,27 +356,39 @@ machine find_load_memory_access_loop(
     }
 }
 
+data UnbudgetedDefResult [copy] {
+    ok: bool;
+    found: bool;
+    def_index: u64;
+}
+
 machine find_last_def_unbudgeted_loop(
     insts: @[SpillBlockInst],
     operands: @[SpillInstOperand],
     limit: u64,
     target_reg: u32,
     remaining: u64
-) -> u64
+) -> UnbudgetedDefResult
     requires limit <= insts.length && remaining <= limit
-    ensures result <= limit
+    ensures result.def_index <= limit
     terminates by remaining
 {
     transition remaining > 0u64 {
         true -> {
             let idx: u64 = remaining - 1u64;
             let row: SpillBlockInst = insts[idx];
-            match inst_defines_reg_loop(operands, row.operands_start as u64, row.operands_len as u64, target_reg, 0u64) {
-                true -> idx,
-                _ -> find_last_def_unbudgeted_loop(insts, operands, limit, target_reg, remaining - 1u64)
+            let ostart: u64 = row.operands_start as u64;
+            let olen: u64 = row.operands_len as u64;
+            match operand_span_in_bounds(ostart, olen, operands.length) {
+                false -> UnbudgetedDefResult { ok: false, found: false, def_index: limit },
+                true ->
+                    match inst_defines_reg_loop(operands, ostart, olen, target_reg, 0u64) {
+                        true -> UnbudgetedDefResult { ok: true, found: true, def_index: idx },
+                        _ -> find_last_def_unbudgeted_loop(insts, operands, limit, target_reg, remaining - 1u64)
+                    }
             }
         },
-        _ -> limit
+        _ -> UnbudgetedDefResult { ok: true, found: false, def_index: limit }
     }
 }
 
@@ -376,65 +406,74 @@ machine walk_case_payload_address_loop(
     requires position <= insts.length
     terminates by position
 {
-    let def_pos: u64 = find_last_def_unbudgeted_loop(insts, operands, position, pointer, position);
-    let has_def: bool = def_pos < position;
-    match source.source_kind == CASE_SRC_BORROWED && pointer == source.borrowed_pointer {
-        true -> !has_def && offset == field_byte_offset,
-        _ ->
-            match has_def {
-                false -> false,
-                true -> {
-                    let producer: SpillBlockInst = insts[def_pos];
-                    let pstart: u64 = producer.operands_start as u64;
-                    match producer.kind == SNAP_KIND_ADDRESS_OFFSET {
+    let def_res: UnbudgetedDefResult = find_last_def_unbudgeted_loop(insts, operands, position, pointer, position);
+    match def_res.ok {
+        false -> false,
+        true -> {
+            let def_pos: u64 = def_res.def_index;
+            let has_def: bool = def_res.found && def_pos < position;
+            match source.source_kind == CASE_SRC_BORROWED && pointer == source.borrowed_pointer {
+                true -> !has_def && offset == field_byte_offset,
+                _ ->
+                    match has_def {
+                        false -> false,
                         true -> {
-                            let op0: u64 = index_in_bounds(pstart, 0u64, operands.length);
-                            let op1: u64 = index_in_bounds(pstart, 1u64, operands.length);
-                            match is_clean_edge_instruction(producer, edge) && producer.operands_len == 2u32 && op0 < operands.length && op1 < operands.length {
-                                false -> false,
-                                true -> {
-                                    let base: SpillInstOperand = operands[op0];
-                                    let res: SpillInstOperand = operands[op1];
-                                    match base.operand_ordinal == 0u16 && base.access == SNAP_ACCESS_USE && res.operand_ordinal == 1u16 && res.access == SNAP_ACCESS_DEF
-                                            && res.virtual_register == pointer && base.virtual_register != pointer && offset <= 4294967295u32 - producer.byte_offset {
-                                        false -> false,
-                                        true ->
-                                            walk_case_payload_address_loop(
-                                                insts,
-                                                operands,
-                                                source,
-                                                frame_constraint,
-                                                edge,
-                                                field_byte_offset,
-                                                def_pos,
-                                                base.virtual_register,
-                                                offset + producer.byte_offset
-                                            )
-                                    }
-                                }
-                            }
-                        },
-                        _ ->
-                            match producer.kind == SNAP_KIND_FRAME_ADDRESS && producer.byte_offset == 0u32 {
-                                false -> false,
+                            let producer: SpillBlockInst = insts[def_pos];
+                            let pstart: u64 = producer.operands_start as u64;
+                            match producer.kind == SNAP_KIND_ADDRESS_OFFSET {
                                 true -> {
                                     let op0: u64 = index_in_bounds(pstart, 0u64, operands.length);
-                                    match source.source_kind == CASE_SRC_LOCAL && frame_constraint.valid && producer.operands_len == 1u32 && op0 < operands.length {
+                                    let op1: u64 = index_in_bounds(pstart, 1u64, operands.length);
+                                    match is_clean_edge_instruction(producer, edge) && producer.operands_len == 2u32 && op0 < operands.length
+                                            && op1 < operands.length {
                                         false -> false,
                                         true -> {
-                                            let res: SpillInstOperand = operands[op0];
-                                            producer.edge_count == 1u8 && producer.edge0 == edge && producer.constraint_key == frame_constraint.constraint_key
-                                                && producer.implicit_uses_mask == frame_constraint.implicit_uses_mask && producer.implicit_defs_mask == frame_constraint.implicit_defs_mask
-                                                && producer.clobbers_mask == frame_constraint.clobbers_mask && frame_constraint.implicit_defs_mask == 0u64
-                                                && producer.slot_id == source.local_slot_id && res.operand_ordinal == 0u16 && res.access == SNAP_ACCESS_DEF
-                                                && res.virtual_register == pointer && offset == field_byte_offset
+                                            let base: SpillInstOperand = operands[op0];
+                                            let res: SpillInstOperand = operands[op1];
+                                            match base.operand_ordinal == 0u16 && base.access == SNAP_ACCESS_USE && res.operand_ordinal == 1u16
+                                                    && res.access == SNAP_ACCESS_DEF && res.virtual_register == pointer && base.virtual_register != pointer
+                                                    && offset <= 4294967295u32 - producer.byte_offset {
+                                                false -> false,
+                                                true ->
+                                                    walk_case_payload_address_loop(
+                                                        insts,
+                                                        operands,
+                                                        source,
+                                                        frame_constraint,
+                                                        edge,
+                                                        field_byte_offset,
+                                                        def_pos,
+                                                        base.virtual_register,
+                                                        offset + producer.byte_offset
+                                                    )
+                                            }
                                         }
                                     }
-                                }
+                                },
+                                _ ->
+                                    match producer.kind == SNAP_KIND_FRAME_ADDRESS && producer.byte_offset == 0u32 {
+                                        false -> false,
+                                        true -> {
+                                            let op0: u64 = index_in_bounds(pstart, 0u64, operands.length);
+                                            match source.source_kind == CASE_SRC_LOCAL && frame_constraint.valid && producer.operands_len == 1u32
+                                                    && op0 < operands.length {
+                                                false -> false,
+                                                true -> {
+                                                    let res: SpillInstOperand = operands[op0];
+                                                    producer.edge_count == 1u8 && producer.edge0 == edge && producer.constraint_key == frame_constraint.constraint_key
+                                                        && producer.implicit_uses_mask == frame_constraint.implicit_uses_mask && producer.implicit_defs_mask == frame_constraint.implicit_defs_mask
+                                                        && producer.clobbers_mask == frame_constraint.clobbers_mask && frame_constraint.implicit_defs_mask == 0u64
+                                                        && producer.slot_id == source.local_slot_id && res.operand_ordinal == 0u16 && res.access == SNAP_ACCESS_DEF
+                                                        && res.virtual_register == pointer && offset == field_byte_offset
+                                                }
+                                            }
+                                        }
+                                    }
                             }
+                        }
                     }
-                }
             }
+        }
     }
 }
 
