@@ -2,6 +2,7 @@
 // manifest validation and build-planning driver (`manifest_planner.omg`).
 
 use manifest_planner.omg as planner;
+use {build_planning_product}/checked_product.omg as checked;
 use {backend_target}/target_profile.omg as target_prof;
 use {build_inputs}/dependency_graph.omg as dep_graph;
 use {build_inputs_declarations_and_library}/build_declarations.omg as build_decls;
@@ -184,7 +185,7 @@ public machine test_positive_package_and_application_manifests()
     |planner|::plan_build_manifest(@parsed_manifest, "source/guest/build.omg", "wasm32_wasi", request, @mutable validated_plan);
     require_true(validated_plan.status == |planner|::PLAN_OK);
     require_true(validated_plan.selected_target_profile == |target_prof|::PROFILE_WASM32_WASI);
-    require_true(validated_plan.target_check_plan.checked_32_mask != 0u16);
+    require_true(validated_plan.target_check_plan.checked_mask == |checked|::target_profile_bit(|target_prof|::PROFILE_WASM32_WASI));
     require_true(validated_plan.target_check_plan.publishes_shared_psi);
 }
 
@@ -398,4 +399,50 @@ public machine test_package_graph_acyclic_and_cyclic_twins()
     );
     require_true(cyclic_outcome.status == |planner|::PLAN_ERR_DEPENDENCY_CYCLE);
     require_true(cyclic_outcome.closure_code == |dep_graph|::CLOSURE_ERR_CYCLE);
+}
+
+public machine test_target_identity_through_manifest_planning()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_APPLICATION, "catalog");
+    check_profiles(@manifest, @mutable plan, 0);
+    require_true(|planner|::manifest_bind_target(@mutable manifest, "uefi_x86_64"));
+    require_true(|planner|::manifest_bind_target(@mutable manifest, "local_unchecked"));
+    let firmware: u16 = |checked|::target_profile_bit(|target_prof|::PROFILE_UEFI_X64);
+    let local: u16 = |checked|::target_profile_bit(|target_prof|::PROFILE_LOCAL_UNCHECKED);
+    let cli: u16 = |checked|::target_profile_bit(|target_prof|::PROFILE_CROSS_PLATFORM_CLI);
+    require_true(manifest.bound_profiles_mask == (firmware | local));
+    |planner|::plan_build_manifest(@manifest, "build.omg", "cross_platform_cli", |planner|::default_plan_request(), @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.target_check_plan.checked_mask == (firmware | cli));
+    require_true(plan.target_check_plan.realization_targets_mask == cli);
+
+    machine check_profiles(
+        input: @|planner|::ParsedBuildManifest,
+        output: @mutable |planner|::ValidatedBuildPlan,
+        index: u64
+    )
+        crashes? Trap
+        requires index <= 15
+        terminates by 15 - index
+    {
+        transition index < 15 {
+            false -> {},
+            true -> {
+                let profile: u8 = |target_prof|::PROFILE_ALL_ORDER[index];
+                |planner|::plan_build_manifest(input, "build.omg", |target_prof|::profile_target_name(profile), |planner|::default_plan_request(), output);
+                match profile == |target_prof|::PROFILE_ALPHA_BOOTSTRAP {
+                    true -> require_true(output.status == |planner|::PLAN_ERR_TARGET_NOT_REALIZABLE),
+                    false -> {
+                        let expected: u16 = |checked|::target_profile_bit(profile);
+                        require_true(output.status == |planner|::PLAN_OK && output.selected_target_profile == profile);
+                        require_true(output.target_check_plan.checked_mask == expected && output.target_check_plan.realization_targets_mask == expected);
+                    }
+                };
+                check_profiles(input, output, index + 1)
+            }
+        }
+    }
 }
