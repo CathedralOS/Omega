@@ -508,6 +508,60 @@ fn ordinary_call_inference_recovers_a_repeated_const_array_extent() {
 }
 
 #[test]
+fn array_literals_use_only_present_and_valid_destinations() {
+    let mut program = TypedTrees::default();
+    let types = &mut program.type_reference_table;
+    let element_type = types.insert(TypeReferenceNode::Unit);
+    let slice = types.insert(TypeReferenceNode::Slice { element_type });
+    let unresolved_slice = types.insert(TypeReferenceNode::Slice {
+        element_type: TypeReferenceHandle::default(),
+    });
+    let empty_array = types.insert(TypeReferenceNode::FixedArray {
+        element_type,
+        length: FixedArrayLength::Literal(0),
+    });
+    let expressions = &mut program.expression_table;
+    let empty = expressions.insert(ExpressionNode::ArrayLiteral(Default::default()));
+    let element = expressions.insert(ExpressionNode::ZeroValue(element_type));
+    let elements = expressions.insert_expression_handles([element, element]);
+    let pair = expressions.insert(ExpressionNode::ArrayLiteral(elements));
+    let mut active = Vec::new();
+    let mut infer_literal = |literal, destination| {
+        inference::infer_array(&mut program, literal, destination, &mut active, None)
+            .unwrap()
+            .map(|reference| {
+                program
+                    .type_reference_table
+                    .type_reference(reference)
+                    .clone()
+            })
+    };
+    assert_eq!(infer_literal(empty, None), None);
+    for literal in [empty, pair] {
+        assert_eq!(infer_literal(literal, Some(unresolved_slice)), None);
+        assert_eq!(infer_literal(literal, Some(element_type)), None);
+        assert_eq!(
+            infer_literal(literal, Some(slice)),
+            Some(TypeReferenceNode::Slice { element_type })
+        );
+    }
+    assert_eq!(
+        infer_literal(empty, Some(empty_array)),
+        Some(TypeReferenceNode::FixedArray {
+            element_type,
+            length: FixedArrayLength::Literal(0),
+        })
+    );
+    assert_eq!(
+        infer_literal(pair, None),
+        Some(TypeReferenceNode::FixedArray {
+            element_type,
+            length: FixedArrayLength::Literal(2),
+        })
+    );
+}
+
+#[test]
 fn explicit_array_views_infer_slice_element_type_without_coercing_array_borrows() {
     let source = r#"
             machine length<T>(items: @[T]) -> u64 { items.length }

@@ -411,14 +411,14 @@ pub(super) fn infer_array(
     let ExpressionNode::ArrayLiteral(elements) = program.expression_table.expression(value) else {
         return Ok(None);
     };
-    let elements_span = *elements;
-    let elements_len = program
-        .expression_table
-        .expression_handles(elements_span)
-        .len();
+    // Recursive inference can append to the expression table. Keep the span
+    // and resolve only the current row on each step.
+    let elements = *elements;
     let mut element_type = None;
-    for index in 0..elements_len {
-        let element = program.expression_table.expression_handles(elements_span)[index];
+    for element_index in 0..elements.count() {
+        let element = program
+            .expression_table
+            .expression_handle_at_offset(elements, element_index);
         let actual = if let Some((_, required)) = receiving {
             infer_at_destination(program, element, required, active, mutated.as_deref_mut())?
         } else {
@@ -447,7 +447,7 @@ pub(super) fn infer_array(
     } else {
         TypeReferenceNode::FixedArray {
             element_type,
-            length: FixedArrayLength::Literal(elements_len),
+            length: FixedArrayLength::Literal(elements.len()),
         }
     };
     Ok(Some(program.type_reference_table.insert(node)))
