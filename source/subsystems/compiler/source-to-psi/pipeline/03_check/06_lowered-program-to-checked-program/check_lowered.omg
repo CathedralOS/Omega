@@ -1202,13 +1202,13 @@ machine valid_boundary_call(
     let base: u64 = inst.arg_b as u64;
     let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
     let count: u64 = |tside|::type_data_b(@typed.pool, signature) as u64;
-    let used: u64 = typed.pool.args_count as u64;
+    let end: u64 = first + count;
     let limit: u64 = program.arg_count as u64;
     transition {
         signature == |tside|::TYPE_NONE || inst.type_id != |tside|::type_data_c(@typed.pool, signature) || count != inst.imm_u64 -> false,
         limit > program.args.length || base > limit || count > limit - base -> false,
-        used > typed.pool.args.length || first > used || count > used - first -> false,
-        _ -> arguments_match(program, typed, base, @typed.pool.args[first..first + count], 0)
+        first > end || end > typed.pool.args.length || end >(typed.pool.args_count as u64) -> false,
+        _ -> arguments_match(program, typed, base, @typed.pool.args[first..end], 0)
     }
 }
 
