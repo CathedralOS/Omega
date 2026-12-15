@@ -1197,6 +1197,60 @@ fn saturating_multiply_clamps_at_declared_signed_and_unsigned_bounds() {
 }
 
 #[test]
+fn wide_integer_comparisons_keep_the_mathematical_order() {
+    use bignum::BigInt;
+
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 256).unwrap();
+    let signed = IntegerType::new(IntegerSign::Signed, 257).unwrap();
+    let one = BigInt::from_u64(1);
+    let wide = one.shl_bits(200);
+    let positive = ScalarTerm::integer_literal(unsigned, wide.clone()).unwrap();
+    let same = ScalarTerm::integer_literal(signed, wide.clone()).unwrap();
+    let larger = ScalarTerm::integer_literal(unsigned, wide.add(&one)).unwrap();
+    let negative = ScalarTerm::integer_literal(signed, wide.negate()).unwrap();
+    let smaller = ScalarTerm::integer_literal(signed, wide.add(&one).negate()).unwrap();
+    let compact = ScalarTerm::integer(unsigned, IntegerValue::Unsigned(u128::MAX)).unwrap();
+    let sum = ScalarTerm::exact_integer_add(
+        unsigned,
+        positive.clone(),
+        ScalarTerm::integer(unsigned, IntegerValue::Unsigned(1)).unwrap(),
+    )
+    .unwrap();
+    for (comparison, expected) in [
+        (
+            ScalarTerm::integer_equal(unsigned, positive.clone(), same.clone()),
+            true,
+        ),
+        (
+            ScalarTerm::integer_equal(unsigned, sum, larger.clone()),
+            true,
+        ),
+        (ScalarTerm::integer_less_than(signed, same, larger), true),
+        (
+            ScalarTerm::integer_less_or_equal(unsigned, positive.clone(), compact.clone()),
+            false,
+        ),
+        (
+            ScalarTerm::integer_less_than(unsigned, compact, positive),
+            true,
+        ),
+        (
+            ScalarTerm::integer_less_than(signed, smaller, negative),
+            true,
+        ),
+    ] {
+        let mut term = comparison.unwrap();
+        assert_eq!(term.boolean_value(), Some(expected));
+        for _ in 0..64 {
+            term = ScalarTerm::BooleanNot {
+                operand: Box::new(term),
+            };
+        }
+        assert_eq!(term.boolean_value(), Some(expected));
+    }
+}
+
+#[test]
 fn mixed_integer_comparisons_preserve_both_carriers_and_mathematical_values() {
     use std::cmp::Ordering;
     let signed = IntegerType::new(IntegerSign::Signed, 64).unwrap();
