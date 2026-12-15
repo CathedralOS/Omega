@@ -178,3 +178,8 @@ and sample build counts, newly passing boundaries per compiler build
 (omit the ratio at zero), distinct failure families, matched inputs over
 Rust passes, native executions, first remaining gap and next action.
 Link the evidence here when changing a state. Keep raw logs out of the tree.
+
+For hosted entries, compare the argument identity, access and storage
+declaration at every ordinal. Two addresses can share a structural type
+while retaining different identities. Check signed and unsigned results
+separately and reject an unknown carrier without consuming a table slot.
