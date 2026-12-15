@@ -8,6 +8,7 @@ version.workspace = true
 path = "psi_to_native.rs"
 
 [features]
+graph-probes = ["selected-rewrites/dag-trial", "placement/recovery-trace"]
 test-support = ["provider-realization/test-support"]
 
 [dependencies]

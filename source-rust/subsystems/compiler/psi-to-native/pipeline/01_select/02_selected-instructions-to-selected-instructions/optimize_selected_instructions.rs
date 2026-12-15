@@ -19,6 +19,8 @@ mod pressure_order;
 #[path = "src/selected_rewrites/mod.rs"]
 mod selected_rewrites;
 
+#[cfg(feature = "dag-trial")]
+pub use aegraph::trial::begin_graph_trial;
 pub use optimization_output::SelectedInstructionOptimizationError;
 pub use selected_rewrites::StructuralRewriteError;
 

@@ -53,6 +53,8 @@ pub(crate) mod egraph;
 #[cfg(test)]
 mod encoded_cost_tests;
 mod entry_ranges;
+#[cfg(feature = "dag-trial")]
+pub(crate) mod trial;
 pub(crate) use entry_ranges::EntryRanges;
 #[cfg(test)]
 mod entry_tests;
@@ -492,6 +494,18 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 &scratch.region_live_units,
                 gpr64_class,
             );
+            #[cfg(feature = "dag-trial")]
+            {
+                scratch.decision =
+                    trial::Decision::begin(function.machine.get(), block_idx, start, region_slice);
+            }
+            #[cfg(feature = "dag-trial")]
+            let trial_model = scratch
+                .decision
+                .as_ref()
+                .map(|control| control.model(*model));
+            #[cfg(feature = "dag-trial")]
+            let model = trial_model.as_ref().unwrap_or(model);
             let mut solve =
                 |input: &[SelectedInstruction],
                  instruction_id: &mut u32,
@@ -594,6 +608,10 @@ pub(crate) fn optimize_function_aegraph_with_model(
                     graph_event(format_args!("lookback improved"));
                     selected = Some((folded, saving));
                 }
+            }
+            #[cfg(feature = "dag-trial")]
+            if let Some(control) = scratch.decision.as_ref() {
+                control.outcome(selected.as_ref().map(|(rows, _)| rows.as_slice()));
             }
             previous_end = end;
             #[cfg(feature = "dag-bytes")]
@@ -1565,6 +1583,8 @@ fn is_pure_aegraph_inst(
 /// Hoisted per-function scratch buffers reused across all pure regions, resetting
 /// only the `touched_vregs` indices in O(|region|) instead of O(vreg_cap) per region.
 struct RegionScratch {
+    #[cfg(feature = "dag-trial")]
+    decision: Option<trial::Decision>,
     internal_uses: Vec<u32>,
     defined_in_region: Vec<bool>,
     vreg_to_class: Vec<Option<EClassId>>,
@@ -1582,6 +1602,8 @@ struct RegionScratch {
 impl RegionScratch {
     fn new(vreg_cap: usize) -> Self {
         Self {
+            #[cfg(feature = "dag-trial")]
+            decision: None,
             internal_uses: vec![0u32; vreg_cap],
             defined_in_region: vec![false; vreg_cap],
             vreg_to_class: vec![None; vreg_cap],
@@ -1671,6 +1693,14 @@ fn optimize_pure_region(
             #[cfg(feature = "dag-bytes")]
             if let Some(capture) = capture {
                 capture.empty();
+            }
+            #[cfg(feature = "dag-trial")]
+            if scratch
+                .decision
+                .as_ref()
+                .is_some_and(|control| !control.inspect(model.arch, region, &[], true))
+            {
+                return None;
             }
             return Some((Vec::new(), 0));
         }
@@ -2817,6 +2847,10 @@ fn optimize_pure_region(
         Some((before, after)) if before != after => after < before,
         _ => wins_tie(),
     };
+    #[cfg(feature = "dag-trial")]
+    let improved = scratch.decision.as_ref().map_or(improved, |control| {
+        control.inspect(model.arch, region, &emitted, improved)
+    });
     if !improved {
         return None;
     }
