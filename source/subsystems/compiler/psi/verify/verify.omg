@@ -365,12 +365,7 @@ machine verify_entry_and_bodies(
             match entry_machine_id != 0 && length > 0 && length <= name.length && start <= artifact_bytes.length && size <= artifact_bytes.length - start {
                 false -> false,
                 true ->
-                    |contracts|::entry_for_target(
-                        @artifact_bytes[start..start + size],
-                        @workspace.catalog_tables.program_entry_contracts[..],
-                        summary.counts.program_entry_contract_count,
-                        @name[..length]
-                    ) == entry_machine_id
+                    |contracts|::entry_for_execution(@artifact_bytes[start..start + size], @summary.counts, @workspace.catalog_tables, @name[..length]) == entry_machine_id
             }
         }
     };

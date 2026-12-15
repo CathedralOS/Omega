@@ -1,6 +1,7 @@
 // Resolve references from the decoded service and program entry tables.
 // A valid reference is only one part of validating a service surface.
 use module_catalog.omg as catalog;
+use declaration_foundations/entry_policy.omg as policy;
 use {wire}/record_views.omg as views;
 use semantic_prefix.omg as prefix;
 use provider_and_schema_catalog.omg as providers;
@@ -123,19 +124,53 @@ machine valid_entries(
 }
 
 // The closed module has already checked the digest, declaration and schema.
-// Select a single retained machine for the requested target. Zero is not a wire ID.
+// A matching target alone is enough for inspection. Dispatch also needs
+// the calling policy of the exact schema application.
+public machine entry_for_execution(
+    semantic: @[u8],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    target: @[u8]
+) -> u64 {
+    let count: u64 = counts.program_entry_contract_count;
+    let slot: u64 = select(semantic, @tables.program_entry_contracts[..], count, target);
+    transition {
+        slot >= count || slot >= tables.program_entry_contracts.length -> 0,
+        _ -> {
+            let selected: |providers|::ProgramEntryContractRow = tables.program_entry_contracts[slot];
+            match |policy|::admitted(semantic, counts, tables, selected.schema_declaration, selected.schema_application) {
+                true -> selected.entry,
+                false -> 0
+            }
+        }
+    }
+}
+
 public machine entry_for_target(
     semantic: @[u8],
     entries: @[|providers|::ProgramEntryContractRow],
     count: u64,
     target: @[u8]
 ) -> u64 {
-    transition count <= entries.length && target.length > 0 {
-        true -> select_entry(semantic, @entries[..count], target, 0, 0),
-        false -> 0u64
+    let slot: u64 = select(semantic, entries, count, target);
+    match slot < count && slot < entries.length {
+        true -> entries[slot].entry,
+        false -> 0
+    }
+}
+
+machine select(
+    semantic: @[u8],
+    entries: @[|providers|::ProgramEntryContractRow],
+    count: u64,
+    target: @[u8]
+) -> u64 {
+    match count <= entries.length && target.length > 0 {
+        true -> unique(semantic, @entries[..count], target, 0, count),
+        false -> count
     }
 
-    machine select_entry(
+    machine unique(
         semantic: @[u8],
         entries: @[|providers|::ProgramEntryContractRow],
         target: @[u8],
@@ -145,16 +180,16 @@ public machine entry_for_target(
         requires index <= entries.length
         terminates by entries.length - index
     {
-        transition index < entries.length {
-            false -> selected,
-            true -> {
+        transition index == entries.length {
+            true -> selected,
+            false -> {
                 let row: |providers|::ProgramEntryContractRow = entries[index];
                 let span: |views|::FieldSpan = |views|::FieldSpan { offset: row.target_start, length: row.target_length };
                 transition {
-                    span.offset > semantic.length || span.length > semantic.length - span.offset || row.entry == 0 -> 0u64,
-                    !|views|::view_bytes_equal(semantic, span, target) -> select_entry(semantic, entries, target, index + 1, selected),
-                    selected != 0 -> 0u64,
-                    _ -> select_entry(semantic, entries, target, index + 1, row.entry)
+                    span.offset > semantic.length || span.length > semantic.length - span.offset || row.entry == 0 -> entries.length,
+                    !|views|::view_bytes_equal(semantic, span, target) -> unique(semantic, entries, target, index + 1, selected),
+                    selected != entries.length -> entries.length,
+                    _ -> unique(semantic, entries, target, index + 1, index)
                 }
             }
         }
