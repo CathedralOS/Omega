@@ -3910,8 +3910,9 @@ machine type_build_selection(
             transition {
                 index == count -> true,
                 base + index >= expressions.static_arguments.length -> false,
-                _ ->
-                    match expressions.static_arguments[base + index] {
+                _ -> {
+                    let operand: |exprs|::StaticMachineArgument = expressions.static_arguments[base + index];
+                    match operand {
                         |exprs|::StaticMachineArgument::Name { path, application } -> {
                             let at: u64 = path.start.arena_index as u64;
                             let length: u64 = path.count as u64;
@@ -3927,6 +3928,7 @@ machine type_build_selection(
                         },
                         _ -> false
                     }
+                }
             }
         }
     }
