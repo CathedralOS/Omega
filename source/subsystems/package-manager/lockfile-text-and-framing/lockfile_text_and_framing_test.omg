@@ -680,3 +680,157 @@ public machine test_lock_budget_and_cached_occurrence_writer()
     ];
     assert_true(|lab|::match_occurrences_to_packages(@pkg_ids, 3u64, @bad_occs, 2u64).status == |lab|::ERR_OCCURRENCE_COVERAGE);
 }
+
+public machine test_atomic_budgets_and_fail_closed_reader_edges()
+    satisfies LockfileTextAndFramingTests::run
+    crashes? Trap
+{
+    // Failed budget charges do not partially debit remaining_owned_bytes or packages.
+    mutable b: |lab|::LockTextBudget = |lab|::LockTextBudget {
+        remaining_owned_bytes: 500u64,
+        remaining_packages: 5u64,
+        remaining_dependency_requests: 3u64,
+        remaining_policy_elements: 2u64,
+        remaining_decisions: 1u64
+    };
+    assert_true(|lab|::budget_charge_source(@mutable b, 100u64, 2u64, 2u64, 2u64) == |lab|::ERR_COUNT_LIMIT_EXCEEDED);
+    assert_true(b.remaining_owned_bytes == 500u64 && b.remaining_packages == 5u64 && b.remaining_dependency_requests == 3u64);
+    assert_true(|lab|::budget_charge_baseline(@mutable b, 100u64, 3u64) == |lab|::ERR_COUNT_LIMIT_EXCEEDED);
+    assert_true(b.remaining_owned_bytes == 500u64 && b.remaining_policy_elements == 2u64);
+    assert_true(|lab|::budget_charge_decisions(@mutable b, 100u64, 2u64) == |lab|::ERR_COUNT_LIMIT_EXCEEDED);
+    assert_true(b.remaining_owned_bytes == 500u64 && b.remaining_decisions == 1u64);
+    assert_true(|lab|::budget_charge_decisions(@mutable b, 600u64, 2u64) == |lab|::ERR_ALLOC_LIMIT);
+    assert_true(b.remaining_owned_bytes == 500u64 && b.remaining_decisions == 1u64);
+
+    // Oversized pkg_count fails closed even when occ_count == 0.
+    let pkg_ids: [u64; 16] = [
+        100u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_true(|lab|::match_occurrences_to_packages(@pkg_ids, 17u64, @pkg_ids, 0u64).status == |lab|::ERR_OCCURRENCE_COVERAGE);
+
+    // Oversized reader_new total_len fails closed in reader_line and reader_finish.
+    mutable w: |tf|::FramedWriter = |tf|::writer_new(128u64, true);
+    let lbl: [u8; 32] = [
+        99u8,
+        110u8,
+        116u8, // "cnt"
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let max_u64: u64 = 18446744073709551615u64;
+    assert_true(|tf|::writer_row_u64(@mutable w, @lbl, 3u64, max_u64) == |tf|::FRM_OK);
+
+    mutable r_over: |tf|::FramedReader = |tf|::reader_new(300u64, false);
+    assert_true(|tf|::reader_line(@mutable r_over, @w.buf).status == |tf|::ERR_MISSING_LINE);
+    assert_true(|tf|::reader_finish(r_over) == |tf|::ERR_TRAILING_BYTES);
+
+    // Oversized label_len fails without advancing r.pos; mismatched label rolls back r.pos.
+    mutable r_ok: |tf|::FramedReader = |tf|::reader_new(w.len, false);
+    assert_true(|tf|::reader_field(@mutable r_ok, @w.buf, @lbl, 33u64).status == |tf|::ERR_UNEXPECTED_FIELD);
+    assert_true(r_ok.pos == 0u64);
+    assert_true(|tf|::reader_field(@mutable r_ok, @w.buf, @lbl, 2u64).status == |tf|::ERR_UNEXPECTED_FIELD);
+    assert_true(r_ok.pos == 0u64);
+
+    // Exceeding maximum rolls back r.pos; full u64::MAX parses cleanly afterward.
+    assert_true(|tf|::reader_count(@mutable r_ok, @w.buf, @lbl, 3u64, 100u64).status == |tf|::ERR_COUNT_LIMIT);
+    assert_true(r_ok.pos == 0u64);
+    let parsed_max: |tf|::CountOutcome = |tf|::reader_count(@mutable r_ok, @w.buf, @lbl, 3u64, max_u64);
+    assert_true(parsed_max.status == |tf|::FRM_OK && parsed_max.value == max_u64);
+    assert_true(|tf|::reader_finish(r_ok) == |tf|::FRM_OK);
+
+    // u64::MAX + 1 returns ERR_COUNT_OVERFLOW while non-digit suffix retains ERR_NONCANONICAL_COUNT precedence.
+    mutable w_ovf: |tf|::FramedWriter = |tf|::writer_new(128u64, false);
+    let ovf_val: [u8; 32] = [
+        49u8,
+        56u8,
+        52u8,
+        52u8,
+        54u8,
+        55u8,
+        52u8,
+        52u8,
+        48u8,
+        55u8,
+        51u8,
+        55u8,
+        48u8,
+        57u8,
+        53u8,
+        53u8,
+        49u8,
+        54u8,
+        49u8,
+        54u8, // "18446744073709551616"
+        120u8, // 'x'
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(|tf|::writer_row_bytes(@mutable w_ovf, @lbl, 3u64, @ovf_val, 20u64) == |tf|::FRM_OK);
+    mutable r_ovf: |tf|::FramedReader = |tf|::reader_new(w_ovf.len, false);
+    assert_true(|tf|::reader_count(@mutable r_ovf, @w_ovf.buf, @lbl, 3u64, max_u64).status == |tf|::ERR_COUNT_OVERFLOW);
+    assert_true(r_ovf.pos == 0u64);
+
+    mutable w_bad: |tf|::FramedWriter = |tf|::writer_new(128u64, false);
+    assert_true(|tf|::writer_row_bytes(@mutable w_bad, @lbl, 3u64, @ovf_val, 21u64) == |tf|::FRM_OK);
+    mutable r_bad: |tf|::FramedReader = |tf|::reader_new(w_bad.len, false);
+    assert_true(|tf|::reader_count(@mutable r_bad, @w_bad.buf, @lbl, 3u64, max_u64).status == |tf|::ERR_NONCANONICAL_COUNT);
+    assert_true(r_bad.pos == 0u64);
+
+    // Failed reader_section (missing terminator) rolls back r.pos.
+    mutable w_sec: |tf|::FramedWriter = |tf|::writer_new(64u64, false);
+    assert_true(|tf|::writer_section(@mutable w_sec, @lbl, 3u64, @lbl, 3u64) == |tf|::FRM_OK);
+    mutable r_sec: |tf|::FramedReader = |tf|::reader_new(w_sec.len, true);
+    assert_true(|tf|::reader_section(@mutable r_sec, @w_sec.buf, @lbl, 3u64, 16u64).status == |tf|::ERR_MISSING_SECTION_TERM);
+    assert_true(r_sec.pos == 0u64);
+}

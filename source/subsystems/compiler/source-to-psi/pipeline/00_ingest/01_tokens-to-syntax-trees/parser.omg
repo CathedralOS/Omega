@@ -10,6 +10,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/owner.omg;
 use {syntax_trees_text}/mathematics.omg as math;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/mathematical_bindings.omg as bindings;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/propositions.omg;
 use {syntax_trees_text}/machine_declarations.omg;
 use {syntax_trees_text}/identifiers.omg as ids;
 use {syntax_trees_text}/declarations.omg;
@@ -27,6 +28,7 @@ use {syntax_trees_text}/relocation.omg as spans;
 
 public data Root [copy] {
     case Data(item: |records|::DataItem);
+    case Proposition(declaration: |math|::PrimitiveProposition);
     case Mathematical(declaration: |math|::Definition);
     case Domain(declaration: |declarations|::DomainDefinition);
     case Constant(declaration: |declarations|::ConstSyntax);
@@ -88,6 +90,7 @@ public machine parse_into(
     stream: @|tokens|::CompactTokenStream,
     source_id: u32,
     generation: u32,
+    allow_primitives: bool,
     roots: @mutable ParsedRootItems
 ) -> ParseResult
     crashes? Trap
@@ -99,7 +102,7 @@ public machine parse_into(
             cursor.source_owner = |owner|::owner_retain(@mutable roots.tables.text, generation, 0u32, stream.source_len);
             mutable pending: |qualifiers|::Pending;
             pending.count = 0;
-            let result: ParseResult = parse_input_items(source, stream, cursor, generation, roots, @mutable pending);
+            let result: ParseResult = parse_input_items(source, stream, cursor, generation, allow_primitives, roots, @mutable pending);
             match result {
                 ParseResult::Complete -> {},
                 _ -> {
@@ -174,11 +177,32 @@ machine parse_definition(
     visible: bool,
     word: u32,
     boundary_let: bool,
+    allow_primitives: bool,
     roots: @mutable ParsedRootItems
 ) -> DefinitionResult
     crashes? Trap
 {
     transition {
+        word == |items|::ITEM_WORD_PROPOSITION -> {
+            transition |propositions|::parse_proposition_definition(
+                    source,
+                    stream,
+                    cursor,
+                    generation,
+                    visible,
+                    allow_primitives,
+                    @mutable roots.parameters,
+                    @mutable roots.tables
+                ) {
+                |propositions|::Result::Parsed { declaration, rest } ->
+                    DefinitionResult::Parsed {
+                        root: Root::Proposition { declaration: declaration },
+                        rest: rest
+                    },
+                |propositions|::Result::Refused { error } -> DefinitionResult::Refused { error: error },
+                |propositions|::Result::Incomplete -> DefinitionResult::Incomplete
+            }
+        },
         boundary_let || word == |items|::ITEM_WORD_LET -> {
             transition |bindings|::parse_let_definition(source, stream, cursor, generation, visible, boundary_let, @mutable roots.tables) {
                 |bindings|::Result::Parsed { declaration, rest } ->
@@ -246,6 +270,7 @@ machine parse_input_items(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
+    allow_primitives: bool,
     roots: @mutable ParsedRootItems,
     pending: @mutable |qualifiers|::Pending
 ) -> ParseResult
@@ -300,15 +325,15 @@ machine parse_input_items(
                             roots.items[slot] = Root::Machine { declaration: declaration };
                             roots.used = next_member;
                             roots.count = slot + 1;
-                            parse_input_items(source, stream, rest, generation, roots, pending)
+                            parse_input_items(source, stream, rest, generation, allow_primitives, roots, pending)
                         },
                         |machine_items|::Result::Refused { error } -> ParseResult::Refused { error: error },
                         |machine_items|::Result::Incomplete -> ParseResult::Incomplete
                     }
                 },
-                boundary_let || word == |items|::ITEM_WORD_LET || boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_DOMAIN || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY -> {
+                boundary_let || word == |items|::ITEM_WORD_LET || boundary_data || word == |items|::ITEM_WORD_DATA || word == |items|::ITEM_WORD_DOMAIN || word == |items|::ITEM_WORD_CONST || word == |items|::ITEM_WORD_CAPABILITY || word == |items|::ITEM_WORD_PROPOSITION -> {
                     let first: |qualifiers|::Start = |qualifiers|::begin_declaration(@roots.tables);
-                    let parsed: DefinitionResult = parse_definition(source, stream, head, generation, visible, word, boundary_let, roots);
+                    let parsed: DefinitionResult = parse_definition(source, stream, head, generation, visible, word, boundary_let, allow_primitives, roots);
                     transition parsed {
                         DefinitionResult::Parsed { root, rest } -> {
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
@@ -320,7 +345,7 @@ machine parse_input_items(
                                 _ -> {
                                     roots.items[slot] = root;
                                     roots.count = slot + 1;
-                                    parse_input_items(source, stream, rest, generation, roots, pending)
+                                    parse_input_items(source, stream, rest, generation, allow_primitives, roots, pending)
                                 }
                             }
                         },
@@ -346,7 +371,7 @@ machine parse_input_items(
                                     roots.items[slot] = Root::Package { declaration: declaration };
                                     roots.used = used + n;
                                     roots.count = slot + 1;
-                                    parse_input_items(source, stream, rest, generation, roots, pending)
+                                    parse_input_items(source, stream, rest, generation, allow_primitives, roots, pending)
                                 },
                                 _ -> ParseResult::Incomplete
                             }
@@ -369,7 +394,7 @@ machine parse_input_items(
                             roots.items[slot] = Root::Use { index: index };
                             roots.used = used + n;
                             roots.count = slot + 1;
-                            parse_input_items(source, stream, parsed.rest, generation, roots, pending)
+                            parse_input_items(source, stream, parsed.rest, generation, allow_primitives, roots, pending)
                         },
                         _ -> ParseResult::Incomplete
                     }
@@ -396,7 +421,7 @@ machine parse_input_items(
                                     roots.used = next_member;
                                     roots.items[slot] = Root::Trait { declaration: declaration };
                                     roots.count = slot + 1;
-                                    parse_input_items(source, stream, rest, generation, roots, pending)
+                                    parse_input_items(source, stream, rest, generation, allow_primitives, roots, pending)
                                 },
                                 false -> ParseResult::Incomplete
                             }
@@ -445,7 +470,7 @@ machine parse_input_items(
                         |conformances|::Result::Parsed { declaration, rest } -> {
                             roots.items[slot] = Root::Conformance { declaration: declaration };
                             roots.count = slot + 1;
-                            parse_input_items(source, stream, rest, generation, roots, pending)
+                            parse_input_items(source, stream, rest, generation, allow_primitives, roots, pending)
                         },
                         |conformances|::Result::Refused { error } -> ParseResult::Refused { error: error },
                         |conformances|::Result::Incomplete -> ParseResult::Incomplete
@@ -455,7 +480,7 @@ machine parse_input_items(
                 word == |items|::ITEM_WORD_RETIRED_MODULE && after.pos < after.end && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after)) ->
                     ParseResult::Refused { error: |expected|::retired_module(start, end) },
                 // Recognized declarations still waiting for their own syntax pages.
-                |keywords|::lexeme_equals(spelling, "measure") || |keywords|::lexeme_equals(spelling, "proposition") || (word == |items|::ITEM_WORD_ASM && |keywords|::lexeme_equals(next_word, "machine")) ->
+                |keywords|::lexeme_equals(spelling, "measure") || (word == |items|::ITEM_WORD_ASM && |keywords|::lexeme_equals(next_word, "machine")) ->
                     ParseResult::Incomplete,
                 _ -> ParseResult::Refused { error: |expected|::declaration(stream, keyword) }
             }

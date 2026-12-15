@@ -1,0 +1,105 @@
+use commands/build_sources.omg as inputs;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/source-syntax/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/source-syntax/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/source-syntax/type_source_batch.omg as typing;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/console.omg as out;
+
+machine number(
+    value: u64,
+    digits: @mutable [u8; 20],
+    end: u64
+) -> u64
+    requires end <= 20
+    ensures result <= 20
+    terminates by end
+{
+    transition end == 0 {
+        true -> 0,
+        false -> {
+            digits[end - 1] = (48 + value % 10) as u8;
+            transition value >= 10 {
+                true -> number(value / 10, digits, end - 1),
+                false -> end - 1
+            }
+        }
+    }
+}
+
+machine show(
+    label: @[u8],
+    value: u64
+)
+    reaches |process|::StandardOutput
+{
+    |out|::Console::write(label);
+    mutable digits: [u8; 20];
+    let start: u64 = number(value, @mutable digits, 20);
+    |out|::Console::write_line(@digits[start..]);
+}
+
+machine probe(
+    source: @[u8]
+)
+    reaches |process|::StandardOutput
+    crashes? Trap
+{
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    |planner|::manifest_init(@mutable manifest);
+    manifest.free_build_machine_count = 1;
+    manifest.authored_entry.span_start = 8;
+    manifest.authored_entry.span_end = 13;
+    manifest.product_count = 1;
+    manifest.product_kind = |planner|::PRODUCT_KIND_APPLICATION;
+    let name: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, "demo");
+    manifest.product_name = name.span;
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", |planner|::default_plan_request(), @mutable plan);
+    mutable workspace: |inputs|::Workspace;
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    transition {
+        !|inputs|::retain(source, @mutable workspace) -> |out|::Console::write_line("retain"),
+        !(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete) -> |out|::Console::write_line("parse"),
+        !(|inputs|::prepare(@plan, "build.omg", @mutable workspace) in |batch|::BatchResult::Complete) -> |out|::Console::write_line("prepare"),
+        _ -> {
+            show("files ", workspace.prepared.file_count);
+            show("imports ", workspace.prepared.import_count);
+            let result: |resolver|::ModuleResult = |inputs|::resolve_entry(@parsed.roots, @mutable workspace, @mutable resolved);
+            show("names ", resolved.names.count as u64);
+            show("bytes ", resolved.names.byte_len as u64);
+            show("symbols ", resolved.symbol_count as u64);
+            transition result {
+                |resolver|::ModuleResult::Refused { source_id, refusal } -> {
+                    show("resolution ", refusal.kind as u64);
+                    show("file ", source_id);
+                    show("offset ", refusal.span_start)
+                },
+                |resolver|::ModuleResult::Complete -> {
+                    transition |inputs|::type_entry(@parsed.roots, @mutable workspace, @mutable resolved, @mutable typed) {
+                        |typing|::ModuleResult::Refused { source_id, refusal } -> {
+                            show("typing ", refusal.kind as u64);
+                            show("file ", source_id);
+                            show("offset ", refusal.span_start)
+                        },
+                        |typing|::ModuleResult::Complete -> show("entry ", |inputs|::select_entry(@plan, @workspace, @resolved, @typed).status as u64),
+                        _ -> |out|::Console::write_line("typing inputs")
+                    }
+                },
+                _ -> |out|::Console::write_line("resolution inputs")
+            }
+        }
+    }
+}
+machine start()
+    reaches |process|::StandardOutput
+    crashes? Trap
+{
+    probe("machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: \"demo\" }; }");
+    probe("machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: \"demo\" }; Build::bind(builder, linux_x86_64::ProgramEntry, main); } machine main() {}");
+}

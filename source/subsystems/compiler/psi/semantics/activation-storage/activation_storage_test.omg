@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -290,4 +289,24 @@ machine activation_flow_suspension_bfs_and_reference_lookup_test()
     let plain_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 20u64, depth: 1u8, seg0: 5u64, seg1: 0u64 };
     let unchanged_place: |fl|::ActivationPlace = |fl|::resolve_referenced_subject(@references[..], 2u64, plain_place, 4u64);
     assert_true(|fl|::places_equal(unchanged_place, plain_place));
+}
+
+machine activation_flow_suspension_malformed_csr_fail_closed_test()
+    satisfies PsiSemanticsActivationStorageTests::run
+    crashes? Trap
+{
+    // Malformed caller_offsets (edge_end exceeds caller_slots.length) must fail closed by marking all machines suspending.
+    mutable is_susp_bad_csr: [bool; 3] = [false, true, false];
+    let bad_offsets: [u64; 4] = [0u64, 0u64, 9u64, 9u64];
+    let slots: [u64; 1] = [0u64];
+    mutable worklist: [u64; 3] = [0u64, 0u64, 0u64];
+    let total_bad_csr: u64 = |fl|::propagate_suspending_machines(@mutable is_susp_bad_csr[..], 3u64, @bad_offsets[..], @slots[..], @mutable worklist[..]);
+    assert_true(total_bad_csr == 3u64 && is_susp_bad_csr[0u64] && is_susp_bad_csr[1u64] && is_susp_bad_csr[2u64]);
+
+    // Out-of-bounds caller_slot >= machine_count must also fail closed by marking all machines suspending.
+    mutable is_susp_oob: [bool; 3] = [false, true, false];
+    let ok_offsets: [u64; 4] = [0u64, 0u64, 1u64, 1u64];
+    let oob_slots: [u64; 1] = [99u64];
+    let total_oob: u64 = |fl|::propagate_suspending_machines(@mutable is_susp_oob[..], 3u64, @ok_offsets[..], @oob_slots[..], @mutable worklist[..]);
+    assert_true(total_oob == 3u64 && is_susp_oob[0u64] && is_susp_oob[1u64] && is_susp_oob[2u64]);
 }

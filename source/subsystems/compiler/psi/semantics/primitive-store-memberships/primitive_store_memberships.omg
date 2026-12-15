@@ -45,6 +45,7 @@ public data IntrinsicPlanRow [copy] {
 public data PrepareResult [copy] {
     plan_len: u64;
     entail_len: u64;
+    overflow: bool;
 }
 
 public data StoreByteRestriction [copy] {
@@ -90,6 +91,11 @@ public machine interval_entails(
     actual_min <= actual_max && actual_min >= req_min && actual_max <= req_max
 }
 
+data CollectEntailResult [copy] {
+    entail_len: u64;
+    overflow: bool;
+}
+
 machine collect_entailing_restrictions_loop(
     restrictions: @[ScalarRestrictionRow],
     idx: u64,
@@ -98,22 +104,26 @@ machine collect_entailing_restrictions_loop(
     req_max: u64,
     entail_out: @mutable [u64],
     entail_len: u64
-) -> u64
+) -> CollectEntailResult
     requires idx <= restrictions.length && entail_len <= entail_out.length
-    ensures result <= entail_out.length
+    ensures result.entail_len <= entail_out.length
     terminates by restrictions.length - idx
 {
     match idx < restrictions.length {
-        false -> entail_len,
+        false -> CollectEntailResult { entail_len: entail_len, overflow: false },
         true -> {
             let r: ScalarRestrictionRow = restrictions[idx];
             let matches: bool = r.scalar_carrier == scalar_carrier && interval_entails(r.min_val, r.max_val, req_min, req_max);
-            match matches && entail_len < entail_out.length {
-                true -> {
-                    entail_out[entail_len] = r.restriction_id;
-                    collect_entailing_restrictions_loop(restrictions, idx + 1u64, scalar_carrier, req_min, req_max, entail_out, entail_len + 1u64)
-                },
-                false -> collect_entailing_restrictions_loop(restrictions, idx + 1u64, scalar_carrier, req_min, req_max, entail_out, entail_len)
+            match matches {
+                false -> collect_entailing_restrictions_loop(restrictions, idx + 1u64, scalar_carrier, req_min, req_max, entail_out, entail_len),
+                true ->
+                    match entail_len < entail_out.length {
+                        false -> CollectEntailResult { entail_len: entail_len, overflow: true },
+                        true -> {
+                            entail_out[entail_len] = r.restriction_id;
+                            collect_entailing_restrictions_loop(restrictions, idx + 1u64, scalar_carrier, req_min, req_max, entail_out, entail_len + 1u64)
+                        }
+                    }
             }
         }
     }
@@ -133,35 +143,48 @@ machine prepare_intrinsic_loop(
     terminates by domains.length - idx
 {
     match idx < domains.length {
-        false -> PrepareResult { plan_len: plan_len, entail_len: entail_len },
+        false -> PrepareResult { plan_len: plan_len, entail_len: entail_len, overflow: false },
         true -> {
             let d: DomainDeclRow = domains[idx];
             let eligible: bool = d.complete_predicate_theory && !d.has_required_memberships && !d.has_establishment_routes && !d.has_content_projection
                 && d.byte_pred_mask == 0u8 && d.has_scalar_refinement && count_domain_id_loop(domains, d.domain_id, 0u64, 0u64) == 1u64;
-            match eligible && plan_len < plan_out.length {
+            match eligible {
                 false -> prepare_intrinsic_loop(domains, restrictions, idx + 1u64, plan_out, plan_len, entail_out, entail_len),
-                true -> {
-                    let next_entail: u64 = collect_entailing_restrictions_loop(
-                        restrictions,
-                        0u64,
-                        d.scalar_carrier,
-                        d.ref_min,
-                        d.ref_max,
-                        entail_out,
-                        entail_len
-                    );
-                    let added: u64 = match next_entail >= entail_len {
-                        true -> next_entail - entail_len,
-                        false -> 0u64
-                    };
-                    plan_out[plan_len] = IntrinsicPlanRow {
-                        domain_id: d.domain_id,
-                        carrier_id: d.carrier_id,
-                        entail_start: entail_len,
-                        entail_len: added
-                    };
-                    prepare_intrinsic_loop(domains, restrictions, idx + 1u64, plan_out, plan_len + 1u64, entail_out, next_entail)
-                }
+                true ->
+                    match plan_len < plan_out.length {
+                        false -> PrepareResult { plan_len: plan_len, entail_len: entail_len, overflow: true },
+                        true -> {
+                            let collected: CollectEntailResult = collect_entailing_restrictions_loop(
+                                restrictions,
+                                0u64,
+                                d.scalar_carrier,
+                                d.ref_min,
+                                d.ref_max,
+                                entail_out,
+                                entail_len
+                            );
+                            match collected.overflow {
+                                true -> PrepareResult {
+                                        plan_len: plan_len,
+                                        entail_len: collected.entail_len,
+                                        overflow: true
+                                    },
+                                false -> {
+                                    let added: u64 = match collected.entail_len >= entail_len {
+                                        true -> collected.entail_len - entail_len,
+                                        false -> 0u64
+                                    };
+                                    plan_out[plan_len] = IntrinsicPlanRow {
+                                        domain_id: d.domain_id,
+                                        carrier_id: d.carrier_id,
+                                        entail_start: entail_len,
+                                        entail_len: added
+                                    };
+                                    prepare_intrinsic_loop(domains, restrictions, idx + 1u64, plan_out, plan_len + 1u64, entail_out, collected.entail_len)
+                                }
+                            }
+                        }
+                    }
             }
         }
     }

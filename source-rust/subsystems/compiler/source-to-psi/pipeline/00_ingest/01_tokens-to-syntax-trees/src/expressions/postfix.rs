@@ -612,44 +612,66 @@ fn parse_static_argument_list<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> Result<Option<(StaticCallArguments, Input<'tokens, 'source>)>, ParseError> {
     let mut cursor = input.take_punctuation(PunctuationKind::Less, "<")?;
-    let mut lifetime_arguments = Vec::new();
-    let mut arguments = Vec::new();
-    loop {
-        if cursor.at_punctuation(PunctuationKind::Apostrophe) {
-            if !arguments.is_empty() {
-                return Err(cursor.error_here(
-                    "lifetime arguments precede type, const, and static-machine arguments",
-                ));
-            }
-            cursor = cursor.take_punctuation(PunctuationKind::Apostrophe, "'")?;
-            let (lifetime, rest) = cursor.take_identifier()?;
-            lifetime_arguments.push(lifetime);
-            cursor = rest;
-        } else {
-            let Some((argument, rest)) = try_parse_static_argument(syntax_trees, cursor)? else {
-                return Ok(None);
-            };
-            arguments.push(argument);
-            cursor = rest;
+    let mut items = StaticCallArguments::default();
+    let mut preceding_lifetimes = Vec::new();
+    while cursor.at_punctuation(PunctuationKind::Apostrophe) {
+        cursor = cursor.take_punctuation(PunctuationKind::Apostrophe, "'")?;
+        let (lifetime, rest) = cursor.take_identifier()?;
+        let after_comma = rest.take_comma()?;
+        cursor = after_comma.unwrap_or(rest);
+        if after_comma.is_some() && cursor.at_punctuation(PunctuationKind::Apostrophe) {
+            preceding_lifetimes.push(lifetime);
+            continue;
         }
-
-        if cursor.at_punctuation(PunctuationKind::Comma) {
-            cursor = cursor.take_punctuation(PunctuationKind::Comma, ",")?;
-            if !cursor.at_punctuation(PunctuationKind::Greater) {
-                continue;
-            }
+        items.lifetimes = finish_static_arguments(preceding_lifetimes, lifetime);
+        if cursor.at_punctuation(PunctuationKind::Greater) {
+            return Ok(Some((
+                items,
+                cursor.take_punctuation(PunctuationKind::Greater, ">")?,
+            )));
         }
-        if !cursor.at_punctuation(PunctuationKind::Greater) {
+        if after_comma.is_none() {
             return Ok(None);
         }
-        cursor = cursor.take_punctuation(PunctuationKind::Greater, ">")?;
-        return Ok(Some((
-            StaticCallArguments {
-                lifetimes: lifetime_arguments.into_boxed_slice(),
-                arguments: arguments.into_boxed_slice(),
-            },
-            cursor,
-        )));
+        break;
+    }
+
+    let mut preceding_arguments = Vec::new();
+    loop {
+        if cursor.at_punctuation(PunctuationKind::Apostrophe) {
+            return Err(cursor.error_here(
+                "lifetime arguments precede type, const, and static-machine arguments",
+            ));
+        }
+        let Some((argument, rest)) = try_parse_static_argument(syntax_trees, cursor)? else {
+            return Ok(None);
+        };
+        let after_comma = rest.take_comma()?;
+        cursor = after_comma.unwrap_or(rest);
+        if cursor.at_punctuation(PunctuationKind::Greater) {
+            items.arguments = finish_static_arguments(preceding_arguments, argument);
+            return Ok(Some((
+                items,
+                cursor.take_punctuation(PunctuationKind::Greater, ">")?,
+            )));
+        }
+        if after_comma.is_none() {
+            return Ok(None);
+        }
+        preceding_arguments.push(argument);
+    }
+}
+
+// A trailing comma does not require scratch space for a single item.
+fn finish_static_arguments<Argument>(
+    mut preceding: Vec<Argument>,
+    last: Argument,
+) -> Box<[Argument]> {
+    if preceding.is_empty() {
+        Box::new([last])
+    } else {
+        preceding.push(last);
+        preceding.into_boxed_slice()
     }
 }
 

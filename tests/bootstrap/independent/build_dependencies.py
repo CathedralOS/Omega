@@ -352,7 +352,7 @@ def deployments():
     yield 'build-rejects-duplicate-non-host-service', wire, roots, b'\0' + struct.pack('<II', 2, dup_build_start)
 
     # Package Build operations used by bundled system/build.omg:
-    # Build::enable_unsafe, Build::bind_native (hosted and uefi_x86_64),
+    # Build::enable_unsafe, hosted Build::bind_native (UEFI tables are in service_reach),
     # non-terminal Build::select_provider, and same-package deferred helpers.
     pkg_surfaces = (
         b'public boundary trait Unsafe {} '
@@ -367,16 +367,20 @@ def deployments():
         b'public LocalClock satisfies Clock { machine now() -> u8 reaches Clock { 1 } } '
         b'public OtherImpl satisfies Other { machine id() -> u8 reaches Other { 2 } }'
     )
-    hosted_helper = (
-        b'use extra.omg; '
-        b'machine configure_hosted(builder: @mutable BuildPlan) { '
-        b'Build::bind_native::<|extra|::NativeIo::ping>(builder, uefi_x86_64, 0); }'
-    )
-    alpha_helper = (
-        b'use extra.omg; '
-        b'machine configure_hosted(builder: @mutable BuildPlan) { '
-        b'Build::bind_native::<|extra|::NativeIo::ping>(builder, alpha_bootstrap, 0); }'
-    )
+    # Use the actual core locator types so a malformed binding cannot mask
+    # a failure to check the requirement, target, or helper owner.
+    binding_path = 'process/external_binding.omg'
+    declarations = (ROOT / 'source/library/core' / binding_path).read_bytes()
+    declarations = declarations[declarations.index(b'public data DllImport<'):
+                                declarations.index(b'public data ForeignExport<')]
+    native_units = [(1, pkg_surfaces), (3, declarations)]
+    native_paths = ['extra.omg', binding_path]
+    native_uses = b'use extra.omg; use {omega}/language/core/process/external_binding.omg as link; '
+    ping = b'Build::bind_native::<|extra|::NativeIo::ping>(builder, linux_x86_64, |link|::ForeignBinding::Syscall{number:0});'
+    spawn = ping.replace(b'::ping>', b'::spawn<|extra|::WorkerEntry::run>>')
+    hosted_helper = (native_uses + b'machine configure_hosted(builder: @mutable BuildPlan) { '
+                     + ping.replace(b'linux_x86_64', b'linux_arm64') + b'}')
+    alpha_helper = hosted_helper.replace(b'linux_arm64', b'alpha_bootstrap')
     def pkg_build_case(left_body, *, extra_units=None, extra_paths=None,
                        left_uses=b'use extra.omg;', app_uses=b'', app_extra=b'', app_helper=b''):
         eu = [(1, pkg_surfaces)] if extra_units is None else extra_units
@@ -389,15 +393,15 @@ def deployments():
 
     wire, roots, _ = pkg_build_case(
         b'Build::enable_unsafe::<|extra|::ForeignCodeExecution>(builder); '
-        b'Build::bind_native::<|extra|::NativeIo::ping>(builder, linux_x86_64, 0); '
-        b'Build::bind_native::<|extra|::NativeIo::ping>(builder, uefi_x86_64, 0); '
-        b'Build::bind_native::<|extra|::NativeIo::spawn<|extra|::WorkerEntry::run>>(builder, linux_x86_64, 0); '
+        + ping + spawn
+        + b'Build::bind_native::<|extra|::NativeIo::ping>(builder, windows_x86_64, '
+        b'|link|::ForeignBinding::DllImport{import:|link|::DllImport::PeByName{library:"io.dll",export:"ping"}}); '
         b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, alpha_bootstrap); '
         b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64); '
         b'|bindings|::configure_hosted(builder);',
-        extra_units=[(1, pkg_surfaces), (1, hosted_helper)],
-        extra_paths=['extra.omg', 'bindings.omg'],
-        left_uses=b'use extra.omg; use bindings.omg;',
+        extra_units=[*native_units, (1, hosted_helper)],
+        extra_paths=[*native_paths, 'bindings.omg'],
+        left_uses=native_uses + b'use bindings.omg;',
     )
     yield 'build-package-system-operations', wire, roots, 42
 
@@ -437,24 +441,23 @@ def deployments():
          b'Build::enable_unsafe::<|extra|::Unsafe>(builder);',
          None, None, b'use extra.omg;', b'', b''),
         ('build-rejects-bind-native-alpha',
-         b'Build::bind_native::<|extra|::NativeIo::ping>(builder, alpha_bootstrap, 0);',
-         None, None, b'use extra.omg;', b'', b''),
+         ping.replace(b'linux_x86_64', b'alpha_bootstrap'),
+         native_units, native_paths, native_uses, b'', b''),
         ('build-rejects-unchecked-wasm-native-locator',
          b'Build::bind_native::<|extra|::NativeIo::ping>(builder, wasm32_wasi, 0);',
          None, None, b'use extra.omg;', b'', b''),
         ('build-rejects-bind-native-missing-method',
-         b'Build::bind_native::<|extra|::NativeIo::missing>(builder, linux_x86_64, 0);',
-         None, None, b'use extra.omg;', b'', b''),
+         ping.replace(b'::ping>', b'::missing>'),
+         native_units, native_paths, native_uses, b'', b''),
         ('build-rejects-bind-native-generic-non-generic',
-         b'Build::bind_native::<|extra|::NativeIo::ping<|extra|::WorkerEntry::run>>(builder, linux_x86_64, 0);',
-         None, None, b'use extra.omg;', b'', b''),
+         spawn.replace(b'::spawn<', b'::ping<'),
+         native_units, native_paths, native_uses, b'', b''),
         ('build-rejects-bind-native-generic-alpha',
-         b'Build::bind_native::<|extra|::NativeIo::spawn<|extra|::WorkerEntry::run>>(builder, alpha_bootstrap, 0);',
-         None, None, b'use extra.omg;', b'', b''),
+         spawn.replace(b'linux_x86_64', b'alpha_bootstrap'),
+         native_units, native_paths, native_uses, b'', b''),
         ('build-native-target-hidden-by-local',
-         b'let linux_x86_64: Source = Source::Bundled {name:"system"};'
-         b'Build::bind_native::<|extra|::NativeIo::ping>(builder, linux_x86_64, 0);',
-         None, None, b'use extra.omg;', b'', b''),
+         b'let linux_x86_64: Source = Source::Bundled {name:"system"};' + ping,
+         native_units, native_paths, native_uses, b'', b''),
         ('build-rejects-duplicate-other-provider',
          b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64);'
          b'Build::select_provider::<|extra|::Clock, |extra|::LocalClock>(builder, linux_x86_64);',
@@ -464,11 +467,11 @@ def deployments():
          None, None, b'use extra.omg;', b'', b''),
         ('build-rejects-alpha-in-deferred-helper',
          b'|bindings|::configure_hosted(builder);',
-         [(1, pkg_surfaces), (1, alpha_helper)], ['extra.omg', 'bindings.omg'],
+         [*native_units, (1, alpha_helper)], [*native_paths, 'bindings.omg'],
          b'use extra.omg; use bindings.omg;', b'', b''),
         ('build-rejects-cross-package-helper',
          b'',
-         [(1, pkg_surfaces), (1, hosted_helper)], ['extra.omg', 'bindings.omg'],
+         [*native_units, (1, hosted_helper)], [*native_paths, 'bindings.omg'],
          b'use extra.omg;', b'use {left}/bindings.omg;', b'|bindings|::configure_hosted(builder);'),
     ]:
         wire, roots, bstart = pkg_build_case(body, extra_units=eu, extra_paths=ep,

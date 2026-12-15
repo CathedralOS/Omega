@@ -35,6 +35,7 @@ public data TypeParameterKind [copy] {
     case Const(type_reference: |spans|::PageHandle);
     case Value(type_reference: |spans|::PageHandle);
     case Proposition(contract: PropositionParameterSignature);
+    case Machine;
     case InferredMachine;
 }
 

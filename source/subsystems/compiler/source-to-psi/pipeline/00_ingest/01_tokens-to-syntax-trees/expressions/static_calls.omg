@@ -393,12 +393,11 @@ machine operand_route(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
+    head: u8,
     taken: Taken
 ) -> Route {
-    let head: u8 = |input|::cursor_code(stream, cursor);
     transition {
         head == |input|::PUNCT_LEFT_BRACKET || head == |tokens|::PUNCT_BASE + |punct|::PUNCT_AT -> Route::Type,
-        head == APOSTROPHE -> Route::Inline,
         _ -> {
             transition taken {
                 Taken::Value { item, rest } -> {
@@ -464,7 +463,7 @@ public machine finish_operand(
     rest: |input|::ParserCursor
 ) -> Result {
     let value: Taken = Taken::Value { item: argument, rest: rest };
-    let step: ArgumentStep = store_argument(pending, table.lifetime_count, value, operand.list);
+    let step: ArgumentStep = store_argument(stream, generation, table, pending, value, operand.list);
     let result: Result = run_arguments(source, stream, generation, table, pending, step, 3 * |tokens|::COMPACT_MAX_TOKENS);
     let completed: Result = finish_pending(pending, operand.list, result);
     transition is_expression_selection(operand) {
@@ -602,25 +601,69 @@ machine read_argument(
     pending: @mutable Pending,
     list: ArgumentList
 ) -> ArgumentStep {
-    let slot: u64 = pending.count;
-    let before: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
-    let taken: Taken = take_argument(source, stream, cursor, generation, table, slot == list.first);
-    let route: Route = match !(list.site in ListSite::Type) && list.owner_count == 0 {
-        true -> operand_route(source, stream, cursor, taken),
-        false -> Route::Inline
-    };
-    transition route {
-        Route::Inline -> store_argument(pending, table.lifetime_count, taken, list),
+    let head: u8 = |input|::cursor_code(stream, cursor);
+    transition head == APOSTROPHE {
+        true -> read_lifetime(stream, cursor, generation, table, pending, list),
+        false -> {
+            let before: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
+            let taken: Taken = take_argument(source, stream, cursor, generation, table, head);
+            let route: Route = match !(list.site in ListSite::Type) && list.owner_count == 0 {
+                true -> operand_route(source, stream, cursor, head, taken),
+                false -> Route::Inline
+            };
+            transition route {
+                Route::Inline -> store_argument(stream, generation, table, pending, taken, list),
+                _ -> {
+                    // The provisional name may have recorded a file qualifier.
+                    |values|::rewind(table, before);
+                    ArgumentStep::Stop {
+                        result: Result::TypeArgument {
+                            operand: TypeOperand {
+                                list: list,
+                                cursor: cursor,
+                                as_value: route in Route::Value,
+                                ..
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Lifetimes precede every operand and cannot take a member or application.
+// Keep the end on this list before any nested list appends its lifetimes.
+machine read_lifetime(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    list: ArgumentList
+) -> ArgumentStep {
+    let slot: u32 = table.lifetime_count;
+    transition {
+        pending.count != list.first -> ArgumentStep::Stop { result: Result::Invalid },
+        slot >= 4294967295u32 || (slot as u64) >= table.lifetimes.length -> ArgumentStep::Stop { result: Result::Incomplete },
         _ -> {
-            // The provisional name may have recorded a file qualifier.
-            |values|::rewind(table, before);
-            ArgumentStep::Stop {
-                result: Result::TypeArgument {
-                    operand: TypeOperand {
-                        list: list,
-                        cursor: cursor,
-                        as_value: route in Route::Value,
-                        ..
+            transition |input|::take_identifier(stream, |input|::cursor_advance(stream, cursor), generation) {
+                |input|::IdentifierResult::Refused { .. } -> ArgumentStep::Stop { result: Result::Invalid },
+                |input|::IdentifierResult::Taken { member, rest } -> {
+                    let comma: bool = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
+                    let next: |input|::ParserCursor = match comma {
+                        true -> |input|::cursor_advance(stream, rest),
+                        false -> rest
+                    };
+                    table.lifetimes[slot as u64] = member;
+                    table.lifetime_count = slot + 1u32;
+                    mutable current: ArgumentList = list;
+                    current.lifetime_end = table.lifetime_count;
+                    transition {
+                        |input|::cursor_code(stream, next) == GREATER ->
+                            finish_arguments(stream, next, generation, pending, current, |rel|::PageHandleSpan { .. }),
+                        comma -> ArgumentStep::Read { cursor: next, list: current },
+                        _ -> ArgumentStep::Stop { result: Result::Invalid }
                     }
                 }
             }
@@ -629,8 +672,10 @@ machine read_argument(
 }
 
 machine store_argument(
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
     pending: @mutable Pending,
-    lifetimes: u32,
     taken: Taken,
     list: ArgumentList
 ) -> ArgumentStep {
@@ -638,18 +683,31 @@ machine store_argument(
     transition taken {
         Taken::Invalid -> ArgumentStep::Stop { result: Result::Invalid },
         Taken::Incomplete -> ArgumentStep::Stop { result: Result::Incomplete },
-        Taken::Lifetime { rest } -> {
-            mutable current: ArgumentList = list;
-            current.lifetime_end = lifetimes;
-            ArgumentStep::Suffix { cursor: rest, list: current }
-        },
         Taken::Value { item, rest } -> {
-            transition slot < pending.items.length {
-                false -> ArgumentStep::Stop { result: Result::Incomplete },
-                true -> {
+            // A completed single operand needs no pending slot. A path
+            // that can still take a member or an application must wait.
+            let first: bool = slot == list.first && list.owner_count == 0;
+            let comma: bool = first && |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
+            let next: |input|::ParserCursor = match comma {
+                true -> |input|::cursor_advance(stream, rest),
+                false -> rest
+            };
+            transition {
+                first && slot <= pending.items.length && |input|::cursor_code(stream, next) == GREATER -> {
+                    let start: |rel|::PageHandle = |values|::insert_static_argument(table, generation, item);
+                    transition start.arena_index == 0 {
+                        true -> ArgumentStep::Stop { result: Result::Incomplete },
+                        false -> finish_arguments(stream, next, generation, pending, list, |rel|::PageHandleSpan { start: start, count: 1u32 })
+                    }
+                },
+                slot >= pending.items.length -> ArgumentStep::Stop { result: Result::Incomplete },
+                _ -> {
                     pending.items[slot] = item;
                     pending.count = slot + 1;
-                    ArgumentStep::Suffix { cursor: rest, list: list }
+                    match comma {
+                        true -> ArgumentStep::Read { cursor: next, list: list },
+                        false -> ArgumentStep::Suffix { cursor: rest, list: list }
+                    }
                 }
             }
         }
@@ -797,7 +855,6 @@ machine close_arguments(
     let first: u64 = list.first;
     let end: u64 = pending.count;
     let base: u64 = table.static_count as u64;
-    let depth: u64 = pending.depth;
     transition first <= end && end <= pending.items.length && base <= table.static_arguments.length && end - first <= table.static_arguments.length - base
             && end - first <= 4294967295 - base {
         false -> ArgumentStep::Stop { result: Result::Incomplete },
@@ -807,31 +864,45 @@ machine close_arguments(
             pending.count = first;
             table.static_count = limit as u32;
             let arguments: |rel|::PageHandleSpan = span(base as u32, table.static_count, generation);
-            let lifetimes: |rel|::PageHandleSpan = span(list.lifetime_base, list.lifetime_end, generation);
-            let after: |input|::ParserCursor = |input|::cursor_advance(stream, closing);
-            transition {
-                depth == list.root_depth ->
-                    ArgumentStep::Stop {
-                        result: finish_list(stream, closing, after, list.site in ListSite::Call, arguments, lifetimes)
-                    },
-                depth > 0 && depth <= pending.parents.length && first > 0 -> {
-                    transition pending.items[first - 1] {
-                        |values|::StaticMachineArgument::Name { path,.. } -> {
-                            let application: |values|::StaticSymbolApplication = |values|::StaticSymbolApplication {
-                                arguments: arguments,
-                                lifetime_arguments: lifetimes,
-                                ..
-                            };
-                            pending.items[first - 1] = |values|::StaticMachineArgument::Name { path: path, application: application };
-                            pending.depth = depth - 1;
-                            ArgumentStep::Suffix { cursor: after, list: pending.parents[depth - 1] }
-                        },
-                        _ -> ArgumentStep::Stop { result: Result::Invalid }
-                    }
-                },
-                _ -> ArgumentStep::Stop { result: Result::Incomplete }
-            }
+            finish_arguments(stream, closing, generation, pending, list, arguments)
         }
+    }
+}
+
+// A nested application attaches to the same pending owner whether its
+// arguments were copied from scratch or written directly to the page.
+machine finish_arguments(
+    stream: @|tokens|::CompactTokenStream,
+    closing: |input|::ParserCursor,
+    generation: u32,
+    pending: @mutable Pending,
+    list: ArgumentList,
+    arguments: |rel|::PageHandleSpan
+) -> ArgumentStep {
+    let first: u64 = list.first;
+    let depth: u64 = pending.depth;
+    let lifetimes: |rel|::PageHandleSpan = span(list.lifetime_base, list.lifetime_end, generation);
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, closing);
+    transition {
+        depth == list.root_depth -> ArgumentStep::Stop {
+                result: finish_list(stream, closing, after, list.site in ListSite::Call, arguments, lifetimes)
+            },
+        depth > 0 && depth <= pending.parents.length && first > 0 && first <= pending.items.length -> {
+            transition pending.items[first - 1] {
+                |values|::StaticMachineArgument::Name { path,.. } -> {
+                    let application: |values|::StaticSymbolApplication = |values|::StaticSymbolApplication {
+                        arguments: arguments,
+                        lifetime_arguments: lifetimes,
+                        ..
+                    };
+                    pending.items[first - 1] = |values|::StaticMachineArgument::Name { path: path, application: application };
+                    pending.depth = depth - 1;
+                    ArgumentStep::Suffix { cursor: after, list: pending.parents[depth - 1] }
+                },
+                _ -> ArgumentStep::Stop { result: Result::Invalid }
+            }
+        },
+        _ -> ArgumentStep::Stop { result: Result::Incomplete }
     }
 }
 
@@ -850,7 +921,6 @@ machine span(
 }
 
 data Taken [copy] {
-    case Lifetime(rest: |input|::ParserCursor);
     case Value(item: |values|::StaticMachineArgument, rest: |input|::ParserCursor);
     case Invalid;
     case Incomplete;
@@ -862,27 +932,9 @@ machine take_argument(
     cursor: |input|::ParserCursor,
     generation: u32,
     table: @mutable |values|::ExpressionTable,
-    allows_lifetime: bool
+    code: u8
 ) -> Taken {
-    let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
-        code == APOSTROPHE -> {
-            let slot: u32 = table.lifetime_count;
-            transition {
-                !allows_lifetime -> Taken::Invalid,
-                slot >= 4294967295u32 || (slot as u64) >= table.lifetimes.length -> Taken::Incomplete,
-                _ -> {
-                    transition |input|::take_identifier(stream, |input|::cursor_advance(stream, cursor), generation) {
-                        |input|::IdentifierResult::Refused { .. } -> Taken::Invalid,
-                        |input|::IdentifierResult::Taken { member, rest } -> {
-                            table.lifetimes[slot as u64] = member;
-                            table.lifetime_count = slot + 1u32;
-                            Taken::Lifetime { rest: rest }
-                        }
-                    }
-                }
-            }
-        },
         code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE -> {
             transition |literals|::take_integer_literal(source, stream, cursor) {
                 |literals|::IntegerResult::Taken { value, digits, rest } ->

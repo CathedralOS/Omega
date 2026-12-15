@@ -1493,6 +1493,66 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
     }
 }
 
+public machine test_integer_suffix_is_checked_before_a_mask_can_hide_overflow()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let valid: @[u8] = "const MASK: u8 = 255u8 & 1u8;";
+    require_ok(|envelope|::parse_through_prepare_text(valid, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    let mask: |envelope|::Stage04ConstValue = |envelope|::prepared_lookup_const(@workspace, "MASK");
+    require_ok(mask.kind == |envelope|::STAGE04_CONST_UINT && mask.u64_val == 1);
+    let invalid: @[u8] = "const MASK: u8 = 256u8 & 1u8;";
+    let index: @[u8] = "domain<const N: u8> u64::D<N>; domain u64::Unused requires self in D::<256u8 & 1u8>; machine main() {}";
+    let signed_mask: @[u8] = "machine f() -> i8 { 128i8 & 1i8 }";
+    check_operand(invalid, 17, @mutable workspace);
+    check_operand(index, 71, @mutable workspace);
+    check_operand(signed_mask, 20, @mutable workspace);
+
+    machine check_operand(
+        source: @[u8],
+        start: u64,
+        workspace: @mutable |envelope|::Stage04Workspace
+    )
+        crashes? Trap
+    {
+        match |envelope|::parse_through_prepare_text(source, workspace) {
+            |envelope|::ParseThroughPrepareResult::PrepareRefused { refusal } -> {
+                require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_CONST_OVERFLOW);
+                require_ok(refusal.span_start == start && refusal.span_end > start && refusal.span_end - start == 5);
+            },
+            _ -> require_ok(false)
+        };
+    }
+}
+
+public machine test_integer_suffix_uses_the_written_width_and_sign()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage04Workspace;
+    let boundaries: @[u8] = "machine low() -> i8 { -128i8 } machine high() -> u64 { 18446744073709551615u64 }";
+    let narrow: @[u8] = "machine f() -> bool { 7u3 == 7u8 } machine g() -> bool { -4i3 == -4i8 }";
+    require_ok(|envelope|::parse_through_prepare_text(boundaries, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    require_ok(|envelope|::parse_through_prepare_text(narrow, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+    let above: @[u8] = "machine f() -> bool { 8u3 == 7u8 }";
+    let below: @[u8] = "machine f() -> bool { -5i3 == -4i8 }";
+    refuse(above, @mutable workspace);
+    refuse(below, @mutable workspace);
+
+    machine refuse(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage04Workspace
+    )
+        crashes? Trap
+    {
+        match |envelope|::parse_through_prepare_text(source, workspace) {
+            |envelope|::ParseThroughPrepareResult::PrepareRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_CONST_OVERFLOW),
+            _ -> require_ok(false)
+        };
+    }
+}
+
 public machine test_prepare_respects_typed_limits_and_preserves_suffixes()
     satisfies ResolvePipelineTests::run
     crashes? Trap

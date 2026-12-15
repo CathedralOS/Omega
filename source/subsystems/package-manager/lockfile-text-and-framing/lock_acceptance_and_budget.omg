@@ -82,31 +82,25 @@ public machine budget_charge_source(
     authored_reqs: u64,
     dep_reqs: u64
 ) -> u64 {
-    let r0: u64 = budget_owned(b, owned_bytes);
-    transition (r0 != TEXT_OK) {
+    let rem: u64 = b.remaining_owned_bytes;
+    let rp: u64 = b.remaining_packages;
+    let rd: u64 = b.remaining_dependency_requests;
+    transition (owned_bytes <= rem) {
         true -> {
-            r0
-        },
-        false -> {
-            let rp: u64 = b.remaining_packages;
-            transition (packages <= rp) {
+            transition (packages <= rp && authored_reqs <= rd && dep_reqs <= rd - authored_reqs) {
                 true -> {
+                    b.remaining_owned_bytes = rem - owned_bytes;
                     b.remaining_packages = rp - packages;
-                    let rd: u64 = b.remaining_dependency_requests;
-                    transition (authored_reqs <= rd && dep_reqs <= rd - authored_reqs) {
-                        true -> {
-                            b.remaining_dependency_requests = (rd - authored_reqs) - dep_reqs;
-                            TEXT_OK
-                        },
-                        false -> {
-                            ERR_COUNT_LIMIT_EXCEEDED
-                        }
-                    }
+                    b.remaining_dependency_requests = (rd - authored_reqs) - dep_reqs;
+                    TEXT_OK
                 },
                 false -> {
                     ERR_COUNT_LIMIT_EXCEEDED
                 }
             }
+        },
+        false -> {
+            ERR_ALLOC_LIMIT
         }
     }
 }
@@ -116,15 +110,13 @@ public machine budget_charge_baseline(
     owned_bytes: u64,
     row_count: u64
 ) -> u64 {
-    let r0: u64 = budget_owned(b, owned_bytes);
-    transition (r0 != TEXT_OK) {
+    let rem: u64 = b.remaining_owned_bytes;
+    let re: u64 = b.remaining_policy_elements;
+    transition (owned_bytes <= rem) {
         true -> {
-            r0
-        },
-        false -> {
-            let re: u64 = b.remaining_policy_elements;
             transition (row_count <= re) {
                 true -> {
+                    b.remaining_owned_bytes = rem - owned_bytes;
                     b.remaining_policy_elements = re - row_count;
                     TEXT_OK
                 },
@@ -132,6 +124,9 @@ public machine budget_charge_baseline(
                     ERR_COUNT_LIMIT_EXCEEDED
                 }
             }
+        },
+        false -> {
+            ERR_ALLOC_LIMIT
         }
     }
 }
@@ -141,15 +136,13 @@ public machine budget_charge_decisions(
     owned_bytes: u64,
     decision_count: u64
 ) -> u64 {
-    let r0: u64 = budget_owned(b, owned_bytes);
-    transition (r0 != TEXT_OK) {
+    let rem: u64 = b.remaining_owned_bytes;
+    let rd: u64 = b.remaining_decisions;
+    transition (owned_bytes <= rem) {
         true -> {
-            r0
-        },
-        false -> {
-            let rd: u64 = b.remaining_decisions;
             transition (decision_count <= rd) {
                 true -> {
+                    b.remaining_owned_bytes = rem - owned_bytes;
                     b.remaining_decisions = rd - decision_count;
                     TEXT_OK
                 },
@@ -157,6 +150,9 @@ public machine budget_charge_decisions(
                     ERR_COUNT_LIMIT_EXCEEDED
                 }
             }
+        },
+        false -> {
+            ERR_ALLOC_LIMIT
         }
     }
 }
@@ -244,7 +240,7 @@ public machine validate_acceptance_rows_stream(
             transition (row_count <= maximum_rows && row_count <= 16u64) {
                 true -> {
                     let row_bytes: u64 = row_count * ACCEPTANCE_ROW_OWNED_BYTES;
-                    transition (maximum_owned <= 1000000000u64 && row_bytes <= maximum_owned && text_len <= maximum_owned - row_bytes) {
+                    transition (row_bytes <= maximum_owned && text_len <= maximum_owned - row_bytes && text_len <= 18446744073709551615u64 - row_bytes) {
                         true -> {
                             let owned: u64 = row_bytes + text_len;
                             let max_possible: u64 = text_len / MIN_ACCEPTANCE_ROW_TEXT_BYTES;
@@ -387,10 +383,21 @@ machine match_occurrences_loop(
             }
         },
         false -> {
-            OccurrenceMatchOutcome {
-                status: TEXT_OK,
-                matched_count: occ_idx,
-                identity_hashes: total_hashes
+            transition (occ_idx == occ_count) {
+                true -> {
+                    OccurrenceMatchOutcome {
+                        status: TEXT_OK,
+                        matched_count: occ_idx,
+                        identity_hashes: total_hashes
+                    }
+                },
+                false -> {
+                    OccurrenceMatchOutcome {
+                        status: ERR_OCCURRENCE_COVERAGE,
+                        matched_count: occ_idx,
+                        identity_hashes: total_hashes
+                    }
+                }
             }
         }
     }
@@ -402,22 +409,33 @@ public machine match_occurrences_to_packages(
     occ_pkg_ids: @[u64; 16],
     occ_count: u64
 ) -> OccurrenceMatchOutcome {
-    transition (occ_count == 0u64) {
+    transition (pkg_count > 16u64 || occ_count > 16u64) {
         true -> {
-            OccurrenceMatchOutcome { status: TEXT_OK, matched_count: 0u64, identity_hashes: 0u64 }
+            OccurrenceMatchOutcome {
+                status: ERR_OCCURRENCE_COVERAGE,
+                matched_count: 0u64,
+                identity_hashes: 0u64
+            }
         },
         false -> {
-            transition (pkg_count == 0u64 || pkg_count > 16u64 || occ_count > 16u64) {
+            transition (occ_count == 0u64) {
                 true -> {
-                    OccurrenceMatchOutcome {
-                        status: ERR_OCCURRENCE_COVERAGE,
-                        matched_count: 0u64,
-                        identity_hashes: 0u64
-                    }
+                    OccurrenceMatchOutcome { status: TEXT_OK, matched_count: 0u64, identity_hashes: 0u64 }
                 },
                 false -> {
-                    let first_id: u64 = pkg_ids[0];
-                    match_occurrences_loop(pkg_ids, pkg_count, occ_pkg_ids, 0u64, occ_count, 0u64, first_id, 1u64, 16u64)
+                    transition (pkg_count == 0u64) {
+                        true -> {
+                            OccurrenceMatchOutcome {
+                                status: ERR_OCCURRENCE_COVERAGE,
+                                matched_count: 0u64,
+                                identity_hashes: 0u64
+                            }
+                        },
+                        false -> {
+                            let first_id: u64 = pkg_ids[0];
+                            match_occurrences_loop(pkg_ids, pkg_count, occ_pkg_ids, 0u64, occ_count, 0u64, first_id, 1u64, 16u64)
+                        }
+                    }
                 }
             }
         }

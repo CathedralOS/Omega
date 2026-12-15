@@ -383,6 +383,8 @@ machine lowest_set_bit(
     }
 }
 
+const ALL_POSITIONS_MASK: u64 = 255u64;
+
 machine backward_live_step(
     pending_occ: u64,
     observed_occ: u64,
@@ -393,22 +395,27 @@ machine backward_live_step(
     requires preds.length == 64u64
     terminates by budget
 {
-    transition budget == 0u64 || pending_occ == 0u64 {
+    transition pending_occ == 0u64 {
         true -> live_pos,
         false -> {
-            let occ: u64 = lowest_set_bit(pending_occ, 0u64);
-            transition occ < 64u64 {
-                false -> live_pos,
-                true -> {
-                    let bit: u64 = bit_u64(occ);
-                    let rest: u64 = pending_occ & (18446744073709551615u64 ^ bit);
-                    transition has_bit(observed_occ, occ) {
-                        true -> backward_live_step(rest, observed_occ, live_pos, preds, budget - 1u64),
-                        false -> {
-                            let pos: u64 = occ / 8u64;
-                            let next_live: u64 = live_pos | bit_u64(pos);
-                            let next_pending: u64 = rest | preds[occ];
-                            backward_live_step(next_pending, observed_occ | bit, next_live, preds, budget - 1u64)
+            transition budget == 0u64 {
+                true -> ALL_POSITIONS_MASK,
+                false -> {
+                    let occ: u64 = lowest_set_bit(pending_occ, 0u64);
+                    transition occ < 64u64 {
+                        false -> ALL_POSITIONS_MASK,
+                        true -> {
+                            let bit: u64 = bit_u64(occ);
+                            let rest: u64 = pending_occ & (18446744073709551615u64 ^ bit);
+                            transition has_bit(observed_occ, occ) {
+                                true -> backward_live_step(rest, observed_occ, live_pos, preds, budget - 1u64),
+                                false -> {
+                                    let pos: u64 = occ / 8u64;
+                                    let next_live: u64 = live_pos | bit_u64(pos);
+                                    let next_pending: u64 = rest | preds[occ];
+                                    backward_live_step(next_pending, observed_occ | bit, next_live, preds, budget - 1u64)
+                                }
+                            }
                         }
                     }
                 }
@@ -449,10 +456,10 @@ machine step_escape_targets(
         true -> {
             let st: ResidenceStepRow = steps[pos];
             transition st.edges_start <= edges.length {
-                false -> 0u64,
+                false -> ALL_POSITIONS_MASK,
                 true -> {
                     transition st.edges_len <= edges.length - st.edges_start {
-                        false -> 0u64,
+                        false -> ALL_POSITIONS_MASK,
                         true -> collect_edge_targets(edges, st.edges_start, st.edges_start + st.edges_len, 0u64)
                     }
                 }
@@ -471,21 +478,26 @@ machine escape_live_step(
 ) -> u64
     terminates by budget
 {
-    transition budget == 0u64 || pending_pos == 0u64 {
+    transition pending_pos == 0u64 {
         true -> live_pos,
         false -> {
-            let pos: u64 = lowest_set_bit(pending_pos, 0u64);
-            transition pos < 8u64 {
-                false -> live_pos,
-                true -> {
-                    let bit: u64 = bit_u64(pos);
-                    let rest: u64 = pending_pos & (18446744073709551615u64 ^ bit);
-                    transition has_bit(visited_pos, pos) {
-                        true -> escape_live_step(steps, edges, rest, visited_pos, live_pos, budget - 1u64),
-                        false -> {
-                            let next_live: u64 = live_pos | bit;
-                            let succs: u64 = step_escape_targets(steps, edges, pos);
-                            escape_live_step(steps, edges, rest | succs, visited_pos | bit, next_live, budget - 1u64)
+            transition budget == 0u64 {
+                true -> ALL_POSITIONS_MASK,
+                false -> {
+                    let pos: u64 = lowest_set_bit(pending_pos, 0u64);
+                    transition pos < 8u64 {
+                        false -> ALL_POSITIONS_MASK,
+                        true -> {
+                            let bit: u64 = bit_u64(pos);
+                            let rest: u64 = pending_pos & (18446744073709551615u64 ^ bit);
+                            transition has_bit(visited_pos, pos) {
+                                true -> escape_live_step(steps, edges, rest, visited_pos, live_pos, budget - 1u64),
+                                false -> {
+                                    let next_live: u64 = live_pos | bit;
+                                    let succs: u64 = step_escape_targets(steps, edges, pos);
+                                    escape_live_step(steps, edges, rest | succs, visited_pos | bit, next_live, budget - 1u64)
+                                }
+                            }
                         }
                     }
                 }
@@ -511,7 +523,7 @@ machine forward_step(
     requires preds.length == 64u64
     terminates by budget
 {
-    transition budget == 0u64 || pending_mask == 0u64 {
+    transition pending_mask == 0u64 {
         true -> {
             transition obs_mask == 0u64 {
                 true -> 0u64,
@@ -525,36 +537,17 @@ machine forward_step(
             }
         },
         false -> {
-            let occ: u64 = lowest_set_bit(pending_mask, 0u64);
-            transition occ < 64u64 {
-                false -> 0u64,
-                true -> {
-                    let bit: u64 = bit_u64(occ);
-                    let rest_pending: u64 = pending_mask & (18446744073709551615u64 ^ bit);
-                    transition has_bit(visited_mask, occ) {
-                        true ->
-                            forward_step(
-                                steps,
-                                derivs,
-                                edges,
-                                birth_pos,
-                                residence_loc,
-                                at_entry,
-                                rest_pending,
-                                visited_mask,
-                                obs_mask,
-                                escaped_pos_mask,
-                                preds,
-                                budget - 1u64
-                            ),
-                        false -> {
-                            let next_visited: u64 = visited_mask | bit;
-                            let pos: u64 = occ / 8u64;
-                            let rem: u64 = occ % 8u64;
-                            let kind: u8 = occ_kind(rem);
-                            let loc: u64 = rem % 4u64;
-                            transition pos < steps.length {
-                                false ->
+            transition budget == 0u64 {
+                true -> ALL_POSITIONS_MASK,
+                false -> {
+                    let occ: u64 = lowest_set_bit(pending_mask, 0u64);
+                    transition occ < 64u64 {
+                        false -> ALL_POSITIONS_MASK,
+                        true -> {
+                            let bit: u64 = bit_u64(occ);
+                            let rest_pending: u64 = pending_mask & (18446744073709551615u64 ^ bit);
+                            transition has_bit(visited_mask, occ) {
+                                true ->
                                     forward_step(
                                         steps,
                                         derivs,
@@ -563,39 +556,87 @@ machine forward_step(
                                         residence_loc,
                                         at_entry,
                                         rest_pending,
-                                        next_visited,
+                                        visited_mask,
                                         obs_mask,
                                         escaped_pos_mask,
                                         preds,
                                         budget - 1u64
                                     ),
-                                true -> {
-                                    let st: ResidenceStepRow = steps[pos];
-                                    let is_obs: bool = has_bit(st.observed_loc_mask, loc);
-                                    let next_obs: u64 = or_if(is_obs, obs_mask, bit);
-                                    let next_esc: u64 = or_if(is_obs && st.may_escape, escaped_pos_mask, bit_u64(pos));
-                                    let keep_self: bool = keep_self_flag(kind, at_entry, pos, birth_pos, loc, residence_loc, st.defined_loc_mask);
-                                    let loc_bit: u64 = 1u64 << loc;
-                                    let init_st: u64 = or_if(keep_self && kind == RES_STORAGE, 0u64, loc_bit);
-                                    let init_ad: u64 = or_if(keep_self && kind == RES_ADDRESS_CONTENTS, 0u64, loc_bit);
-                                    let packed_out: u64 = compute_step_outputs(st, derivs, kind, loc, init_st, init_ad);
-                                    let out_st: u64 = packed_out & 15u64;
-                                    let out_ad: u64 = (packed_out >> 4u64) & 15u64;
-                                    let next_pending: u64 = dispatch_step_edges(st, edges, occ, out_st, out_ad, next_visited, preds, rest_pending);
-                                    forward_step(
-                                        steps,
-                                        derivs,
-                                        edges,
-                                        birth_pos,
-                                        residence_loc,
-                                        at_entry,
-                                        next_pending,
-                                        next_visited,
-                                        next_obs,
-                                        next_esc,
-                                        preds,
-                                        budget - 1u64
-                                    )
+                                false -> {
+                                    let next_visited: u64 = visited_mask | bit;
+                                    let pos: u64 = occ / 8u64;
+                                    let rem: u64 = occ % 8u64;
+                                    let kind: u8 = occ_kind(rem);
+                                    let loc: u64 = rem % 4u64;
+                                    transition pos < steps.length {
+                                        false ->
+                                            forward_step(
+                                                steps,
+                                                derivs,
+                                                edges,
+                                                birth_pos,
+                                                residence_loc,
+                                                at_entry,
+                                                rest_pending,
+                                                next_visited,
+                                                obs_mask,
+                                                escaped_pos_mask,
+                                                preds,
+                                                budget - 1u64
+                                            ),
+                                        true -> {
+                                            let st: ResidenceStepRow = steps[pos];
+                                            let spans_ok: bool = st.derivs_start <= derivs.length && st.derivs_len <= derivs.length - st.derivs_start
+                                                && st.edges_start <= edges.length && st.edges_len <= edges.length - st.edges_start;
+                                            transition spans_ok {
+                                                false -> ALL_POSITIONS_MASK,
+                                                true -> {
+                                                    let is_obs: bool = has_bit(st.observed_loc_mask, loc);
+                                                    let next_obs: u64 = or_if(is_obs, obs_mask, bit);
+                                                    let next_esc: u64 = or_if(is_obs && st.may_escape, escaped_pos_mask, bit_u64(pos));
+                                                    let keep_self: bool = keep_self_flag(
+                                                        kind,
+                                                        at_entry,
+                                                        pos,
+                                                        birth_pos,
+                                                        loc,
+                                                        residence_loc,
+                                                        st.defined_loc_mask
+                                                    );
+                                                    let loc_bit: u64 = 1u64 << loc;
+                                                    let init_st: u64 = or_if(keep_self && kind == RES_STORAGE, 0u64, loc_bit);
+                                                    let init_ad: u64 = or_if(keep_self && kind == RES_ADDRESS_CONTENTS, 0u64, loc_bit);
+                                                    let packed_out: u64 = compute_step_outputs(st, derivs, kind, loc, init_st, init_ad);
+                                                    let out_st: u64 = packed_out & 15u64;
+                                                    let out_ad: u64 = (packed_out >> 4u64) & 15u64;
+                                                    let next_pending: u64 = dispatch_step_edges(
+                                                        st,
+                                                        edges,
+                                                        occ,
+                                                        out_st,
+                                                        out_ad,
+                                                        next_visited,
+                                                        preds,
+                                                        rest_pending
+                                                    );
+                                                    forward_step(
+                                                        steps,
+                                                        derivs,
+                                                        edges,
+                                                        birth_pos,
+                                                        residence_loc,
+                                                        at_entry,
+                                                        next_pending,
+                                                        next_visited,
+                                                        next_obs,
+                                                        next_esc,
+                                                        preds,
+                                                        budget - 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -630,31 +671,38 @@ machine init_pending_from_birth_edges(
     }
 }
 
+data InitialPendingResult [copy] {
+    mask: u64;
+    malformed: bool;
+}
+
 machine compute_initial_pending(
     steps: @[ResidenceStepRow],
     edges: @[ResidenceEdgeRow],
     birth_pos: u64,
     residence_loc: u64,
     at_entry: bool
-) -> u64
+) -> InitialPendingResult
     requires birth_pos < 8u64
     requires residence_loc < 4u64
 {
     transition at_entry {
-        true -> bit_u64(occ_index(birth_pos, RES_STORAGE, residence_loc)),
+        true -> InitialPendingResult {
+                mask: bit_u64(occ_index(birth_pos, RES_STORAGE, residence_loc)),
+                malformed: false
+            },
         false -> {
             transition birth_pos < steps.length {
-                false -> 0u64,
+                false -> InitialPendingResult { mask: 0u64, malformed: false },
                 true -> {
                     let st: ResidenceStepRow = steps[birth_pos];
-                    transition st.edges_start <= edges.length {
-                        false -> 0u64,
-                        true -> {
-                            transition st.edges_len <= edges.length - st.edges_start {
-                                false -> 0u64,
-                                true -> init_pending_from_birth_edges(edges, st.edges_start, st.edges_start + st.edges_len, residence_loc, 0u64)
+                    transition st.edges_start <= edges.length && st.edges_len <= edges.length - st.edges_start {
+                        false -> InitialPendingResult { mask: 0u64, malformed: true },
+                        true ->
+                            InitialPendingResult {
+                                mask: init_pending_from_birth_edges(edges, st.edges_start, st.edges_start + st.edges_len, residence_loc, 0u64),
+                                malformed: false
                             }
-                        }
                     }
                 }
             }
@@ -677,90 +725,96 @@ public machine compute_residence_live_mask(
             transition residence_loc < 4u64 {
                 false -> 0u64,
                 true -> {
-                    let initial_pending: u64 = compute_initial_pending(steps, edges, birth_pos, residence_loc, at_entry);
-                    transition initial_pending == 0u64 {
-                        true -> 0u64,
+                    let init: InitialPendingResult = compute_initial_pending(steps, edges, birth_pos, residence_loc, at_entry);
+                    transition init.malformed {
+                        true -> ALL_POSITIONS_MASK,
                         false -> {
-                            mutable preds: [u64; 64] = [
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64,
-                                0u64
-                            ];
-                            forward_step(
-                                steps,
-                                derivs,
-                                edges,
-                                birth_pos,
-                                residence_loc,
-                                at_entry,
-                                initial_pending,
-                                0u64,
-                                0u64,
-                                0u64,
-                                @mutable preds[..],
-                                128u64
-                            )
+                            let initial_pending: u64 = init.mask;
+                            transition initial_pending == 0u64 {
+                                true -> 0u64,
+                                false -> {
+                                    mutable preds: [u64; 64] = [
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        0u64
+                                    ];
+                                    forward_step(
+                                        steps,
+                                        derivs,
+                                        edges,
+                                        birth_pos,
+                                        residence_loc,
+                                        at_entry,
+                                        initial_pending,
+                                        0u64,
+                                        0u64,
+                                        0u64,
+                                        @mutable preds[..],
+                                        128u64
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1001,15 +1055,19 @@ machine push_reachable_edges_step(
     edge_end: u64,
     node_count: u64,
     global_targets: @[u64],
-    seen: @[bool],
+    seen: @mutable [bool],
     stack: @mutable [u64],
+    reachable_nodes: @mutable [u64],
     state: ReachableDfsState
 ) -> ReachableDfsState
     requires edge_end <= global_targets.length
     requires edge_index <= edge_end
     requires node_count <= seen.length
+    requires node_count <= reachable_nodes.length
     requires state.stack_length <= stack.length
+    requires state.reachable_count <= node_count
     ensures result.stack_length <= stack.length
+    ensures result.reachable_count <= node_count
     terminates by edge_end - edge_index
 {
     transition edge_index == edge_end {
@@ -1022,29 +1080,37 @@ machine push_reachable_edges_step(
                         reachable_count: state.reachable_count,
                         failed: true
                     },
-                true -> {
-                    let next_stack_length: u64 = match !seen[target_global] &&
-                    state.stack_length < stack.length {
-                        true -> {
-                            stack[state.stack_length] = target_global;
-                            state.stack_length + 1u64
-                        }, false -> state.stack_length
+                true ->
+                    match seen[target_global] {
+                        true -> push_reachable_edges_step(edge_index + 1u64, edge_end, node_count, global_targets, seen, stack, reachable_nodes, state),
+                        false ->
+                            match state.stack_length < stack.length && state.reachable_count < node_count && state.reachable_count < reachable_nodes.length {
+                                false -> ReachableDfsState {
+                                        stack_length: state.stack_length,
+                                        reachable_count: state.reachable_count,
+                                        failed: true
+                                    },
+                                true -> {
+                                    seen[target_global] = true;
+                                    stack[state.stack_length] = target_global;
+                                    reachable_nodes[state.reachable_count] = target_global;
+                                    push_reachable_edges_step(
+                                        edge_index + 1u64,
+                                        edge_end,
+                                        node_count,
+                                        global_targets,
+                                        seen,
+                                        stack,
+                                        reachable_nodes,
+                                        ReachableDfsState {
+                                            stack_length: state.stack_length + 1u64,
+                                            reachable_count: state.reachable_count + 1u64,
+                                            failed: state.failed
+                                        }
+                                    )
+                                }
+                            }
                     }
-                    ;
-                    push_reachable_edges_step(
-                        edge_index + 1u64,
-                        edge_end,
-                        node_count,
-                        global_targets,
-                        seen,
-                        stack,
-                        ReachableDfsState {
-                            stack_length: next_stack_length,
-                            reachable_count: state.reachable_count,
-                            failed: state.failed
-                        }
-                    )
-                }
             }
         }
     }
@@ -1068,50 +1134,31 @@ machine reachable_dfs_loop(
     ensures result.reachable_count <= node_count
     terminates by budget
 {
-    transition budget == 0u64 || state.stack_length == 0u64 || state.failed {
+    transition state.failed || state.stack_length == 0u64 {
         true -> state,
         false -> {
-            let next_stack_len: u64 = state.stack_length - 1u64;
-            let global_node: u64 = stack[next_stack_len];
-            match global_node < node_count {
-                false -> ReachableDfsState {
-                        stack_length: next_stack_len,
+            transition budget == 0u64 {
+                true -> ReachableDfsState {
+                        stack_length: state.stack_length,
                         reachable_count: state.reachable_count,
                         failed: true
                     },
-                true ->
-                    match seen[global_node] {
-                        true ->
-                            reachable_dfs_loop(
-                                budget - 1u64,
-                                node_count,
-                                global_offsets,
-                                global_targets,
-                                seen,
-                                stack,
-                                reachable_nodes,
-                                ReachableDfsState {
-                                    stack_length: next_stack_len,
-                                    reachable_count: state.reachable_count,
-                                    failed: state.failed
-                                }
-                            ),
-                        false -> {
-                            seen[global_node] = true;
-                            let next_reachable: u64 = match
-                            state.reachable_count < node_count {
-                                true -> {
-                                    reachable_nodes[state.reachable_count] = global_node;
-                                    state.reachable_count + 1u64
-                                }, false -> state.reachable_count
-                            }
-                            ;
+                false -> {
+                    let next_stack_len: u64 = state.stack_length - 1u64;
+                    let global_node: u64 = stack[next_stack_len];
+                    match global_node < node_count {
+                        false -> ReachableDfsState {
+                                stack_length: next_stack_len,
+                                reachable_count: state.reachable_count,
+                                failed: true
+                            },
+                        true -> {
                             let edge_start: u64 = global_offsets[global_node];
                             let edge_end: u64 = global_offsets[global_node + 1u64];
                             match edge_start <= edge_end && edge_end <= global_targets.length {
                                 false -> ReachableDfsState {
                                         stack_length: next_stack_len,
-                                        reachable_count: next_reachable,
+                                        reachable_count: state.reachable_count,
                                         failed: true
                                     },
                                 true -> {
@@ -1122,13 +1169,14 @@ machine reachable_dfs_loop(
                                         global_targets,
                                         seen,
                                         stack,
+                                        reachable_nodes,
                                         ReachableDfsState {
                                             stack_length: next_stack_len,
-                                            reachable_count: next_reachable,
+                                            reachable_count: state.reachable_count,
                                             failed: false
                                         }
                                     );
-                                    match pushed.reachable_count <= node_count {
+                                    match !pushed.failed && pushed.reachable_count <= node_count {
                                         true ->
                                             reachable_dfs_loop(budget - 1u64, node_count, global_offsets, global_targets, seen, stack, reachable_nodes, pushed),
                                         false -> ReachableDfsState {
@@ -1141,6 +1189,7 @@ machine reachable_dfs_loop(
                             }
                         }
                     }
+                }
             }
         }
     }
@@ -1272,6 +1321,11 @@ machine populate_remap_step(
     }
 }
 
+data EmitEdgesResult [copy] {
+    written_edges: u64;
+    ok: bool;
+}
+
 machine emit_remapped_edges_for_node(
     edge_index: u64,
     edge_end: u64,
@@ -1280,26 +1334,31 @@ machine emit_remapped_edges_for_node(
     remap: @[u64],
     local_targets: @mutable [u64],
     written_edges: u64
-) -> u64
+) -> EmitEdgesResult
     requires edge_end <= global_targets.length
     requires edge_index <= edge_end
     requires node_count <= remap.length
     requires written_edges <= local_targets.length
-    ensures result <= local_targets.length
+    ensures result.written_edges <= local_targets.length
     terminates by edge_end - edge_index
 {
     transition edge_index == edge_end {
-        true -> written_edges,
+        true -> EmitEdgesResult { written_edges: written_edges, ok: true },
         false -> {
             let target_global: u64 = global_targets[edge_index];
-            let next_written: u64 = match target_global < node_count && target_global < remap.length && written_edges < local_targets.length {
+            match target_global < node_count && target_global < remap.length && written_edges < local_targets.length {
+                false -> EmitEdgesResult { written_edges: written_edges, ok: false },
                 true -> {
-                    local_targets[written_edges] = remap[target_global];
-                    written_edges + 1u64
-                },
-                false -> written_edges
-            };
-            emit_remapped_edges_for_node(edge_index + 1u64, edge_end, node_count, global_targets, remap, local_targets, next_written)
+                    let mapped: u64 = remap[target_global];
+                    match mapped == FLOW_TARGET_ABSENT {
+                        true -> EmitEdgesResult { written_edges: written_edges, ok: false },
+                        false -> {
+                            local_targets[written_edges] = mapped;
+                            emit_remapped_edges_for_node(edge_index + 1u64, edge_end, node_count, global_targets, remap, local_targets, written_edges + 1u64)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1315,7 +1374,7 @@ machine emit_remapped_subgraph_step(
     local_offsets: @mutable [u64],
     local_targets: @mutable [u64],
     written_edges: u64
-) -> u64
+) -> EmitEdgesResult
     requires reachable_count <= reachable_nodes.length
     requires reachable_count < local_offsets.length
     requires local_index <= reachable_count
@@ -1323,37 +1382,52 @@ machine emit_remapped_subgraph_step(
     requires node_count < global_offsets.length
     requires node_count <= remap.length
     requires written_edges <= local_targets.length
-    ensures result <= local_targets.length
+    ensures result.written_edges <= local_targets.length
     terminates by reachable_count - local_index
 {
     transition local_index == reachable_count {
-        true -> written_edges,
+        true -> EmitEdgesResult { written_edges: written_edges, ok: true },
         false -> {
             let global_node: u64 = reachable_nodes[local_index];
-            let next_written: u64 = match global_node < node_count && global_node < global_offsets.length && global_node + 1u64 < global_offsets.length {
-                false -> written_edges,
+            match global_node < node_count && global_node < global_offsets.length && global_node + 1u64 < global_offsets.length {
+                false -> EmitEdgesResult { written_edges: written_edges, ok: false },
                 true -> {
                     let edge_start: u64 = global_offsets[global_node];
                     let edge_end: u64 = global_offsets[global_node + 1u64];
                     match edge_start <= edge_end && edge_end <= global_targets.length {
-                        true -> emit_remapped_edges_for_node(edge_start, edge_end, node_count, global_targets, remap, local_targets, written_edges),
-                        false -> written_edges
+                        false -> EmitEdgesResult { written_edges: written_edges, ok: false },
+                        true -> {
+                            let emitted: EmitEdgesResult = emit_remapped_edges_for_node(
+                                edge_start,
+                                edge_end,
+                                node_count,
+                                global_targets,
+                                remap,
+                                local_targets,
+                                written_edges
+                            );
+                            match emitted.ok {
+                                false -> emitted,
+                                true -> {
+                                    local_offsets[local_index + 1u64] = emitted.written_edges;
+                                    emit_remapped_subgraph_step(
+                                        local_index + 1u64,
+                                        reachable_count,
+                                        node_count,
+                                        reachable_nodes,
+                                        global_offsets,
+                                        global_targets,
+                                        remap,
+                                        local_offsets,
+                                        local_targets,
+                                        emitted.written_edges
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-            };
-            local_offsets[local_index + 1u64] = next_written;
-            emit_remapped_subgraph_step(
-                local_index + 1u64,
-                reachable_count,
-                node_count,
-                reachable_nodes,
-                global_offsets,
-                global_targets,
-                remap,
-                local_offsets,
-                local_targets,
-                next_written
-            )
+            }
         }
     }
 }
@@ -1388,16 +1462,18 @@ public machine compact_reachable_flow_subgraph(
         false -> CompactSubgraphResult { ok: false, reachable_count: 0u64, edge_count: 0u64 },
         true -> {
             init_bool_slice_false(seen, node_count, 0u64);
+            seen[birth_node] = true;
             stack[0u64] = birth_node;
+            reachable_nodes[0u64] = birth_node;
             let dfs_done: ReachableDfsState = reachable_dfs_loop(
-                (node_count * 4u64) + 1u64,
+                node_count + 1u64,
                 node_count,
                 global_offsets,
                 global_targets,
                 seen,
                 stack,
                 reachable_nodes,
-                ReachableDfsState { stack_length: 1u64, reachable_count: 0u64, failed: false }
+                ReachableDfsState { stack_length: 1u64, reachable_count: 1u64, failed: false }
             );
             match dfs_done.failed {
                 true -> CompactSubgraphResult { ok: false, reachable_count: 0u64, edge_count: 0u64 },
@@ -1406,7 +1482,7 @@ public machine compact_reachable_flow_subgraph(
                     init_u64_slice_value(remap, node_count, 0u64, FLOW_TARGET_ABSENT);
                     populate_remap_step(reachable_nodes, 0u64, dfs_done.reachable_count, node_count, remap);
                     local_offsets[0u64] = 0u64;
-                    let total_edges: u64 = emit_remapped_subgraph_step(
+                    let emitted: EmitEdgesResult = emit_remapped_subgraph_step(
                         0u64,
                         dfs_done.reachable_count,
                         node_count,
@@ -1418,10 +1494,13 @@ public machine compact_reachable_flow_subgraph(
                         local_targets,
                         0u64
                     );
-                    CompactSubgraphResult {
-                        ok: true,
-                        reachable_count: dfs_done.reachable_count,
-                        edge_count: total_edges
+                    match emitted.ok {
+                        false -> CompactSubgraphResult { ok: false, reachable_count: 0u64, edge_count: 0u64 },
+                        true -> CompactSubgraphResult {
+                                ok: true,
+                                reachable_count: dfs_done.reachable_count,
+                                edge_count: emitted.written_edges
+                            }
                     }
                 }
             }

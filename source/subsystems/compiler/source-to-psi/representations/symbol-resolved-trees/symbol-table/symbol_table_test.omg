@@ -1,5 +1,6 @@
 // Unit & parity tests for `owner_rows.omg` and `source_tables.omg`.
 
+use resolved_syntax_side_table.omg as side;
 use owner_rows.omg as osr;
 use source_tables.omg as st;
 
@@ -178,4 +179,26 @@ public machine test_service_reach_table_slots_and_cow_guards(
     require_true(!|st|::canonical_id_needs_write(5u32, true, 2u32, 2u32));
     require_true(|st|::canonical_id_needs_write(5u32, true, 2u32, 3u32));
     require_true(|st|::canonical_id_needs_write(5u32, true, 2u32, 5u32));
+}
+
+public machine test_name_slots_and_bytes_exhaust_independently(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap
+{
+    mutable names: |side|::NamePool = |side|::NamePool { .. };
+    names.byte_len = (|side|::MAX_NAME_BYTES - 2) as u32;
+    require_true(|side|::intern_name(@mutable names, "ab") == 1);
+    require_true(|side|::intern_name(@mutable names, "c") == 0);
+    require_true(names.byte_len as u64 == |side|::MAX_NAME_BYTES && names.count == 1);
+    require_true(|side|::intern_name(@mutable names, "ab") == 1);
+
+    names = |side|::NamePool { .. };
+    names.count = (|side|::MAX_NAMES - 1) as u32;
+    let last: u32 = |side|::intern_name(@mutable names, "tail");
+    require_true(last as u64 == |side|::MAX_NAMES);
+    require_true(|side|::intern_name(@mutable names, "x") == 0);
+    require_true(names.count == last && names.byte_len == 4);
+    require_true(|side|::intern_name(@mutable names, "tail") == last);
 }

@@ -64,8 +64,7 @@ machine push_str(
         terminates by n - idx
     {
         transition idx == n {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 pool[offset + idx] = src[idx];
                 copy(pool, offset, src, n, idx + 1u64)
@@ -428,4 +427,128 @@ public machine test_execution_context_bindings_and_components()
 
     let comp_dup: [|pc|::ComponentDescEntry; 2] = [comps_ok[0u64], comps_ok[0u64]];
     require_true(|pc|::attach_independent_component_descriptions(1u64, @pkgs[..], 3u64, @edges[..], @suppliers[..], @comp_dup[..], 2u64, @mutable out_comps[..]).status == |pc|::PKG_ERR_DUPLICATE_COMPONENT_DESC);
+}
+
+public machine test_package_inputs_fail_closed_and_atomic_errors()
+    satisfies PackageCompilationInputsTests::run
+    crashes? Trap
+{
+    mutable pool: [u8; 64];
+    let w_a: PoolWrite = push_str(@mutable pool[..], 0u64, "/a");
+    let w_b: PoolWrite = push_str(@mutable pool[..], w_a.next_offset, "/b");
+    let z: [u8; 32] = make_digest(0u8);
+
+    let p1: |pc|::PackageSourceRecord = |pc|::PackageSourceRecord {
+        package_id: 1u64,
+        package_digest: make_digest(1u8),
+        source_root: w_a.span,
+        canonical_name: w_a.span,
+        build_entries_digest: z,
+        lineage_digest: z,
+        resolution_digest: z,
+        captured_source_digest: z,
+        captured_build_digest: z,
+        product_dep_start: 0u64,
+        product_dep_len: 1u64,
+        build_dep_start: 0u64,
+        build_dep_len: 0u64
+    };
+    let p2: |pc|::PackageSourceRecord = |pc|::PackageSourceRecord {
+        package_id: 2u64,
+        package_digest: make_digest(2u8),
+        source_root: w_b.span,
+        canonical_name: w_b.span,
+        build_entries_digest: z,
+        lineage_digest: z,
+        resolution_digest: z,
+        captured_source_digest: z,
+        captured_build_digest: z,
+        product_dep_start: 0u64,
+        product_dep_len: 0u64,
+        build_dep_start: 0u64,
+        build_dep_len: 0u64
+    };
+    let sorted_pkgs: [|pc|::PackageSourceRecord; 2] = [p1, p2];
+    let unsorted_pkgs: [|pc|::PackageSourceRecord; 2] = [p2, p1];
+    let valid_edges: [|pc|::PackageEdgeRecord; 1] = [|pc|::PackageEdgeRecord { alias: w_b.span, target_id: 2u64, target_digest: make_digest(2u8), max_reach: 1u64 }];
+
+    // 1. Checked graph hash accepts valid graph and rejects OOB alias or OOB edge slice or unsorted packages.
+    let gh_ok: |pc|::GraphHashOutcome = |pc|::try_hash_source_consumption_graph("pkg-graph-v1", @pool[..], @sorted_pkgs[..], 2u64, @valid_edges[..]);
+    let gh_raw: [u8; 32] = |pc|::hash_source_consumption_graph("pkg-graph-v1", @pool[..], @sorted_pkgs[..], 2u64, @valid_edges[..]);
+    require_true(gh_ok.ok && digests_equal(@gh_ok.digest, @gh_raw));
+    require_true(!|pc|::try_hash_source_consumption_graph("pkg-graph-v1", @pool[..], @unsorted_pkgs[..], 2u64, @valid_edges[..]).ok);
+    let oob_edges: [|pc|::PackageEdgeRecord; 1] = [|pc|::PackageEdgeRecord { alias: |pc|::NameSpan { offset: 60u64, len: 10u64 }, target_id: 2u64, target_digest: z, max_reach: 1u64 }];
+    require_true(!|pc|::try_hash_source_consumption_graph("pkg-graph-v1", @pool[..], @sorted_pkgs[..], 2u64, @oob_edges[..]).ok);
+
+    // 2. Unsorted packages and OOB source_root rejected in require_same_shared_product_sources.
+    require_true(|pc|::require_same_shared_product_sources(@pool[..], @unsorted_pkgs[..], 2u64, @valid_edges[..], @sorted_pkgs[..], 2u64, @valid_edges[..]) == |pc|::PKG_ERR_INVALID_INPUT);
+    let p_bad_root: [|pc|::PackageSourceRecord; 1] = [|pc|::PackageSourceRecord { package_id: 9u64, package_digest: z, source_root: |pc|::NameSpan { offset: 60u64, len: 10u64 }, canonical_name: w_a.span, build_entries_digest: z, lineage_digest: z, resolution_digest: z, captured_source_digest: z, captured_build_digest: z, product_dep_start: 0u64, product_dep_len: 0u64, build_dep_start: 0u64, build_dep_len: 0u64 }];
+    require_true(|pc|::require_same_shared_product_sources(@pool[..], @sorted_pkgs[..], 2u64, @valid_edges[..], @p_bad_root[..], 1u64, @valid_edges[..]) == |pc|::PKG_ERR_INVALID_INPUT);
+
+    // 3. Unknown purpose rejected in validate_dependency_acquisitions and validate_execution_context.
+    let bad_acq: [|pc|::AcquisitionRecord; 1] = [|pc|::AcquisitionRecord { is_dependency_request: true, purpose: 9u8, request_ordinal: 0u64, has_alias: true, alias: w_b.span, max_reach: 1u64, package_id: 2u64 }];
+    require_true(|pc|::validate_dependency_acquisitions(@pool[..], 1u64, @sorted_pkgs[..], 2u64, @valid_edges[..], @bad_acq[..], 1u64) == |pc|::PKG_ERR_ACQ_ALIAS_OR_PURPOSE_MISMATCH);
+    let empty_h: [|pc|::HandoffExecRow; 1] = [|pc|::HandoffExecRow { purpose: 9u8, target_profile: 1u16, has_exec_profile: false, exec_profile: 0u16 }];
+    require_true(|pc|::validate_execution_context(9u8, true, 1u16, true, 1u16, @empty_h[..], 0u64) == |pc|::PKG_ERR_INVALID_INPUT);
+    require_true(|pc|::validate_execution_context(|pc|::PURPOSE_PRODUCT, true, 1u16, true, 1u16, @empty_h[..], 1u64) == |pc|::PKG_ERR_INVALID_INPUT);
+
+    // 4. Atomic attach_accepted_semantic_bindings leaves out untouched if a later binding fails.
+    mutable out_binds: [|pc|::SemanticBindingEntry; 2];
+    out_binds[0u64] = |pc|::SemanticBindingEntry {
+        role: 999u64,
+        package_id: 1u64,
+        binding_digest: 0u64,
+        terminal_permission_count: 0u64
+    };
+    let bad_binds: [|pc|::SemanticBindingEntry; 2] = [
+        |pc|::SemanticBindingEntry {
+            role: 10u64,
+            package_id: 1u64,
+            binding_digest: 1u64,
+            terminal_permission_count: 0u64
+        },
+        |pc|::SemanticBindingEntry {
+            role: 20u64,
+            package_id: 99u64,
+            binding_digest: 2u64,
+            terminal_permission_count: 0u64
+        }
+    ];
+    let bres: |pc|::AttachOutcome = |pc|::attach_accepted_semantic_bindings(@sorted_pkgs[..], 2u64, @bad_binds[..], 2u64, @mutable out_binds[..]);
+    require_true(bres.status == |pc|::PKG_ERR_FOREIGN_SEMANTIC_BINDING && bres.len == 0u64 && out_binds[0u64].role == 999u64);
+
+    // 5. Atomic attach_independent_component_descriptions leaves out untouched if a later entry fails.
+    let suppliers: [u64; 1] = [2u64];
+    mutable out_comps: [|pc|::ComponentDescEntry; 2];
+    out_comps[0u64] = |pc|::ComponentDescEntry {
+        package_id: 888u64,
+        supplier_start: 0u64,
+        supplier_len: 0u64,
+        desc_digest: 0u64
+    };
+    let bad_comps: [|pc|::ComponentDescEntry; 2] = [
+        |pc|::ComponentDescEntry {
+            package_id: 2u64,
+            supplier_start: 0u64,
+            supplier_len: 0u64,
+            desc_digest: 1u64
+        },
+        |pc|::ComponentDescEntry {
+            package_id: 1u64,
+            supplier_start: 0u64,
+            supplier_len: 0u64,
+            desc_digest: 2u64
+        }
+    ];
+    let cres: |pc|::AttachOutcome = |pc|::attach_independent_component_descriptions(
+        1u64,
+        @sorted_pkgs[..],
+        2u64,
+        @valid_edges[..],
+        @suppliers[..],
+        @bad_comps[..],
+        2u64,
+        @mutable out_comps[..]
+    );
+    require_true(cres.status == |pc|::PKG_ERR_ROOT_COMPONENT_DESC && cres.len == 0u64 && out_comps[0u64].package_id == 888u64);
 }

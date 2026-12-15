@@ -9,10 +9,11 @@ use {syntax_trees_text}/types.omg;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/expressions/values.omg;
 
-// The installed Build declaration page alone interns more than 4 KiB.
-public const MAX_NAME_BYTES: u64 = 8192u64;
-public const MAX_NAMES: u64 = 512u64;
-public const MAX_SYMBOLS: u64 = 512u64;
+// Build imports share one table across pages. The declarations alone use
+// over 1,600 symbols and 13,000 name bytes before parameters and locals.
+public const MAX_NAME_BYTES: u64 = 20480u64;
+public const MAX_NAMES: u64 = 1536u64;
+public const MAX_SYMBOLS: u64 = 4096u64;
 public const MAX_TYPE_SYMS: u64 = |types|::TYPE_NODE_CAPACITY;
 public const MAX_EXPR_SYMS: u64 = |values|::EXPRESSION_CAPACITY;
 public const MAX_WALK_DEPTH: u64 = 64u64;

@@ -1135,6 +1135,21 @@ machine comparison_refusal(
     }
 }
 
+// Check the written carrier before folding can erase the operand. A
+// width such as u3 need not have a dedicated type ID in the typed table.
+machine fits_integer_suffix(
+    literal: |numbers|::IntegerLiteral
+) -> bool {
+    let carrier: |numbers|::LandedIntegerType = literal.landing.landed_type;
+    transition literal.negative {
+        false -> |numbers|::landed_admits_u64(carrier, literal.magnitude),
+        true -> {
+            let signed_value: |numbers|::OptI64 = |numbers|::int_lit_value_i64(literal);
+            signed_value.some && |numbers|::landed_admits_i64(carrier, signed_value.value)
+        }
+    }
+}
+
 machine integer_result(
     negative: bool,
     magnitude: u64,
@@ -1639,7 +1654,7 @@ machine finish_prep_expr(
                     let evaluated: |pside|::ConstValue = match node {
                         |exprs|::ExpressionNode::Integer { value,.. } ->
                             match {
-                                value.is_large -> {
+                                value.is_large || (value.has_landing && !fits_integer_suffix(value)) -> {
                                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
                                     |pside|::const_none()
                                 },

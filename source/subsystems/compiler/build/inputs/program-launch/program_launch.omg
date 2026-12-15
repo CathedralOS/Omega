@@ -9,6 +9,7 @@ public const LAUNCH_OK: i32 = 0i32;
 public const LAUNCH_ERR_INVALID_PATH: i32 = -1i32;
 public const LAUNCH_ERR_DUPLICATE: i32 = -2i32;
 public const LAUNCH_ERR_CAPACITY: i32 = -3i32;
+public const LAUNCH_ERR_INVALID_TABLE: i32 = -4i32;
 
 public const EXPECT_OBSERVE: u8 = 0u8;
 public const EXPECT_MISSING: u8 = 1u8;
@@ -150,8 +151,7 @@ machine copy_bytes_loop(
     terminates by src.length - byte_index
 {
     transition (byte_index == src.length) {
-        true -> {
-        },
+        true -> {},
         false -> {
             dst[dst_offset + byte_index] = src[byte_index];
             copy_bytes_loop(dst, dst_offset, src, byte_index + 1u64)
@@ -271,42 +271,41 @@ machine write_prefixed_path(
     requires out.length <= 1048576u64
     ensures result.out_len <= out.length
 {
-    let is_root_to: bool = prefix.length == 1u64 && prefix[0u64] == 47u8;
-    transition (is_root_to) {
+    transition (validate_logical_directory_path(prefix) && suffix.length >= 1u64 && scan_tail_segments(suffix, 0u64, 0u64)) {
+        false -> RemapResult { ok: false, out_len: 0u64 },
         true -> {
-            transition (1u64 <= out.length) {
-                false -> RemapResult { ok: false, out_len: 0u64 },
+            let is_root_to: bool = prefix.length == 1u64 && prefix[0u64] == 47u8;
+            transition (is_root_to) {
                 true -> {
-                    transition (suffix.length <= out.length - 1u64) {
+                    transition (1u64 <= out.length) {
                         false -> RemapResult { ok: false, out_len: 0u64 },
                         true -> {
-                            out[0u64] = 47u8;
-                            copy_bytes_loop(out, 1u64, suffix, 0u64);
-                            let total: u64 = 1u64 + suffix.length;
-                            RemapResult {
-                                ok: validate_logical_program_path(@out[0u64..total]),
-                                out_len: total
+                            transition (suffix.length <= out.length - 1u64) {
+                                false -> RemapResult { ok: false, out_len: 0u64 },
+                                true -> {
+                                    out[0u64] = 47u8;
+                                    copy_bytes_loop(out, 1u64, suffix, 0u64);
+                                    let total: u64 = 1u64 + suffix.length;
+                                    RemapResult { ok: true, out_len: total }
+                                }
                             }
                         }
                     }
-                }
-            }
-        },
-        false -> {
-            transition (prefix.length < out.length) {
-                false -> RemapResult { ok: false, out_len: 0u64 },
-                true -> {
-                    let slash_end: u64 = prefix.length + 1u64;
-                    transition (suffix.length <= out.length - slash_end) {
+                },
+                false -> {
+                    transition (prefix.length < out.length) {
                         false -> RemapResult { ok: false, out_len: 0u64 },
                         true -> {
-                            copy_bytes_loop(out, 0u64, prefix, 0u64);
-                            out[prefix.length] = 47u8;
-                            copy_bytes_loop(out, slash_end, suffix, 0u64);
-                            let total: u64 = slash_end + suffix.length;
-                            RemapResult {
-                                ok: validate_logical_program_path(@out[0u64..total]),
-                                out_len: total
+                            let slash_end: u64 = prefix.length + 1u64;
+                            transition (suffix.length <= out.length - slash_end) {
+                                false -> RemapResult { ok: false, out_len: 0u64 },
+                                true -> {
+                                    copy_bytes_loop(out, 0u64, prefix, 0u64);
+                                    out[prefix.length] = 47u8;
+                                    copy_bytes_loop(out, slash_end, suffix, 0u64);
+                                    let total: u64 = slash_end + suffix.length;
+                                    RemapResult { ok: true, out_len: total }
+                                }
                             }
                         }
                     }
@@ -534,12 +533,50 @@ machine shift_grants_right(
     terminates by dst_index - stop_index
 {
     transition (dst_index == stop_index) {
-        true -> {
-        },
+        true -> {},
         false -> {
             let prev: u64 = dst_index - 1u64;
             rows[dst_index] = rows[prev];
             shift_grants_right(rows, prev, stop_index)
+        }
+    }
+}
+
+machine grants_table_valid(
+    rows: @[LaunchGrantRow],
+    count: u64,
+    pool: @[u8],
+    pool_limit: u64,
+    idx: u64
+) -> bool
+    requires count <= rows.length && pool_limit <= pool.length && idx <= count
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> true,
+        true -> {
+            let cur: LaunchGrantRow = rows[idx];
+            transition (cur.path_start <= cur.path_end && cur.path_end <= pool_limit) {
+                false -> false,
+                true -> {
+                    transition (idx == 0u64) {
+                        true -> grants_table_valid(rows, count, pool, pool_limit, idx + 1u64),
+                        false -> {
+                            let prev: LaunchGrantRow = rows[idx - 1u64];
+                            transition (prev.path_start <= prev.path_end && prev.path_end <= pool_limit) {
+                                false -> false,
+                                true -> {
+                                    let ord: i32 = cmp_bytes(@pool[prev.path_start..prev.path_end], @pool[cur.path_start..cur.path_end], 0u64);
+                                    transition (ord < 0i32) {
+                                        false -> false,
+                                        true -> grants_table_valid(rows, count, pool, pool_limit, idx + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -563,34 +600,43 @@ public machine insert_launch_grant(
                 new_pool_used: pool_used
             },
         true -> {
-            let lookup: TableLookup = lookup_grant(@rows[..], @pool[..], count, path);
-            transition (lookup.found) {
-                true -> TableMutation {
-                        status: LAUNCH_ERR_DUPLICATE,
+            transition (grants_table_valid(@rows[..], count, @pool[..], pool_used, 0u64)) {
+                false -> TableMutation {
+                        status: LAUNCH_ERR_INVALID_TABLE,
                         new_count: count,
                         new_pool_used: pool_used
                     },
-                false -> {
-                    let insert_index: u64 = lookup.index;
-                    transition (count >= rows.length || insert_index > count || path.length > pool.length - pool_used) {
+                true -> {
+                    let lookup: TableLookup = lookup_grant(@rows[..], @pool[..], count, path);
+                    transition (lookup.found) {
                         true -> TableMutation {
-                                status: LAUNCH_ERR_CAPACITY,
+                                status: LAUNCH_ERR_DUPLICATE,
                                 new_count: count,
                                 new_pool_used: pool_used
                             },
                         false -> {
-                            copy_bytes_loop(pool, pool_used, path, 0u64);
-                            shift_grants_right(rows, count, insert_index);
-                            rows[insert_index] = LaunchGrantRow {
-                                path_start: pool_used,
-                                path_end: pool_used + path.length,
-                                digest_tag: digest_tag,
-                                timeout_ms: timeout_ms
-                            };
-                            TableMutation {
-                                status: LAUNCH_OK,
-                                new_count: count + 1u64,
-                                new_pool_used: pool_used + path.length
+                            let insert_index: u64 = lookup.index;
+                            transition (count >= rows.length || insert_index > count || path.length > pool.length - pool_used) {
+                                true -> TableMutation {
+                                        status: LAUNCH_ERR_CAPACITY,
+                                        new_count: count,
+                                        new_pool_used: pool_used
+                                    },
+                                false -> {
+                                    copy_bytes_loop(pool, pool_used, path, 0u64);
+                                    shift_grants_right(rows, count, insert_index);
+                                    rows[insert_index] = LaunchGrantRow {
+                                        path_start: pool_used,
+                                        path_end: pool_used + path.length,
+                                        digest_tag: digest_tag,
+                                        timeout_ms: timeout_ms
+                                    };
+                                    TableMutation {
+                                        status: LAUNCH_OK,
+                                        new_count: count + 1u64,
+                                        new_pool_used: pool_used + path.length
+                                    }
+                                }
                             }
                         }
                     }
@@ -643,7 +689,13 @@ public machine same_launch_grants(
 ) -> bool
     requires left_count <= left.length && right_count <= right.length
 {
-    transition (left_count != right_count) {
+    transition (left_count != right_count || !grants_table_valid(left, left_count, left_pool, left_pool.length, 0u64) || !grants_table_valid(
+            right,
+            right_count,
+            right_pool,
+            right_pool.length,
+            0u64
+        )) {
         true -> false,
         false -> same_grants_loop(left, left_pool, right, right_pool, 0u64, left_count)
     }
@@ -663,53 +715,62 @@ public machine upsert_fixture_file(
     requires count <= rows.length && pool_used <= pool.length
     ensures result.new_count <= rows.length && result.new_pool_used <= pool.length
 {
-    let lookup: TableLookup = lookup_grant(@rows[..], @pool[..], count, path);
-    transition (lookup.found) {
+    transition (grants_table_valid(@rows[..], count, @pool[..], pool_used, 0u64)) {
+        false -> TableMutation {
+                status: LAUNCH_ERR_INVALID_TABLE,
+                new_count: count,
+                new_pool_used: pool_used
+            },
         true -> {
-            let grant_index: u64 = lookup.index;
-            transition (grant_index >= count) {
-                true -> TableMutation {
-                        status: LAUNCH_ERR_CAPACITY,
-                        new_count: count,
-                        new_pool_used: pool_used
-                    },
-                false -> {
-                    let existing: LaunchGrantRow = rows[grant_index];
-                    rows[grant_index] = LaunchGrantRow {
-                        path_start: existing.path_start,
-                        path_end: existing.path_end,
-                        digest_tag: kind_or_tag,
-                        timeout_ms: byte_size
-                    };
-                    TableMutation {
-                        status: LAUNCH_OK,
-                        new_count: count,
-                        new_pool_used: pool_used
+            let lookup: TableLookup = lookup_grant(@rows[..], @pool[..], count, path);
+            transition (lookup.found) {
+                true -> {
+                    let grant_index: u64 = lookup.index;
+                    transition (grant_index >= count) {
+                        true -> TableMutation {
+                                status: LAUNCH_ERR_CAPACITY,
+                                new_count: count,
+                                new_pool_used: pool_used
+                            },
+                        false -> {
+                            let existing: LaunchGrantRow = rows[grant_index];
+                            rows[grant_index] = LaunchGrantRow {
+                                path_start: existing.path_start,
+                                path_end: existing.path_end,
+                                digest_tag: kind_or_tag,
+                                timeout_ms: byte_size
+                            };
+                            TableMutation {
+                                status: LAUNCH_OK,
+                                new_count: count,
+                                new_pool_used: pool_used
+                            }
+                        }
                     }
-                }
-            }
-        },
-        false -> {
-            let insert_index: u64 = lookup.index;
-            transition (count >= rows.length || insert_index > count || path.length > pool.length - pool_used) {
-                true -> TableMutation {
-                        status: LAUNCH_ERR_CAPACITY,
-                        new_count: count,
-                        new_pool_used: pool_used
-                    },
+                },
                 false -> {
-                    copy_bytes_loop(pool, pool_used, path, 0u64);
-                    shift_grants_right(rows, count, insert_index);
-                    rows[insert_index] = LaunchGrantRow {
-                        path_start: pool_used,
-                        path_end: pool_used + path.length,
-                        digest_tag: kind_or_tag,
-                        timeout_ms: byte_size
-                    };
-                    TableMutation {
-                        status: LAUNCH_OK,
-                        new_count: count + 1u64,
-                        new_pool_used: pool_used + path.length
+                    let insert_index: u64 = lookup.index;
+                    transition (count >= rows.length || insert_index > count || path.length > pool.length - pool_used) {
+                        true -> TableMutation {
+                                status: LAUNCH_ERR_CAPACITY,
+                                new_count: count,
+                                new_pool_used: pool_used
+                            },
+                        false -> {
+                            copy_bytes_loop(pool, pool_used, path, 0u64);
+                            shift_grants_right(rows, count, insert_index);
+                            rows[insert_index] = LaunchGrantRow {
+                                path_start: pool_used,
+                                path_end: pool_used + path.length,
+                                digest_tag: kind_or_tag,
+                                timeout_ms: byte_size
+                            };
+                            TableMutation {
+                                status: LAUNCH_OK,
+                                new_count: count + 1u64,
+                                new_pool_used: pool_used + path.length
+                            }
+                        }
                     }
                 }
             }

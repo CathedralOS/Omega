@@ -2,6 +2,7 @@
 // The selected syntax and its Stage 02 trait symbols stay together. The
 // symbol is local to this page, prior to applied trait or ABI projection.
 use source-syntax/source_syntax.omg as syntax;
+use {source_admission}/custody.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
 use {syntax_trees_text}/identifiers.omg as ids;
@@ -47,7 +48,13 @@ public machine select_owned_entry(
                 start > input.length || size > input.length - start -> Selection::InvalidSource,
                 _ -> {
                     let source: @[u8] = @input[start..start + size];
-                    transition |syntax|::parse_page(source, file.source_id as u32, generation, @mutable workspace.page) {
+                    transition |syntax|::parse_page(
+                            source,
+                            file.source_id as u32,
+                            generation,
+                            |custody|::source_origin_is_toolchain(file.origin_kind),
+                            @mutable workspace.page
+                        ) {
                         |syntax|::ParseResult::Complete -> {
                             let leaf: u64 = module_prefix(@input[path_start..path_start + path_size], schema, 0, 0);
                             transition leaf < schema.length {

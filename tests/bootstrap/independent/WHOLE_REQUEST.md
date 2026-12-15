@@ -646,9 +646,10 @@ python3 tests/bootstrap/independent/process_domain.py "$work/retained-import" \
   --deployment wide-capture-retained-import --evaluator "$work/evaluator-profile/deployed-evaluator"
 ```
 
-The Omega construction application has separate limits of 4 MiB of streamed
-input, 192 KiB of retained source, and 64 authored sources. Both its native
-executable and stamped second generation returned status 252 with empty
+The Omega construction application streams up to 8 MiB of arena bytes.
+It retains up to 320 KiB including names and paths, with at most 64 authored
+sources and 192 KiB per authored source. Both its native executable and
+stamped second generation returned status 252 with empty
 stdout and stderr on the 20,566,032-byte original and 17,253,593-byte
 selected packet.
 The CLI also binds its entry to hosted targets and uses filesystem,
