@@ -196,6 +196,8 @@ public machine test_address_is_a_distinct_unsigned_carrier()
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
     unknown("machine accept(x: usize) -> usize { x }", @mutable parsed, @mutable resolved);
     unknown("machine accept(x: isize) -> isize { x }", @mutable parsed, @mutable resolved);
+    unknown("machine accept(x: u0) -> u0 { x }", @mutable parsed, @mutable resolved);
+    unknown("machine accept(x: u013) -> u013 { x }", @mutable parsed, @mutable resolved);
 
     machine unknown(
         source: @[u8],
@@ -248,4 +250,96 @@ public machine test_primitive_binders_and_callable_arguments_are_independent()
     parsed.roots.parameters.used = 0;
     |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE && typed.pool.args_count == 0);
+}
+
+public machine test_fixed_integer_spellings_share_literal_types()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+
+    accept("machine f() -> u13 { 17u13 }", 0, 13, @mutable parsed, @mutable resolved, @mutable typed);
+    accept("machine f() -> i257 { 17i257 }", 1, 257, @mutable parsed, @mutable resolved, @mutable typed);
+    accept("machine f() -> u1 { 1u1 }", 0, 1, @mutable parsed, @mutable resolved, @mutable typed);
+    accept("machine f() -> i4096 { 1i4096 }", 1, 4096, @mutable parsed, @mutable resolved, @mutable typed);
+    accept("machine f(u13: u13) -> u13 { u13 }", 0, 13, @mutable parsed, @mutable resolved, @mutable typed);
+
+    run_case("machine f(x: u<13>) -> u13 { x }", @mutable parsed, @mutable resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    check(resolved.type_syms[1] != 0 && resolved.type_syms[1] == resolved.type_syms[2]);
+    check(typed.type_ref_types[1] != 0 && typed.type_ref_types[1] == typed.type_ref_types[2]);
+    run_case("machine f(x: i257) -> i<2_57> { x }", @mutable parsed, @mutable resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    run_case("machine f(x: u<0xd>) -> i13 { x }", @mutable parsed, @mutable resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    // Only the suffix requests u13 here. It cannot land again as u16.
+    run_case("machine f() -> u16 { 17u13 }", @mutable parsed, @mutable resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    let name: u32 = |side|::lookup_name_id(@resolved.names, "u13");
+    check(|side|::lookup_lexical(@resolved, |side|::ROOT_SYMBOL, name, |side|::NS_TYPE) != |side|::SYMBOL_NONE);
+    run_case("machine f() -> i13 { 17u13 }", @mutable parsed, @mutable resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    run_case("machine f(x: u4294967297) -> u1 { x }", @mutable parsed, @mutable resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_CAPACITY);
+
+    machine run_case(
+        source: @[u8],
+        parsed: @mutable |syntax|::ParsedText,
+        resolved: @mutable |side|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    )
+        crashes? Trap
+    {
+        check(|syntax|::parse_text(source, parsed) in |syntax|::ParseResult::Complete);
+        |envelope|::resolve_parsed_file(source, @parsed.roots, resolved);
+        check(|side|::is_ok(resolved));
+        |envelope|::type_resolved_file(source, @parsed.roots, resolved, typed);
+    }
+
+    machine accept(
+        source: @[u8],
+        sign: u32,
+        width: u32,
+        parsed: @mutable |syntax|::ParsedText,
+        resolved: @mutable |side|::ResolvedSyntaxSideTable,
+        typed: @mutable |types|::TypedSyntaxSideTable
+    )
+        crashes? Trap
+    {
+        run_case(source, parsed, resolved, typed);
+        check(|types|::is_ok(typed));
+        let id: u32 = typed.type_ref_types[0];
+        check(|types|::type_kind(@typed.pool, id) == |types|::TY_KIND_INT);
+        check(|types|::type_data_a(@typed.pool, id) == sign && |types|::type_data_b(@typed.pool, id) == width);
+        check(typed.expr_types[0] == id);
+    }
+}
+
+public machine test_builtin_type_spellings_only_exclude_type_binders()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let accepted: @[u8] = "data Word<const u13: u64> { i257: u8; } machine f(u7: u7) -> u7 { u7 }";
+    check(|envelope|::parse_and_resolve_text(accepted, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    conflict("data u13 { field: u8; }", @mutable workspace);
+    conflict("data u0 { field: u8; }", @mutable workspace);
+    conflict("data i257 = u8;", @mutable workspace);
+    conflict("trait u1 { machine step(); }", @mutable workspace);
+    conflict("machine f<u13>() {}", @mutable workspace);
+    conflict("data Word<some i257> { field: u8; }", @mutable workspace);
+
+    machine conflict(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage02Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_and_resolve_text(source, workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
+        check(workspace.resolved.refusal.kind == |side|::REFUSAL_BINDING_NAME_CONFLICT);
+        check(workspace.resolved.refusal.span_start < workspace.resolved.refusal.span_end);
+    }
 }

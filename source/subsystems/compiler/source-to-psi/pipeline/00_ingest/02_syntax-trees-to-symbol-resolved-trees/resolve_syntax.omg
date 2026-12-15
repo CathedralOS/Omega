@@ -12,6 +12,7 @@
 //   closed on duplicate declarations, undeclared types, undeclared identifiers,
 //   invalid handles, or table capacity overflow.
 
+use spelled_integers.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/builtin_function.omg as functions;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -237,6 +238,38 @@ machine intern_identifier(
     }
 }
 
+// declarations/builtin_type_names.rs. A type declaration competes with
+// builtin spellings even when no use on this page requested the carrier.
+// Value binders and file aliases still use ordinary identifier interning.
+machine intern_type_binder(
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    identifier: |ids|::Identifier,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    let name: u32 = intern_identifier(source, arena, identifier, resolved);
+    transition name > 0 && (name as u64) <= |rside|::MAX_NAMES {
+        false -> 0,
+        true -> {
+            let slot: u64 = (name - 1) as u64;
+            let start: u64 = resolved.names.starts[slot] as u64;
+            let end: u64 = start + (resolved.names.lengths[slot] as u64);
+            let span: |rel|::SyntaxSpan = identifier.source_span.span;
+            transition {
+                start >= end || end > resolved.names.bytes.length -> {
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+                    0
+                },
+                |builtin|::atom_is_builtin_type_spelling(@resolved.names.bytes[start..end]) -> {
+                    record_refusal(resolved, REFUSAL_BINDING_NAME_CONFLICT, span.start, span.end, 0, 0);
+                    0
+                },
+                _ -> name
+            }
+        }
+    }
+}
+
 machine find_direct_child_in_namespace(
     resolved: @ResolvedSyntaxSideTable,
     parent_symbol: u32,
@@ -440,7 +473,10 @@ machine index_generic_parameters(
         transition offset < count && is_ok(resolved) {
             true -> {
                 let param: |decl|::TypeParameter = tables.generics.types[start_slot + offset];
-                let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, param.name, resolved);
+                let name_id: u32 = match param.kind in |decl|::TypeParameterKind::Type || param.kind in |decl|::TypeParameterKind::SomeType {
+                    true -> intern_type_binder(source, @tables.type_references.generated_names, param.name, resolved),
+                    false -> intern_identifier(source, @tables.type_references.generated_names, param.name, resolved)
+                };
                 transition name_id != 0u32 && is_ok(resolved) {
                     true -> {
                         // names/symbol_table/children/propositions.rs gives callable
@@ -549,7 +585,7 @@ public machine index_data_definition(
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
     let module_scope: u32 = resolved.active_module;
-    let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, definition.name, resolved);
+    let name_id: u32 = intern_type_binder(source, @tables.type_references.generated_names, definition.name, resolved);
     transition name_id != 0u32 && is_ok(resolved) {
         false -> SYMBOL_NONE,
         true -> {
@@ -671,7 +707,7 @@ public machine index_type_alias(
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
     let module_scope: u32 = resolved.active_module;
-    let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, definition.name, resolved);
+    let name_id: u32 = intern_type_binder(source, @tables.type_references.generated_names, definition.name, resolved);
     transition name_id != 0u32 && is_ok(resolved) {
         false -> SYMBOL_NONE,
         true -> {
@@ -1048,7 +1084,7 @@ public machine index_trait_declaration(
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> u32 {
     let module_scope: u32 = resolved.active_module;
-    let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, declaration.name, resolved);
+    let name_id: u32 = intern_type_binder(source, @tables.type_references.generated_names, declaration.name, resolved);
     transition name_id != 0u32 && is_ok(resolved) {
         false -> SYMBOL_NONE,
         true -> {
@@ -2889,8 +2925,25 @@ machine drain_worklist(
                                 resolved.type_syms[slot] = resolve_static_name(source, tables, name, scope_symbol, NS_TYPE, resolved);
                             },
                             |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
-                                resolved.type_syms[slot] = resolve_static_name(source, tables, base_name, scope_symbol, NS_TYPE, resolved);
-                                enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope_symbol, stack, resolved);
+                                let fixed: u32 = match lifetime_arguments.count == 0 {
+                                    true -> |spelled_integers|::literal_application(source, tables, base_name, arguments, resolved),
+                                    false -> SYMBOL_NONE
+                                };
+                                match fixed != SYMBOL_NONE {
+                                    true -> {
+                                        resolved.type_syms[slot] = fixed;
+                                    },
+                                    false -> {
+                                        let symbol: u32 = resolve_static_name(source, tables, base_name, scope_symbol, NS_TYPE, resolved);
+                                        match symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_BUILTIN_TYPE {
+                                            true -> record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, 0, 0, symbol, 0),
+                                            false -> {
+                                                resolved.type_syms[slot] = symbol;
+                                                enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope_symbol, stack, resolved);
+                                            }
+                                        };
+                                    }
+                                };
                             },
                             |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
                                 push_work(stack, WORK_TYPE, referee, scope_symbol, resolved);
@@ -2935,7 +2988,7 @@ machine drain_worklist(
                                 push_work(stack, WORK_TYPE, base_type, scope_symbol, resolved);
                             },
                             |types|::TypeReferenceNode::SomeOpening { name } -> {
-                                let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, name, resolved);
+                                let name_id: u32 = intern_type_binder(source, @tables.type_references.generated_names, name, resolved);
                                 match name_id != 0u32 && is_ok(resolved) {
                                     true -> {
                                         let found: u32 = lookup_lexical(resolved, scope_symbol, name_id, NS_TYPE);
