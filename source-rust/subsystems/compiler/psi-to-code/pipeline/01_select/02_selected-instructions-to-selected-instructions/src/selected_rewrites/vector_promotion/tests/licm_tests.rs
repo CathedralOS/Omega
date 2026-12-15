@@ -633,7 +633,7 @@ fn licm_hoists_packed_load128_from_non_escaping_local_slot_and_refuses_when_writ
 }
 
 #[test]
-fn licm_refuses_packed_load128_when_mutable_borrow_or_call_or_pressure_cap() {
+fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
     use calling_conventions::{ValueClass, ValuePlacement, ValueShape};
     use selected_instructions::{SelectedBlocks, SelectedSuccessor, SelectedSuccessorRole};
     use semantic_vocabulary::{PlaceId, StructuralTypeId};
@@ -881,6 +881,87 @@ fn licm_refuses_packed_load128_when_mutable_borrow_or_call_or_pressure_cap() {
         func_mut.blocks[0].instructions.is_empty(),
         "MutableBorrow PackedLoad128 must not be hoisted across loop stores"
     );
+
+    // The same byte offset can name both a 16-byte and a 32-byte load.
+    // Keep both widths distinct. The same registers back XMM and YMM, so
+    // six live values of each width leave no room after the four-register reserve.
+    for (access, live_pairs, expected) in [
+        (StructuralAccess::SharedBorrow, 0u32, 2),
+        (StructuralAccess::MutableBorrow, 0, 0),
+        (StructuralAccess::SharedBorrow, 6, 0),
+    ] {
+        let mut registers = base_vregs[..2].to_vec();
+        let mut loads = Vec::new();
+        let mut stores = Vec::new();
+        for pair in 0..=live_pairs {
+            let source = if pair < live_pairs { dst_ptr } else { k_ptr };
+            let byte_offset = 32 * pair;
+            for (load, load_key, store, store_key, scalar_type) in [
+                (
+                    SelectedInstructionKind::PackedLoad128 { byte_offset },
+                    load128_key,
+                    SelectedInstructionKind::PackedStore128 { byte_offset },
+                    store128_key,
+                    super::packed_vector_scalar_type(),
+                ),
+                (
+                    SelectedInstructionKind::PackedLoad256 { byte_offset },
+                    keys.packed_load_256.unwrap(),
+                    SelectedInstructionKind::PackedStore256 { byte_offset },
+                    keys.packed_store_256.unwrap(),
+                    super::vec256_promotion::packed_vec256_scalar_type(),
+                ),
+            ] {
+                let value = VirtualRegisterId(registers.len() as u32);
+                let load_id = SelectedInstructionId(10 + value.0);
+                let class = env.constraint(load_key).unwrap().operands[1].class;
+                registers.push(VirtualRegister {
+                    scalar_type,
+                    ..make_vreg(value, class, load_id, 1)
+                });
+                let transfer = |id, kind, constraint, base| {
+                    let row = env.constraint(constraint).unwrap();
+                    SelectedInstruction {
+                        id,
+                        kind,
+                        constraint,
+                        operands: vec![op_from(row, 0, base), op_from(row, 1, value)],
+                        implicit_uses: row.implicit_uses.clone(),
+                        implicit_defs: row.implicit_defs.clone(),
+                        clobbers: row.clobbers.clone(),
+                        provenance: SelectedInstructionProvenance::default(),
+                    }
+                };
+                loads.push(transfer(load_id, load, load_key, source));
+                stores.push(transfer(
+                    SelectedInstructionId(40 + value.0),
+                    store,
+                    store_key,
+                    dst_ptr,
+                ));
+            }
+        }
+        loads.extend(stores);
+        let mut mixed = wrap_loop(
+            registers,
+            vec![
+                mk_param(place_k, 0, access),
+                mk_param(place_dst, 1, StructuralAccess::MutableBorrow),
+            ],
+            loads,
+        );
+        super::licm::hoist_loop_invariants(&mut mixed, &env, vec_class, |_| 0, |_| false);
+        let preheader = &mixed.blocks[0].instructions;
+        assert_eq!(
+            preheader.len(),
+            expected,
+            "{access:?}, {live_pairs} live pairs"
+        );
+        if expected > 0 {
+            assert_eq!(preheader[0].constraint, load128_key);
+            assert_eq!(preheader[1].constraint, keys.packed_load_256.unwrap());
+        }
+    }
 
     // Part B: SharedBorrow parameter, but loop contains CallUnit -> must NOT hoist.
     let mut func_call = wrap_loop(
