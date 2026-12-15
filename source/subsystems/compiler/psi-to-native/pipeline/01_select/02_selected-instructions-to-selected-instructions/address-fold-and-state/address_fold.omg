@@ -109,7 +109,7 @@ public machine admitted_offset(
 ) -> bool {
     transition arch {
         0u8 -> {
-            transition scale == 0u32 || scale > 16u32 {
+            transition scale == 0u32 || scale > 16u32 || (scale & (scale - 1u32)) != 0u32 {
                 true -> false,
                 _ -> {
                     let mask: u32 = scale - 1u32;
@@ -343,8 +343,8 @@ machine admit_address_fold_producer(
 {
     let p0: AfOperand = operands[p_start];
     let p1: AfOperand = operands[p_start + 1u64];
-    let p_ok: bool = prod.kind == KIND_ADDRESS_OFFSET && prod.operands_len == 2u32 && p0.operand == 0u16 && p0.access == ACCESS_USE && p0.plain
-        && p1.operand == 1u16 && p1.access == ACCESS_DEF && p1.plain && p1.vreg == c0.vreg && p0.vreg != c0.vreg;
+    let p_ok: bool = !prod.is_normalized_foreign_call && prod.kind == KIND_ADDRESS_OFFSET && prod.operands_len == 2u32 && p0.operand == 0u16 && p0.access == ACCESS_USE
+        && p0.plain && p1.operand == 1u16 && p1.access == ACCESS_DEF && p1.plain && p1.vreg == c0.vreg && p0.vreg != c0.vreg;
     transition !p_ok {
         true -> af_err(AF_ERR_UNSUPPORTED_PRODUCER),
         _ -> {
@@ -354,7 +354,13 @@ machine admit_address_fold_producer(
                     transition !prod.constraint_matches {
                         true -> af_err(AF_ERR_CONSTRAINT_MISMATCH),
                         _ -> {
-                            let redef: bool = base_redefined_in_window(insts, operands, producer_index + 1u64, consumer_index, p0.vreg);
+                            let redef: bool = base_redefined_in_window(insts, operands, producer_index + 1u64, consumer_index, p0.vreg) || base_redefined_in_window(
+                                insts,
+                                operands,
+                                producer_index + 1u64,
+                                consumer_index,
+                                c0.vreg
+                            );
                             transition redef {
                                 true -> af_err(AF_ERR_UNSUPPORTED_USE),
                                 _ -> {
