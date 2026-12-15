@@ -352,7 +352,7 @@ impl Coverage {
     // Keep the cost problem even for a rejected expression. The aggregate
     // verifier must report and fail every such verdict after the census.
     pub(super) fn audit<'line>(&mut self, line: &'line str) -> Option<Audit<'line>> {
-        if ["DAGEXEC", "DAGSEALED", "DAGREACH", "DAGINVOKE"]
+        if ["DAGEXEC", "DAGSEALED", "DAGREACH", "DAGINVOKE", "DAGBODY"]
             .iter()
             .any(|tag| line.starts_with(tag))
         {
@@ -814,7 +814,6 @@ impl Coverage {
                 .borrows
                 .check(&self.source, &self.sealed, &outputs.incoming);
         }
-        std::mem::take(&mut self.sealed).finish();
         if self.audit_entries {
             eprintln!(
                 "DAG Psi entry ranges conditional={} supported={} unresolved={}",
@@ -831,8 +830,9 @@ impl Coverage {
             }
         }
         if let Some(origins) = self.origins.take() {
-            origins.finish(&self.plans, &self.functions, &self.passes);
+            origins.finish(&self.plans, &self.functions, &self.passes, &self.sealed);
         }
+        std::mem::take(&mut self.sealed).finish();
         let final_gaps = self
             .outputs
             .take()

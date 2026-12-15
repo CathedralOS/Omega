@@ -4,7 +4,7 @@
 use psi_declaration_encoding::invocations::decode_callable_invocations;
 use semantic_vocabulary::MachineId;
 use terminal_psi::execution::callable_reach::{
-    ReachableCallableInvocation, ReachableCallableInvocations,
+    ReachableCallableInvocation, ReachableCallableInvocations, ReachedCallableTarget,
 };
 use wire::digest_encoder::DomainDigestEncoder;
 
@@ -21,6 +21,9 @@ struct Input {
     target: usize,
     header: Option<Header>,
     fingerprint: Option<[u8; 32]>,
+    bodies: Option<String>,
+    entry: Option<MachineId>,
+    protected: Vec<u64>,
     decoded: bool,
     bytes: Vec<u8>,
     scopes: Vec<Scope>,
@@ -84,7 +87,7 @@ fn summary(bytes: &mut &[u8], root: MachineId, name: String) -> Scope {
     }
 }
 
-fn unpack(header: &Header, mut bytes: &[u8]) -> Vec<Scope> {
+fn unpack(header: &Header, mut bytes: &[u8]) -> (MachineId, Vec<Scope>) {
     assert_eq!(bytes.len(), header.length, "incomplete execution bytes");
     let mut digest = DomainDigestEncoder::new(b"");
     digest.raw(bytes);
@@ -118,7 +121,7 @@ fn unpack(header: &Header, mut bytes: &[u8]) -> Vec<Scope> {
     assert!(bytes.is_empty(), "trailing execution bytes");
     scopes.reverse();
     scopes.push(main);
-    scopes
+    (entry, scopes)
 }
 
 fn check_call(
@@ -162,6 +165,9 @@ impl Input {
             target,
             header: None,
             fingerprint: None,
+            bodies: None,
+            entry: None,
+            protected: Vec::new(),
             decoded: false,
             bytes: Vec::new(),
             scopes: Vec::new(),
@@ -179,6 +185,14 @@ impl Input {
         mut columns: std::str::Split<'_, char>,
     ) {
         match tag {
+            "DAGBODY1" => {
+                assert!(
+                    self.bodies
+                        .replace(fields.by_ref().collect::<Vec<_>>().join(" "))
+                        .is_none(),
+                    "duplicate body protections"
+                );
+            }
             "DAGEXEC1" => {
                 assert!(self.header.is_none(), "duplicate execution header");
                 let entries = fields
@@ -224,7 +238,22 @@ impl Input {
                         .push(u8::from_str_radix(&chunk[start..start + 2], 16).unwrap());
                 }
                 if self.bytes.len() == header.length {
-                    self.scopes = unpack(header, &self.bytes);
+                    let (entry, scopes) = unpack(header, &self.bytes);
+                    self.entry = Some(entry);
+                    for scope in &scopes {
+                        self.protected
+                            .extend(scope.invocations.roots.iter().map(|machine| machine.get()));
+                        for call in &scope.invocations.invocations {
+                            if !matches!(call.target, ReachedCallableTarget::Declaration(_)) {
+                                self.protected.extend(
+                                    call.selected_machines.iter().map(|machine| machine.get()),
+                                );
+                            }
+                        }
+                    }
+                    self.protected.sort_unstable();
+                    self.protected.dedup();
+                    self.scopes = scopes;
                     self.fingerprint = Some(
                         self.bytes[DOMAIN.len()..DOMAIN.len() + 32]
                             .try_into()
@@ -336,6 +365,26 @@ impl Audit {
             .as_ref()
             .expect("missing main invocation inventory")
     }
+    pub(super) fn body_protections(&self, serial: usize) -> Option<(u64, &str, &[u64])> {
+        if !self.enabled {
+            return None;
+        }
+        let input = self.inputs.iter().find(|row| row.serial == serial).unwrap();
+        assert!(
+            input.decoded && input.scopes.is_empty(),
+            "incomplete execution inventory"
+        );
+        assert_eq!(
+            input.unresolved, 0,
+            "unresolved indirect target during body removal"
+        );
+        Some((
+            input.entry.unwrap().get(),
+            input.bodies.as_deref().expect("missing body protections"),
+            &input.protected,
+        ))
+    }
+
     pub(super) fn finish(self) {
         if !self.enabled {
             return;
@@ -362,9 +411,7 @@ mod tests {
     use semantic_vocabulary::{
         BlockId, CallableInvocationSite, InvocationSite, OperationId, ValueId,
     };
-    use terminal_psi::execution::callable_reach::{
-        CallableInvocation, CallableInvocationTarget, ReachedCallableTarget,
-    };
+    use terminal_psi::execution::callable_reach::{CallableInvocation, CallableInvocationTarget};
 
     fn fixture() -> Vec<String> {
         let entry = MachineId::new(1).unwrap();
@@ -436,6 +483,24 @@ mod tests {
         audit.finish();
     }
 
+    #[test]
+    fn body_inventory_binds_the_sealed_entry_and_all_independent_roots() {
+        let mut audit = Audit::default();
+        audit.enable();
+        audit.input(0, super::super::target("Aarch64"));
+        for row in fixture() {
+            audit.record(&row);
+        }
+        assert!(std::panic::catch_unwind(|| audit.body_protections(0)).is_err());
+        let row = "DAGBODY1 0 1 1:1:1:0:0:0 2:1:1:0:0:0";
+        audit.record(row);
+        let (entry, _, protected) = audit.body_protections(0).unwrap();
+        assert_eq!(entry, 1);
+        assert_eq!(protected, [1, 2]);
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| audit.record(row))).is_err()
+        );
+    }
     #[test]
     fn independent_entry_and_ordered_invocation_are_required() {
         let rows = fixture();
