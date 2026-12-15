@@ -14,6 +14,7 @@ use {psi_artifact_codec}/envelope.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {psi_artifact_codec}/canonical_publish.omg as publisher;
 use entry_candidates.omg as installed;
+use {psi_artifact_codec}/tests/fixtures/entry/program.omg as entry_fixture;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
 
@@ -196,7 +197,7 @@ public machine test_refuses_unsupported_target_after_psi_publish(
 }
 
 // Each target supplies its own installed declaration, application, service
-// surface and physical digest. No calling request is synthesized for main.
+// surface and physical digest. Calling requests are still test fixtures.
 public machine test_checked_saved_application_targets(
     buffers: @mutable SourceToNativeTestBuffers
 )
@@ -254,6 +255,20 @@ public machine test_checked_saved_application_targets(
     ));
     require_ok(buffers.application_workspace.publication.publication.input.name_len == name_length && buffers.application_workspace.publication.publication.input.interfaces.entry_count == 2);
     require_ok(buffers.application_workspace.publication.publication.input.interfaces.schema_count == 2);
+    let unbound: |publisher|::CanonicalPublishResult = |publisher|::publish_canonical_psiart_v4(
+        @buffers.application_workspace.publication.publication.input,
+        @mutable buffers.application_workspace.publication.publication.scratch,
+        @mutable buffers.application_workspace.artifact[..]
+    );
+    require_ok(unbound.ok);
+    let missing: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication {
+        ok: unbound.ok,
+        written: unbound.written,
+        entry_machine_id: checked.entry_machine_id,
+        fingerprint: unbound.fingerprint
+    };
+    require_ok(|application|::verify_portable_application(missing, |target_profile_mod|::PROFILE_LINUX_X64, @mutable buffers.application_workspace) in |application|::Outcome::MissingEntryContract);
+    |entry_fixture|::add_calling(@mutable buffers.application_workspace.publication.publication.input);
     let published: |publisher|::CanonicalPublishResult = |publisher|::publish_canonical_psiart_v4(
         @buffers.application_workspace.publication.publication.input,
         @mutable buffers.application_workspace.publication.publication.scratch,
