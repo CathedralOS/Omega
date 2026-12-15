@@ -1799,3 +1799,50 @@ public machine test_emit_aarch64_logical_immediates_and_orr_bitmask_loads(
     // Instruction 3 (EOR X0, X0, #1): 00 00 40 D2
     require_ok(bufs.workspace.text_bytes[12] == 0u8 && bufs.workspace.text_bytes[13] == 0u8 && bufs.workspace.text_bytes[14] == 64u8 && bufs.workspace.text_bytes[15] == 210u8);
 }
+
+public machine test_emit_x86_64_lea_three_operand_add_sub_ri(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // Non-destructive 3-operand ADD_RI(rdx, rdi, 42) + SUB_RI(rax, rdx, 16) + RET:
+    //   LEA RDX, [RDI + 42]: 48 8D 57 2A (4 bytes, down from MOV+ADD 7 bytes)
+    //   LEA RAX, [RDX - 16]: 48 8D 42 F0 (4 bytes, down from MOV+SUB 7 bytes)
+    //   RET:                 C3          (1 byte)
+    //   Total = 9 bytes (down from 15 bytes)!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 2u64;
+    bufs.bound.blocks[0].instructions_len = 2u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        destination_preg: 2u8, // rdx
+        source_left_preg: 7u8, // rdi
+        immediate_value: 42u64,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SUB_RI,
+        destination_preg: 0u8, // rax
+        source_left_preg: 2u8, // rdx
+        immediate_value: 16u64,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let lea_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(lea_img.admitted && lea_img.text_byte_length == 9u64);
+    // LEA RDX, [RDI + 42]: 48 8D 57 2A
+    require_ok(bufs.workspace.text_bytes[0] == 72u8 && bufs.workspace.text_bytes[1] == 141u8 && bufs.workspace.text_bytes[2] == 87u8 && bufs.workspace.text_bytes[3] == 42u8);
+    // LEA RAX, [RDX - 16]: 48 8D 42 F0; RET: C3
+    require_ok(bufs.workspace.text_bytes[4] == 72u8 && bufs.workspace.text_bytes[5] == 141u8 && bufs.workspace.text_bytes[6] == 66u8 && bufs.workspace.text_bytes[7] == 240u8
+        && bufs.workspace.text_bytes[8] == 195u8);
+}
