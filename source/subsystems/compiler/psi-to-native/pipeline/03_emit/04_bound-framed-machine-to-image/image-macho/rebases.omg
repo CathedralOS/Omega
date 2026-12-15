@@ -218,7 +218,7 @@ public machine build_macho_rebase_info(
                                                             strictly_increasing: false
                                                         },
                                                     false ->
-                                                        match !r.symbol_valid || r.symbol_section == SECTION_NONE {
+                                                        match !r.symbol_valid || r.symbol_section < SECTION_TEXT || r.symbol_section > SECTION_BSS {
                                                             true -> CollectSites {
                                                                     status: REBASE_ERR_BAD_SYMBOL,
                                                                     count: 0u64,

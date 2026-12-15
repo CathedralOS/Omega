@@ -12,6 +12,7 @@ public const IMPORT_ERR_BAD_ORDINAL: u8 = 3u8;
 public const IMPORT_ERR_BUFFER_TOO_SMALL: u8 = 4u8;
 public const IMPORT_ERR_BAD_THUNK: u8 = 5u8;
 public const IMPORT_ERR_BAD_PAIRING: u8 = 6u8;
+public const IMPORT_ERR_BAD_LIBRARY: u8 = 7u8;
 
 public data TextSpan [copy] {
     start: u64;
@@ -53,6 +54,38 @@ public data PlacedBindingSlot [copy] {
     section_offset: u64;
     address: u64;
     byte_count: u64;
+}
+
+machine span_no_nul_loop(
+    pool: @[u8],
+    offset: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires offset <= pool.length && len <= pool.length - offset && idx <= len
+    reaches none
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> true,
+        true ->
+            match pool[offset + idx] == 0u8 {
+                true -> false,
+                false -> span_no_nul_loop(pool, offset, len, idx + 1u64)
+            }
+    }
+}
+
+machine span_valid_name(
+    pool: @[u8],
+    sp: TextSpan
+) -> bool
+    reaches none
+{
+    match sp.len == 0u64 || sp.len > pool.length || sp.start > pool.length - sp.len {
+        true -> false,
+        false -> span_no_nul_loop(pool, sp.start, sp.len, 0u64)
+    }
 }
 
 machine span_eq(
@@ -103,8 +136,13 @@ public machine plan_macho_dylib_roster(
     ensures result.dylib_count <= 15u64
     reaches none
 {
-    out_dylibs[0] = libsystem_span;
-    loop (pool, import_libraries, out_dylibs, 0u64, 1u64)
+    match !span_valid_name(pool, libsystem_span) {
+        true -> DylibPlanResult { status: IMPORT_ERR_BAD_LIBRARY, dylib_count: 0u64 },
+        false -> {
+            out_dylibs[0] = libsystem_span;
+            loop (pool, import_libraries, out_dylibs, 0u64, 1u64)
+        }
+    }
 
     machine contains(
         pool: @[u8],
@@ -143,20 +181,25 @@ public machine plan_macho_dylib_roster(
             false -> DylibPlanResult { status: IMPORT_OK, dylib_count: count },
             true -> {
                 let lib: TextSpan = libs[idx];
-                let already_present: bool = match span_eq(pool, roster[count - 1u64], pool, lib) {
-                    true -> true,
-                    false -> contains (pool, @roster[0..count], count, lib, 0u64)
-                };
-                match already_present {
-                    true -> loop (pool, libs, roster, idx + 1u64, count),
-                    false ->
-                        match count >= 15u64 {
-                            true -> DylibPlanResult { status: IMPORT_ERR_TOO_MANY_DYLIBS, dylib_count: count },
-                            false -> {
-                                roster[count] = lib;
-                                loop (pool, libs, roster, idx + 1u64, count + 1u64)
-                            }
+                match !span_valid_name(pool, lib) {
+                    true -> DylibPlanResult { status: IMPORT_ERR_BAD_LIBRARY, dylib_count: 0u64 },
+                    false -> {
+                        let already_present: bool = match span_eq(pool, roster[count - 1u64], pool, lib) {
+                            true -> true,
+                            false -> contains (pool, @roster[0..count], count, lib, 0u64)
+                        };
+                        match already_present {
+                            true -> loop (pool, libs, roster, idx + 1u64, count),
+                            false ->
+                                match count >= 15u64 {
+                                    true -> DylibPlanResult { status: IMPORT_ERR_TOO_MANY_DYLIBS, dylib_count: count },
+                                    false -> {
+                                        roster[count] = lib;
+                                        loop (pool, libs, roster, idx + 1u64, count + 1u64)
+                                    }
+                                }
                         }
+                    }
                 }
             }
         }
@@ -440,18 +483,23 @@ public machine validate_macho_import_binding_pairing(
     requires thunks.length <= decoded_addrs.length
     reaches none
 {
-    let dec_status: u8 = decode_all(final_text, thunks, isa, decoded_addrs, 0u64);
-    match dec_status != IMPORT_OK {
-        true -> dec_status,
-        false ->
-            match check_thunks(pool, thunks, @decoded_addrs[0..thunks.length], slots, data_address, 0u64) {
-                false -> IMPORT_ERR_BAD_PAIRING,
-                true ->
-                    match check_slots(pool, thunks, @decoded_addrs[0..thunks.length], slots, 0u64) {
-                        true -> IMPORT_OK,
-                        false -> IMPORT_ERR_BAD_PAIRING
+    match isa != 1u8 && isa != 2u8 {
+        true -> IMPORT_ERR_BAD_THUNK,
+        false -> {
+            let dec_status: u8 = decode_all(final_text, thunks, isa, decoded_addrs, 0u64);
+            match dec_status != IMPORT_OK {
+                true -> dec_status,
+                false ->
+                    match check_thunks(pool, thunks, @decoded_addrs[0..thunks.length], slots, data_address, 0u64) {
+                        false -> IMPORT_ERR_BAD_PAIRING,
+                        true ->
+                            match check_slots(pool, thunks, @decoded_addrs[0..thunks.length], slots, 0u64) {
+                                true -> IMPORT_OK,
+                                false -> IMPORT_ERR_BAD_PAIRING
+                            }
                     }
             }
+        }
     }
 
     machine decode_all(
