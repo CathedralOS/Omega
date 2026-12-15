@@ -1,0 +1,292 @@
+// read/clauses/rankings.rs. Validate the selected ranking and its inputs
+// before emitting the machine. The subject list and the fixed-bound list
+// are distinct even when their elements have the same type.
+use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
+use {stage05_rankings_and_theorems}/rankings.omg;
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {prepared_source}/prepared_syntax_side_table.omg as pside;
+use {lowered_program_names}/lowered_program_ir.omg as lpir;
+
+public machine refusal(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    declaration: @|machines|::Machine,
+    owner: u64
+) -> u8 {
+    transition owner > 0 && owner <= typed.ranking_expression_custody.length && owner <= resolved.ranking_views.length {
+        false -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+        true -> {
+            let rank: |tside|::RankingExpressionCustody = typed.ranking_expression_custody[owner - 1];
+            let generation: u32 = tables.text.sources[0].generation;
+            let bounds: |rel|::PageHandle = rank.rank_range;
+            let written: bool = declaration.ranking_view.count != 0;
+            let view: u32 = match rank.view {
+                |rside|::RankingViewSelection::Declaration { symbol } -> catalog_view(resolved, typed, prepared, resolved.ranking_views[owner - 1], symbol),
+                _ -> |catalog|::RANKING_VIEW_NULL
+            };
+            let first: u64 = rank.subjects.start.arena_index as u64;
+            transition {
+                generation == 0 || !same_span(rank.subjects, declaration.ranking_subjects, generation) || !same_span(rank.view_arguments, declaration.ranking_view_arguments, generation) ->
+                    |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+                bounds.arena_index != declaration.ranking_range.arena_index || (bounds.arena_index != 0 && (bounds.generation != generation || declaration.ranking_range.generation != generation)) ->
+                    |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+                written && view == |catalog|::RANKING_VIEW_NAT_BOUNDED_DISTANCE && rank.subjects.count == 2 && rank.view_arguments.count == 0 ->
+                    distance(tables, typed, bounds, first, first + 1),
+                written && view == |catalog|::RANKING_VIEW_NAT_INCREASING_TO && rank.subjects.count == 1 && rank.view_arguments.count == 1 ->
+                    distance(tables, typed, bounds, first, rank.view_arguments.start.arena_index as u64),
+                rank.subjects.count != 1 || rank.view_arguments.count != 0 -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                _ -> {
+                    let subject: Operand = operand(tables, typed, first);
+                    let kind: u8 = |tside|::type_kind(@typed.pool, subject.ty);
+                    transition {
+                        subject.ty == |tside|::TYPE_NONE -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+                        !admits(@typed.pool, subject.ty, kind, rank.view, view, written, bounds.arena_index != 0) -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+                        _ -> range_refusal(tables, typed, bounds, subject.ty, kind)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine same_span(
+    stored: |rel|::PageHandleSpan,
+    declared: |rel|::PageHandleSpan,
+    generation: u32
+) -> bool {
+    stored.count == declared.count && (stored.count == 0 || (stored.start.arena_index == declared.start.arena_index && stored.start.generation == generation
+        && declared.start.generation == generation))
+}
+
+// The name was authenticated on the declaring page. Check the shared
+// signature and the caller's resolved selection without using local slots
+// from the declaration's syntax page.
+machine catalog_view(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    selection: |rside|::RankingViewSelection,
+    target: u32
+) -> u32 {
+    let id: u64 = target as u64;
+    let selected: bool = match selection {
+        |rside|::RankingViewSelection::Declaration { symbol } -> symbol == target,
+        _ -> false
+    };
+    transition selected && target <= resolved.symbol_count && id > 0 && id <= resolved.natural_ranking_view.length && id <= typed.sym_types.length {
+        false -> |catalog|::RANKING_VIEW_NULL,
+        true -> {
+            let row: |catalog|::RankingViewCatalogRow = |catalog|::ranking_view_catalog_row(resolved.natural_ranking_view[id - 1]);
+            let signature: u32 = typed.sym_types[id - 1];
+            let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
+            transition {
+                !row.valid || resolved.symbol_kind[id - 1] != |rside|::KIND_MACHINE || !|pside|::has_sym_flag_bits(prepared, target, |pside|::SYM_FLAG_BODYLESS) ->
+                    |catalog|::RANKING_VIEW_NULL,
+                |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE || (|tside|::type_data_b(@typed.pool, signature) as u64) != row.subject_count || |tside|::type_data_c(@typed.pool, signature) != |tside|::TYPE_U64 ->
+                    |catalog|::RANKING_VIEW_NULL,
+                plain_parameters(@typed.pool, first, row.subject_count) -> row.view_id,
+                _ -> |catalog|::RANKING_VIEW_NULL
+            }
+        }
+    }
+
+    machine plain_parameters(
+        pool: @|tside|::TypePool,
+        at: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            at < (pool.args_count as u64) && at < pool.args.length && pool.args[at] == |tside|::TYPE_U64 -> plain_parameters(pool, at + 1, remaining - 1),
+            _ -> false
+        }
+    }
+}
+
+data Operand [copy] {
+    handle: |rel|::PageHandle;
+    ty: u32;
+    literal: bool;
+    anonymous: bool;
+}
+
+machine operand(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    at: u64
+) -> Operand {
+    transition at > 0 && at <= (tables.expressions.handle_count as u64) && at <= tables.expressions.expression_handles.length {
+        false -> Operand { .. },
+        true -> {
+            let handle: |rel|::PageHandle = tables.expressions.expression_handles[at - 1];
+            let index: u64 = handle.arena_index as u64;
+            transition handle.generation == tables.text.sources[0].generation && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length
+                    && index <= typed.expr_types.length {
+                false -> Operand { .. },
+                true -> {
+                    let ty: u32 = |tside|::reference_carrier(@typed.pool, typed.expr_types[index - 1]);
+                    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+                    transition {
+                        kind == 0 || kind == |tside|::TY_KIND_REFERENCE -> Operand { .. },
+                        _ ->
+                            match tables.expressions.nodes[index - 1] {
+                                |exprs|::ExpressionNode::Integer { value,.. } ->
+                                    Operand {
+                                        handle: handle,
+                                        ty: ty,
+                                        literal: true,
+                                        anonymous: !value.has_landing
+                                    },
+                                _ -> Operand { handle: handle, ty: ty, .. }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only an unsuffixed integer takes its peer's carrier. If neither operand
+// supplies one, the catalog's u64 is the context for the first literal.
+machine distance(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    bounds: |rel|::PageHandle,
+    first: u64,
+    second: u64
+) -> u8 {
+    let lower: Operand = operand(tables, typed, first);
+    let upper: Operand = operand(tables, typed, second);
+    let plan: |rankings|::DistanceOrderPlan = |rankings|::plan_distance_operands(lower.anonymous, upper.anonymous);
+    let ty: u32 = match plan.lower_context {
+        |rankings|::CTX_FROM_UPPER -> upper.ty,
+        |rankings|::CTX_CATALOG_U64 -> |tside|::TYPE_U64,
+        _ -> lower.ty
+    };
+    transition {
+        lower.ty == |tside|::TYPE_NONE || upper.ty == |tside|::TYPE_NONE -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+        !catalog_natural(@typed.pool, ty) || (plan.upper_context != |rankings|::CTX_FROM_LOWER && upper.ty != ty) -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        lower.literal && endpoint(tables, typed, lower.handle, ty) != |lpir|::LOWER_REFUSAL_NONE -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        upper.literal && endpoint(tables, typed, upper.handle, ty) != |lpir|::LOWER_REFUSAL_NONE -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        _ -> range_refusal(tables, typed, bounds, ty, |tside|::TY_KIND_INT)
+    }
+}
+
+machine catalog_natural(
+    pool: @|tside|::TypePool,
+    ty: u32
+) -> bool {
+    let width: u32 = |tside|::type_data_b(pool, ty);
+    |tside|::type_kind(pool, ty) == |tside|::TY_KIND_INT && ty != |tside|::TYPE_ADDRESS && |tside|::type_data_a(pool, ty) == 0 && width > 0 && width <= 64
+}
+
+// A length view yields u64 regardless of the element type. A scalar
+// view keeps its own integer type. Do not insert a conversion or an
+// implicit dereference on either authored endpoint.
+machine range_refusal(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    bounds: |rel|::PageHandle,
+    ty: u32,
+    kind: u8
+) -> u8 {
+    let index: u64 = bounds.arena_index as u64;
+    let result: u32 = match kind == |tside|::TY_KIND_INT {
+        true -> ty,
+        false -> |tside|::TYPE_U64
+    };
+    transition {
+        index == 0 -> |lpir|::LOWER_REFUSAL_NONE,
+        index > tables.expressions.count || index > tables.expressions.nodes.length -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+        _ ->
+            match tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Range { expression } -> {
+                    let lower: u8 = endpoint(tables, typed, expression.start, result);
+                    transition lower == |lpir|::LOWER_REFUSAL_NONE {
+                        true -> endpoint(tables, typed, expression.end, result),
+                        false -> lower
+                    }
+                },
+                _ -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR
+            }
+    }
+}
+
+machine endpoint(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    expected: u32
+) -> u8 {
+    let index: u64 = handle.arena_index as u64;
+    let actual: u32 = match index > 0 && index <= typed.expr_types.length {
+        true -> typed.expr_types[index - 1],
+        false -> |tside|::TYPE_NONE
+    };
+    transition {
+        index == 0 -> |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+        index > tables.expressions.count || index > tables.expressions.nodes.length || handle.generation != tables.text.sources[0].generation || actual == |tside|::TYPE_NONE ->
+            |lpir|::LOWER_REFUSAL_INVALID_HANDLE,
+        actual != expected && actual != |tside|::TYPE_UNTYPED_INT -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR,
+        _ ->
+            match tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::Integer { value,.. } -> {
+                    let width: u64 = |tside|::type_data_b(@typed.pool, expected) as u64;
+                    let sign: u8 = match |tside|::type_data_a(@typed.pool, expected) == 1 {
+                        true -> |carrier|::SIGN_SIGNED,
+                        false -> |carrier|::SIGN_UNSIGNED
+                    };
+                    let integer: |carrier|::FixedInteger = |carrier|::FixedInteger { sign: sign, width: width };
+                    let fits: bool = match {
+                        value.is_large -> false,
+                        width == 0 -> !value.negative || sign == |carrier|::SIGN_SIGNED,
+                        !value.negative -> |carrier|::fixed_int_admits_u64(integer, value.magnitude),
+                        _ -> {
+                            let signed: |numbers|::OptI64 = |numbers|::int_lit_value_i64(value);
+                            signed.some && |carrier|::fixed_int_admits_i64(integer, signed.value)
+                        }
+                    };
+                    match fits {
+                        true -> |lpir|::LOWER_REFUSAL_NONE,
+                        false -> |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR
+                    }
+                },
+                _ -> |lpir|::LOWER_REFUSAL_NONE
+            }
+    }
+}
+
+machine admits(
+    pool: @|tside|::TypePool,
+    ty: u32,
+    kind: u8,
+    view: |rside|::RankingViewSelection,
+    supplied: u32,
+    written: bool,
+    bounded: bool
+) -> bool {
+    let collection: bool = kind == |tside|::TY_KIND_SLICE || kind == |tside|::TY_KIND_ARRAY;
+    let integer: bool = kind == |tside|::TY_KIND_INT && (ty == |tside|::TYPE_ADDRESS || ty == |tside|::TYPE_ISIZE || |rankings|::is_supported_rank_integer(
+        |rankings|::WIDTH_BITS,
+        |tside|::type_data_b(pool, ty) as u64
+    ));
+    match view {
+        |rside|::RankingViewSelection::Unresolved -> !written && bounded && integer,
+        |rside|::RankingViewSelection::Builtin { view_id } -> written && view_id == |catalog|::RANKING_VIEW_SLICE_LENGTH && collection,
+        |rside|::RankingViewSelection::CanonicalDefault { view_id } ->
+            !written && ((view_id == |catalog|::RANKING_VIEW_NAT_DESCENDING && integer && |tside|::type_data_a(pool, ty) == 0) || (view_id == |catalog|::RANKING_VIEW_SLICE_LENGTH
+                && collection)),
+        |rside|::RankingViewSelection::Declaration { symbol } -> written && supplied == |catalog|::RANKING_VIEW_NAT_DESCENDING && catalog_natural(pool, ty)
+    }
+}
