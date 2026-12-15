@@ -1969,6 +1969,34 @@ machine invert_csel_cond_kind(
     }
 }
 
+machine cancel_double_not_cmp_rr_at(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    cursor: u64,
+    constants: @ConstantTrackTable,
+    folded_in_step0: bool
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
+    let cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+    let lhs_vreg: u64 = cand.source_left_vreg;
+    let rhs_vreg: u64 = cand.source_right_vreg;
+    match !folded_in_step0 && cand.opcode == |selected_ir|::SEL_OP_CMP_RR && lhs_vreg < MAX_REWRITE_VREGS && rhs_vreg < MAX_REWRITE_VREGS {
+        true -> {
+            let lhs_not: bool = constants.has_imm_def[lhs_vreg] && constants.imm_def_opcode[lhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[lhs_vreg] == ALL_ONES_U64;
+            let rhs_not: bool = constants.has_imm_def[rhs_vreg] && constants.imm_def_opcode[rhs_vreg] == |selected_ir|::SEL_OP_XOR_RI && constants.imm_def_imm[rhs_vreg] == ALL_ONES_U64;
+            match lhs_not && rhs_not {
+                true -> {
+                    program.instructions[cursor].source_left_vreg = constants.imm_def_src[rhs_vreg];
+                    program.instructions[cursor].source_right_vreg = constants.imm_def_src[lhs_vreg];
+                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
 machine classify_csel_arm_variant(
     arm_vreg: u64,
     constants: @ConstantTrackTable
@@ -2658,7 +2686,10 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
-                    // 2e. Fold RR ALU and CMP_RR with an encodable constant operand into RI / CMP_ZERO forms.
+                    // 2e. Cancel double-NOT `CMP_RR(~a, ~b) -> CMP_RR(b, a)` (exact for all signed, unsigned,
+                    //     and equality predicates), then fold RR ALU and CMP_RR with an encodable constant
+                    //     operand into RI / CMP_ZERO forms.
+                    cancel_double_not_cmp_rr_at(program, cursor, constants, folded_in_step0);
                     let cur_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
                     let is_x64_arch: bool = program.target_arch == |selected_ir|::SEL_ARCH_X86_64;
                     match !folded_in_step0 && cur_inst.opcode == |selected_ir|::SEL_OP_CMP_RR && cur_inst.source_right_vreg < MAX_REWRITE_VREGS {
@@ -4143,6 +4174,108 @@ machine trailing_branch_fusion_imm(
     }
 }
 
+data EqCmpFoldResult {
+    kind: u8; // 0 = none, 1 = CMP_ZERO, 2 = CMP_RI
+    new_imm: u64;
+}
+
+machine finish_eq_cmp_imm_fold(
+    combined_imm: u64,
+    is_x64_arch: bool
+) -> EqCmpFoldResult {
+    match {
+        combined_imm == 0u64 -> EqCmpFoldResult { kind: 1u8, new_imm: 0u64 },
+        imm_fits_for_ri_opcode(|selected_ir|::SEL_OP_CMP_RI, combined_imm, is_x64_arch) -> EqCmpFoldResult { kind: 2u8, new_imm: combined_imm },
+        _ -> EqCmpFoldResult { kind: 0u8, new_imm: 0u64 }
+    }
+}
+
+machine classify_eq_cmp_imm_fold(
+    prev_inst: |selected_ir|::SelectedInstructionEntry,
+    last_inst: |selected_ir|::SelectedInstructionEntry,
+    is_x64_arch: bool
+) -> EqCmpFoldResult {
+    let no_fold: EqCmpFoldResult = EqCmpFoldResult { kind: 0u8, new_imm: 0u64 };
+    match (last_inst.opcode == |selected_ir|::SEL_OP_CMP_RI || last_inst.opcode == |selected_ir|::SEL_OP_CMP_ZERO) && !prev_inst.writes_flags
+            && prev_inst.destination_vreg == last_inst.source_left_vreg {
+        false -> no_fold,
+        true -> {
+            let base_imm: u64 = match last_inst.opcode == |selected_ir|::SEL_OP_CMP_ZERO {
+                true -> 0u64,
+                false -> last_inst.immediate_value
+            };
+            let is_wrap: bool = prev_inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
+            match prev_inst.opcode {
+                |selected_ir|::SEL_OP_ADD_RI ->
+                    match is_wrap {
+                        true -> finish_eq_cmp_imm_fold(base_imm -% prev_inst.immediate_value, is_x64_arch),
+                        false -> no_fold
+                    },
+                |selected_ir|::SEL_OP_SUB_RI ->
+                    match is_wrap {
+                        true -> finish_eq_cmp_imm_fold(base_imm +% prev_inst.immediate_value, is_x64_arch),
+                        false -> no_fold
+                    },
+                |selected_ir|::SEL_OP_XOR_RI -> finish_eq_cmp_imm_fold(base_imm ^ prev_inst.immediate_value, is_x64_arch),
+                |selected_ir|::SEL_OP_NEG -> finish_eq_cmp_imm_fold(0u64 -% base_imm, is_x64_arch),
+                _ -> no_fold
+            }
+        }
+    }
+}
+
+machine fold_trailing_eq_cmp_branch_in_block(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    range_start: u64,
+    block_cursor: u64,
+    block_end: u64
+)
+    requires range_start <= block_cursor && block_cursor < block_end && block_end <= |selected_ir|::MAX_SELECTED_BLOCKS
+{
+    let eq_term: |selected_ir|::SelectedTerminatorEntry = program.terminators[block_cursor];
+    let eq_block: |selected_ir|::SelectedBlockEntry = program.blocks[block_cursor];
+    let eq_start: u64 = eq_block.instructions_start;
+    let eq_len: u64 = eq_block.instructions_len;
+    match eq_term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH && (eq_term.branch_condition_kind == 2u64 || eq_term.branch_condition_kind == 3u64)
+            && eq_len >= 2u64 && eq_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && eq_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - eq_start {
+        true -> {
+            let cmp_idx: u64 = eq_start + eq_len - 1u64;
+            let prev_idx: u64 = cmp_idx - 1u64;
+            let prev_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[prev_idx];
+            let cmp_inst: |selected_ir|::SelectedInstructionEntry = program.instructions[cmp_idx];
+            let eq_fold: EqCmpFoldResult = classify_eq_cmp_imm_fold(prev_inst, cmp_inst, program.target_arch == |selected_ir|::SEL_ARCH_X86_64);
+            match eq_fold.kind != 0u8 {
+                true -> {
+                    let folded_opc: u8 = match eq_fold.kind == 1u8 {
+                        true -> |selected_ir|::SEL_OP_CMP_ZERO,
+                        false -> |selected_ir|::SEL_OP_CMP_RI
+                    };
+                    let folded_cmp: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                        opcode: folded_opc,
+                        register_class: cmp_inst.register_class,
+                        source_left_vreg: prev_inst.source_left_vreg,
+                        immediate_value: eq_fold.new_imm,
+                        writes_flags: true,
+                        ..
+                    };
+                    program.instructions[cmp_idx] = folded_cmp;
+                    program.immediate_folds = saturating_inc_u64(program.immediate_folds);
+                    match !range_has_other_vreg_use(program, range_start, block_end, block_cursor, prev_inst.destination_vreg) {
+                        true -> {
+                            program.instructions[prev_idx] = folded_cmp;
+                            program.instructions[cmp_idx].opcode = |selected_ir|::SEL_OP_NOP;
+                            program.blocks[block_cursor].instructions_len = eq_len -% 1u64;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
 machine fuse_trailing_and_branches_in_range(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     range_start: u64,
@@ -4197,6 +4330,7 @@ machine fuse_trailing_and_branches_in_range(
                 },
                 false -> {}
             };
+            fold_trailing_eq_cmp_branch_in_block(program, range_start, block_cursor, block_end);
             fuse_trailing_and_branches_in_range(program, range_start, block_cursor + 1u64, block_end)
         }
     }
