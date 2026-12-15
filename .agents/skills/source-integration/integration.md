@@ -4,6 +4,20 @@ A direct file reaches a native executable. An authored Build stops before
 the CLI has an admitted product entry. Keep these routes separate when
 counting progress. Start with the shared entry selection problem.
 
+For a direct-file failure, compare a constant with a mutable local that is
+reassigned before a terminal dispatch. Check the new value by crashing on
+the wrong branch, and keep an immutable-store twin. If checking succeeds
+but both commands stop at publication, compare the application statement
+filter with the lowered instructions and the existing Stage 07 mappings.
+If indexing a second table through a resolved symbol fails proof, reduce
+the nested lookup before rebuilding. Compare widening the index with
+passing the symbol and table to a helper that checks the one-based ID
+against the table length and indexes in the same branch. Keep invalid IDs
+refused. See [the local store probe](https://github.com/CathedralOS/Omega/pull/17445).
+Check new negative twins for direct dependency authority too. Reading
+CheckRefusal.kind through a frontend result requires the checked-program
+package in the test root even though the frontend already imports it.
+
 ## Scope and evidence
 
 Manifest census at `5fe68380737`. Recount candidates with
