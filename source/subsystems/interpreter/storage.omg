@@ -1476,6 +1476,7 @@ public machine resolve_field_identity(
 machine lookup_field_target_loop(
     vm: @InterpreterState,
     owner_type_id: u64,
+    case_id: u64,
     identity: u32,
     idx: u64,
     count: u64
@@ -1486,9 +1487,24 @@ machine lookup_field_target_loop(
     transition idx >= count {
         true -> 0u64,
         false ->
-            match vm.field_owner_types[idx] == owner_type_id && vm.field_identities[idx] == identity {
+            match vm.field_owner_types[idx] == owner_type_id && vm.field_case_ids[idx] == case_id && vm.field_identities[idx] == identity {
                 true -> vm.field_target_types[idx],
-                false -> lookup_field_target_loop(vm, owner_type_id, identity, idx + 1u64, count)
+                false -> lookup_field_target_loop(vm, owner_type_id, case_id, identity, idx + 1u64, count)
+            }
+    }
+}
+
+// Field indices are local to the common fields or to one alternative.
+machine parent_case_id(
+    parent: PathKey
+) -> u64 {
+    let last: u64 = (parent.len as u64) -| 1;
+    transition parent.len > 0 && last < MAX_PATH_DEPTH {
+        false -> 0,
+        true ->
+            match path_tag(parent.tags, last) == SEG_KIND_CASE {
+                true -> parent.ids[last],
+                false -> 0
             }
     }
 }
@@ -1496,12 +1512,14 @@ machine lookup_field_target_loop(
 public machine lookup_field_target_type(
     vm: @InterpreterState,
     owner_type_id: u64,
+    parent: PathKey,
     identity: u32
 ) -> u64 {
+    let case_id: u64 = parent_case_id(parent);
     let cnt: u64 = vm.field_map_count;
     transition cnt <= MAX_FIELD_MAP {
         false -> 0u64,
-        true -> lookup_field_target_loop(vm, owner_type_id, identity, 0u64, cnt)
+        true -> lookup_field_target_loop(vm, owner_type_id, case_id, identity, 0u64, cnt)
     }
 }
 

@@ -3477,23 +3477,37 @@ public machine test_zeroed_case_binds_typed_successor_scalar(
     _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 1, 5001, 3, 1);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 91, 9, 0);
 
+    // The common scalar and the case-specific record reuse field index 8.
+    // Only the latter can supply the type of the nested dispatch subject.
+    bufs.tables.structural_types[2].header.type_id = 36;
+    bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_MIXED;
+    bufs.tables.structural_types[2].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    write_word_field(@mutable writer, @mutable bufs.semantic[..], 92, 8, 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 2, 6011, 4, 1);
+    write_word_field(@mutable writer, @mutable bufs.semantic[..], 93, 8, 35);
+
     let blocks: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 1);
     let payload: u64 = writer.offset;
     writer.offset = blocks;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     writer.offset = payload;
-    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 101, 1, 35);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 101, 1, 36);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 94);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 16);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
-    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: 7, u64_a: 6011,.. });
+    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: 1, field_index: 8,.. });
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 901);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 20);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 5001);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    let field_offset: u64 = writer.offset;
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 91);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
@@ -3510,7 +3524,13 @@ public machine test_zeroed_case_binds_typed_successor_scalar(
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
     register_entry_machine(bufs, 0, blocks, writer.offset);
-    require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0, 0, 2)));
+    require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0, 0, 3)));
     let scalar: |vals|::ScalarVal = bufs.vm.scalar_vals[0];
     require_ok(scalar.tag == |vals|::VAL_INT && scalar.sign == |places|::INT_WIRE_UNSIGNED && scalar.width_bits == 32 && scalar.lo == 0);
+
+    // The parent field is not a scalar parameter of the nested alternative.
+    let end: u64 = writer.offset;
+    writer.offset = field_offset;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 92);
+    require_ok(is_malformed(run_module_with_types(bufs, end, 0, 0, 3)));
 }

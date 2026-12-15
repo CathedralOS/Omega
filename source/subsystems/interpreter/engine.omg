@@ -1400,7 +1400,7 @@ machine eval_path_segments_loop(
                             match seg_tag.value {
                                 1u8 -> {
                                     let base_ty: u64 = unwrap_ref_type_loop(stypes, cur_type, 8u64);
-                                    let next_ty: u64 = |st|::lookup_field_target_type(vm, base_ty, dec.value.field_index);
+                                    let next_ty: u64 = |st|::lookup_field_target_type(vm, base_ty, acc, dec.value.field_index);
                                     let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_FIELD, dec.value.field_index as u64);
                                     eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
                                 },
