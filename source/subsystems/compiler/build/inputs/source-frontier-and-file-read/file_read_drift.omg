@@ -66,6 +66,8 @@ public machine metadata_is_unchanged(
 
 // Mirrors `file_read.rs::hash_canonical_source_file` + `read_canonical_file_chunks`
 // using 4-point drift metadata verification and chunked streaming BLAKE3.
+// Atomic: pre-checks all drift and length conditions in exact precedence order
+// so `enc` is left untouched on any error.
 public machine hash_canonical_source_file_checked(
     enc: @mutable |dde|::DomainDigestEncoder,
     initial_meta: CanonicalFileMetadata,
@@ -88,97 +90,97 @@ public machine hash_canonical_source_file_checked(
                     fail
                 },
                 _ -> {
-                    |dde|::dde_init(enc, "");
-                    stream_chunks(enc, initial_meta, opened_meta, completed_meta, final_meta, streamed_bytes, chunk_bytes, 0u64, streamed_bytes.length, 0u64)
+                    transition streamed_bytes.length > initial_meta.byte_length {
+                        true -> {
+                            fail.status = FILE_READ_ERR_GREW_DURING_READ;
+                            fail.observed_bytes = precheck_grew_observed(streamed_bytes.length, initial_meta.byte_length, chunk_bytes, 0u64);
+                            fail
+                        },
+                        _ -> {
+                            transition streamed_bytes.length != initial_meta.byte_length {
+                                true -> {
+                                    fail.status = FILE_READ_ERR_SIZE_MISMATCH_AT_EOF;
+                                    fail.observed_bytes = streamed_bytes.length;
+                                    fail
+                                },
+                                _ -> {
+                                    transition !metadata_is_unchanged(opened_meta, completed_meta) {
+                                        true -> {
+                                            fail.status = FILE_READ_ERR_CHANGED_AT_EOF;
+                                            fail.observed_bytes = streamed_bytes.length;
+                                            fail
+                                        },
+                                        _ -> {
+                                            transition !metadata_is_unchanged(completed_meta, final_meta) {
+                                                true -> {
+                                                    fail.status = FILE_READ_ERR_CHANGED_FINAL_STAT;
+                                                    fail.observed_bytes = streamed_bytes.length;
+                                                    fail
+                                                },
+                                                _ -> {
+                                                    |dde|::dde_init(enc, "");
+                                                    stream_chunks(enc, streamed_bytes, chunk_bytes, 0u64, streamed_bytes.length);
+                                                    mutable ok: DriftCheckedHashResult;
+                                                    ok.status = FILE_READ_OK;
+                                                    ok.observed_bytes = streamed_bytes.length;
+                                                    ok.digest = |dde|::dde_finish(enc);
+                                                    ok
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine precheck_grew_observed(
+        rem: u64,
+        limit_len: u64,
+        chunk_bytes: u64,
+        observed: u64
+    ) -> u64
+        requires chunk_bytes >= 1u64
+        terminates by rem
+    {
+        transition rem == 0u64 {
+            true -> observed,
+            _ -> {
+                let step: u64 = match rem < chunk_bytes {
+                    true -> rem,
+                    _ -> chunk_bytes
+                };
+                transition observed > limit_len || step > limit_len - observed {
+                    true -> observed,
+                    _ -> precheck_grew_observed(rem - step, limit_len, chunk_bytes, observed + step)
                 }
             }
         }
     }
     machine stream_chunks(
         enc: @mutable |dde|::DomainDigestEncoder,
-        initial_meta: CanonicalFileMetadata,
-        opened_meta: CanonicalFileMetadata,
-        completed_meta: CanonicalFileMetadata,
-        final_meta: CanonicalFileMetadata,
         streamed_bytes: @[u8],
         chunk_bytes: u64,
         pos: u64,
-        rem: u64,
-        observed: u64
-    ) -> DriftCheckedHashResult
+        rem: u64
+    )
         requires pos <= streamed_bytes.length
         requires rem == streamed_bytes.length - pos
         requires chunk_bytes >= 1u64
         terminates by rem
     {
         transition rem == 0u64 {
-            true -> finish_checks(enc, initial_meta, opened_meta, completed_meta, final_meta, observed),
+            true -> {},
             _ -> {
                 let step: u64 = match rem < chunk_bytes {
                     true -> rem,
                     _ -> chunk_bytes
                 };
-                transition observed > initial_meta.byte_length || step > initial_meta.byte_length - observed {
-                    true -> {
-                        mutable grew: DriftCheckedHashResult;
-                        grew.status = FILE_READ_ERR_GREW_DURING_READ;
-                        grew.observed_bytes = observed;
-                        grew
-                    },
-                    _ -> {
-                        |dde|::dde_raw(enc, @streamed_bytes[pos..pos + step]);
-                        stream_chunks(
-                            enc,
-                            initial_meta,
-                            opened_meta,
-                            completed_meta,
-                            final_meta,
-                            streamed_bytes,
-                            chunk_bytes,
-                            pos + step,
-                            rem - step,
-                            observed + step
-                        )
-                    }
-                }
-            }
-        }
-    }
-    machine finish_checks(
-        enc: @mutable |dde|::DomainDigestEncoder,
-        initial_meta: CanonicalFileMetadata,
-        opened_meta: CanonicalFileMetadata,
-        completed_meta: CanonicalFileMetadata,
-        final_meta: CanonicalFileMetadata,
-        observed: u64
-    ) -> DriftCheckedHashResult {
-        mutable out: DriftCheckedHashResult;
-        out.observed_bytes = observed;
-        transition observed != initial_meta.byte_length {
-            true -> {
-                out.status = FILE_READ_ERR_SIZE_MISMATCH_AT_EOF;
-                out
-            },
-            _ -> {
-                transition !metadata_is_unchanged(opened_meta, completed_meta) {
-                    true -> {
-                        out.status = FILE_READ_ERR_CHANGED_AT_EOF;
-                        out
-                    },
-                    _ -> {
-                        transition !metadata_is_unchanged(completed_meta, final_meta) {
-                            true -> {
-                                out.status = FILE_READ_ERR_CHANGED_FINAL_STAT;
-                                out
-                            },
-                            _ -> {
-                                out.status = FILE_READ_OK;
-                                out.digest = |dde|::dde_finish(enc);
-                                out
-                            }
-                        }
-                    }
-                }
+                |dde|::dde_raw(enc, @streamed_bytes[pos..pos + step]);
+                stream_chunks(enc, streamed_bytes, chunk_bytes, pos + step, rem - step)
             }
         }
     }

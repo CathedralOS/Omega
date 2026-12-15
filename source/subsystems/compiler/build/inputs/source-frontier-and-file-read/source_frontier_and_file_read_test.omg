@@ -201,3 +201,69 @@ public machine test_source_frontier_and_checkpoint_seeding()
     bad_desc.capture_bytes_match = false;
     require_true(!|sf|::should_seed_described_entry(bad_desc));
 }
+
+public machine test_fail_closed_unsorted_frontier_origins_and_atomic_drift()
+    satisfies SourceFrontierAndFileReadTests::run
+    crashes? Trap
+{
+    // Unsorted u64 frontier fails closed on search and insert without mutating buf.
+    mutable bad_u64: [u64; 3] = [30u64, 10u64, 0u64];
+    require_true(!|sf|::registered_root_contains_build_file(@bad_u64[..], 2u64, 30u64));
+    let ins_bad_u64: |sf|::SortedInsertResult = |sf|::insert_sorted_unique_u64(@mutable bad_u64[..], 2u64, 20u64);
+    require_true(ins_bad_u64.status == |sf|::INSERT_ERR_UNSORTED && ins_bad_u64.new_len == 2u64);
+    require_true(bad_u64[0u64] == 30u64 && bad_u64[1u64] == 10u64 && bad_u64[2u64] == 0u64);
+
+    // Unsorted operand buffer fails closed without mutating visited.
+    mutable bad_ops: [|sf|::OperandVisitKey; 3] = [
+        |sf|::OperandVisitKey { source_id: 5u64, alias_id: 1u64 },
+        |sf|::OperandVisitKey { source_id: 2u64, alias_id: 1u64 },
+        |sf|::OperandVisitKey { source_id: 0u64, alias_id: 0u64 }
+    ];
+    let ins_bad_op: |sf|::SortedInsertResult = |sf|::insert_visited_operand(
+        @mutable bad_ops[..],
+        2u64,
+        |sf|::OperandVisitKey { source_id: 3u64, alias_id: 1u64 }
+    );
+    require_true(ins_bad_op.status == |sf|::INSERT_ERR_UNSORTED && ins_bad_op.new_len == 2u64);
+    require_true(bad_ops[0u64].source_id == 5u64 && bad_ops[1u64].source_id == 2u64);
+
+    // Unknown origin tags fail closed even outside core root or when equal to expected_core_origin.
+    let bad_origin_row: [|sf|::SelectedCoreFileRow; 1] = [|sf|::SelectedCoreFileRow { under_core_root: false, origin: 9u8, expected_core_origin: |sf|::ORIGIN_TOOLCHAIN, has_package_identity: false, bytes_match_capture: true }];
+    require_true(|sf|::validate_admit_toolchain_capture(true, false, false, @bad_origin_row[..]) == |sf|::TOOLCHAIN_ADMIT_ERR_CORE_SOURCE_DRIFT);
+
+    let bad_core_origin_row: [|sf|::SelectedCoreFileRow; 1] = [|sf|::SelectedCoreFileRow { under_core_root: true, origin: 9u8, expected_core_origin: 9u8, has_package_identity: false, bytes_match_capture: true }];
+    require_true(|sf|::validate_admit_toolchain_capture(true, false, false, @bad_core_origin_row[..]) == |sf|::TOOLCHAIN_ADMIT_ERR_CORE_SOURCE_DRIFT);
+
+    // Drift error at final stat must leave caller's pre-seeded encoder untouched.
+    let seed: [u8; 4] = "seed";
+    mutable ref_enc: |dde|::DomainDigestEncoder;
+    |dde|::dde_init(@mutable ref_enc, "");
+    |dde|::dde_raw(@mutable ref_enc, @seed[..]);
+    let expected_seed: [u8; 32] = |dde|::dde_finish(@mutable ref_enc);
+
+    mutable live_enc: |dde|::DomainDigestEncoder;
+    |dde|::dde_init(@mutable live_enc, "");
+    |dde|::dde_raw(@mutable live_enc, @seed[..]);
+
+    let payload: [u8; 4] = "body";
+    let base: |fr|::CanonicalFileMetadata = |fr|::CanonicalFileMetadata {
+        is_file: true,
+        byte_length: 4u64,
+        permissions_mode: 420u32,
+        modified_secs: 1700000000i64,
+        modified_nanos: 123u32,
+        is_unix: true,
+        dev: 1u64,
+        ino: 999u64,
+        ctime_secs: 1700000000i64,
+        ctime_nanos: 123i64,
+        creation_time: 0u64,
+        file_attributes: 0u32
+    };
+    mutable bad_final: |fr|::CanonicalFileMetadata = base;
+    bad_final.permissions_mode = 493u32;
+    let err_res: |fr|::DriftCheckedHashResult = |fr|::hash_canonical_source_file_checked(@mutable live_enc, base, base, base, bad_final, @payload[..], 2u64);
+    require_true(err_res.status == |fr|::FILE_READ_ERR_CHANGED_FINAL_STAT && err_res.observed_bytes == 4u64);
+    let actual_seed: [u8; 32] = |dde|::dde_finish(@mutable live_enc);
+    require_true(digests_equal(@actual_seed, @expected_seed));
+}

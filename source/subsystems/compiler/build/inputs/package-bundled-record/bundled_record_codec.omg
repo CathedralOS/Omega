@@ -144,14 +144,19 @@ machine write_u16_le(
     requires pos <= buf.length
     ensures result.next_pos <= buf.length
 {
-    let r0: CodecWriteOutcome = write_u8(buf, pos, (val & 255u16) as u8);
-    transition r0.status != CODEC_OK {
+    transition buf.length - pos < 2u64 {
         true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
         _ -> {
-            let r1: CodecWriteOutcome = write_u8(buf, r0.next_pos, ((val >> 8) & 255u16) as u8);
-            transition r1.status != CODEC_OK {
+            let r0: CodecWriteOutcome = write_u8(buf, pos, (val & 255u16) as u8);
+            transition r0.status != CODEC_OK {
                 true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
-                _ -> r1
+                _ -> {
+                    let r1: CodecWriteOutcome = write_u8(buf, r0.next_pos, ((val >> 8) & 255u16) as u8);
+                    transition r1.status != CODEC_OK {
+                        true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                        _ -> r1
+                    }
+                }
             }
         }
     }
@@ -189,14 +194,19 @@ machine write_u32_le(
     requires pos <= buf.length
     ensures result.next_pos <= buf.length
 {
-    let r0: CodecWriteOutcome = write_u16_le(buf, pos, (val & 65535u32) as u16);
-    transition r0.status != CODEC_OK {
+    transition buf.length - pos < 4u64 {
         true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
         _ -> {
-            let r1: CodecWriteOutcome = write_u16_le(buf, r0.next_pos, ((val >> 16) & 65535u32) as u16);
-            transition r1.status != CODEC_OK {
+            let r0: CodecWriteOutcome = write_u16_le(buf, pos, (val & 65535u32) as u16);
+            transition r0.status != CODEC_OK {
                 true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
-                _ -> r1
+                _ -> {
+                    let r1: CodecWriteOutcome = write_u16_le(buf, r0.next_pos, ((val >> 16) & 65535u32) as u16);
+                    transition r1.status != CODEC_OK {
+                        true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                        _ -> r1
+                    }
+                }
             }
         }
     }
@@ -246,14 +256,19 @@ machine write_u64_le(
     requires pos <= buf.length
     ensures result.next_pos <= buf.length
 {
-    let r1: CodecWriteOutcome = write_u32_le(buf, pos, (val & 4294967295u64) as u32);
-    transition r1.status != CODEC_OK {
+    transition buf.length - pos < 8u64 {
         true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
         _ -> {
-            let r2: CodecWriteOutcome = write_u32_le(buf, r1.next_pos, ((val >> 32) & 4294967295u64) as u32);
-            transition r2.status != CODEC_OK {
+            let r1: CodecWriteOutcome = write_u32_le(buf, pos, (val & 4294967295u64) as u32);
+            transition r1.status != CODEC_OK {
                 true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
-                _ -> r2
+                _ -> {
+                    let r2: CodecWriteOutcome = write_u32_le(buf, r1.next_pos, ((val >> 32) & 4294967295u64) as u32);
+                    transition r2.status != CODEC_OK {
+                        true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
+                        _ -> r2
+                    }
+                }
             }
         }
     }
@@ -294,13 +309,18 @@ machine copy_digest_out(
     ensures result.next_pos <= buf.length
     terminates by 32u64 - idx
 {
-    transition idx == 32u64 {
-        true -> CodecWriteOutcome { status: CODEC_OK, next_pos: pos },
+    transition buf.length - pos < 32u64 - idx {
+        true -> CodecWriteOutcome { status: CODEC_ERR_BUFFER_TOO_SMALL, next_pos: pos },
         _ -> {
-            let step: CodecWriteOutcome = write_u8(buf, pos, digest[idx]);
-            transition step.status != CODEC_OK {
-                true -> step,
-                _ -> copy_digest_out(buf, step.next_pos, digest, idx + 1u64)
+            transition idx == 32u64 {
+                true -> CodecWriteOutcome { status: CODEC_OK, next_pos: pos },
+                _ -> {
+                    let step: CodecWriteOutcome = write_u8(buf, pos, digest[idx]);
+                    transition step.status != CODEC_OK {
+                        true -> step,
+                        _ -> copy_digest_out(buf, step.next_pos, digest, idx + 1u64)
+                    }
+                }
             }
         }
     }
@@ -556,50 +576,76 @@ public machine decode_evaluated_settings_header(
         },
         _ -> {
             let r_intent: ByteReadOutcome = read_u8(buf, pos);
-            transition r_intent.status != CODEC_OK || r_intent.val > INTENT_GUI {
+            transition r_intent.status != CODEC_OK {
                 true -> {
-                    out.status = CODEC_ERR_UNKNOWN_INTENT_VARIANT;
+                    out.status = CODEC_ERR_BUFFER_TOO_SMALL;
                     out
                 },
                 _ -> {
-                    let r_id: ByteReadOutcome = read_u8(buf, r_intent.next_pos);
-                    transition r_id.status != CODEC_OK || r_id.val > OPTION_SOME {
+                    transition r_intent.val > INTENT_GUI {
                         true -> {
-                            out.status = CODEC_ERR_UNKNOWN_OPTION_VARIANT;
+                            out.status = CODEC_ERR_UNKNOWN_INTENT_VARIANT;
                             out
                         },
                         _ -> {
-                            let r_sub: U16ReadOutcome = read_u16_le(buf, r_id.next_pos);
-                            let r_opt: U32ReadOutcome = read_u32_le(buf, r_sub.next_pos);
-                            let r_x86: ByteReadOutcome = read_u8(buf, r_opt.next_pos);
-                            let r_cpu: U32ReadOutcome = read_u32_le(buf, r_x86.next_pos);
-                            let r_elf: U32ReadOutcome = read_u32_le(buf, r_cpu.next_pos);
-                            let r_td: ByteReadOutcome = read_u8(buf, r_elf.next_pos);
-                            transition r_td.status != CODEC_OK || r_td.val > 1u8 {
+                            let r_id: ByteReadOutcome = read_u8(buf, r_intent.next_pos);
+                            transition r_id.status != CODEC_OK {
                                 true -> {
-                                    out.status = CODEC_ERR_BAD_BOOL;
+                                    out.status = CODEC_ERR_BUFFER_TOO_SMALL;
                                     out
                                 },
                                 _ -> {
-                                    let r_proof: U64ReadOutcome = read_u64_le(buf, r_td.next_pos);
-                                    transition r_proof.status != CODEC_OK {
+                                    transition r_id.val > OPTION_SOME {
                                         true -> {
-                                            out.status = CODEC_ERR_BUFFER_TOO_SMALL;
+                                            out.status = CODEC_ERR_UNKNOWN_OPTION_VARIANT;
                                             out
                                         },
                                         _ -> {
-                                            out.header.application_intent = r_intent.val;
-                                            out.header.has_application_identifier = r_id.val == OPTION_SOME;
-                                            out.header.subsystem = r_sub.val;
-                                            out.header.optimization_count = r_opt.val;
-                                            out.header.x86_deployment_claim = r_x86.val;
-                                            out.header.cpu_feature_count = r_cpu.val;
-                                            out.header.elf_interpreter_count = r_elf.val;
-                                            out.header.tests_disabled = r_td.val == 1u8;
-                                            out.header.proof_index_expansion_terms = r_proof.val;
-                                            out.status = CODEC_OK;
-                                            out.next_pos = r_proof.next_pos;
-                                            out
+                                            let r_sub: U16ReadOutcome = read_u16_le(buf, r_id.next_pos);
+                                            let r_opt: U32ReadOutcome = read_u32_le(buf, r_sub.next_pos);
+                                            let r_x86: ByteReadOutcome = read_u8(buf, r_opt.next_pos);
+                                            let r_cpu: U32ReadOutcome = read_u32_le(buf, r_x86.next_pos);
+                                            let r_elf: U32ReadOutcome = read_u32_le(buf, r_cpu.next_pos);
+                                            let r_td: ByteReadOutcome = read_u8(buf, r_elf.next_pos);
+                                            let mid_short: bool = r_sub.status != CODEC_OK || r_opt.status != CODEC_OK || r_x86.status != CODEC_OK
+                                                || r_cpu.status != CODEC_OK || r_elf.status != CODEC_OK || r_td.status != CODEC_OK;
+                                            transition mid_short {
+                                                true -> {
+                                                    out.status = CODEC_ERR_BUFFER_TOO_SMALL;
+                                                    out
+                                                },
+                                                _ -> {
+                                                    transition r_td.val > 1u8 {
+                                                        true -> {
+                                                            out.status = CODEC_ERR_BAD_BOOL;
+                                                            out
+                                                        },
+                                                        _ -> {
+                                                            let r_proof: U64ReadOutcome = read_u64_le(buf, r_td.next_pos);
+                                                            transition r_proof.status != CODEC_OK {
+                                                                true -> {
+                                                                    out.status = CODEC_ERR_BUFFER_TOO_SMALL;
+                                                                    out
+                                                                },
+                                                                _ -> {
+                                                                    out.header.application_intent = r_intent.val;
+                                                                    out.header.has_application_identifier = r_id.val == OPTION_SOME;
+                                                                    out.header.subsystem = r_sub.val;
+                                                                    out.header.optimization_count = r_opt.val;
+                                                                    out.header.x86_deployment_claim = r_x86.val;
+                                                                    out.header.cpu_feature_count = r_cpu.val;
+                                                                    out.header.elf_interpreter_count = r_elf.val;
+                                                                    out.header.tests_disabled = r_td.val == 1u8;
+                                                                    out.header.proof_index_expansion_terms = r_proof.val;
+                                                                    out.status = CODEC_OK;
+                                                                    out.next_pos = r_proof.next_pos;
+                                                                    out
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -718,13 +764,65 @@ machine shift_handoff_right(
     }
 }
 
+machine handoff_key_seen_before(
+    input: @[HandoffMapEntry],
+    limit: u64,
+    target: HandoffMapEntry,
+    idx: u64
+) -> bool
+    requires limit <= input.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    transition idx == limit {
+        true -> false,
+        _ -> {
+            transition cmp_handoff_key(input[idx], target) == 0i8 {
+                true -> true,
+                _ -> handoff_key_seen_before(input, limit, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine precheck_handoff_capacity(
+    input: @[HandoffMapEntry],
+    max_len: u64,
+    idx: u64,
+    distinct: u64
+) -> bool
+    requires idx <= input.length
+    requires distinct <= idx
+    terminates by input.length - idx
+{
+    transition idx == input.length {
+        true -> distinct <= max_len,
+        _ -> {
+            transition handoff_key_seen_before(input, idx, input[idx], 0u64) {
+                true -> precheck_handoff_capacity(input, max_len, idx + 1u64, distinct),
+                _ -> {
+                    transition distinct >= max_len {
+                        true -> false,
+                        _ -> precheck_handoff_capacity(input, max_len, idx + 1u64, distinct + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `bundled_record.rs::read_compilation_inputs` sorted `dependency_build_handoffs`
 // restoration (fast append when ascending, upsert overwriting existing value on duplicate key).
+// Atomic: leaves `out` unmodified and returns `len: 0` if distinct entries exceed `out.length`.
 public machine restore_sorted_handoff_map(
     input: @[HandoffMapEntry],
     out: @mutable [HandoffMapEntry]
 ) -> MapRestoreOutcome {
-    walk(input, out, 0u64, 0u64)
+    let max_len: u64 = out.length;
+    transition precheck_handoff_capacity(input, max_len, 0u64, 0u64) {
+        false -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: 0u64 },
+        _ -> walk(input, out, 0u64, 0u64)
+    }
     machine walk(
         input: @[HandoffMapEntry],
         out: @mutable [HandoffMapEntry],
@@ -746,7 +844,7 @@ public machine restore_sorted_handoff_map(
                 transition fast_append {
                     true -> {
                         transition len == out.length {
-                            true -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: len },
+                            true -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: 0u64 },
                             _ -> {
                                 out[len] = row;
                                 walk(input, out, idx + 1u64, len + 1u64)
@@ -762,12 +860,12 @@ public machine restore_sorted_handoff_map(
                                         out[hit.index] = row;
                                         walk(input, out, idx + 1u64, len)
                                     },
-                                    _ -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: len }
+                                    _ -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: 0u64 }
                                 }
                             },
                             _ -> {
                                 transition len == out.length {
-                                    true -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: len },
+                                    true -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: 0u64 },
                                     _ -> {
                                         shift_handoff_right(out, len, hit.index, len, row);
                                         walk(input, out, idx + 1u64, len + 1u64)
@@ -858,14 +956,65 @@ machine shift_strict_right(
     }
 }
 
+machine strict_key_seen_before(
+    input: @[StrictMapEntry],
+    limit: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires limit <= input.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    transition idx == limit {
+        true -> false,
+        _ -> {
+            transition input[idx].key == target {
+                true -> true,
+                _ -> strict_key_seen_before(input, limit, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine precheck_strict_map(
+    input: @[StrictMapEntry],
+    max_len: u64,
+    idx: u64
+) -> u8
+    requires idx <= input.length
+    terminates by input.length - idx
+{
+    transition idx == input.length {
+        true -> CODEC_OK,
+        _ -> {
+            transition strict_key_seen_before(input, idx, input[idx].key, 0u64) {
+                true -> CODEC_ERR_DUPLICATE_MAP_KEY,
+                _ -> {
+                    transition idx >= max_len {
+                        true -> CODEC_ERR_MAP_CAPACITY,
+                        _ -> precheck_strict_map(input, max_len, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `bundled_record.rs::read_compilation_inputs` strict sorted map
 // restoration for `accepted_semantic_bindings` and
 // `independent_component_descriptions` (refuses duplicate map keys).
+// Atomic: leaves `out` unmodified and returns `len: 0` on duplicate key or capacity failure.
 public machine restore_sorted_strict_map(
     input: @[StrictMapEntry],
     out: @mutable [StrictMapEntry]
 ) -> MapRestoreOutcome {
-    walk(input, out, 0u64, 0u64)
+    let max_len: u64 = out.length;
+    let pre: u8 = precheck_strict_map(input, max_len, 0u64);
+    transition pre != CODEC_OK {
+        true -> MapRestoreOutcome { status: pre, len: 0u64 },
+        _ -> walk(input, out, 0u64, 0u64)
+    }
     machine walk(
         input: @[StrictMapEntry],
         out: @mutable [StrictMapEntry],
@@ -887,7 +1036,7 @@ public machine restore_sorted_strict_map(
                 transition fast_append {
                     true -> {
                         transition len == out.length {
-                            true -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: len },
+                            true -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: 0u64 },
                             _ -> {
                                 out[len] = row;
                                 walk(input, out, idx + 1u64, len + 1u64)
@@ -897,10 +1046,10 @@ public machine restore_sorted_strict_map(
                     _ -> {
                         let hit: PosHit = search_strict_map(@out[..], len, row.key);
                         transition hit.found {
-                            true -> MapRestoreOutcome { status: CODEC_ERR_DUPLICATE_MAP_KEY, len: len },
+                            true -> MapRestoreOutcome { status: CODEC_ERR_DUPLICATE_MAP_KEY, len: 0u64 },
                             _ -> {
                                 transition len == out.length {
-                                    true -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: len },
+                                    true -> MapRestoreOutcome { status: CODEC_ERR_MAP_CAPACITY, len: 0u64 },
                                     _ -> {
                                         shift_strict_right(out, len, hit.index, len, row);
                                         walk(input, out, idx + 1u64, len + 1u64)

@@ -23,6 +23,7 @@ public const TOOLCHAIN_ADMIT_ERR_CORE_SOURCE_DRIFT: u8 = 3u8;
 public const INSERT_OK_NEW: u8 = 0u8;
 public const INSERT_OK_ALREADY_PRESENT: u8 = 1u8;
 public const INSERT_ERR_CAPACITY: u8 = 2u8;
+public const INSERT_ERR_UNSORTED: u8 = 3u8;
 
 public data SearchIndexResult [copy] {
     found: bool;
@@ -59,6 +60,37 @@ public data DescribedEntrySeedInput [copy] {
     capture_bytes_match: bool;
 }
 
+machine is_strictly_ascending_u64(
+    items: @[u64],
+    len: u64
+) -> bool
+    requires len <= items.length
+{
+    transition len <= 1u64 {
+        true -> true,
+        _ -> scan(items, len, 1u64)
+    }
+
+    machine scan(
+        xs: @[u64],
+        limit: u64,
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= limit && limit <= xs.length
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> true,
+            true -> {
+                transition xs[idx - 1u64] < xs[idx] {
+                    true -> scan(xs, limit, idx + 1u64),
+                    _ -> false
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `frontier.rs::search_sorted_by` over sorted `u64` file IDs with
 // first/last fast paths and binary search.
 public machine search_sorted_u64(
@@ -69,30 +101,35 @@ public machine search_sorted_u64(
     requires len <= sorted.length
     ensures result.index <= len
 {
-    transition len == 0u64 {
-        true -> SearchIndexResult { found: false, index: 0u64 },
+    transition !is_strictly_ascending_u64(sorted, len) {
+        true -> SearchIndexResult { found: false, index: len },
         _ -> {
-            let first: u64 = sorted[0u64];
-            transition first == target {
-                true -> SearchIndexResult { found: true, index: 0u64 },
+            transition len == 0u64 {
+                true -> SearchIndexResult { found: false, index: 0u64 },
                 _ -> {
-                    transition first > target {
-                        true -> SearchIndexResult { found: false, index: 0u64 },
+                    let first: u64 = sorted[0u64];
+                    transition first == target {
+                        true -> SearchIndexResult { found: true, index: 0u64 },
                         _ -> {
-                            let last_idx: u64 = len - 1u64;
-                            transition last_idx == 0u64 {
-                                true -> SearchIndexResult { found: false, index: 1u64 },
+                            transition first > target {
+                                true -> SearchIndexResult { found: false, index: 0u64 },
                                 _ -> {
-                                    let last: u64 = sorted[last_idx];
-                                    transition last == target {
-                                        true -> SearchIndexResult { found: true, index: last_idx },
+                                    let last_idx: u64 = len - 1u64;
+                                    transition last_idx == 0u64 {
+                                        true -> SearchIndexResult { found: false, index: 1u64 },
                                         _ -> {
-                                            transition last < target {
-                                                true -> SearchIndexResult { found: false, index: len },
+                                            let last: u64 = sorted[last_idx];
+                                            transition last == target {
+                                                true -> SearchIndexResult { found: true, index: last_idx },
                                                 _ -> {
-                                                    transition last_idx == 1u64 {
-                                                        true -> SearchIndexResult { found: false, index: 1u64 },
-                                                        _ -> bsearch(sorted, len, target, 1u64, last_idx - 1u64)
+                                                    transition last < target {
+                                                        true -> SearchIndexResult { found: false, index: len },
+                                                        _ -> {
+                                                            transition last_idx == 1u64 {
+                                                                true -> SearchIndexResult { found: false, index: 1u64 },
+                                                                _ -> bsearch(sorted, len, target, 1u64, last_idx - 1u64)
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -170,13 +207,18 @@ public machine insert_sorted_unique_u64(
 ) -> SortedInsertResult
     requires len <= buf.length
 {
-    let hit: SearchIndexResult = search_sorted_u64(@buf[..], len, file_id);
-    transition hit.found {
-        true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: len },
+    transition !is_strictly_ascending_u64(@buf[..], len) {
+        true -> SortedInsertResult { status: INSERT_ERR_UNSORTED, new_len: len },
         _ -> {
-            transition len == buf.length {
-                true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: len },
-                _ -> shift_right(buf, len, hit.index, len, file_id)
+            let hit: SearchIndexResult = search_sorted_u64(@buf[..], len, file_id);
+            transition hit.found {
+                true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: len },
+                _ -> {
+                    transition len == buf.length {
+                        true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: len },
+                        _ -> shift_right(buf, len, hit.index, len, file_id)
+                    }
+                }
             }
         }
     }
@@ -232,13 +274,19 @@ public machine validate_admit_toolchain_capture(
             true -> TOOLCHAIN_ADMIT_OK,
             _ -> {
                 let row: SelectedCoreFileRow = selected_files[idx];
-                transition !row.under_core_root {
-                    true -> walk(selected_files, idx + 1u64),
+                transition row.origin > ORIGIN_TOOLCHAIN {
+                    true -> TOOLCHAIN_ADMIT_ERR_CORE_SOURCE_DRIFT,
                     _ -> {
-                        let ok: bool = row.origin == row.expected_core_origin && !row.has_package_identity && row.bytes_match_capture;
-                        transition !ok {
-                            true -> TOOLCHAIN_ADMIT_ERR_CORE_SOURCE_DRIFT,
-                            _ -> walk(selected_files, idx + 1u64)
+                        transition !row.under_core_root {
+                            true -> walk(selected_files, idx + 1u64),
+                            _ -> {
+                                let ok: bool = row.expected_core_origin <= ORIGIN_TOOLCHAIN && row.origin == row.expected_core_origin && !row.has_package_identity
+                                    && row.bytes_match_capture;
+                                transition !ok {
+                                    true -> TOOLCHAIN_ADMIT_ERR_CORE_SOURCE_DRIFT,
+                                    _ -> walk(selected_files, idx + 1u64)
+                                }
+                            }
                         }
                     }
                 }
@@ -266,6 +314,37 @@ machine cmp_operand_key(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+machine is_strictly_ascending_operands(
+    items: @[OperandVisitKey],
+    len: u64
+) -> bool
+    requires len <= items.length
+{
+    transition len <= 1u64 {
+        true -> true,
+        _ -> scan(items, len, 1u64)
+    }
+
+    machine scan(
+        xs: @[OperandVisitKey],
+        limit: u64,
+        idx: u64
+    ) -> bool
+        requires idx >= 1u64 && idx <= limit && limit <= xs.length
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            false -> true,
+            true -> {
+                transition cmp_operand_key(xs[idx - 1u64], xs[idx]) < 0i8 {
+                    true -> scan(xs, limit, idx + 1u64),
+                    _ -> false
                 }
             }
         }
@@ -334,39 +413,44 @@ public machine insert_visited_operand(
 ) -> SortedInsertResult
     requires len <= visited.length
 {
-    transition len == 0u64 {
-        true -> {
-            transition visited.length == 0u64 {
-                true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: 0u64 },
-                _ -> {
-                    visited[0u64] = key;
-                    SortedInsertResult { status: INSERT_OK_NEW, new_len: 1u64 }
-                }
-            }
-        },
+    transition !is_strictly_ascending_operands(@visited[..], len) {
+        true -> SortedInsertResult { status: INSERT_ERR_UNSORTED, new_len: len },
         _ -> {
-            let last_cmp: i8 = cmp_operand_key(visited[len - 1u64], key);
-            transition last_cmp == 0i8 {
-                true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: len },
-                _ -> {
-                    transition last_cmp < 0i8 {
-                        true -> {
-                            transition len == visited.length {
-                                true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: len },
-                                _ -> {
-                                    visited[len] = key;
-                                    SortedInsertResult { status: INSERT_OK_NEW, new_len: len + 1u64 }
-                                }
-                            }
-                        },
+            transition len == 0u64 {
+                true -> {
+                    transition visited.length == 0u64 {
+                        true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: 0u64 },
                         _ -> {
-                            let hit: SearchIndexResult = search_sorted_operand(@visited[..], len, key);
-                            transition hit.found {
-                                true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: len },
-                                _ -> {
+                            visited[0u64] = key;
+                            SortedInsertResult { status: INSERT_OK_NEW, new_len: 1u64 }
+                        }
+                    }
+                },
+                _ -> {
+                    let last_cmp: i8 = cmp_operand_key(visited[len - 1u64], key);
+                    transition last_cmp == 0i8 {
+                        true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: len },
+                        _ -> {
+                            transition last_cmp < 0i8 {
+                                true -> {
                                     transition len == visited.length {
                                         true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: len },
-                                        _ -> shift_right(visited, len, hit.index, len, key)
+                                        _ -> {
+                                            visited[len] = key;
+                                            SortedInsertResult { status: INSERT_OK_NEW, new_len: len + 1u64 }
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    let hit: SearchIndexResult = search_sorted_operand(@visited[..], len, key);
+                                    transition hit.found {
+                                        true -> SortedInsertResult { status: INSERT_OK_ALREADY_PRESENT, new_len: len },
+                                        _ -> {
+                                            transition len == visited.length {
+                                                true -> SortedInsertResult { status: INSERT_ERR_CAPACITY, new_len: len },
+                                                _ -> shift_right(visited, len, hit.index, len, key)
+                                            }
+                                        }
                                     }
                                 }
                             }
