@@ -55,6 +55,21 @@ public const ADMIT_OP_SEXT: u8 = 22u8;
 public const ADMIT_OP_MIN: u8 = 23u8;
 public const ADMIT_OP_MAX: u8 = 24u8;
 
+public const ADMIT_OP_TRAPPING_INTEGER: u8 = 25u8;
+
+// The register carrier widens subword integers. Preserve the actual value
+// and count types independently until a target selects the checked form.
+public const TRAPPING_SHIFT_LEFT: u8 = 1u8;
+public const TRAPPING_SHIFT_RIGHT: u8 = 2u8;
+
+public data TrappingInteger [copy] {
+    psi_operation: u64;
+    primitive: u8;
+    value_bits: u16;
+    count_bits: u16;
+    count_signed: bool;
+}
+
 // Block terminator kinds.
 public const ADMIT_TERM_RETURN_VALUE: u8 = 1u8;
 public const ADMIT_TERM_RETURN_UNIT: u8 = 2u8;
@@ -160,6 +175,7 @@ public data AdmittedOpInput [copy] {
     immediate_negative: bool;
     immediate_magnitude: u64;
     overflow_policy: u8;
+    trapping: TrappingInteger;
     has_obligation: bool;
     scalar_application_kind: u8;
     carrier_matches_result: bool;
@@ -227,6 +243,7 @@ public data AbstractOperationEntry [copy] {
     immediate_negative: bool;
     immediate_magnitude: u64;
     overflow_policy: u8;
+    trapping: TrappingInteger;
     has_obligation: bool;
     call_target_id: u64;
     call_arg_count: u64;
