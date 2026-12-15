@@ -1219,6 +1219,31 @@ machine parse(
 ) -> TypeResult {
     mutable stack: Stack;
     initialize(@mutable stack, tables.expressions.field_count);
+    parse_with_stack(source, stream, cursor, generation, start, tables, @mutable stack)
+}
+
+// A declaration list owns the stack until its last sibling is published.
+public machine parse_type_list_item(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack
+) -> TypeResult {
+    parse_with_stack(source, stream, cursor, generation, Start::Type { position: TypePosition::Ordinary }, tables, stack)
+}
+
+machine parse_with_stack(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    start: Start,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable Stack
+) -> TypeResult {
+    let argument_start: u64 = stack.pending_arguments.argument_count;
     stack.without_domain_suffix = match start {
         Start::Type { position } ->
             (position in TypePosition::WithoutDomainSuffix) || (position in TypePosition::DomainTarget) || (position in TypePosition::Effect)
@@ -1230,11 +1255,11 @@ machine parse(
         Start::Symbol -> begin_symbol(source, stream, cursor, generation, @mutable tables.expressions, @mutable stack.expressions.static_lists),
         Start::Type { position } ->
             match position {
-                TypePosition::DomainTarget -> enter_named(source, stream, cursor, generation, tables, 0, false, position),
-                TypePosition::Effect -> enter_named(source, stream, cursor, generation, tables, 0, false, position),
-                TypePosition::StaticApplication { .. } -> enter_named(source, stream, cursor, generation, tables, 0, false, position),
-                TypePosition::TraitApplication -> enter_named(source, stream, cursor, generation, tables, 0, false, position),
-                _ -> enter_type(source, stream, cursor, generation, tables, 0, position in TypePosition::BindingAnnotation)
+                TypePosition::DomainTarget -> enter_named(source, stream, cursor, generation, tables, argument_start, false, position),
+                TypePosition::Effect -> enter_named(source, stream, cursor, generation, tables, argument_start, false, position),
+                TypePosition::StaticApplication { .. } -> enter_named(source, stream, cursor, generation, tables, argument_start, false, position),
+                TypePosition::TraitApplication -> enter_named(source, stream, cursor, generation, tables, argument_start, false, position),
+                _ -> enter_type(source, stream, cursor, generation, tables, argument_start, position in TypePosition::BindingAnnotation)
             },
         Start::Expression { goal } -> {
             stack.expressions.goal = goal;
@@ -1243,7 +1268,7 @@ machine parse(
             }
         }
     };
-    let result: TypeResult = match run(source, stream, generation, tables, @mutable stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
+    let result: TypeResult = match run(source, stream, generation, tables, stack, first, 8 * |tokens|::COMPACT_MAX_TOKENS + 2) {
         Step::Stop { result as parsed } -> parsed,
         _ -> TypeResult::Incomplete
     };

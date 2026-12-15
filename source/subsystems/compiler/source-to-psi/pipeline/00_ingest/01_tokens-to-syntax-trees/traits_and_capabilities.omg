@@ -172,43 +172,52 @@ machine trait_header(
                 },
                 code != PUNCT_COLON -> TraitHeader::Parsed { binders: binders, after_header: after_header, .. },
                 _ -> {
-                    mutable pending: |args|::HandleList;
-                    pending.argument_count = 0;
-                    let limit: u64 = pending.arguments.length;
-                    trait_parents(source, stream, after_header, generation, tables, binders, @mutable pending, limit)
+                    mutable stack: |refs|::Stack;
+                    |refs|::initialize(@mutable stack, tables.expressions.field_count);
+                    let limit: u64 = stack.pending_arguments.arguments.length;
+                    parse_trait_parents(source, stream, after_header, generation, tables, binders, @mutable stack, limit)
                 }
             }
         }
     }
 }
 
-// declarations/traits.rs::parse_trait_parents. Nested type applications
-// publish their own argument ranges before the contiguous list of parents.
-machine trait_parents(
+// declarations/traits.rs::parse_trait_parents. Each parent uses the same
+// stack above its preceding siblings, including nested type applications.
+machine parse_trait_parents(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     separator: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
     binders: |decl|::GenericParameters,
-    pending: @mutable |args|::HandleList,
+    stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> TraitHeader
     terminates by remaining
 {
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
-    transition |refs|::parse_type_reference_handle(source, stream, start, generation, |refs|::TypePosition::Ordinary, tables) {
+    transition |refs|::parse_type_list_item(source, stream, start, generation, tables, stack) {
         |refs|::TypeResult::Incomplete -> TraitHeader::Incomplete,
         |refs|::TypeResult::Refused { error, site } -> TraitHeader::Refused { error: |expected|::type_error(stream, site, error) },
         |refs|::TypeResult::Parsed { handle, rest } -> {
+            let count: u64 = stack.pending_arguments.argument_count;
             transition {
-                remaining == 0 || !|args|::push_argument(pending, handle) -> TraitHeader::Incomplete,
-                |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS ->
-                    trait_parents(source, stream, rest, generation, tables, binders, pending, remaining - 1),
+                remaining == 0 || count >= stack.pending_arguments.arguments.length -> TraitHeader::Incomplete,
+                |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS -> {
+                    transition |args|::push_argument(@mutable stack.pending_arguments, handle) {
+                        false -> TraitHeader::Incomplete,
+                        true -> parse_trait_parents(source, stream, rest, generation, tables, binders, stack, remaining - 1)
+                    }
+                },
                 _ -> {
-                    let count: u64 = pending.argument_count;
-                    let parents: |spans|::PageHandleSpan = |args|::finish_arguments(pending, 0, @mutable tables.type_references, generation);
-                    transition (parents.count as u64) == count {
+                    let parents: |spans|::PageHandleSpan = |args|::publish_arguments(
+                        @stack.pending_arguments.arguments[..count],
+                        handle,
+                        @mutable tables.type_references,
+                        generation
+                    );
+                    transition parents.count > 0 {
                         true -> TraitHeader::Parsed { binders: binders, parents: parents, after_header: rest, .. },
                         false -> TraitHeader::Incomplete
                     }

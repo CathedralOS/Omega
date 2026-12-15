@@ -907,6 +907,62 @@ fn parses_machine_parameter_with_mandatory_contract() {
 }
 
 #[test]
+fn trait_parents_survive_nested_lists_and_stack_reuse() {
+    let syntax = crate::tests::parse_source(
+        "trait Transport: Readable + Writable<Pair<Header, Payload>, Footer> + Flushable {} trait Reader: Readable<Packet> {}",
+    );
+    let references = &syntax.type_references;
+    let mut items = syntax.root_items();
+    let Some(Item::Trait(transport)) = items.next() else {
+        panic!("expected Transport");
+    };
+    let Some(Item::Trait(reader)) = items.next() else {
+        panic!("expected Reader");
+    };
+    let [readable, writable, flushable] = references.type_reference_handles(transport.parents)
+    else {
+        panic!("expected three transport parents");
+    };
+    let [single] = references.type_reference_handles(reader.parents) else {
+        panic!("expected one reader parent");
+    };
+    let arguments = |handle, expected: &str| {
+        let TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            ..
+        } = references.type_reference(handle)
+        else {
+            panic!("expected {expected} application");
+        };
+        assert_eq!(base_name.as_str(&syntax), expected);
+        references.type_reference_handles(*arguments)
+    };
+    let [pair, footer] = arguments(*writable, "Writable") else {
+        panic!("expected pair and footer");
+    };
+    let [header, payload] = arguments(*pair, "Pair") else {
+        panic!("expected header and payload");
+    };
+    let [packet] = arguments(*single, "Readable") else {
+        panic!("expected packet");
+    };
+    for (handle, expected) in [
+        (readable, "Readable"),
+        (flushable, "Flushable"),
+        (header, "Header"),
+        (payload, "Payload"),
+        (footer, "Footer"),
+        (packet, "Packet"),
+    ] {
+        let TypeReferenceNode::Named(name) = references.type_reference(*handle) else {
+            panic!("expected {expected}");
+        };
+        assert_eq!(name.as_str(&syntax), expected);
+    }
+}
+
+#[test]
 fn parses_nested_callback_requirement_oracle_and_interleaved_clauses() {
     let source = r#"
         data BoundedStep = machine(input: u64) -> u64

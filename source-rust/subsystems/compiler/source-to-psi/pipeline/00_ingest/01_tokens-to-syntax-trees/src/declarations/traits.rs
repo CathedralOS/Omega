@@ -10,7 +10,7 @@ use crate::parameters::relevance::parse_binding_relevance_brackets;
 use crate::parameters::requirements::parse_machine_parameter_contracts;
 use crate::parameters::requirements::validate_machine_parameter_contracts;
 use crate::token_input::cursor::{Input, ParseResult};
-use crate::types::references::parse_type_reference_handle;
+use crate::types::references::{TypeList, parse_type_list, parse_type_reference_handle};
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
@@ -506,22 +506,7 @@ fn parse_trait_parents<'tokens, 'source>(
     }
 
     input = input.take_punctuation(PunctuationKind::Colon, ":")?;
-    let mut parents = Vec::new();
-    loop {
-        let (parent, rest) = parse_type_reference_handle(syntax_trees, input)?;
-        parents.push(parent);
-        input = rest;
-        if !input.at_punctuation(PunctuationKind::Plus) {
-            break;
-        }
-        input = input.take_punctuation(PunctuationKind::Plus, "+")?;
-    }
-    Ok((
-        syntax_trees
-            .type_references
-            .insert_type_reference_handles(parents),
-        input,
-    ))
+    parse_type_list(syntax_trees, input, TypeList::TraitParents)
 }
 
 fn parse_trait_machine_signature<'tokens, 'source>(
