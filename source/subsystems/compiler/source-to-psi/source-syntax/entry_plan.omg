@@ -120,7 +120,7 @@ machine bind(
                     table.file_alias_count = 1;
                     table.has_file_selection = true;
                     |types|::extend_typed_side_table(table, typed, first);
-                    let ready: bool = type_imports(imported, page, scope, table, typed);
+                    let ready: bool = type_imports(imported, page, scope, false, table, typed);
                     let next: u64 = table.symbol_count as u64;
                     let item: |parser|::Root = roots.items[conformance_index];
                     match item {
@@ -186,13 +186,14 @@ machine index_imports(
     }
 }
 
-// The calling module and provider reuse arena slots. Keep declaration
+// Imports and the provider reuse arena slots. Keep declaration
 // types in the shared symbol table and restore the provider's occurrence
-// bindings on every exit, including a refused field.
+// bindings on every exit, including a refused field or header.
 machine type_imports(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     scope: u32,
+    shapes: bool,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
 ) -> bool {
@@ -203,15 +204,16 @@ machine type_imports(
     |pages|::save_page(typed, @mutable saved);
     |pages|::load_binding(@imported, table);
     |pages|::load_page(@blank, typed);
-    let ready: bool = fields(source, roots, scope, table, typed, 0);
+    let ready: bool = declarations(source, roots, scope, shapes, table, typed, 0);
     |pages|::load_page(@saved, typed);
     |pages|::load_binding(@provider, table);
     ready
 
-    machine fields(
+    machine declarations(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
         scope: u32,
+        shapes: bool,
         table: @mutable |symbols|::ResolvedSyntaxSideTable,
         typed: @mutable |typed|::TypedSyntaxSideTable,
         index: u64
@@ -226,6 +228,29 @@ machine type_imports(
             _ -> {
                 let root: |parser|::Root = roots.items[index];
                 match root {
+                    |parser|::Root::Machine { declaration } ->
+                        match shapes && declaration.path.count == 1 {
+                            false -> {},
+                            true -> {
+                                let id: u32 = |symbols|::find_child_by_decl_and_kind(table, scope, index as u32, |symbols|::KIND_MACHINE);
+                                match id == |symbols|::SYMBOL_NONE {
+                                    true -> |symbols|::record_refusal(table, |symbols|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                                    false -> {
+                                        |resolve|::resolve_machine_header(
+                                            source,
+                                            @roots.tables,
+                                            @roots.signatures,
+                                            @roots.parameters,
+                                            @roots.clauses,
+                                            declaration,
+                                            id,
+                                            table
+                                        );
+                                        |types|::type_machine_header(@roots.tables, table, @roots.parameters, declaration, id, typed);
+                                    }
+                                };
+                            }
+                        },
                     |parser|::Root::Data { item } ->
                         match item {
                             |records|::DataItem::Definition { definition } -> {
@@ -252,7 +277,7 @@ machine type_imports(
                         },
                     _ -> {}
                 };
-                fields(source, roots, scope, table, typed, index + 1)
+                declarations(source, roots, scope, shapes, table, typed, index + 1)
             }
         }
     }
@@ -517,9 +542,28 @@ public machine bind_shapes(
                     let calling_name: @[u8] = |calling|::text(source, module_alias(source, @page.parsed.roots, "calling", 0, |ids|::Identifier { .. }));
                     transition shape_name.length > 0 && calling_name.length > 0 {
                         false -> false,
-                        true ->
-                            bind_imports(entry.source_id, source, shape_name, calling_name, id, generation, scope, @mutable workspace.symbols, page)
-                                && resolve_provider_helper(entry_source, @workspace.page.roots, plan, first, @mutable workspace.symbols, typed)
+                        true -> {
+                            let indexed: bool = bind_imports(
+                                entry.source_id,
+                                source,
+                                shape_name,
+                                calling_name,
+                                id,
+                                generation,
+                                scope,
+                                @mutable workspace.symbols,
+                                page
+                            );
+                            transition indexed {
+                                false -> false,
+                                true -> {
+                                    |types|::extend_typed_side_table(@workspace.symbols, typed, first);
+                                    let ready: bool = type_imports(source, @page.parsed.roots, page.scope, true, @mutable workspace.symbols, typed);
+                                    let next: u64 = workspace.symbols.symbol_count as u64;
+                                    ready && resolve_provider_helper(entry_source, @workspace.page.roots, plan, next, @mutable workspace.symbols, typed)
+                                }
+                            }
+                        }
                     }
                 }
             }
