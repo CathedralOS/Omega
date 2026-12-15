@@ -19,6 +19,10 @@ the sampler includes terms through order d + 1. The two identities in
 `cauchy_bound` give the exact change for any number of further terms and a
 nonnegative witness that the change is at most 1 / (d + 1). The proof uses
 induction in Omega. It does not assume the convergence of the series.
+`sample_positive` proves that both the rational sum and its square have
+positive denominators at every depth. The first factorial divisor is twice
+the positive input denominator. Every following divisor adds the same
+positive stride, so induction covers the whole product.
 
 The library squares its approximation. `squared_approximants` samples the
 squares of the same rational sums. `sample_ceiling` bounds each unsquared

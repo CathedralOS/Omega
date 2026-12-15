@@ -1046,3 +1046,121 @@ public machine grid_rounding(
         right_margin
     );
 }
+
+machine positive_sum(
+    left: |nat|::Nat,
+    right: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, left), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(left, right)), |nat|::Nat::Zero)
+{
+    transition left {
+        |nat|::Nat::Zero -> impossible(),
+        |nat|::Nat::Succ { prev } -> step(prev, right)
+    }
+    machine impossible() {
+        _ = |nat|::not_succ_le_zero(|nat|::Nat::Zero);
+    }
+    machine step(
+        prev: |nat|::Nat,
+        right: |nat|::Nat
+    ) {
+        _ = |nat|::le_one_succ(|nat|::add(prev, right));
+    }
+}
+
+machine positive_product(
+    left: |nat|::Nat,
+    right: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, left), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, right), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::mul(left, right)), |nat|::Nat::Zero)
+{
+    transition left {
+        |nat|::Nat::Zero -> impossible(),
+        |nat|::Nat::Succ { prev } -> step(prev, right)
+    }
+    machine impossible() {
+        _ = |nat|::not_succ_le_zero(|nat|::Nat::Zero);
+    }
+    machine step(
+        prev: |nat|::Nat,
+        right: |nat|::Nat
+    ) {
+        positive_sum(right, |nat|::mul(prev, right));
+    }
+}
+
+machine positive_equal(
+    value: |nat|::Nat,
+    other: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(value, other), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, other), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, value), |nat|::Nat::Zero)
+{
+}
+
+// Each factorial divisor grows by stride, so only the first one
+// needs a positivity hypothesis.
+machine positive_denominator(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat,
+    stride: |nat|::Nat
+)
+    terminates by depth
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(|nat|::add(factor, factor), gap)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, denominator(depth, factor, gap, stride, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })), |nat|::Nat::Zero)
+{
+    transition depth {
+        |nat|::Nat::Zero -> base(),
+        |nat|::Nat::Succ { prev } -> advance(prev, factor, gap, stride)
+    }
+    machine base() {
+        _ = |nat|::le_one_succ(|nat|::Nat::Zero);
+    }
+    machine advance(
+        prev: |nat|::Nat,
+        factor: |nat|::Nat,
+        gap: |nat|::Nat,
+        stride: |nat|::Nat
+    ) {
+        positive_sum(|nat|::add(|nat|::add(factor, factor), gap), stride);
+        positive_equal(|nat|::add(|nat|::add(factor, factor), |nat|::add(gap, stride)), |nat|::add(|nat|::add(|nat|::add(factor, factor), gap), stride));
+        positive_denominator(prev, factor, |nat|::add(gap, stride), stride);
+        positive_product(
+            |nat|::add(|nat|::add(factor, factor), gap),
+            denominator(prev, factor, |nat|::add(gap, stride), stride, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })
+        );
+    }
+}
+
+machine bottom_positive(
+    depth: |nat|::Nat,
+    factor: |nat|::Nat,
+    gap: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(factor, gap)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, sample_bottom(depth, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, square(sample_bottom(depth, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }))), |nat|::Nat::Zero)
+{
+    positive_sum(|nat|::add(factor, gap), |nat|::add(factor, gap));
+    positive_equal(|nat|::add(|nat|::add(factor, factor), |nat|::add(gap, gap)), |nat|::add(|nat|::add(factor, gap), |nat|::add(factor, gap)));
+    positive_denominator(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap));
+    positive_product(
+        |nat|::add(factor, gap),
+        denominator(depth, factor, |nat|::add(gap, gap), |nat|::add(factor, gap), |nat|::Nat::Succ { prev: |nat|::Nat::Zero })
+    );
+    positive_product(
+        sample_bottom(depth, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero }),
+        sample_bottom(depth, factor, gap, |nat|::Nat::Succ { prev: |nat|::Nat::Zero })
+    );
+}
+public machine sample_positive(
+    argument: Argument,
+    depth: |nat|::Nat
+)
+    requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(argument.factor, argument.gap)), |nat|::Nat::Zero)
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, partial_sum(argument, depth).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, squared_partial_sum(argument, depth).den), |nat|::Nat::Zero)
+{
+    bottom_positive(depth, argument.factor, argument.gap);
+}
