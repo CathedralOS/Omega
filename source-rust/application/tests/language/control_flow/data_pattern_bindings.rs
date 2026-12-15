@@ -164,6 +164,14 @@ fn borrowed_variant_field_preserves_the_payload_lifetime() {
     const SOURCE: &str =
         include_str!("../../fixtures/patterns/run/borrowed_variant_field/main.omg");
     program::assert_silent_return(SOURCE);
+
+    let exclusive = SOURCE.replace("@envelope.event", "@mutable envelope.event");
+    let (output, report) = program::invoke(&exclusive, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("cannot borrow immutable or shared storage mutably"),
+        "{report}"
+    );
 }
 
 #[test]
