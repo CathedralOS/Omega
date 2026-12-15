@@ -304,7 +304,45 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
     )
 
 
+def verify_constant_division(binary: Path, gen2: Path) -> None:
+    directory = ROOT / "tests/fixtures/bootstrap/compiler_cases"
+    cases = []
+    # The constant folder handles one division or remainder of literals
+    # and preceding same-file constants. Two bare literals must divide exactly.
+    division = {
+        "byte", "word", "wide", "carry", "smaller", "equal", "thirds", "identity", "zero",
+    }
+    supported = division | {name + "-mod" for name in division} | {"stack"}
+    failures = {"divzero": 249, "modzero": 249, "wrong": 249, "overflow": 249, "cycle": 248,
+                "signed": 250, "address": 250, "nested": 250, "computed": 250}
+    cases.extend((failures.get(row[0], 0), row)
+                 for row in fixture_rows(directory / "unsigned_constant_division")
+                 if row[0] in supported or row[0] in failures)
+    cases.extend((249, row) for row in fixture_rows(directory / "unsigned_constant_words")
+                 if row[0] in {"exact-div", "typed-div", "typed-rem", "anon-rem", "anon-frac"})
+    for declarations, status in (
+        ("const V:u8=85u8 / 2;", 0),
+        ("const V:u8=85 / 2u8;", 0),
+        ("const V:u8=84 / 2;", 0),
+        ("const V:u8=85 / 2;", 249),
+        ("const V:u8=84 / 2u32;", 249),
+        ("const V:u8=256u8 / 2;", 249),
+        ("const D:u32=2; const V:u8=84 / D;", 249),
+        ("const D:u8=0; const V:u8=7 % D;", 249),
+        ("const true:u8=2; const V:u8=84 / true;", 249),
+    ):
+        source = (declarations + " machine main()->u8 {V}").encode()
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source)], 0, "main")
+        check_resolution(binary, gen2, packet, status, None if status else 42, declarations)
+
+    for refusal, (name, packet, outcome, expected) in cases:
+        status = refusal if outcome == "refuse" else 0
+        check_resolution(binary, gen2, packet, status, None if status else expected, name)
+
+
 def verify_division(binary: Path, gen2: Path) -> None:
+    verify_constant_division(binary, gen2)
+
     def accepted(carrier, left, right, quotient, remainder, prefix=""):
         source = f"""
 {prefix}
@@ -1616,7 +1654,7 @@ def verify_pattern_constants(native: Path, rebuilt: Path) -> None:
     directory = ROOT / "tests/fixtures/bootstrap/compiler_cases/transition_constants"
     refusals = {
         "bare": 249, "boolean": 249, "narrow": 249, "private": 248, "missing": 248,
-        "unknown": 248, "nofallback": 250, "cycle": 250, "bad": 249, "constname": 248,
+        "unknown": 248, "nofallback": 250, "cycle": 248, "bad": 249, "constname": 248,
     }
     for name, packet, outcome, expected in fixture_rows(directory):
         # Computed constant declarations are a separate feature.
