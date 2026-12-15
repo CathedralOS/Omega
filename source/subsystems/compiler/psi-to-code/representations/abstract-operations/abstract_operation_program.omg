@@ -303,16 +303,16 @@ public machine abstract_program_total_operations(
         true -> program.block_count,
         false -> MAX_ABSTRACT_BLOCKS
     };
-    copy_block_rows(program, @mutable block_rows, 0u64, bounded_blocks);
+    copy_block_rows(program, @mutable block_rows[..], 0u64, bounded_blocks);
     |control_defs|::plan_operation_count(@block_rows[0u64..bounded_blocks])
 
     machine copy_block_rows(
         source_program: @AbstractOperationProgram,
-        destination_rows: @mutable [|control_defs|::AbstractBlockRow; MAX_ABSTRACT_BLOCKS],
+        destination_rows: @mutable [|control_defs|::AbstractBlockRow],
         block_index: u64,
         limit: u64
     )
-        requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS
+        requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS && limit <= destination_rows.length
         terminates by limit - block_index
     {
         transition block_index < limit {
@@ -334,16 +334,16 @@ public machine abstract_program_find_function(
         true -> program.function_count,
         false -> MAX_ABSTRACT_FUNCTIONS
     };
-    copy_function_rows(program, @mutable function_rows, 0u64, bounded_functions);
+    copy_function_rows(program, @mutable function_rows[..], 0u64, bounded_functions);
     |control_defs|::find_function_dense(@function_rows[0u64..bounded_functions], machine_id)
 
     machine copy_function_rows(
         source_program: @AbstractOperationProgram,
-        destination_rows: @mutable [|control_defs|::AbstractFunctionRow; 8],
+        destination_rows: @mutable [|control_defs|::AbstractFunctionRow],
         function_index: u64,
         limit: u64
     )
-        requires function_index <= limit && limit <= MAX_ABSTRACT_FUNCTIONS
+        requires function_index <= limit && limit <= MAX_ABSTRACT_FUNCTIONS && limit <= destination_rows.length
         terminates by limit - function_index
     {
         transition function_index < limit {
@@ -365,16 +365,16 @@ public machine abstract_program_find_block(
         true -> program.block_count,
         false -> MAX_ABSTRACT_BLOCKS
     };
-    copy_block_rows(program, @mutable block_rows, 0u64, bounded_blocks);
+    copy_block_rows(program, @mutable block_rows[..], 0u64, bounded_blocks);
     |control_defs|::find_block_dense(@block_rows[0u64..bounded_blocks], block_id)
 
     machine copy_block_rows(
         source_program: @AbstractOperationProgram,
-        destination_rows: @mutable [|control_defs|::AbstractBlockRow; MAX_ABSTRACT_BLOCKS],
+        destination_rows: @mutable [|control_defs|::AbstractBlockRow],
         block_index: u64,
         limit: u64
     )
-        requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS
+        requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS && limit <= destination_rows.length
         terminates by limit - block_index
     {
         transition block_index < limit {
