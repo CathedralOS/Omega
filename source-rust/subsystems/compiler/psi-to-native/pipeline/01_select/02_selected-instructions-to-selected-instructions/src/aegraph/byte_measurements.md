@@ -79,6 +79,16 @@ producer before using masked bounds. The other comparison entry points
 only discharge universal identities. The caller still owns the link
 between the original selected stream and those input tables.
 
+For an indexed unsigned 64-bit subtraction by an unsigned immediate,
+the Rust verifier also checks whether a branch forces a sufficient
+lower bound on the original word. It follows up to 64 unique predecessor
+edges. The compare must use the same register and set the flags read by
+the adjacent branch. Its non-less arm must lead to the subtraction.
+The register's sole instruction writer must precede the compare in its
+block or dominate that block. A join along the path, a register written
+on an edge, a signed comparison or missing control evidence cannot
+supply this proof. An unused result alone earns no discharge.
+
 The Rust report keeps `absent = input - retained`. The `exact_disposition` line splits that count into `discharged` and `unresolved`. A commutation is a subset of retained occurrences. With `OMEGA_DAG_EVIDENCE=1`, a direct check with absent tokens also emits `DAGDISCHARGE1 <file-index> <line-number> <discharged> <unresolved>` using the same coordinates as `DAGEVIDENCE1`. Conditional and unsupported regions earn no discharge credit.
 
 Set `OMEGA_DAG_REQUIRE_EXACT=1` to require complete instruction correspondence and zero unresolved exact arithmetic occurrences. The gate starts at the captured selected function. Upstream obligation admission, call coverage, catalog completeness and price minima require their own checks. The Omega comparator exposes `discharged_count` on a successful comparison. Check its status before subtracting retained and discharged counts from the input.
