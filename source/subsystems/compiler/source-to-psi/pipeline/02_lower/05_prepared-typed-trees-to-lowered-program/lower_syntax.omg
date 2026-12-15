@@ -1253,19 +1253,22 @@ machine emit_assign_store(
                                 false -> 0u32
                             };
                             let local_id: u32 = |lpir|::find_local_by_sym(program, local_start, cur_local_count, target_sym);
-                            match local_id == |lpir|::LOCAL_NONE {
+                            match local_id == |lpir|::LOCAL_NONE || (local_id as u64) > program.locals.length {
                                 true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_LOCAL, 0u64, 0u64, target_sym),
                                 false -> {
-                                    let target_type: u32 = get_sym_type(typed, target_sym);
-                                    match is_shared_reference_type(typed, target_type) {
-                                        true -> {
-                                            let refusal_kind: u64 = |s5_stmt|::classify_write_refusal(false, |s5_stmt|::BORROW_SHARED);
-                                            let refusal_code: u32 = match refusal_kind <= 255u64 {
-                                                true -> refusal_kind as u32,
-                                                false -> 0u32
-                                            };
-                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_IMMUTABLE_WRITE, 0u64, 0u64, refusal_code);
-                                        },
+                                    // A borrowed parameter can grant access to the referent without
+                                    // making the parameter assignable. A local holding a reference
+                                    // follows the binding's own mutability at OP_STORE_LOCAL.
+                                    let local: |lpir|::LoweredLocal = program.locals[(local_id - 1) as u64];
+                                    match local.is_param && |tside|::type_kind(@typed.pool, local.type_id) == |tside|::TY_KIND_REFERENCE {
+                                        true ->
+                                            |lpir|::record_refusal(
+                                                program,
+                                                |lpir|::LOWER_REFUSAL_IMMUTABLE_WRITE,
+                                                0,
+                                                0,
+                                                |s5_stmt|::STMT_REF_ACCESS_VIOLATION as u32
+                                            ),
                                         false -> {
                                             _ = |lpir|::append_inst(program, block_id, |lpir|::OP_STORE_LOCAL, rhs_ty, local_id, rhs_val, 0u64);
                                         }
