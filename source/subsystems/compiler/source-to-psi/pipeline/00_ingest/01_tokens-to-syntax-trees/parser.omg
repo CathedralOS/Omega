@@ -465,7 +465,10 @@ machine parse_input_items(
                 word == |items|::ITEM_WORD_RETIRED_SATISFIES -> ParseResult::Refused { error: |expected|::retired_satisfies(start, end) },
                 word == |items|::ITEM_WORD_RETIRED_MODULE && after.pos < after.end && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, after)) ->
                     ParseResult::Refused { error: |expected|::retired_module(start, end) },
-                _ -> ParseResult::Incomplete
+                // Recognized declarations still waiting for their own syntax pages.
+                |keywords|::lexeme_equals(spelling, "measure") || |keywords|::lexeme_equals(spelling, "proposition") || (word == |items|::ITEM_WORD_ASM && |keywords|::lexeme_equals(next_word, "machine")) ->
+                    ParseResult::Incomplete,
+                _ -> ParseResult::Refused { error: |expected|::declaration(stream, keyword) }
             }
         }
     }

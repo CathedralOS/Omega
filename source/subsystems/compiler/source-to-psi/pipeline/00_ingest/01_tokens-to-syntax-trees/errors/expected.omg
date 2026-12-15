@@ -165,6 +165,7 @@ data Reason [copy] {
     case RetiredCapabilityEntry;
     case ExpectedCapabilityContract;
     case RetiredCapabilityBoundary;
+    case Declaration;
     case PublicUnsupported;
     case UntypedAnonymousConstant;
 }
@@ -510,6 +511,13 @@ public machine retired_boundary_operator(
     }
 }
 
+public machine declaration(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> ParseError {
+    here(stream, cursor, Reason::Declaration)
+}
+
 public machine public_unsupported(
     start: u64,
     end: u64
@@ -559,6 +567,8 @@ machine expected_name(
     reason: Reason
 ) -> @[u8] {
     match reason {
+        Reason::Declaration ->
+            "one of `use`, `data`, `domain`, `abi`, `machine`, `capability`, `let`, `library`, `measure`, `host`, `package`, `platform`, `public`, `trait`, `boundary let`, `boundary requirement`, `boundary data`, `boundary trait`",
         Reason::StableIdentity -> "stable identity",
         Reason::Assembly { .. } -> "one of `clobbers <registers>`, `requires`, `ensures`, `terminates by`, `{`",
         Reason::Identifier -> "identifier",
@@ -940,6 +950,7 @@ public machine error_message(
     ensures result <= out.length
 {
     transition error.reason {
+        Reason::Declaration -> expected_token(source, error, out),
         Reason::Token { code } -> expected_token(source, error, out),
         Reason::Member { issue } -> {
             transition issue {

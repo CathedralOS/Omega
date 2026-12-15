@@ -54,19 +54,39 @@ machine report_fs_error(
     };
 }
 
+public data SourceCommand [copy] {
+    case Build;
+    case Run;
+}
+
+machine begin_source_error(
+    command: SourceCommand
+)
+    reaches |process|::StandardError
+{
+    match command {
+        SourceCommand::Run -> |err|::ErrorConsole::write_line("Psi compile FAILED:"),
+        SourceCommand::Build -> |err|::ErrorConsole::write_line("")
+    };
+    |err|::ErrorConsole::write("  error: ");
+}
+
 machine report_source_error(
+    command: SourceCommand,
     path: @[u8],
     source_bytes: @[u8],
     start_pos: u64,
-    end_pos: u64,
     reason: @[u8]
 )
     reaches |process|::StandardError
 {
-    mutable message: [u8; 1152];
-    let length: u64 = |src|::format_source_diagnostic("", source_bytes, start_pos, end_pos, reason, @mutable message[..]);
+    mutable position: [u8; 42];
+    let length: u64 = |src|::format_source_position(source_bytes, start_pos, @mutable position[..]);
+    begin_source_error(command);
     |err|::ErrorConsole::write(path);
-    |err|::ErrorConsole::write_line(@message[0u64..length]);
+    |err|::ErrorConsole::write(@position[..length]);
+    |err|::ErrorConsole::write(": ");
+    |err|::ErrorConsole::write_line(reason);
 }
 
 machine extract_all_root_machines(
@@ -132,6 +152,7 @@ machine extract_all_root_machines(
 }
 
 public machine parse_source(
+    command: SourceCommand,
     display_path: @[u8],
     source_bytes: @[u8],
     parsed: @mutable |syntax|::ParsedText,
@@ -140,12 +161,12 @@ public machine parse_source(
     reaches |process|::StandardError
     crashes? Trap
 {
-    mutable message: [u8; 1152];
     transition |src|::validate_source_encoding(source_bytes) {
-        |src|::SourceEncoding::Invalid { diagnostic } -> {
-            let length: u64 = |src|::format_parse_diagnostic("", diagnostic, @mutable message[..]);
+        |src|::SourceEncoding::Invalid { .. } -> {
+            begin_source_error(command);
+            |err|::ErrorConsole::write("cannot read selected source ");
             |err|::ErrorConsole::write(display_path);
-            |err|::ErrorConsole::write_line(@message[0u64..length]);
+            |err|::ErrorConsole::write_line(": stream did not contain valid UTF-8");
             false
         },
         |src|::SourceEncoding::Valid -> {
@@ -153,13 +174,13 @@ public machine parse_source(
                 |syntax|::ParseResult::Lex { error } -> {
                     mutable reason: [u8; 128];
                     let count: u64 = |lexer|::error_message(source_bytes, error, @mutable reason[..]);
-                    report_source_error(display_path, source_bytes, error.span_start, error.span_end, @reason[0u64..count]);
+                    report_source_error(command, display_path, source_bytes, error.span_start, @reason[0u64..count]);
                     false
                 },
                 |syntax|::ParseResult::Parse { error } -> {
                     mutable reason: [u8; 1024];
                     let count: u64 = |expected|::error_message(source_bytes, error, @mutable reason[..]);
-                    report_source_error(display_path, source_bytes, error.start, error.end, @reason[0u64..count]);
+                    report_source_error(command, display_path, source_bytes, error.start, @reason[0u64..count]);
                     false
                 },
                 |syntax|::ParseResult::TokenCapacity -> {
@@ -172,7 +193,15 @@ public machine parse_source(
                 },
                 |syntax|::ParseResult::Complete -> {
                     extract_all_root_machines(source_bytes, parsed, manifest);
-                    (true)
+                    transition manifest.free_build_machine_count == 0 && manifest.free_main_machine_count > 1 {
+                        true -> {
+                            begin_source_error(command);
+                            |err|::ErrorConsole::write("multiple free main machines in ");
+                            |err|::ErrorConsole::write_line(display_path);
+                            false
+                        },
+                        false -> true
+                    }
                 }
             }
         }
@@ -206,7 +235,7 @@ public machine load(
             let ok: bool = match length <= storage.length {
                 true -> {
                     let source: @[u8] = @storage[..length];
-                    let parsed: bool = parse_source(display_path, source, @mutable project.workspace.parsed, @mutable project.manifest);
+                    let parsed: bool = parse_source(SourceCommand::Build, manifest_path, source, @mutable project.workspace.parsed, @mutable project.manifest);
                     match parsed && project.manifest.free_build_machine_count == 0 && project.manifest.free_main_machine_count <= 1 {
                         true -> {
                             project.checked = |frontend|::check_parsed_text(source, @mutable project.workspace) in |frontend|::ParseThroughCheckResult::Complete;

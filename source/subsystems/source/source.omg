@@ -200,6 +200,36 @@ public machine format_source_diagnostic(
     format_at(file_path, position.line, position.column, start, end, message, output)
 }
 
+// Build diagnostics use the same byte columns as source parse, with
+// the selected path and message supplied separately by the command.
+public machine format_source_position(
+    bytes: @[u8],
+    start: u64,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let position: |utf8|::SourcePosition = |utf8|::line_column_at_offset(bytes, start);
+    write_position("", position.line, position.column, output)
+}
+
+machine write_position(
+    file_path: @[u8],
+    line: u64,
+    column: u64,
+    output: @mutable [u8]
+) -> u64
+    ensures result <= output.length
+{
+    let colon: [u8; 1] = ":";
+    let cursor_after_path: u64 = append_bytes(output, 0u64, file_path);
+    let cursor_after_first_colon: u64 = append_bytes(output, cursor_after_path, @colon[..]);
+    let cursor_after_line: u64 = append_u64_decimal(output, cursor_after_first_colon, line);
+    let cursor_after_second_colon: u64 = append_bytes(output, cursor_after_line, @colon[..]);
+    let cursor_after_column: u64 = append_u64_decimal(output, cursor_after_second_colon, column);
+    cursor_after_column
+}
+
 machine format_at(
     file_path: @[u8],
     line: u64,
@@ -211,17 +241,12 @@ machine format_at(
 ) -> u64
     ensures result <= output.length
 {
-    let colon: [u8; 1] = ":";
     let colon_space: [u8; 2] = ": ";
     let bytes_prefix: [u8; 8] = " (bytes ";
     let range_dots: [u8; 2] = "..";
     let close_paren: [u8; 1] = ")";
 
-    let cursor_after_path: u64 = append_bytes(output, 0u64, file_path);
-    let cursor_after_first_colon: u64 = append_bytes(output, cursor_after_path, @colon[..]);
-    let cursor_after_line: u64 = append_u64_decimal(output, cursor_after_first_colon, line);
-    let cursor_after_second_colon: u64 = append_bytes(output, cursor_after_line, @colon[..]);
-    let cursor_after_column: u64 = append_u64_decimal(output, cursor_after_second_colon, column);
+    let cursor_after_column: u64 = write_position(file_path, line, column, output);
     let cursor_after_sep: u64 = append_bytes(output, cursor_after_column, @colon_space[..]);
     let cursor_after_msg: u64 = append_bytes(output, cursor_after_sep, message);
     let cursor_after_bytes: u64 = append_bytes(output, cursor_after_msg, @bytes_prefix[..]);
