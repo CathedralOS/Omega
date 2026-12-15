@@ -70,6 +70,30 @@ To time the loop, make two temporary copies of `fact_probes`. In the entry only,
 
 Run each executable with `time timeout 5 taskset -c "$cpu" "$out/image/omega-program" </dev/null` for 16 pairs per CPU on logical CPUs 1 and 2. Alternate which binary goes first and keep the raw process times.
 
+## Live fact accounting
+
+A comparison of two endpoints can miss a fact that disappears during a rewrite and returns before allocation. With `--validator FactTransportAccounting`, the Rust compiler retains the actual selection output and the plans after SIMD normalization, addressing, structural rewrites and selected optimization. It checks the accepted site, proof identity, contract clause and scope through allocation and the physical program read back from the encoder. The audit also checks exact operations at each distinct selected plan. A shared arithmetic result needs matching typed SSA definitions and both original proofs.
+
+These counts come from the Linux x86-64 [fact transport tests](../../source-rust/subsystems/compiler/tests/fact_transport/). Each row counts the final inventory once. An exact token and the obligation associated with it are separate records. Provenance identifies the original check even if a rewrite removed its opcode. It grants no new permission to use the proof.
+
+| Workload | Preserved | Translated | Retained as provenance | Unresolved | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `combined_boundaries` | 38 | 0 | 42 | 0 | 80 |
+| `duplicate_exact_defs` | 29 | 0 | 17 | 0 | 46 |
+| `generics_heavy` | 240 | 36 | 437 | 0 | 713 |
+| `fact_probes` | 66 | 0 | 31 | 0 | 97 |
+| `range_sweep` | 112 | 0 | 84 | 0 | 196 |
+| **Total** | **485** | **36** | **611** | **0** | **1,132** |
+
+The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. These five workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
+
+```sh
+export OMEGA_LIBRARY_ROOT=$PWD/source/library
+timeout 2400 mbx test --locked -p compiler --test fact_transport -- --nocapture --test-threads=2 </dev/null
+```
+
+The live native tests require complete accounting even in a normal test run. For the additional cross-compiler check, set `OMEGA_SELF_HOST_BIN` to a built Omega-written compiler and `OMEGA_FACT_TRANSPORT_STRICT=1`. The differential compares individual seal fingerprints with multiplicity and checks that the self-host rejects a tampered artifact.
+
 ## Reproduction
 
 From a clean worker, set `case_name=range_sweep` for the first run. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.

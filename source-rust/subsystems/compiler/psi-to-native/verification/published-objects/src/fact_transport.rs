@@ -97,6 +97,7 @@ pub struct FactTransportAuditReport {
     pub exact_tokens_in: usize,
     pub exact_tokens_retained: usize,
     pub exact_tokens_commuted: usize,
+    pub exact_tokens_equivalent_inputs: usize,
     /// The selected program still names the accepted source proof, but
     /// no exact opcode consumes it at this stage.
     pub exact_tokens_as_provenance: usize,
@@ -136,6 +137,7 @@ impl FactTransportAuditReport {
         self.exact_tokens_in += other.exact_tokens_in;
         self.exact_tokens_retained += other.exact_tokens_retained;
         self.exact_tokens_commuted += other.exact_tokens_commuted;
+        self.exact_tokens_equivalent_inputs += other.exact_tokens_equivalent_inputs;
         self.exact_tokens_as_provenance += other.exact_tokens_as_provenance;
         self.exact_tokens_absent += other.exact_tokens_absent;
         self.exact_tokens_substituted += other.exact_tokens_substituted;
@@ -199,12 +201,12 @@ impl FactTransportAuditReport {
             + self.sealed_index_orders_preserved
             + self
                 .exact_tokens_retained
-                .saturating_sub(self.exact_tokens_commuted)
+                .saturating_sub(self.translated_count())
     }
 
-    /// Facts translated legitimately (commutative exact-op operand reorderings).
+    /// Commuted operands and independently verified equivalent definitions.
     pub fn translated_count(&self) -> usize {
-        self.exact_tokens_commuted
+        self.exact_tokens_commuted + self.exact_tokens_equivalent_inputs
     }
 
     /// Facts retained by instruction or selected program provenance.
@@ -310,7 +312,7 @@ impl FactTransportAuditReport {
     pub fn is_clean(&self, strict: bool) -> bool {
         self.violations.is_empty()
             && self.invalidated_reused == 0
-            && self.exact_tokens_commuted <= self.exact_tokens_retained
+            && self.translated_count() <= self.exact_tokens_retained
             && self.denominators_conserved()
             && (!strict || (self.unsupported_count() == 0 && self.unresolved_count() == 0))
     }
@@ -390,12 +392,35 @@ pub(super) fn audit_snapshot(
 ) -> FactTransportAuditReport {
     let mut report = FactTransportAuditReport::default();
 
-    let mut lowered_machines: Vec<MachineId> = selected_plan
-        .functions
+    // Selection cannot shrink its own denominator by losing a function.
+    let mut lowered_machines: Vec<MachineId> = legalized_plan
+        .scalar_functions
         .iter()
         .map(|function| function.machine)
         .collect();
     lowered_machines.sort_unstable();
+    for &machine in &lowered_machines {
+        if selected_plan.function(machine).is_none() {
+            report
+                .violations
+                .push(FactTransportViolation::UnexplainedLoss {
+                    stage_boundary: "stage04_to_stage06",
+                    machine,
+                    detail: "missing selected function for legalized machine".into(),
+                });
+        }
+    }
+    for function in selected_plan.functions.iter() {
+        if lowered_machines.binary_search(&function.machine).is_err() {
+            report
+                .violations
+                .push(FactTransportViolation::SilentSubstitution {
+                    stage_boundary: "stage04_to_stage06",
+                    machine: function.machine,
+                    detail: "selected function has no legalized source".into(),
+                });
+        }
+    }
     lowered_machines.dedup();
 
     if lowered_machines.is_empty() && !terminal_module.machines.is_empty() {
@@ -428,7 +453,7 @@ pub(super) fn audit_snapshot(
     report.merge(&range_report);
 
     // 2. Audit Stage 04 (LegalizedOperationPlan) -> Stage 06 (SelectedInstructionPlan) exact tokens.
-    let (upstream_tokens, retained_proofs) =
+    let (upstream_tokens, retained_proofs, definitions) =
         collect_legalized_exact_tokens(legalized_plan, &lowered_machines, origins);
     let backed_non_exact_facts = collect_backed_non_exact_facts(legalized_plan, &lowered_machines);
     let negative_signed_constants =
@@ -438,6 +463,7 @@ pub(super) fn audit_snapshot(
     let token_report = reconcile_selected_tokens_with_provenance(
         &upstream_tokens,
         &retained_proofs,
+        &definitions,
         &backed_non_exact_facts,
         &negative_signed_constants,
         all_downstream_tokens,
@@ -644,7 +670,7 @@ pub fn audit_exact_token_records(
     downstream_tokens: &[ExactOperationTokenRecord],
     strict: bool,
 ) -> FactTransportAuditReport {
-    audit_tokens_with_provenance(upstream_tokens, downstream_tokens, &[], strict)
+    audit_tokens_with_provenance(upstream_tokens, downstream_tokens, &[], &[], strict)
 }
 
 type ProofKey = (MachineId, ObligationId, [u8; 32]);
@@ -657,10 +683,65 @@ fn proof_key(record: &ExactOperationTokenRecord) -> ProofKey {
     )
 }
 
+/// Equal SSA expressions may share a register. Keep their independent proof
+/// identities, and only compare definitions whose original site was verified.
+#[derive(Clone, Copy)]
+struct ExactDefinition {
+    value: ValueId,
+    scalar_type: semantic_vocabulary::ClosedScalarType,
+    token: ExactOperationTokenRecord,
+}
+
+fn equivalent_definitions(
+    definitions: &[ExactDefinition],
+    expected: &ExactOperationTokenRecord,
+    actual: &ExactOperationTokenRecord,
+) -> bool {
+    let lookup = |value| {
+        let key = (expected.machine, value);
+        let start = definitions.partition_point(|row| (row.token.machine, row.value) < key);
+        let entry = definitions.get(start)?;
+        if (entry.token.machine, entry.value) != key
+            || definitions
+                .get(start + 1)
+                .is_some_and(|row| (row.token.machine, row.value) == key)
+        {
+            return None;
+        }
+        Some(entry)
+    };
+    let same = |left, right| {
+        if left == right {
+            return true;
+        }
+        let (Some(a), Some(b)) = (lookup(left), lookup(right)) else {
+            return false;
+        };
+        a.scalar_type == b.scalar_type
+            && a.token.operator == b.token.operator
+            && a.token.accepted_fact != b.token.accepted_fact
+            && a.token.left_value == b.token.left_value
+            && a.token.right_value == b.token.right_value
+    };
+    match (
+        expected.left_value,
+        expected.right_value,
+        actual.left_value,
+        actual.right_value,
+    ) {
+        (Some(a), Some(b), Some(x), Some(y)) => {
+            (same(a, x) && same(b, y))
+                || (expected.operator.is_commutative() && same(a, y) && same(b, x))
+        }
+        _ => false,
+    }
+}
+
 fn audit_tokens_with_provenance(
     upstream_tokens: &[ExactOperationTokenRecord],
     downstream_tokens: &[ExactOperationTokenRecord],
     retained_proofs: &[ProofKey],
+    definitions: &[ExactDefinition],
     strict: bool,
 ) -> FactTransportAuditReport {
     let mut report = FactTransportAuditReport::default();
@@ -729,6 +810,7 @@ fn audit_tokens_with_provenance(
         });
         let mut matched_index: Option<usize> = None;
         let mut commuted_match = false;
+        let mut equivalent_match = false;
         let mut substitution_reason: Option<String> = None;
 
         let mut cursor = start;
@@ -761,9 +843,14 @@ fn audit_tokens_with_provenance(
                 downstream.left_value,
                 downstream.right_value,
             );
-            let operands_commuted = match operand_outcome {
-                OperandMatch::Exact => false,
-                OperandMatch::Commuted => true,
+            let (operands_commuted, equivalent) = match operand_outcome {
+                OperandMatch::Exact => (false, false),
+                OperandMatch::Commuted => (true, false),
+                OperandMatch::Mismatch(_)
+                    if equivalent_definitions(definitions, candidate, downstream) =>
+                {
+                    (false, true)
+                }
                 OperandMatch::Mismatch(reason) => {
                     substitution_reason = Some(format!(
                         "{reason} on {:?} for obligation {:?}",
@@ -776,6 +863,7 @@ fn audit_tokens_with_provenance(
             if !retained_flags[cursor] || matched_index.is_none() {
                 matched_index = Some(cursor);
                 commuted_match = operands_commuted;
+                equivalent_match = equivalent;
                 if !retained_flags[cursor] {
                     break;
                 }
@@ -788,6 +876,8 @@ fn audit_tokens_with_provenance(
                 retained_flags[index] = true;
                 if commuted_match {
                     report.exact_tokens_commuted += 1;
+                } else if equivalent_match {
+                    report.exact_tokens_equivalent_inputs += 1;
                 }
             }
         } else {
@@ -1709,7 +1799,11 @@ fn collect_legalized_exact_tokens(
     legalized_plan: &LegalizedOperationPlan,
     lowered_machines: &[MachineId],
     origins: Option<&operation_evidence::fact_transport::NativeFactTransportTable>,
-) -> (Vec<ExactOperationTokenRecord>, Vec<ProofKey>) {
+) -> (
+    Vec<ExactOperationTokenRecord>,
+    Vec<ProofKey>,
+    Vec<ExactDefinition>,
+) {
     use operation_evidence::fact_transport::{ObligationOrigin, SealedSiteOwner};
     let mut evidence = Vec::new();
     if let Some(table) = origins {
@@ -1730,6 +1824,7 @@ fn collect_legalized_exact_tokens(
         evidence.sort_unstable();
     }
     let mut retained_proofs = Vec::new();
+    let mut definitions = Vec::new();
     let mut tokens = Vec::new();
     for function in &legalized_plan.scalar_functions {
         if lowered_machines.binary_search(&function.machine).is_err() {
@@ -1799,11 +1894,19 @@ fn collect_legalized_exact_tokens(
                 .is_ok()
             {
                 retained_proofs.push(key);
+                if let Some(result) = instruction.result {
+                    definitions.push(ExactDefinition {
+                        value: result.value,
+                        scalar_type: result.scalar_type,
+                        token: *record,
+                    });
+                }
             }
         }
     }
     retained_proofs.sort_unstable();
-    (tokens, retained_proofs)
+    definitions.sort_unstable_by_key(|row| (row.token.machine, row.value));
+    (tokens, retained_proofs, definitions)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1969,6 +2072,7 @@ fn reconcile_selected_exact_tokens(
     reconcile_selected_tokens_with_provenance(
         upstream_tokens,
         &[],
+        &[],
         backed_non_exact_facts,
         negative_signed_constants,
         selected_tokens,
@@ -1979,6 +2083,7 @@ fn reconcile_selected_exact_tokens(
 fn reconcile_selected_tokens_with_provenance(
     upstream_tokens: &[ExactOperationTokenRecord],
     retained_proofs: &[ProofKey],
+    definitions: &[ExactDefinition],
     backed_non_exact_facts: &[BackedNonExactFact],
     negative_signed_constants: &[(MachineId, ValueId, i128)],
     selected_tokens: Vec<SelectedExactTokenRecord>,
@@ -2068,6 +2173,7 @@ fn reconcile_selected_tokens_with_provenance(
         upstream_tokens,
         &remaining_downstream,
         retained_proofs,
+        definitions,
         strict,
     );
     report.merge(&token_report);
@@ -3344,6 +3450,74 @@ mod tests {
     }
 
     #[test]
+    fn sharing_a_result_requires_the_same_typed_expression_and_two_proof_identities() {
+        use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
+        let ty = |bits| {
+            ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, bits).unwrap())
+        };
+        let value = |raw| ValueId::new(raw).unwrap();
+        let token = |raw, marker| ExactOperationTokenRecord {
+            machine: MachineId::new(1).unwrap(),
+            operator: ExactArithmeticKind::Add,
+            obligation: ObligationId::new(raw).unwrap(),
+            accepted_fact: AcceptedObligationFactIdentity::from_bytes([marker; 32]),
+            left_value: Some(value(1)),
+            right_value: Some(value(2)),
+        };
+        let first = ExactDefinition {
+            value: value(3),
+            scalar_type: ty(64),
+            token: token(1, 1),
+        };
+        let second = ExactDefinition {
+            value: value(4),
+            scalar_type: ty(64),
+            token: token(2, 2),
+        };
+        let original = ExactOperationTokenRecord {
+            right_value: Some(second.value),
+            ..token(3, 3)
+        };
+        let selected = ExactOperationTokenRecord {
+            right_value: Some(first.value),
+            ..original
+        };
+        let verify = |other| {
+            audit_tokens_with_provenance(&[original], &[selected], &[], &[first, other], true)
+        };
+        let translated = verify(second);
+        assert!(translated.is_clean(true));
+        assert_eq!(translated.translated_count(), 1);
+        assert_eq!(translated.preserved_count(), 0);
+        for forged in [
+            ExactDefinition {
+                scalar_type: ty(32),
+                ..second
+            },
+            ExactDefinition {
+                token: first.token,
+                ..second
+            },
+            ExactDefinition {
+                token: ExactOperationTokenRecord {
+                    operator: ExactArithmeticKind::Subtract,
+                    ..second.token
+                },
+                ..second
+            },
+            ExactDefinition {
+                token: ExactOperationTokenRecord {
+                    right_value: Some(value(6)),
+                    ..second.token
+                },
+                ..second
+            },
+        ] {
+            assert_eq!(verify(forged).silent_substitution_count(), 1);
+        }
+    }
+
+    #[test]
     fn exact_provenance_never_justifies_a_wrong_consumer_or_two_occurrences() {
         let original = ExactOperationTokenRecord {
             machine: MachineId::new(7).unwrap(),
@@ -3354,7 +3528,7 @@ mod tests {
             right_value: Some(ValueId::new(2).unwrap()),
         };
         let proof = proof_key(&original);
-        let report = audit_tokens_with_provenance(&[original], &[], &[proof], true);
+        let report = audit_tokens_with_provenance(&[original], &[], &[proof], &[], true);
         assert!(report.is_clean(true));
         assert_eq!(report.exact_tokens_as_provenance, 1);
         assert_eq!(report.preserved_count(), 0);
@@ -3362,9 +3536,11 @@ mod tests {
         assert_eq!(report.provenance_count(), 1);
 
         let forged = (proof.0, proof.1, [8; 32]);
-        assert!(!audit_tokens_with_provenance(&[original], &[], &[forged], true).is_clean(true));
         assert!(
-            !audit_tokens_with_provenance(&[original, original], &[original], &[proof], true)
+            !audit_tokens_with_provenance(&[original], &[], &[forged], &[], true).is_clean(true)
+        );
+        assert!(
+            !audit_tokens_with_provenance(&[original, original], &[original], &[proof], &[], true)
                 .is_clean(true)
         );
         let swapped = ExactOperationTokenRecord {
@@ -3372,7 +3548,7 @@ mod tests {
             right_value: original.left_value,
             ..original
         };
-        let report = audit_tokens_with_provenance(&[original], &[swapped], &[proof], true);
+        let report = audit_tokens_with_provenance(&[original], &[swapped], &[proof], &[], true);
         assert!(!report.is_clean(true));
         assert_eq!(report.silent_substitution_count(), 1);
     }

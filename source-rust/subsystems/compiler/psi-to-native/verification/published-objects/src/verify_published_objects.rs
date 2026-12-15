@@ -414,7 +414,7 @@ pub fn verify_body_fact_transport(
     originals: &RetainedPhysicalInputs,
     strict: bool,
 ) -> Result<fact_transport::FactTransportAuditReport, diagnostics::Diagnostic> {
-    verify_object_fact_transport_accounting(artifact, originals)?;
+    let final_plan = verify_retained_contracts(artifact, originals)?;
     let current = originals.target_operations.target_for_correspondence();
     let stage00_evidence_seals = current
         .lowering_facts()
@@ -449,9 +449,13 @@ pub fn verify_body_fact_transport(
     // A later rewrite cannot repair a transient proof substitution. Inspect
     // each distinct plan, counting the final inventory once per emitted body.
     let allocated = originals.allocation.current();
-    let final_plan = allocated.selected_plan();
+    let program = originals.allocation.program();
     let mut previous: Option<&selected_instructions::SelectedInstructionPlan> = None;
-    for (stage, plan) in selected_outputs(&originals.selection) {
+    for (stage, plan) in selected_outputs(&originals.selection).into_iter().chain([
+        ("allocation", allocated.selected_plan()),
+        ("allocated program", program.selected.as_ref()),
+        ("register homes", program.homes.selected.as_ref()),
+    ]) {
         if !std::ptr::eq(plan, final_plan)
             && previous.is_none_or(|prior| !std::ptr::eq(prior, plan))
         {
@@ -459,7 +463,7 @@ pub fn verify_body_fact_transport(
         }
         previous = Some(plan);
     }
-    audit("allocation", final_plan)
+    audit("physical encoding", final_plan)
 }
 
 fn selected_outputs(
@@ -505,10 +509,18 @@ pub fn verify_component_fact_transport_accounting(
 /// - Native 04/05 -> selected, normalized and structurally rewritten plans
 /// - Native 06 optimized output -> Native 07 allocated selected plan
 /// - Native 07 allocated selected plan -> distinct current or register-homed selected plans
+/// - Native 07 allocated selected plan -> Native 11 physical encoding readback
 pub fn verify_object_fact_transport_accounting(
     artifact: &ObjectArtifact,
     originals: &RetainedPhysicalInputs,
 ) -> Result<(), diagnostics::Diagnostic> {
+    verify_body_fact_transport(artifact, originals, true).map(|_| ())
+}
+
+fn verify_retained_contracts<'body>(
+    artifact: &'body ObjectArtifact,
+    originals: &RetainedPhysicalInputs,
+) -> Result<&'body selected_instructions::SelectedInstructionPlan, diagnostics::Diagnostic> {
     let encoded = originals.check_object(artifact)?;
     let replay = artifact.fragment_replay().ok_or_else(missing_originals)?;
     let original_target = retained_target(replay, &originals.target_operations, "fact-transport")?;
@@ -585,7 +597,8 @@ pub fn verify_object_fact_transport_accounting(
         final_selection,
         encoded.physical.contracts.proved_value_ranges(),
         StageBoundary::new(FactOriginStage::NativeEmit11, FactOriginStage::NativeEmit11),
-    )
+    )?;
+    Ok(&encoded.physical.machine.selected)
 }
 
 /// Check every non-sealed origin against the admitted unit and the exact
