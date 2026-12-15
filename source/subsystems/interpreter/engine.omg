@@ -4385,8 +4385,14 @@ machine representation_backing_layout(
                     transition remaining > |st|::MAX_PATH_DEPTH || nested >= remaining {
                         true -> |st|::plain_layout(),
                         false -> {
-                            leaf.path_depth = (|st|::MAX_PATH_DEPTH - remaining + nested) as u8;
-                            leaf
+                            let depth: u64 = |st|::MAX_PATH_DEPTH - remaining + nested;
+                            transition depth < |st|::MAX_PATH_DEPTH {
+                                false -> |st|::plain_layout(),
+                                true -> {
+                                    leaf.path_depth = depth as u8;
+                                    leaf
+                                }
+                            }
                         }
                     }
                 },
