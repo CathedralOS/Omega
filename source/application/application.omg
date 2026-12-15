@@ -1,5 +1,6 @@
 use {cli_command_policies}/cli_command_policies.omg as cmd_policies;
 use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
+use arguments/build_inputs.omg as capture;
 use arguments/arguments.omg as args;
 use arguments/usage.omg;
 use commands/analyze.omg as analyze_cmd;
@@ -137,17 +138,23 @@ public machine run()
 {
     mutable argument: [u8; 4096];
     mutable names: |compile|::TargetNames = |compile|::TargetNames { .. };
-    let command: |args|::Invocation = |args|::parse(@mutable argument[..], @mutable names);
+    mutable inputs: |capture|::Inventory = |capture|::Inventory { .. };
+    let command: |args|::Invocation = |args|::parse(@mutable argument[..], @mutable names, @mutable inputs);
     match command {
         |args|::Invocation::Help -> {
             |usage|::help(false);
         },
         |args|::Invocation::Build { request } -> {
-            let success: bool = blocks? |compile_cmd|::run_build(request, @names);
+            let success: bool = blocks? |compile_cmd|::run_build(request, @names, @inputs);
             match success {
                 true -> {},
                 false -> |process_exit|::ProcessExit::exit_process(1)
             };
+        },
+        |args|::Invocation::InputUsage { issue } -> {
+            |capture|::report(@inputs, issue);
+            |usage|::help(true);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::BuildUsage { reason } -> {
             build_usage_error(reason, @argument[..]);

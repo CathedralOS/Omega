@@ -1,3 +1,5 @@
+use arguments/build_inputs.omg as capture;
+use commands/build_inputs.omg as inventory;
 use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
 use {backend_target}/target_profile.omg as profile;
 use {backend_target}/explicit_target_set.omg as sets;
@@ -19,7 +21,8 @@ use commands/source_diagnostics.omg as diagnostics;
 
 public machine run_build(
     request: |compile|::ProjectBuildRequest,
-    names: @|compile|::TargetNames
+    names: @|compile|::TargetNames,
+    inputs: @|capture|::Inventory
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
@@ -63,7 +66,7 @@ public machine run_build(
             unavailable();
             false
         },
-        _ -> blocks? open_project(request, targets)
+        _ -> blocks? open_project(request, targets, inputs)
     }
 }
 
@@ -177,7 +180,8 @@ machine unavailable()
 // Re-read the original spelling and prepare the project once for the batch.
 machine open_project(
     request: |compile|::ProjectBuildRequest,
-    targets: |compile|::RequestedTargets
+    targets: |compile|::RequestedTargets,
+    inputs: @|capture|::Inventory
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
@@ -207,7 +211,7 @@ machine open_project(
                     transition specified {
                         |argv|::ArgumentRead::Ok { length as used } -> {
                             transition used <= directory.length && (used > 0 || destination == 0) {
-                                true -> blocks? execute_targets(entry, @directory[..used], targets, request),
+                                true -> blocks? execute_targets(entry, @directory[..used], targets, request, inputs),
                                 false -> {
                                     unavailable();
                                     false
@@ -233,7 +237,8 @@ machine execute_targets(
     entry: @[u8],
     directory: @[u8],
     targets: |compile|::RequestedTargets,
-    request: |compile|::ProjectBuildRequest
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory
 ) -> bool
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
@@ -264,7 +269,10 @@ machine execute_targets(
                         false -> |staged|::Preparation::Unavailable
                     };
                     let rows: @[|output|::Directory] = @dirs.rows[..dirs.count];
-                    let ok: bool = blocks? compile_batch(rows, dirs.batch, result, entry, @path[..], request);
+                    let ok: bool = match blocks? |inventory|::admit(inputs, result, @path[..]) {
+                        true -> blocks? compile_batch(rows, dirs.batch, result, entry, @path[..], request),
+                        false -> false
+                    };
                     blocks? |output|::release(rows, 0);
                     ok
                 }

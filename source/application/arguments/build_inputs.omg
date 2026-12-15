@@ -1,0 +1,196 @@
+// Retain a single sorted source request across argument-buffer reuse.
+// Help wins over selection errors. Validate paths before reporting duplicates,
+// then check ancestor conflicts in the complete request, as in SourceCaptureRequest.
+use {source_acquisition_selection}/selection.omg;
+use {omega_source}/source.omg as src;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/stderr.omg as err;
+
+public data Inventory {
+    paths: [u8; 65536];
+    entries: [|selection|::CaptureEntry; 512];
+    used: u64;
+    count: u64;
+    issue: Issue;
+}
+
+public data Issue [copy] {
+    case None;
+    case Missing(optional: bool);
+    case Noncanonical(path: |selection|::PathSpan);
+    case Duplicate(path: |selection|::PathSpan);
+    case Nested(path: |selection|::PathSpan, ancestor: |selection|::PathSpan);
+    case Capacity;
+}
+
+public machine add(
+    inventory: @mutable Inventory,
+    name: @[u8],
+    optional: bool
+) {
+    let start: u64 = inventory.used;
+    let count: u64 = inventory.count;
+    transition {
+        inventory.issue in Issue::Noncanonical || inventory.issue in Issue::Capacity -> {},
+        count > inventory.entries.length || start > inventory.paths.length || name.length > inventory.paths.length - start -> {
+            inventory.issue = Issue::Capacity;
+        },
+        _ -> {
+            let end: u64 = |src|::append_bytes(@mutable inventory.paths[..], start, name);
+            let path: |selection|::PathSpan = |selection|::PathSpan { start: start, len: name.length };
+            transition path.start <= inventory.paths.length && path.len <= inventory.paths.length - path.start && end == start + name.length {
+                false -> {
+                    inventory.issue = Issue::Capacity;
+                },
+                true -> {
+                    inventory.used = end;
+                    let obligation: u8 = match optional {
+                        true -> |selection|::OBLIGATION_OPTIONAL,
+                        false -> |selection|::OBLIGATION_REQUIRED
+                    };
+                    let inserted: |selection|::RequestInsertResult = |selection|::register_capture_entry(
+                        @inventory.paths[..],
+                        @mutable inventory.entries[..],
+                        count,
+                        path,
+                        obligation
+                    );
+                    match {
+                        inserted.status == |selection|::REQ_OK -> {
+                            inventory.count = inserted.new_len;
+                        },
+                        inserted.status == |selection|::REQ_ERR_NONCANONICAL -> {
+                            inventory.issue = Issue::Noncanonical { path: path };
+                        },
+                        inserted.status == |selection|::REQ_ERR_DUPLICATE -> {
+                            match inventory.issue {
+                                Issue::Duplicate { path as earlier } -> {
+                                    match earlier.start <= inventory.paths.length && earlier.len <= inventory.paths.length - earlier.start && less(
+                                            name,
+                                            @inventory.paths[earlier.start..earlier.start + earlier.len],
+                                            0
+                                        ) {
+                                        true -> {
+                                            inventory.issue = Issue::Duplicate { path: path };
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                _ -> {
+                                    inventory.issue = Issue::Duplicate { path: path };
+                                }
+                            };
+                        },
+                        _ -> {
+                            inventory.issue = Issue::Capacity;
+                        }
+                    };
+                }
+            }
+        }
+    }
+}
+
+machine less(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires index <= left.length
+    terminates by left.length - index
+{
+    transition {
+        index >= right.length -> false,
+        index >= left.length -> true,
+        left[index] == right[index] -> less(left, right, index + 1),
+        _ -> left[index] < right[index]
+    }
+}
+
+public machine finish(
+    inventory: @Inventory
+) -> Issue {
+    transition {
+        !(inventory.issue in Issue::None) -> inventory.issue,
+        inventory.count > inventory.entries.length -> Issue::Capacity,
+        _ -> {
+            match |selection|::validate_no_nested_capture_entries(@inventory.paths[..], @inventory.entries[..], inventory.count) {
+                |selection|::CaptureOverlap::Disjoint -> Issue::None,
+                |selection|::CaptureOverlap::Invalid -> Issue::Capacity,
+                |selection|::CaptureOverlap::Nested { path, ancestor } -> Issue::Nested { path: path, ancestor: ancestor }
+            }
+        }
+    }
+}
+
+public machine report(
+    inventory: @Inventory,
+    issue: Issue
+)
+    reaches |process|::StandardError
+{
+    match issue {
+        Issue::Missing { optional } -> {
+            |err|::ErrorConsole::write(
+                match optional {
+                    true -> "--optional-build-input",
+                    false -> "--build-input"
+                }
+            );
+            |err|::ErrorConsole::write(" requires a normalized relative path");
+        },
+        Issue::Noncanonical { path } -> {
+            |err|::ErrorConsole::write("source capture entry must be a normalized relative path: ");
+            write_path(@inventory.paths[..], path);
+        },
+        Issue::Duplicate { path } -> {
+            |err|::ErrorConsole::write("duplicate source entry: ");
+            write_path(@inventory.paths[..], path);
+        },
+        Issue::Nested { path, ancestor } -> {
+            |err|::ErrorConsole::write("source entry ");
+            write_path(@inventory.paths[..], path);
+            |err|::ErrorConsole::write(" is nested inside declared entry ");
+            write_path(@inventory.paths[..], ancestor);
+        },
+        _ -> |err|::ErrorConsole::write("source capture request exceeds hosted storage")
+    };
+    |err|::ErrorConsole::write_line("");
+}
+
+machine write_path(
+    pool: @[u8],
+    span: |selection|::PathSpan
+)
+    reaches |process|::StandardError
+{
+    |err|::ErrorConsole::write("[");
+    match span.start <= pool.length && span.len <= pool.length - span.start {
+        true -> write_bytes(@pool[span.start..span.start + span.len], 0),
+        false -> {}
+    };
+    |err|::ErrorConsole::write("]");
+
+    machine write_bytes(
+        path: @[u8],
+        index: u64
+    )
+        reaches |process|::StandardError
+        requires index <= path.length
+        terminates by path.length - index
+    {
+        transition index < path.length {
+            false -> {},
+            true -> {
+                mutable digits: [u8; 3];
+                let length: u64 = |src|::append_u64_decimal(@mutable digits[..], 0, path[index] as u64);
+                match index > 0 {
+                    true -> |err|::ErrorConsole::write(", "),
+                    false -> {}
+                };
+                |err|::ErrorConsole::write(@digits[..length]);
+                write_bytes(path, index + 1)
+            }
+        }
+    }
+}

@@ -136,7 +136,7 @@ machine select_entry(
 }
 
 // The root is already canonical. Do not follow a final link during selection.
-machine metadata(
+public machine metadata(
     path: @[u8]
 ) -> |fs|::MetadataResult
     reaches |auth|::FilesystemMetadataQuery
