@@ -636,6 +636,7 @@ machine validate_exports_grants_and_policy_tail(
                                                             let unused_count: u64 = |declaration_usage|::count_unused_warnings(@merged_usage);
                                                             ProviderPolicyOutcome {
                                                                 status: PROVIDER_POLICY_OK,
+                                                                admitted_roots: |root_bindings|::AdmittedRootBindingTable { .. },
                                                                 detail_code: 0u64,
                                                                 harvested_default_count: harvested_default_count,
                                                                 resolved_provider_symbol_id: resolved_provider_symbol_id,

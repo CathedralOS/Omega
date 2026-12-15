@@ -1347,6 +1347,7 @@ public machine test_unified_source_to_psi_driver_composition_and_ready()
 
     let unified_ok: |driver|::SourceToPsiDriverOutcome = |driver|::combine_source_to_psi_driver_phases(phase1_ok, phase2_ok, phase3_ok);
     require_ok(unified_ok.status == |driver|::DRIVER_OK);
+    require_ok(unified_ok.admitted_roots.count == 1 && unified_ok.admitted_roots.rows[0].slot_id == 200 && unified_ok.admitted_roots.rows[0].implementation_symbol_id == 7);
     require_ok(unified_ok.failed_phase == |driver|::DRIVER_PHASE_COMPLETE);
     require_ok(unified_ok.wired_subpackage_count == 27u64);
     require_ok(unified_ok.staged_file_count == 2u64);
@@ -1391,6 +1392,7 @@ public machine test_unified_source_to_psi_driver_composition_and_ready()
         true
     );
     let unified_bad3: |driver|::SourceToPsiDriverOutcome = |driver|::combine_source_to_psi_driver_phases(phase1_ok, phase2_ok, phase3_bad);
+    require_ok(unified_bad3.admitted_roots.count == 0);
     require_ok(unified_bad3.status == |driver|::DRIVER_ERR_COMPILE_HANDOFF);
     require_ok(unified_bad3.failed_phase == |driver|::DRIVER_PHASE_COMPILE_AND_HANDOFF);
     require_ok(unified_bad3.phase_status == |compile_phase|::COMPILE_HANDOFF_ERR_JUDGMENT_REFUSED);
@@ -1399,6 +1401,7 @@ public machine test_unified_source_to_psi_driver_composition_and_ready()
     mutable phase1_zero_staged: |request_phase|::RequestStagingOutcome = phase1_ok;
     phase1_zero_staged.staged_file_count = 0u64;
     let unified_bad_invariant: |driver|::SourceToPsiDriverOutcome = |driver|::combine_source_to_psi_driver_phases(phase1_zero_staged, phase2_ok, phase3_ok);
+    require_ok(unified_bad_invariant.admitted_roots.count == 0);
     require_ok(unified_bad_invariant.status == |driver|::DRIVER_ERR_CROSS_PHASE_INVARIANT);
     require_ok(unified_bad_invariant.failed_phase == |driver|::DRIVER_PHASE_CROSS_PHASE_VERDICT);
 
