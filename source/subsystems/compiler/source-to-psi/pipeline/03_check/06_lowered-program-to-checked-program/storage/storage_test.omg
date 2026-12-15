@@ -190,6 +190,21 @@ public machine test_owned_cleanup_empty_fast_path_and_validation()
         @mutable out_rows[..]
     );
     fail_if(erased_err.status != |own|::CLEANUP_ERR_ERASED_PARAM);
+
+    // Negative twin: unknown action kind (>= 2u64) MUST fail closed instead of taking empty fast path.
+    let unknown_kind_actions: [|own|::CleanupActionRow; 1] = [|own|::CleanupActionRow { kind: 99u64, caller_machine: 1u64, edge_id: 3u64, action_ordinal: 0u64, structural_type: 1u64, cleanup_machine: 2u64, has_req_obligations: false }];
+    let unknown_kind_err: |own|::MaterializeCleanupsOut = |own|::materialize_owned_cleanups(
+        @unknown_kind_actions[..],
+        1u64,
+        @types[..],
+        1u64,
+        @erased_machines[..],
+        2u64,
+        @empty_sites[..],
+        0u64,
+        @mutable out_rows[..]
+    );
+    fail_if(unknown_kind_err.status != |own|::CLEANUP_ERR_BAD_TARGET);
 }
 
 public machine test_owned_cleanup_materialization_and_site_counts()
@@ -248,6 +263,20 @@ public machine test_owned_cleanup_materialization_and_site_counts()
     );
     fail_if(res.status != |own|::CLEANUP_OK || res.materialized_count != 1u64);
     fail_if(out_rows[0u64].edge_id != 11u64 || out_rows[0u64].action_ordinal != 1u64 || out_rows[0u64].requires_count != 3u64);
+
+    // Negative twin: overflowing out_rows (0 slots for 1 materialized cleanup) MUST fail closed with CLEANUP_ERR_CAPACITY.
+    let cap_err: |own|::MaterializeCleanupsOut = |own|::materialize_owned_cleanups(
+        @actions[..],
+        2u64,
+        @types[..],
+        1u64,
+        @machines[..],
+        2u64,
+        @one_existing[..],
+        1u64,
+        @mutable out_rows[0u64..0u64]
+    );
+    fail_if(cap_err.status != |own|::CLEANUP_ERR_CAPACITY);
 
     // Duplicate pending cleanup site (edge 11, ordinal 1 repeated) is skipped without double-minting.
     let dup_pending_actions: [|own|::CleanupActionRow; 3] = [actions[0u64], actions[1u64], actions[1u64]];

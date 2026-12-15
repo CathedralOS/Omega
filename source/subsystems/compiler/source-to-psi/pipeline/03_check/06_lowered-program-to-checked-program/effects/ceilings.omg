@@ -221,31 +221,32 @@ machine collect_excess_loop(
     contributes_count: u64,
     index: u64,
     out_outside: @mutable [u64],
-    written: u64
-) -> u64
+    written: u64,
+    any_excess: bool
+) -> CeilingCheckOut
     requires ceiling_count <= ceiling.length
     requires contributes_count <= contributes.length
     requires index <= contributes_count
     requires written <= out_outside.length
-    ensures result <= out_outside.length
     terminates by contributes_count - index
 {
     match index < contributes_count {
-        false -> written,
+        false -> CeilingCheckOut { ok: !any_excess, outside_count: written },
         true -> {
             let perm: u64 = contributes[index];
-            let next_written: u64 = match binary_search_u64_loop(ceiling, 0u64, ceiling_count, perm) {
-                true -> written,
-                false ->
-                    match written < out_outside.length {
+            match binary_search_u64_loop(ceiling, 0u64, ceiling_count, perm) {
+                true -> collect_excess_loop(ceiling, ceiling_count, contributes, contributes_count, index + 1u64, out_outside, written, any_excess),
+                false -> {
+                    let next_written: u64 = match written < out_outside.length {
                         true -> {
                             out_outside[written] = perm;
                             written + 1u64
                         },
                         false -> written
-                    }
-            };
-            collect_excess_loop(ceiling, ceiling_count, contributes, contributes_count, index + 1u64, out_outside, next_written)
+                    };
+                    collect_excess_loop(ceiling, ceiling_count, contributes, contributes_count, index + 1u64, out_outside, next_written, true)
+                }
+            }
         }
     }
 }
@@ -282,12 +283,13 @@ public machine check_ceiling_excess(
                 false -> CeilingCheckOut { ok: true, outside_count: 0u64 }
             },
         false ->
-            match contributes_count == 0u64 {
-                true -> CeilingCheckOut { ok: true, outside_count: 0u64 },
-                false -> {
-                    let outside_count: u64 = collect_excess_loop(ceiling, ceiling_count, contributes, contributes_count, 0u64, out_outside, 0u64);
-                    CeilingCheckOut { ok: outside_count == 0u64, outside_count: outside_count }
-                }
+            match axis == AXIS_REACH || axis == AXIS_ENTRIES {
+                false -> CeilingCheckOut { ok: false, outside_count: 0u64 },
+                true ->
+                    match contributes_count == 0u64 {
+                        true -> CeilingCheckOut { ok: true, outside_count: 0u64 },
+                        false -> collect_excess_loop(ceiling, ceiling_count, contributes, contributes_count, 0u64, out_outside, 0u64, false)
+                    }
             }
     }
 }
