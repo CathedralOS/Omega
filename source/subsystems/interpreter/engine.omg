@@ -37,6 +37,8 @@ use {terminal_work}/meter.omg;
 use {terminal_work}/schedule.omg;
 use boundaries.omg as bounds;
 use storage.omg as st;
+use initial_contents.omg as contents;
+use {wire}/record_views.omg as views;
 use values.omg as vals;
 
 public const INIT_OK: u8 = 0u8;
@@ -856,6 +858,16 @@ machine next_zero_step(
                 // The host has no referents, service backing or proofs to lend.
                 // Check every selected child before allowing the first instruction.
                 frame.materialize_input && stypes[found.index].header.shape.declares_requires -> ZeroStep::Invalid,
+                frame.materialize_input && tag == |stype|::TAG_ELEMENT_VIEW -> {
+                    // Only the admitted, retained descriptor at this exact home
+                    // can complete a view. A missing view is not a zero value.
+                    let view: |st|::PlaceLookupResult = |st|::byte_field_get(vm, root, frame.path);
+                    transition view.found && view.binding.kind == |st|::PLACE_ELEM_VIEW && view.binding.access == |tags|::ACCESS_SHARED_BORROW
+                            && view.binding.type_id == stypes[found.index].target_type {
+                        true -> ZeroStep::Done,
+                        false -> ZeroStep::Invalid
+                    }
+                },
                 frame.materialize_input && tag != |stype|::TAG_RECORD_PACKED && tag != |stype|::TAG_RECORD_AUTHORED && tag != |stype|::TAG_FIXED_ARRAY && tag != |stype|::TAG_SUM && tag != |stype|::TAG_MIXED && tag != |stype|::TAG_PRIMITIVE_SCALAR ->
                     ZeroStep::Invalid,
                 // A target-defined tag needs its own resolved mapping for zero.
@@ -1294,9 +1306,17 @@ machine push_call_frame(
 
 // The host can request fresh storage, never an alias into a previous run.
 // A zero type selects the ordinary nullary application path.
+public data RecordInputs [copy] {
+    has_scalar: bool;
+    scalar: |st|::ScalarFieldOverride;
+    // A zero field ID means absent. A present field can hold an empty list.
+    sequence_field_id: u64;
+}
+
 data EntryInput [copy] {
     record_type: u64;
     root_id: u64;
+    contents: RecordInputs;
 }
 
 machine accepts_record_entry(
@@ -1331,6 +1351,8 @@ machine launch_entry(
     stypes: @[|structural|::StructuralRow],
     id: u64,
     input: @mutable EntryInput,
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
     transition input.record_type == 0 {
@@ -1350,9 +1372,16 @@ machine launch_entry(
                 ..
             };
             vm.tmp_places[0] = home;
-            transition establish_zero_cases(stypes, vm, home, true) && push_call_frame(semantic, machines, vm, id, 0, 1, false) {
-                false -> INIT_ERR_MALFORMED,
-                true -> {
+            let zeroed: [bool; 1] = [true];
+            let fields: RecordInputs = input.contents;
+            transition {
+                fields.sequence_field_id == 0 && (spans.length != 0 || bytes.length != 0) -> INIT_ERR_MALFORMED,
+                fields.sequence_field_id != 0 && !|contents|::stage_byte_sequence_field(semantic, stypes, vm, @zeroed[..], 0, fields.sequence_field_id, spans, bytes) ->
+                    INIT_ERR_MALFORMED,
+                !establish_zero_cases(stypes, vm, home, true) -> INIT_ERR_MALFORMED,
+                fields.has_scalar && !|st|::apply_zero_initialized_override(vm, @zeroed[..], fields.scalar) -> INIT_ERR_MALFORMED,
+                !push_call_frame(semantic, machines, vm, id, 0, 1, false) -> INIT_ERR_MALFORMED,
+                _ -> {
                     input.root_id = home.root_id;
                     INIT_OK
                 }
@@ -1380,6 +1409,20 @@ machine init_with_input(
     input: @mutable EntryInput,
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
+    mutable empty: [|views|::FieldSpan; 1];
+    init_with_contents(semantic, summary, tables, work_budget, input, @empty[..0], "", vm)
+}
+
+machine init_with_contents(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    work_budget: u64,
+    input: @mutable EntryInput,
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
+    vm: @mutable |st|::InterpreterState
+) -> u8 {
     input.root_id = 0;
     vm.block_total = 0u64;
     vm.field_map_count = 0u64;
@@ -1391,6 +1434,7 @@ machine init_with_input(
     vm.cell_count = 0u64;
     vm.case_count = 0u64;
     vm.byte_field_count = 0u64;
+    vm.initial_sequence_root = 0;
     vm.byte_arena_used = 0u64;
     vm.out_len = 0u64;
     vm.stdout_bytes_written = 0u64;
@@ -1412,7 +1456,9 @@ machine init_with_input(
                         true -> {
                             let entry_m: |catalog|::MachineEntryRow = machines[found.index];
                             let admissible: bool = match input.record_type == 0 {
-                                true -> entry_m.contract.scalar_parameter_count == 0 && entry_m.contract.structural_parameter_count == 0,
+                                true ->
+                                    entry_m.contract.scalar_parameter_count == 0 && entry_m.contract.structural_parameter_count == 0 && !input.contents.has_scalar
+                                        && input.contents.sequence_field_id == 0 && spans.length == 0 && bytes.length == 0,
                                 false -> accepts_record_entry(semantic, stypes, entry_m, input.record_type)
                             };
                             transition admissible {
@@ -1425,7 +1471,7 @@ machine init_with_input(
                                             let idx_status: u8 = index_all_machines(semantic, machines, vm, 0u64);
                                             transition idx_status == INIT_OK {
                                                 false -> idx_status,
-                                                true -> launch_entry(semantic, machines, stypes, id, input, vm)
+                                                true -> launch_entry(semantic, machines, stypes, id, input, spans, bytes, vm)
                                             }
                                         }
                                     }
@@ -1626,9 +1672,73 @@ machine eval_structural_argument_with_access(
                             b.path = |st|::path_concat_loop(b.path, pr.path, 0u64);
                             b.type_id = pr.type_id;
                             b.layout.writable = b.layout.writable && acc.value != |tags|::ACCESS_SHARED_BORROW;
-                            StructArgRead { status: |codec|::CODEC_OK, binding: b }
+                            select_retained_view(vm, b)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// Storage paths name fields by identity. Cross from the receiver into the
+// retained home before indexing so that a nested byte read observes that
+// element's own length and offset, including when the outer view is sliced.
+machine select_retained_view(
+    vm: @|st|::InterpreterState,
+    projected: |st|::PlaceBinding
+) -> StructArgRead {
+    let unchanged: StructArgRead = StructArgRead { status: |codec|::CODEC_OK, binding: projected };
+    let invalid: StructArgRead = StructArgRead {
+        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        binding: |st|::empty_place()
+    };
+    let root: u64 = vm.initial_sequence_root;
+    let path: |st|::PathKey = projected.path;
+    transition {
+        root == 0 || path.len == 0 -> unchanged,
+        projected.root_id == root && projected.kind == |st|::PLACE_ELEM_VIEW -> {
+            let index: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, path.ids[0]);
+            transition !|st|::path_equal(path, index) || projected.access != |tags|::ACCESS_SHARED_BORROW {
+                true -> invalid,
+                false -> select_element(vm, projected, path.ids[0])
+            }
+        },
+        projected.kind != |st|::PLACE_HOME -> unchanged,
+        _ -> {
+            let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, path.ids[0]);
+            let stored: |st|::PlaceLookupResult = |st|::byte_field_get(vm, projected.root_id, field);
+            transition {
+                !stored.found || stored.binding.kind != |st|::PLACE_ELEM_VIEW || stored.binding.root_id != root -> unchanged,
+                projected.access != |tags|::ACCESS_SHARED_BORROW -> invalid,
+                |st|::path_equal(path, field) -> {
+                    mutable view: |st|::PlaceBinding = stored.binding;
+                    view.type_id = projected.type_id;
+                    StructArgRead { status: |codec|::CODEC_OK, binding: view }
+                },
+                |st|::path_equal(path, |st|::path_append(field, |st|::SEG_KIND_INDEX, path.ids[1])) -> select_element(vm, stored.binding, path.ids[1]),
+                _ -> invalid
+            }
+        }
+    }
+
+    machine select_element(
+        vm: @|st|::InterpreterState,
+        list: |st|::PlaceBinding,
+        index: u64
+    ) -> StructArgRead {
+        let invalid: StructArgRead = StructArgRead {
+            status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+            binding: |st|::empty_place()
+        };
+        transition {
+            index >= list.len || list.offset > 18446744073709551615u64 - index -> invalid,
+            _ -> {
+                let key: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, list.offset + index);
+                let item: |st|::PlaceLookupResult = |st|::byte_field_get(vm, list.root_id, key);
+                transition item.found && item.binding.kind == |st|::PLACE_BYTES_ARENA && item.binding.access == |tags|::ACCESS_SHARED_BORROW {
+                    false -> invalid,
+                    true -> StructArgRead { status: |codec|::CODEC_OK, binding: item.binding }
                 }
             }
         }
@@ -6156,7 +6266,8 @@ public machine execute_compilation(
     terminates?
 {
     mutable input: EntryInput = EntryInput { .. };
-    execute_bound(artifact, fingerprint, bound_entry, work_budget, identities, declaration_scratch, metadata, tables, @mutable input, vm)
+    mutable empty: [|views|::FieldSpan; 1];
+    execute_bound(artifact, fingerprint, bound_entry, work_budget, identities, declaration_scratch, metadata, tables, @mutable input, @empty[..0], "", vm)
 }
 
 // The returned root belongs to this run's workspace. Only normal completion
@@ -6180,10 +6291,48 @@ public machine execute_record_compilation(
 ) -> RecordInvocation
     terminates?
 {
-    mutable input: EntryInput = EntryInput { record_type: receiver_type_id, .. };
+    mutable empty: [|views|::FieldSpan; 1];
+    execute_record_with_contents(
+        artifact,
+        fingerprint,
+        bound_entry,
+        receiver_type_id,
+        RecordInputs { .. },
+        @empty[..0],
+        "",
+        work_budget,
+        identities,
+        declaration_scratch,
+        metadata,
+        tables,
+        vm
+    )
+}
+
+// Only compiled entries can receive initial contents. Keep caller storage
+// borrowed through admission and copy the selected bytes before dispatch.
+public machine execute_record_with_contents(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    bound_entry: u64,
+    receiver_type_id: u64,
+    fields: RecordInputs,
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RecordInvocation
+    terminates?
+{
+    mutable input: EntryInput = EntryInput { record_type: receiver_type_id, contents: fields, .. };
     let event: RunEvent = match receiver_type_id == 0 {
         true -> RunEvent::NoTargetEntry,
-        false -> execute_bound(artifact, fingerprint, bound_entry, work_budget, identities, declaration_scratch, metadata, tables, @mutable input, vm)
+        false ->
+            execute_bound(artifact, fingerprint, bound_entry, work_budget, identities, declaration_scratch, metadata, tables, @mutable input, spans, bytes, vm)
     };
     RecordInvocation {
         event: event,
@@ -6204,6 +6353,8 @@ machine execute_bound(
     metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables,
     input: @mutable EntryInput,
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates?
@@ -6222,7 +6373,7 @@ machine execute_bound(
                         |prefix|::CallableEntry::Machine { id } -> {
                             transition {
                                 id != bound_entry -> RunEvent::NoTargetEntry,
-                                _ -> execute_selected(@artifact[start..start + length], @summary, tables, work_budget, input, vm)
+                                _ -> execute_selected(@artifact[start..start + length], @summary, tables, work_budget, input, spans, bytes, vm)
                             }
                         },
                         _ -> RunEvent::NoTargetEntry
@@ -6254,13 +6405,15 @@ machine execute_selected(
     tables: @|catalog|::ModuleCatalogTables,
     work_budget: u64,
     input: @mutable EntryInput,
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates?
 {
     transition {
         !|report|::synchronization_free(semantic, selected, tables) -> RunEvent::SynchronizationRefused,
-        init_with_input(semantic, selected, tables, work_budget, input, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
+        init_with_contents(semantic, selected, tables, work_budget, input, spans, bytes, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
         _ -> step_until_event(semantic, selected, tables, vm)
     }
 
@@ -6325,7 +6478,8 @@ public machine execute_artifact(
                             mutable selected: |mi|::ModuleSummary = summary;
                             selected.entry = |prefix|::CallableEntry::Machine { id: entry };
                             mutable input: EntryInput = EntryInput { .. };
-                            execute_selected(semantic, @selected, tables, work_budget, @mutable input, vm)
+                            mutable empty: [|views|::FieldSpan; 1];
+                            execute_selected(semantic, @selected, tables, work_budget, @mutable input, @empty[..0], "", vm)
                         }
                     }
                 }
