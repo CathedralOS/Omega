@@ -412,13 +412,13 @@ machine index_payload(
                 let slot: u64 = base + offset;
                 let field: |ids|::Identifier = tables.payload_fields[slot].name;
                 let name: u32 = intern_identifier(source, @tables.type_references.generated_names, field, resolved);
-                match name != 0 && is_ok(resolved) {
+                transition name != 0 && is_ok(resolved) {
                     true -> {
                         _ = insert_symbol_raw(resolved, KIND_FIELD, variant, name, true, slot as u32, field.source_span.span.start, field.source_span.span.end);
                         index_fields(source, tables, variant, base, offset + 1, count, resolved)
                     },
                     false -> {}
-                };
+                }
             }
         }
     }
