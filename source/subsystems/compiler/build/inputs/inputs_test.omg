@@ -1513,3 +1513,184 @@ public machine test_package_construction_acceptance_and_refusals()
     require_true(|dg|::span_cmp(@string_pool[..], 0u64, 3u64, string_pool.length + 1u64, 1u64) == 2i8);
     require_true(|dg|::span_cmp(@string_pool[..], string_pool.length, 1u64, 0u64, 3u64) == 2i8);
 }
+
+public machine test_fail_closed_inputs_hardening()
+    satisfies BuildInputsTests::run
+    crashes? Trap
+{
+    let p1: |dg|::PackageKeyDigest = make_digest(1u8);
+    let p2: |dg|::PackageKeyDigest = make_digest(2u8);
+    let zero_digest: |dg|::PackageKeyDigest = make_digest(0u8);
+
+    // 1. binary_search_package fails closed on unsorted package slices.
+    let unsorted_pkgs: [|dg|::PackageKeyDigest; 2] = [p2, p1];
+    require_true(|dg|::binary_search_package(@unsorted_pkgs[..], @p1) == 2u64);
+    require_true(|dg|::binary_search_package(@unsorted_pkgs[..], @p2) == 2u64);
+
+    // 2. validate_canonical_closure refuses unknown root_role > DECL_SHARED_LIBRARY.
+    let sorted_pkgs: [|dg|::PackageKeyDigest; 2] = [p1, p2];
+    let pool: [u8; 8] = [100u8, 101u8, 112u8, 115u8, 97u8, 46u8, 111u8, 109u8];
+    let valid_edges: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 0u64, alias_len: 4u64 }];
+    mutable offsets: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable targets: [u64; 1] = [0u64];
+    mutable inbound: [u64; 2] = [0u64, 0u64];
+    mutable visited: [bool; 2] = [false, false];
+    mutable stack: [u64; 2] = [0u64, 0u64];
+    require_true(|dg|::validate_canonical_closure(
+        @p1,
+        99u8,
+        @sorted_pkgs[..],
+        @valid_edges[..],
+        @pool[..],
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable inbound[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    ) == |dg|::CLOSURE_ERR_WORKSPACE_ROOT);
+
+    // 3. required_table_contains fails closed on unsorted tables; collect_required_handoff_instances rejects unknown purpose tags.
+    mutable unsorted_req: |handoffs|::RequiredInstanceTable;
+    unsorted_req.entry_count = 2u64;
+    unsorted_req.overflowed = false;
+    unsorted_req.entries[0u64] = |handoffs|::HandoffInstanceKey { package_digest: p2, purpose: |dg|::PURPOSE_PRODUCT };
+    unsorted_req.entries[1u64] = |handoffs|::HandoffInstanceKey { package_digest: p1, purpose: |dg|::PURPOSE_PRODUCT };
+    require_true(!|handoffs|::required_table_contains(@unsorted_req, |handoffs|::HandoffInstanceKey { package_digest: p1, purpose: |dg|::PURPOSE_PRODUCT }));
+
+    mutable bad_purpose_req: |handoffs|::RequiredInstanceTable;
+    |handoffs|::collect_required_handoff_instances(p1, 2u8, @valid_edges[..], @mutable bad_purpose_req);
+    require_true(bad_purpose_req.overflowed && bad_purpose_req.entry_count == 0u64);
+
+    let bad_edge_purpose: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: 9u8, alias_offset: 0u64, alias_len: 4u64 }];
+    |handoffs|::collect_required_handoff_instances(p1, |dg|::PURPOSE_PRODUCT, @bad_edge_purpose[..], @mutable bad_purpose_req);
+    require_true(bad_purpose_req.overflowed && bad_purpose_req.entry_count == 0u64);
+
+    // 4. validate_dependency_handoff_bundle and validate_handoff_target_and_profile reject unknown row.purpose with BUNDLE_ERR_PURPOSE_MISMATCH.
+    mutable empty_req: |handoffs|::RequiredInstanceTable;
+    empty_req.entry_count = 0u64;
+    empty_req.overflowed = false;
+    let bad_bundle_rows: [|handoffs|::HandoffBundleRow; 1] = [|handoffs|::HandoffBundleRow { target_profile: 10u64, execution_profile: 10u64, package_digest: p2, purpose: 7u8, closure_matches: true, has_execution_profile: true }];
+    require_true(|handoffs|::validate_dependency_handoff_bundle(@p1, @sorted_pkgs[..], @empty_req, @bad_bundle_rows[..]).status == |handoffs|::BUNDLE_ERR_PURPOSE_MISMATCH);
+    require_true(|handoffs|::validate_handoff_target_and_profile(@bad_bundle_rows[..], true, 10u64, true, 10u64).status == |handoffs|::BUNDLE_ERR_PURPOSE_MISMATCH);
+
+    // 5. compatible_nested_capture rejects unknown CaptureEntryRow.node_kind >= 3u8.
+    let cap_pool: [u8; 3] = [109u8, 47u8, 97u8];
+    let unknown_parent: [|construct|::CaptureEntryRow; 2] = [
+        |construct|::CaptureEntryRow {
+            path_offset: 0u64,
+            path_length: 1u64,
+            node_kind: |construct|::NODE_DIRECTORY,
+            executable: false,
+            content_digest: zero_digest
+        },
+        |construct|::CaptureEntryRow {
+            path_offset: 0u64,
+            path_length: 3u64,
+            node_kind: 3u8,
+            executable: false,
+            content_digest: p1
+        }
+    ];
+    let unknown_child: [|construct|::CaptureEntryRow; 1] = [|construct|::CaptureEntryRow { path_offset: 2u64, path_length: 1u64, node_kind: 3u8, executable: false, content_digest: p1 }];
+    require_true(!|construct|::compatible_nested_capture(@unknown_parent[..], @cap_pool[..], @cap_pool[0..1], @unknown_child[..], @cap_pool[..]));
+
+    // 6. validate_package_construction rejects unknown root_role and unknown edge.purpose.
+    // 0..3: "app", 3..6: "dep", 6..12: "/w/app", 12..18: "/w/dep"
+    let str_pool: [u8; 18] = [
+        97u8,
+        112u8,
+        112u8,
+        100u8,
+        101u8,
+        112u8,
+        47u8,
+        119u8,
+        47u8,
+        97u8,
+        112u8,
+        112u8,
+        47u8,
+        119u8,
+        47u8,
+        100u8,
+        101u8,
+        112u8
+    ];
+    let pkg_rows: [|construct|::PackageSourceRow; 2] = [
+        |construct|::PackageSourceRow {
+            package_digest: p1,
+            name_offset: 0u64,
+            name_length: 3u64,
+            source_root_offset: 6u64,
+            source_root_length: 6u64,
+            acquired_root_offset: 6u64,
+            acquired_root_length: 6u64,
+            has_captured_source: false,
+            has_canonical_metadata: true,
+            has_preparing_source: false,
+            preparing_root_offset: 0u64,
+            preparing_root_length: 0u64,
+            has_acquired_capture: false,
+            capture_entry_start: 0u64,
+            capture_entry_count: 0u64
+        },
+        |construct|::PackageSourceRow {
+            package_digest: p2,
+            name_offset: 3u64,
+            name_length: 3u64,
+            source_root_offset: 12u64,
+            source_root_length: 6u64,
+            acquired_root_offset: 12u64,
+            acquired_root_length: 6u64,
+            has_captured_source: false,
+            has_canonical_metadata: false,
+            has_preparing_source: false,
+            preparing_root_offset: 0u64,
+            preparing_root_length: 0u64,
+            has_acquired_capture: false,
+            capture_entry_start: 0u64,
+            capture_entry_count: 0u64
+        }
+    ];
+    let ok_edge: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: |dg|::PURPOSE_PRODUCT, alias_offset: 3u64, alias_len: 3u64 }];
+    let bad_purpose_edge: [|dg|::PackageDependencyEdge; 1] = [|dg|::PackageDependencyEdge { requester: p1, target: p2, purpose: 5u8, alias_offset: 3u64, alias_len: 3u64 }];
+    require_true(|construct|::validate_package_construction(@p1, 99u8, @pkg_rows[..], @ok_edge[..], @str_pool[..], @unknown_child[0..0], @cap_pool[..]).status == |construct|::CONSTRUCT_ERR_INVALID_ROOT_ROLE);
+    require_true(|construct|::validate_package_construction(
+        @p1,
+        |dg|::DECL_APPLICATION,
+        @pkg_rows[..],
+        @bad_purpose_edge[..],
+        @str_pool[..],
+        @unknown_child[0..0],
+        @cap_pool[..]
+    ).status == |construct|::CONSTRUCT_ERR_NON_ROOT_BUILD_DEPENDENCY);
+
+    // 7. input_identity encoders reject unknown root_role / edge.purpose / OOB spans atomically without mutating encoder state.
+    let dom_inputs: [u8; 35] = |id|::inputs_digest_domain();
+    mutable ref_enc: |de|::DomainDigestEncoder;
+    |de|::dde_init(@mutable ref_enc, @dom_inputs[..]);
+    let baseline_digest: [u8; 32] = |de|::dde_finish(@ref_enc);
+
+    mutable test_enc: |de|::DomainDigestEncoder;
+    |de|::dde_init(@mutable test_enc, @dom_inputs[..]);
+    require_true(!|id|::encode_dependency_closure(@mutable test_enc, @p1, 99u8, @sorted_pkgs[..], @valid_edges[..], @pool[..]));
+    require_true(!|id|::encode_dependency_closure(@mutable test_enc, @p1, |dg|::DECL_APPLICATION, @sorted_pkgs[..], @bad_edge_purpose[..], @pool[..]));
+    let bad_meta_rows: [|id|::MetadataRowRecord; 2] = [
+        |id|::MetadataRowRecord {
+            path: |id|::ByteSpan { offset: 0u64, len: 4u64 },
+            kind: |id|::META_ROW_DIRECTORY,
+            byte_length: 0u64,
+            executable: false
+        },
+        |id|::MetadataRowRecord {
+            path: |id|::ByteSpan { offset: 99u64, len: 2u64 },
+            kind: |id|::META_ROW_FILE,
+            byte_length: 1u64,
+            executable: false
+        }
+    ];
+    let commit: [u8; 32] = make_digest(9u8).bytes;
+    require_true(!|id|::encode_metadata_index(@mutable test_enc, 1u32, @commit, @bad_meta_rows[..], @pool[..]));
+    let after_fail_digest: [u8; 32] = |de|::dde_finish(@test_enc);
+    require_true(bytes32_eq(@baseline_digest, @after_fail_digest));
+}

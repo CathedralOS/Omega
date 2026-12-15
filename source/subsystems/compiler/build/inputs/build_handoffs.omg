@@ -369,6 +369,29 @@ machine insert_required_instance(
     }
 }
 
+machine required_table_is_strictly_sorted(
+    entries: @[HandoffInstanceKey],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= entries.length && idx <= count
+    reaches none
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match idx > 0u64 {
+                false -> required_table_is_strictly_sorted(entries, count, idx + 1u64),
+                true ->
+                    match compare_instance_key(entries[idx - 1u64], entries[idx]) < 0i8 {
+                        true -> required_table_is_strictly_sorted(entries, count, idx + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
 public machine required_table_contains(
     table: @RequiredInstanceTable,
     key: HandoffInstanceKey
@@ -379,10 +402,15 @@ public machine required_table_contains(
         true -> false,
         false -> {
             let count: u64 = table.entry_count;
-            let slot_index: u64 = lookup_instance_slot(@table.entries[0u64..count], key);
-            match slot_index < count {
-                true -> compare_instance_key(table.entries[slot_index], key) == 0i8,
-                false -> false
+            match required_table_is_strictly_sorted(@table.entries[0u64..count], count, 0u64) {
+                false -> false,
+                true -> {
+                    let slot_index: u64 = lookup_instance_slot(@table.entries[0u64..count], key);
+                    match slot_index < count {
+                        true -> compare_instance_key(table.entries[slot_index], key) == 0i8,
+                        false -> false
+                    }
+                }
             }
         }
     }
@@ -422,8 +450,15 @@ public machine collect_required_handoff_instances(
 {
     output_table.entry_count = 0u64;
     output_table.overflowed = false;
-    seed_initial_edges(root_package, compilation_purpose, edges, output_table, 0u64);
-    propagate_rounds(edges, output_table, 0u64);
+    match compilation_purpose != |graph|::PURPOSE_PRODUCT && compilation_purpose != |graph|::PURPOSE_BUILD {
+        true -> {
+            output_table.overflowed = true;
+        },
+        false -> {
+            seed_initial_edges(root_package, compilation_purpose, edges, output_table, 0u64);
+            propagate_rounds(edges, output_table, 0u64);
+        }
+    }
 
     machine seed_initial_edges(
         root_package: |graph|::PackageKeyDigest,
@@ -446,16 +481,23 @@ public machine collect_required_handoff_instances(
                         seed_initial_edges(root_package, compilation_purpose, edges, output_table, edge_index + 1u64)
                     },
                     _ -> {
-                        transition compare_digest_bytes(@edge.requester, @root_package) == 0i8 {
+                        transition edge.purpose != |graph|::PURPOSE_PRODUCT {
                             true -> {
-                                let product_key: HandoffInstanceKey = HandoffInstanceKey {
-                                    package_digest: edge.target,
-                                    purpose: resolve_instance_purpose(compilation_purpose, |graph|::PURPOSE_PRODUCT)
-                                };
-                                _ = insert_required_instance(output_table, product_key);
-                                seed_initial_edges(root_package, compilation_purpose, edges, output_table, edge_index + 1u64)
+                                output_table.overflowed = true;
                             },
-                            _ -> seed_initial_edges(root_package, compilation_purpose, edges, output_table, edge_index + 1u64)
+                            _ -> {
+                                transition compare_digest_bytes(@edge.requester, @root_package) == 0i8 {
+                                    true -> {
+                                        let product_key: HandoffInstanceKey = HandoffInstanceKey {
+                                            package_digest: edge.target,
+                                            purpose: resolve_instance_purpose(compilation_purpose, |graph|::PURPOSE_PRODUCT)
+                                        };
+                                        _ = insert_required_instance(output_table, product_key);
+                                        seed_initial_edges(root_package, compilation_purpose, edges, output_table, edge_index + 1u64)
+                                    },
+                                    _ -> seed_initial_edges(root_package, compilation_purpose, edges, output_table, edge_index + 1u64)
+                                }
+                            }
                         }
                     }
                 }
@@ -669,32 +711,40 @@ public machine validate_handoff_target_and_profile(
         transition bundle_index < bundles.length {
             true -> {
                 let row: HandoffBundleRow = bundles[bundle_index];
-                let target_ok: bool = match row.purpose == |graph|::PURPOSE_PRODUCT {
-                    true -> has_selected_target && row.target_profile == selected_target,
-                    false -> row.has_execution_profile && row.target_profile == row.execution_profile
-                };
-                transition !target_ok {
+                transition row.purpose != |graph|::PURPOSE_PRODUCT && row.purpose != |graph|::PURPOSE_BUILD {
                     true -> BundleValidationResult {
-                            status: BUNDLE_ERR_TARGET_MISMATCH,
+                            status: BUNDLE_ERR_PURPOSE_MISMATCH,
                             failing_index: bundle_index
                         },
                     _ -> {
-                        let profile_matches: bool = (row.has_execution_profile == has_expected_execution_profile) && ((!has_expected_execution_profile)
-                            || row.execution_profile == expected_execution_profile);
-                        transition !profile_matches {
+                        let target_ok: bool = match row.purpose == |graph|::PURPOSE_PRODUCT {
+                            true -> has_selected_target && row.target_profile == selected_target,
+                            false -> row.has_execution_profile && row.target_profile == row.execution_profile
+                        };
+                        transition !target_ok {
                             true -> BundleValidationResult {
-                                    status: BUNDLE_ERR_EXECUTION_PROFILE_MISMATCH,
+                                    status: BUNDLE_ERR_TARGET_MISMATCH,
                                     failing_index: bundle_index
                                 },
-                            _ ->
-                                check_rows(
-                                    bundles,
-                                    has_selected_target,
-                                    selected_target,
-                                    has_expected_execution_profile,
-                                    expected_execution_profile,
-                                    bundle_index + 1u64
-                                )
+                            _ -> {
+                                let profile_matches: bool = (row.has_execution_profile == has_expected_execution_profile) && ((!has_expected_execution_profile)
+                                    || row.execution_profile == expected_execution_profile);
+                                transition !profile_matches {
+                                    true -> BundleValidationResult {
+                                            status: BUNDLE_ERR_EXECUTION_PROFILE_MISMATCH,
+                                            failing_index: bundle_index
+                                        },
+                                    _ ->
+                                        check_rows(
+                                            bundles,
+                                            has_selected_target,
+                                            selected_target,
+                                            has_expected_execution_profile,
+                                            expected_execution_profile,
+                                            bundle_index + 1u64
+                                        )
+                                }
+                            }
                         }
                     }
                 }

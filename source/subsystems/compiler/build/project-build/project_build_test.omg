@@ -716,7 +716,7 @@ public machine test_returned_stage_completion_invariants_and_retain_preparations
         2u64,
         @mutable combined_small[..]
     );
-    require_true(!combined_overflow.ok && combined_overflow.count == 1u64);
+    require_true(!combined_overflow.ok && combined_overflow.count == 0u64 && combined_small[0u64].logical_path_hash == 0u64);
 
     // retain_preparations fails closed on validation/restricted buffer overflow and out-of-bounds pool ranges.
     mutable small_preps: [|project_build|::BuildStageRecord; 4] = [
@@ -1443,4 +1443,342 @@ public machine test_recursive_planning_chain_success_cycle_and_issuer_refusal()
         @mutable out_deps[..]
     );
     require_true(bad_step_outcome.failure.status == |project_build|::BUILD_ERR_UNKNOWN_ACTIVATION_STEP);
+}
+
+public machine test_fail_closed_atomicity_and_tag_validation()
+    satisfies CompilerProjectBuildTests::run
+    crashes? Trap
+{
+    let cap: |project_build|::CapturedLocalSourceSummary = sample_capture(1u64, 2u64, 3u64);
+    let eval_grants: [|project_build|::ProgramLaunchGrantSummary; 2] = [
+        |project_build|::ProgramLaunchGrantSummary { logical_path_hash: 101u64, executable_digest: 1001u64 },
+        |project_build|::ProgramLaunchGrantSummary { logical_path_hash: 102u64, executable_digest: 1002u64 }
+    ];
+
+    // 1. merge_used_programs does not partially mutate destination_table when capacity is exceeded.
+    mutable prog_buf: [|project_build|::ProgramLaunchGrantSummary; 2] = [
+        |project_build|::ProgramLaunchGrantSummary { logical_path_hash: 100u64, executable_digest: 1000u64 },
+        |project_build|::ProgramLaunchGrantSummary { logical_path_hash: 777u64, executable_digest: 7777u64 }
+    ];
+    let merge_fail: |project_build|::MergeProgramsResult = |project_build|::merge_used_programs(@mutable prog_buf[..], 1u64, @eval_grants[..], 2u64);
+    require_true(!merge_fail.ok && merge_fail.count == 1u64);
+    require_true(prog_buf[1u64].logical_path_hash == 777u64 && prog_buf[1u64].executable_digest == 7777u64);
+
+    // 2. finish_successor does not mutate preparation_programs when complete_successor_ok is false.
+    let eval_ok: |project_build|::PreparedBuildEvaluationSummary = |project_build|::PreparedBuildEvaluationSummary {
+        source_completion_accounting_steps: 42u64,
+        helper_evaluation_accounting_steps: 0u64,
+        used_program_count: 1u64,
+        host_ok: true,
+        start_ok: true,
+        complete_activation_ok: true,
+        requires_provider_service: false,
+        host_elapsed_us: 0u64,
+        start_elapsed_us: 0u64,
+        provide_elapsed_us: 0u64,
+        complete_elapsed_us: 0u64,
+        default_subject_validation: |project_build|::SUBJECT_VALIDATION_CHECKED,
+        configuration_digest: 9u64,
+        enabled_unsafe_atoms: 0u64,
+        has_staged_output_tree: false,
+        staged_output_tree_digest: 0u64
+    };
+    let src_ok: |project_build|::PlanningSourceSummary = |project_build|::PlanningSourceSummary {
+        planning_source_id: 5u64,
+        file_import_advisory_count: 0u64,
+        declaration_usage_advisory_count: 0u64,
+        timings_enabled: false,
+        recorded_interpret_us: 0u64,
+        open_product_ok: true,
+        open_pending_ok: true,
+        describe_product_ok: true,
+        successor_providers_ok: true
+    };
+    let bad_succ_stage: |project_build|::ReturnedPlanningStage = |project_build|::ReturnedPlanningStage {
+        evaluation: eval_ok,
+        source: src_ok,
+        returned: |project_build|::ReturnedBuildSummary {
+            declaration_kind: |project_build|::BUILD_DECLARATION_NONE,
+            has_successor_source: true,
+            successor_entry_path_hash: 55u64,
+            successor_capture: cap,
+            has_successor_directory: false,
+            successor_directories_digest: 0u64,
+            has_dependency_validation: false,
+            product_selection_composition: |project_build|::COMPOSITION_MODE_NONE,
+            join_preacquired_ok: true,
+            complete_with_sources_ok: true,
+            complete_successor_ok: false,
+            source_result_ok: true,
+            observe_declaration_ok: true,
+            settle_workspace_ok: true,
+            validation_request_count: 0u64,
+            validation_resolution_ok: true,
+            record_return_ok: true
+        },
+        preparations: |project_build|::BuildPreparations {
+            file_import_advisory_count: 0u64,
+            declaration_usage_advisory_count: 0u64,
+            package_capture: |project_build|::PACKAGE_CAPTURE_NONE,
+            first_stage_in_package: 0u64,
+            used_program_count: 0u64,
+            stage_count: 0u64,
+            retained_file_count: 0u64,
+            entry_count: 0u64
+        }
+    };
+    let succ_in: |project_build|::FinishSuccessorInput = |project_build|::FinishSuccessorInput {
+        libraries_digest: 1u64,
+        freeze_ok: true,
+        frozen_capture: cap,
+        computed_path_hash: 10u64,
+        computed_providers_digest: 2u64,
+        has_source_owner: false,
+        source_owner_digest: 0u64,
+        stage_dependency_validation_count: 0u64,
+        stage_has_independent_composition_request: false,
+        stage_validation_start: 0u64,
+        stage_validation_count: 0u64,
+        stage_restricted_start: 0u64,
+        stage_restricted_count: 0u64,
+        retained_build_file_count: 0u64
+    };
+    mutable succ_progs: [|project_build|::ProgramLaunchGrantSummary; 4] = [
+        |project_build|::ProgramLaunchGrantSummary { logical_path_hash: 888u64, executable_digest: 8888u64 },
+        empty_program_grant(),
+        empty_program_grant(),
+        empty_program_grant()
+    ];
+    mutable succ_stages: [|project_build|::BuildStageRecord; 2] = [empty_stage_record(), empty_stage_record()];
+    mutable succ_entries: [|project_build|::SuccessorEntryRecord; 2] = [empty_successor_entry(), empty_successor_entry()];
+    let succ_res: |project_build|::FinishSuccessorOutcome = |project_build|::finish_successor(
+        bad_succ_stage,
+        succ_in,
+        @eval_grants[..],
+        1u64,
+        @mutable succ_progs[..],
+        @mutable succ_stages[..],
+        @mutable succ_entries[..]
+    );
+    require_true(succ_res.failure.status == |project_build|::BUILD_ERR_SUCCESSOR_COMPLETE_FAILED);
+    require_true(succ_progs[0u64].logical_path_hash == 888u64);
+
+    // 3. retain_preparations fails closed atomically when restricted buffer overflows after validations fit.
+    let one_stage: [|project_build|::BuildStageRecord; 1] = [|project_build|::BuildStageRecord { entry_path_hash: 99u64, configuration_digest: 88u64, dependency_validation_count: 1u64, has_independent_composition_request: false, validation_start: 0u64, validation_count: 1u64, restricted_start: 0u64, restricted_count: 2u64 }];
+    let stage_vals: [u64; 1] = [501u64];
+    let stage_rest: [u64; 2] = [601u64, 602u64];
+    mutable out_preps: [|project_build|::BuildStageRecord; 2] = [
+        |project_build|::BuildStageRecord {
+            entry_path_hash: 777u64,
+            configuration_digest: 0u64,
+            dependency_validation_count: 0u64,
+            has_independent_composition_request: false,
+            validation_start: 0u64,
+            validation_count: 0u64,
+            restricted_start: 0u64,
+            restricted_count: 0u64
+        },
+        empty_stage_record()
+    ];
+    mutable out_vals: [u64; 2] = [999u64, 0u64];
+    mutable out_rest: [u64; 1] = [555u64];
+    let retain_fail: |project_build|::RetainedPreparationCounts = |project_build|::retain_preparations(
+        @one_stage[..],
+        1u64,
+        @stage_vals[..],
+        @stage_rest[..],
+        @mutable out_preps[..],
+        0u64,
+        @mutable out_vals[..],
+        0u64,
+        @mutable out_rest[..],
+        0u64
+    );
+    require_true(retain_fail.status == |project_build|::BUILD_ERR_CAPACITY_EXHAUSTED);
+    require_true(retain_fail.preparation_count == 0u64 && retain_fail.dependency_validation_count == 0u64 && retain_fail.restricted_build_request_count == 0u64);
+    require_true(out_preps[0u64].entry_path_hash == 777u64 && out_vals[0u64] == 999u64 && out_rest[0u64] == 555u64);
+
+    // 4. returned_stage_open_product and returned_stage_open_pending fail closed atomically on open_*_ok == false.
+    let one_prep: |project_build|::BuildPreparations = |project_build|::BuildPreparations {
+        file_import_advisory_count: 0u64,
+        declaration_usage_advisory_count: 0u64,
+        package_capture: |project_build|::PACKAGE_CAPTURE_NONE,
+        first_stage_in_package: 0u64,
+        used_program_count: 0u64,
+        stage_count: 1u64,
+        retained_file_count: 0u64,
+        entry_count: 0u64
+    };
+    let closed_src: |project_build|::PlanningSourceSummary = |project_build|::PlanningSourceSummary {
+        planning_source_id: 5u64,
+        file_import_advisory_count: 0u64,
+        declaration_usage_advisory_count: 0u64,
+        timings_enabled: false,
+        recorded_interpret_us: 0u64,
+        open_product_ok: false,
+        open_pending_ok: false,
+        describe_product_ok: true,
+        successor_providers_ok: true
+    };
+    let open_fail_stage: |project_build|::ReturnedPlanningStage = |project_build|::ReturnedPlanningStage {
+        evaluation: eval_ok,
+        source: closed_src,
+        returned: |project_build|::empty_returned_build(),
+        preparations: one_prep
+    };
+    mutable out_rest2: [u64; 2] = [555u64, 0u64];
+    let op_fail: |project_build|::OpenProductOutcome = |project_build|::returned_stage_open_product(
+        open_fail_stage,
+        false,
+        |project_build|::empty_package_inputs(),
+        @one_stage[..],
+        @stage_vals[..],
+        @stage_rest[..],
+        @mutable out_preps[..],
+        0u64,
+        @mutable out_vals[..],
+        0u64,
+        @mutable out_rest2[..],
+        0u64
+    );
+    require_true(op_fail.failure.status == |project_build|::BUILD_ERR_OPEN_PENDING_FAILED);
+    require_true(out_preps[0u64].entry_path_hash == 777u64 && out_vals[0u64] == 999u64 && out_rest2[0u64] == 555u64);
+
+    let pend_fail: |project_build|::OpenPendingOutcome = |project_build|::returned_stage_open_pending(
+        open_fail_stage,
+        false,
+        |project_build|::empty_package_inputs(),
+        @one_stage[..],
+        @stage_vals[..],
+        @stage_rest[..],
+        @mutable out_preps[..],
+        0u64,
+        @mutable out_vals[..],
+        0u64,
+        @mutable out_rest2[..],
+        0u64
+    );
+    require_true(pend_fail.failure.status == |project_build|::BUILD_ERR_OPEN_PENDING_FAILED);
+    require_true(out_preps[0u64].entry_path_hash == 777u64 && out_vals[0u64] == 999u64 && out_rest2[0u64] == 555u64);
+
+    // 5. Unknown declaration_kind, default_subject_validation, and product_selection_composition tags fail closed.
+    let bad_decl_ret: |project_build|::ReturnedBuildSummary = |project_build|::ReturnedBuildSummary {
+        declaration_kind: 9u8,
+        has_successor_source: false,
+        successor_entry_path_hash: 0u64,
+        successor_capture: cap,
+        has_successor_directory: false,
+        successor_directories_digest: 0u64,
+        has_dependency_validation: false,
+        product_selection_composition: |project_build|::COMPOSITION_MODE_NONE,
+        join_preacquired_ok: true,
+        complete_with_sources_ok: true,
+        complete_successor_ok: true,
+        source_result_ok: true,
+        observe_declaration_ok: true,
+        settle_workspace_ok: true,
+        validation_request_count: 0u64,
+        validation_resolution_ok: true,
+        record_return_ok: true
+    };
+    let bad_decl_stage: |project_build|::ReturnedPlanningStage = |project_build|::ReturnedPlanningStage {
+        evaluation: eval_ok,
+        source: src_ok,
+        returned: bad_decl_ret,
+        preparations: |project_build|::empty_preparations()
+    };
+    let bad_decl_out: |project_build|::CompleteBuildOutcome = |project_build|::complete_activation(
+        bad_decl_stage,
+        true,
+        @one_stage[..],
+        @stage_vals[..],
+        @stage_rest[..],
+        @mutable out_preps[..],
+        0u64,
+        @mutable out_vals[..],
+        0u64,
+        @mutable out_rest2[..],
+        0u64
+    );
+    require_true(bad_decl_out.failure.status == |project_build|::BUILD_ERR_COMPLETE_WITH_SOURCES_FAILED);
+
+    let bad_val_eval: |project_build|::PreparedBuildEvaluationSummary = |project_build|::PreparedBuildEvaluationSummary {
+        source_completion_accounting_steps: 42u64,
+        helper_evaluation_accounting_steps: 0u64,
+        used_program_count: 0u64,
+        host_ok: true,
+        start_ok: true,
+        complete_activation_ok: true,
+        requires_provider_service: false,
+        host_elapsed_us: 0u64,
+        start_elapsed_us: 0u64,
+        provide_elapsed_us: 0u64,
+        complete_elapsed_us: 0u64,
+        default_subject_validation: 7u8,
+        configuration_digest: 9u64,
+        enabled_unsafe_atoms: 0u64,
+        has_staged_output_tree: false,
+        staged_output_tree_digest: 0u64
+    };
+    let bad_val_stage: |project_build|::ReturnedPlanningStage = |project_build|::ReturnedPlanningStage {
+        evaluation: bad_val_eval,
+        source: src_ok,
+        returned: |project_build|::empty_returned_build(),
+        preparations: |project_build|::empty_preparations()
+    };
+    require_true(|project_build|::returned_stage_complete(
+        bad_val_stage,
+        @one_stage[..],
+        @stage_vals[..],
+        @stage_rest[..],
+        @mutable out_preps[..],
+        0u64,
+        @mutable out_vals[..],
+        0u64,
+        @mutable out_rest2[..],
+        0u64
+    ).failure.status == |project_build|::BUILD_ERR_COMPLETE_WITH_SOURCES_FAILED);
+
+    let bad_comp_ret: |project_build|::ReturnedBuildSummary = |project_build|::ReturnedBuildSummary {
+        declaration_kind: |project_build|::BUILD_DECLARATION_NONE,
+        has_successor_source: false,
+        successor_entry_path_hash: 0u64,
+        successor_capture: cap,
+        has_successor_directory: false,
+        successor_directories_digest: 0u64,
+        has_dependency_validation: false,
+        product_selection_composition: 8u8,
+        join_preacquired_ok: true,
+        complete_with_sources_ok: true,
+        complete_successor_ok: true,
+        source_result_ok: true,
+        observe_declaration_ok: true,
+        settle_workspace_ok: true,
+        validation_request_count: 0u64,
+        validation_resolution_ok: true,
+        record_return_ok: true
+    };
+    let bad_comp_stage: |project_build|::ReturnedPlanningStage = |project_build|::ReturnedPlanningStage {
+        evaluation: eval_ok,
+        source: src_ok,
+        returned: bad_comp_ret,
+        preparations: |project_build|::empty_preparations()
+    };
+    require_true(|project_build|::returned_stage_settle_dependency(
+        bad_comp_stage,
+        |project_build|::empty_package_inputs(),
+        @one_stage[..],
+        @stage_vals[..],
+        @stage_rest[..],
+        @mutable out_preps[..],
+        0u64,
+        @mutable out_vals[..],
+        0u64,
+        @mutable out_rest2[..],
+        0u64
+    ).failure.status == |project_build|::BUILD_ERR_COMPLETE_WITH_SOURCES_FAILED);
+
+    // 6. find_registered_dependency_alias rejects unknown target_purpose tags.
+    let bad_purpose_reqs: [|project_build|::IssuedBuildRequestSummary; 1] = [|project_build|::IssuedBuildRequestSummary { is_dependency_request: true, purpose: 2u8, has_explicit_alias: true, explicit_alias_hash: 1234u64 }];
+    require_true(!|project_build|::find_registered_dependency_alias(@bad_purpose_reqs[..], 1u64, 2u8, 0u64).found);
 }
