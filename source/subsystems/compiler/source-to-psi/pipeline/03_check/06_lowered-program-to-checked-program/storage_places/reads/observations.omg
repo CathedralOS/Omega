@@ -124,10 +124,16 @@ machine upper_bound_block_writes(
     }
 }
 
+data PushPredsResult [copy] {
+    ok: bool;
+    len: u64;
+}
+
 machine scan_writes_rev_overlap_step(
     log: @[WriteLogEntry],
     begin: u64,
     cursor: u64,
+    has_start_exclusive: bool,
     start_exclusive: u64,
     end_inclusive: u64,
     watched_payload_mask: u64
@@ -141,12 +147,12 @@ machine scan_writes_rev_overlap_step(
         true -> {
             let idx: u64 = cursor - 1u64;
             let row: WriteLogEntry = log[idx];
-            match row.position <= start_exclusive {
+            match has_start_exclusive && row.position <= start_exclusive {
                 true -> |sel|::NO_ID,
                 false ->
                     match row.position <= end_inclusive && (row.payload_overlap_mask & watched_payload_mask) != 0u64 {
                         true -> row.operation_id,
-                        false -> scan_writes_rev_overlap_step(log, begin, idx, start_exclusive, end_inclusive, watched_payload_mask)
+                        false -> scan_writes_rev_overlap_step(log, begin, idx, has_start_exclusive, start_exclusive, end_inclusive, watched_payload_mask)
                     }
             }
         }
@@ -165,7 +171,7 @@ public machine find_local_overlapping_write_rev(
     let end: u64 = upper_bound_block_writes(log, 0u64, 0u64, log.length, log.length, block_id);
     match begin <= end {
         false -> |sel|::NO_ID,
-        true -> scan_writes_rev_overlap_step(log, begin, end, 0u64, up_to, watched_payload_mask)
+        true -> scan_writes_rev_overlap_step(log, begin, end, false, 0u64, up_to, watched_payload_mask)
     }
 }
 
@@ -195,27 +201,34 @@ machine push_predecessors_step(
     visited: @mutable [bool],
     pending: @mutable [PendingVisit],
     pending_len: u64
-) -> u64
+) -> PushPredsResult
     requires end <= preds.length
     requires pos <= end
     requires block_count <= visited.length
     requires pending_len <= pending.length
-    ensures result <= pending.length
+    ensures result.len <= pending.length
     terminates by end - pos
 {
     match pos < end {
-        false -> pending_len,
+        false -> PushPredsResult { ok: true, len: pending_len },
         true -> {
             let pred: u64 = preds[pos];
-            let next_len: u64 = match pred < block_count && pred < visited.length && !visited[pred] && pending_len < pending.length {
-                true -> {
-                    visited[pred] = true;
-                    pending[pending_len] = PendingVisit { block_id: pred, end_pos: |sel|::NO_ID };
-                    pending_len + 1u64
-                },
-                false -> pending_len
-            };
-            push_predecessors_step(preds, pos + 1u64, end, block_count, visited, pending, next_len)
+            match pred < block_count && pred < visited.length {
+                false -> PushPredsResult { ok: false, len: pending_len },
+                true ->
+                    match visited[pred] {
+                        true -> push_predecessors_step(preds, pos + 1u64, end, block_count, visited, pending, pending_len),
+                        false ->
+                            match pending_len < pending.length {
+                                false -> PushPredsResult { ok: false, len: pending_len },
+                                true -> {
+                                    visited[pred] = true;
+                                    pending[pending_len] = PendingVisit { block_id: pred, end_pos: |sel|::NO_ID };
+                                    push_predecessors_step(preds, pos + 1u64, end, block_count, visited, pending, pending_len + 1u64)
+                                }
+                            }
+                    }
+            }
         }
     }
 }
@@ -255,7 +268,7 @@ machine payloads_unchanged_walk_step(
                     let begin: u64 = lower_bound_block_writes(log, 0u64, 0u64, log.length, log.length, cur.block_id);
                     let end: u64 = upper_bound_block_writes(log, 0u64, 0u64, log.length, log.length, cur.block_id);
                     let conflict_op: u64 = match begin <= end {
-                        true -> scan_writes_rev_overlap_step(log, begin, end, start_exclusive, cur.end_pos, watched_payload_mask),
+                        true -> scan_writes_rev_overlap_step(log, begin, end, stops_at_producer, start_exclusive, cur.end_pos, watched_payload_mask),
                         false -> |sel|::NO_ID
                     };
                     match conflict_op != |sel|::NO_ID {
@@ -283,24 +296,38 @@ machine payloads_unchanged_walk_step(
                                         true -> {
                                             let p_start: u64 = pred_offsets[cur.block_id];
                                             let p_end: u64 = pred_offsets[cur.block_id + 1u64];
-                                            let next_len: u64 = match p_start <= p_end && p_end <= preds.length {
-                                                true -> push_predecessors_step(preds, p_start, p_end, block_count, visited, pending, pop_idx),
-                                                false -> pop_idx
-                                            };
-                                            payloads_unchanged_walk_step(
-                                                log,
-                                                pred_offsets,
-                                                preds,
-                                                block_count,
-                                                has_producer,
-                                                producer_block,
-                                                producer_pos,
-                                                watched_payload_mask,
-                                                visited,
-                                                pending,
-                                                next_len,
-                                                steps_left - 1u64
-                                            )
+                                            match p_start <= p_end && p_end <= preds.length {
+                                                false -> false,
+                                                true -> {
+                                                    let pushed: PushPredsResult = push_predecessors_step(
+                                                        preds,
+                                                        p_start,
+                                                        p_end,
+                                                        block_count,
+                                                        visited,
+                                                        pending,
+                                                        pop_idx
+                                                    );
+                                                    match pushed.ok {
+                                                        false -> false,
+                                                        true ->
+                                                            payloads_unchanged_walk_step(
+                                                                log,
+                                                                pred_offsets,
+                                                                preds,
+                                                                block_count,
+                                                                has_producer,
+                                                                producer_block,
+                                                                producer_pos,
+                                                                watched_payload_mask,
+                                                                visited,
+                                                                pending,
+                                                                pushed.len,
+                                                                steps_left - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                             }

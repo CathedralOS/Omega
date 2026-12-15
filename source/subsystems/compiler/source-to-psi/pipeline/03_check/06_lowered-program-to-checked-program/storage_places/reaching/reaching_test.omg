@@ -325,6 +325,28 @@ public machine test_asked_ended_by_storage_effects_and_window_restoration()
     assert_true(!|lat|::asked_ended_by(q_contents, vacate_carrier));
     assert_true(!|lat|::asked_ended_by(q_contents, unk_recv));
     assert_true(|lat|::asked_ended_by(q_contents, unk_alias));
+
+    // Unknown stored_kind and unknown asked.kind fail closed (true).
+    let bad_stored_effect: |lat|::LoggedEffectContext = |lat|::LoggedEffectContext {
+        operation_id: 65u64,
+        stored_kind: 99u64,
+        overlaps_watched: false,
+        view_payload_overlaps_indexed_watched: false,
+        receiving_contains_watched: false,
+        only_carrier_above_referent: false,
+        watched_strictly_contains_row: false,
+        row_contains_watched: false,
+        watched_contains_row: false,
+        is_restored_op: false
+    };
+    let bad_asked: |lat|::AskedQuery = |lat|::AskedQuery {
+        kind: 99u64,
+        has_excluded_case: false,
+        excluded_case_id: 0u64,
+        window_by_op: 0u64
+    };
+    assert_true(|lat|::asked_ended_by(q_contents, bad_stored_effect));
+    assert_true(|lat|::asked_ended_by(bad_asked, sub_write));
 }
 
 public machine test_provenance_named_case_index_disjointness_suffix_and_window_cover()

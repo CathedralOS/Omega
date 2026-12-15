@@ -1154,26 +1154,34 @@ public machine asked_ended_by(
     asked: AskedQuery,
     effect: LoggedEffectContext
 ) -> bool {
-    match effect.stored_kind == STORED_VIEW_PAYLOAD {
-        true -> effect.view_payload_overlaps_indexed_watched,
-        false ->
-            match effect.stored_kind == STORED_UNKNOWN_PAYLOAD_WRITE {
-                true -> !effect.receiving_contains_watched && effect.overlaps_watched,
+    match effect.stored_kind <= STORED_MOVED {
+        false -> true,
+        true ->
+            match effect.stored_kind == STORED_VIEW_PAYLOAD {
+                true -> effect.view_payload_overlaps_indexed_watched,
                 false ->
-                    match !effect.overlaps_watched {
-                        true -> false,
+                    match effect.stored_kind == STORED_UNKNOWN_PAYLOAD_WRITE {
+                        true -> !effect.receiving_contains_watched && effect.overlaps_watched,
                         false ->
-                            match (effect.stored_kind == STORED_VACATED || effect.stored_kind == STORED_MOVED) && effect.only_carrier_above_referent {
+                            match !effect.overlaps_watched {
                                 true -> false,
                                 false ->
-                                    match asked.kind == ASKED_CONTENTS {
-                                        true -> true,
+                                    match (effect.stored_kind == STORED_VACATED || effect.stored_kind == STORED_MOVED) && effect.only_carrier_above_referent {
+                                        true -> false,
                                         false ->
-                                            match asked.kind == ASKED_CASE {
-                                                true -> !effect.watched_strictly_contains_row,
+                                            match asked.kind == ASKED_CONTENTS {
+                                                true -> true,
                                                 false ->
-                                                    effect.operation_id == asked.window_by_op || effect.row_contains_watched || (effect.is_restored_op
-                                                        && effect.watched_contains_row)
+                                                    match asked.kind == ASKED_CASE {
+                                                        true -> !effect.watched_strictly_contains_row,
+                                                        false ->
+                                                            match asked.kind == ASKED_WINDOW {
+                                                                false -> true,
+                                                                true ->
+                                                                    effect.operation_id == asked.window_by_op || effect.row_contains_watched || (effect.is_restored_op
+                                                                        && effect.watched_contains_row)
+                                                            }
+                                                    }
                                             }
                                     }
                             }
