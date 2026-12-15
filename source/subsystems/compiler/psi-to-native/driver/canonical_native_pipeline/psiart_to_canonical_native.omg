@@ -110,6 +110,9 @@ machine map_scalar_type(
 }
 
 machine lookup_machine_value_scalar_type(
+    blocks_table: @|scalar_body|::ScalarBlocks,
+    first_block: u64,
+    block_count: u64,
     params: @[|scalar_body|::ScalarValue; 64],
     param_base: u64,
     param_count: u64,
@@ -118,7 +121,12 @@ machine lookup_machine_value_scalar_type(
     op_count: u64,
     value_id: u64
 ) -> u8
-    requires param_base <= 64u64 && param_count <= 64u64 - param_base && op_base <= 64u64 && op_count <= 64u64 - op_base
+    requires first_block <= |scalar_body|::MAX_BLOCKS
+        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
+        && param_base <= 64u64
+        && param_count <= 64u64 - param_base
+        && op_base <= 64u64
+        && op_count <= 64u64 - op_base
 {
     let from_param: u8 = scan_params(params, param_base, 0u64, param_count, value_id);
     match from_param != 255u8 {
@@ -127,7 +135,13 @@ machine lookup_machine_value_scalar_type(
             let from_op: u8 = scan_ops(ops, op_base, 0u64, op_count, value_id);
             match from_op != 255u8 {
                 true -> from_op,
-                false -> |abstract_ir|::SCALAR_TYPE_U64
+                false -> {
+                    let from_block_param: u8 = scan_block_params_across_blocks(blocks_table, first_block, 0u64, block_count, value_id);
+                    match from_block_param != 255u8 {
+                        true -> from_block_param,
+                        false -> |abstract_ir|::SCALAR_TYPE_U64
+                    }
+                }
             }
         }
     }
@@ -171,9 +185,58 @@ machine lookup_machine_value_scalar_type(
                 }
         }
     }
+
+    machine scan_one_block_params(
+        blocks: @|scalar_body|::ScalarBlocks,
+        base: u64,
+        offset: u64,
+        count: u64,
+        wanted_id: u64
+    ) -> u8
+        requires offset <= count && base <= |scalar_body|::MAX_BLOCK_PARAMS && count <= |scalar_body|::MAX_BLOCK_PARAMS - base
+        terminates by count - offset
+    {
+        transition offset < count {
+            false -> 255u8,
+            true ->
+                match blocks.params[base + offset].id == wanted_id {
+                    true -> map_scalar_type(blocks.params[base + offset].scalar_type),
+                    false -> scan_one_block_params(blocks, base, offset + 1u64, count, wanted_id)
+                }
+        }
+    }
+
+    machine scan_block_params_across_blocks(
+        blocks: @|scalar_body|::ScalarBlocks,
+        start_block: u64,
+        block_offset: u64,
+        total_blocks: u64,
+        wanted_id: u64
+    ) -> u8
+        requires block_offset <= total_blocks && start_block <= |scalar_body|::MAX_BLOCKS && total_blocks <= |scalar_body|::MAX_BLOCKS - start_block
+        terminates by total_blocks - block_offset
+    {
+        transition block_offset < total_blocks {
+            false -> 255u8,
+            true -> {
+                let row: |scalar_body|::ScalarBlock = blocks.rows[start_block + block_offset];
+                let found: u8 = match row.first_param <= |scalar_body|::MAX_BLOCK_PARAMS && row.param_count <= |scalar_body|::MAX_BLOCK_PARAMS - row.first_param {
+                    true -> scan_one_block_params(blocks, row.first_param, 0u64, row.param_count, wanted_id),
+                    false -> 255u8
+                };
+                match found != 255u8 {
+                    true -> found,
+                    false -> scan_block_params_across_blocks(blocks, start_block, block_offset + 1u64, total_blocks, wanted_id)
+                }
+            }
+        }
+    }
 }
 
 machine translate_scalar_ops(
+    blocks_table: @|scalar_body|::ScalarBlocks,
+    first_block: u64,
+    block_count: u64,
     params: @[|scalar_body|::ScalarValue; 64],
     machine_param_base: u64,
     machine_param_count: u64,
@@ -187,7 +250,9 @@ machine translate_scalar_ops(
     count: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> bool
-    requires machine_param_base <= 64u64
+    requires first_block <= |scalar_body|::MAX_BLOCKS
+        && block_count <= |scalar_body|::MAX_BLOCKS - first_block
+        && machine_param_base <= 64u64
         && machine_param_count <= 64u64 - machine_param_base
         && machine_op_base <= 64u64
         && machine_op_count <= 64u64 - machine_op_base
@@ -331,7 +396,18 @@ machine translate_scalar_ops(
                     let cmp_scalar_type: u8 = match op_kind == |scalar_body|::BOOLEAN_EQUAL {
                         true -> |abstract_ir|::SCALAR_TYPE_BOOL,
                         false ->
-                            lookup_machine_value_scalar_type(params, machine_param_base, machine_param_count, ops, machine_op_base, machine_op_count, op.left)
+                            lookup_machine_value_scalar_type(
+                                blocks_table,
+                                first_block,
+                                block_count,
+                                params,
+                                machine_param_base,
+                                machine_param_count,
+                                ops,
+                                machine_op_base,
+                                machine_op_count,
+                                op.left
+                            )
                     };
                     out_input.operations[dest_index] = |abstract_ir|::AdmittedOpInput {
                         operation_kind: admit_kind,
@@ -401,6 +477,9 @@ machine translate_scalar_ops(
                 true -> false,
                 false ->
                     translate_scalar_ops(
+                        blocks_table,
+                        first_block,
+                        block_count,
                         params,
                         machine_param_base,
                         machine_param_count,
@@ -540,6 +619,9 @@ machine translate_blocks(
                 false -> {
                     let op_start: u64 = machine_op_base + local_op_start;
                     let ops_ok: bool = translate_scalar_ops(
+                        blocks_table,
+                        first_block,
+                        block_count,
                         params,
                         machine_param_base,
                         machine_param_count,
