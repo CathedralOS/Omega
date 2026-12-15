@@ -631,7 +631,7 @@ boundary ancestors and checks each package crossing independently.
 
 The ground Build evaluator records an executed
 `Optimizations::enable(@mutable builder.optimizations, Optimization::Case)`
-against the current BuildPlan. Its 60 selection tags and writable counter
+against the current BuildPlan. Its 69 selection tags and writable counter
 operation are checked against the toolchain's installed Build prelude. Each
 activation starts with empty selections. An uncalled helper contributes none,
 and enabling a case twice refuses the activation. The deployment keeps the
