@@ -316,5 +316,36 @@ public machine test_source_imports_callbacks()
     cb_disagree.callbacks[2] = cb_disagree.callbacks[0];
     cb_disagree.callbacks[2].registrar_context_hash = 99;
     cb_disagree.callback_count = 3;
-    require_true(|si|::derive_source_evaluated_mechanisms(@cb_disagree).status == |si|::SI_ERR_IMPORT_CALLBACK_MISMATCH);
+    let r_disagree: |si|::SourceImportsResult = |si|::derive_source_evaluated_mechanisms(@cb_disagree);
+    require_true(r_disagree.status == |si|::SI_ERR_IMPORT_CALLBACK_MISMATCH && r_disagree.mechanism_count == 0 && r_disagree.darwin_clock_count == 0);
+
+    // 5. Over-capacity input counts and unknown op/binding kinds fail closed instead of clamping.
+    mutable over_bounds: |si|::SourceImportsInput = make_valid_source_imports_input();
+    over_bounds.boundary_count = 17;
+    require_true(|si|::derive_source_evaluated_mechanisms(@over_bounds).status == |si|::SI_ERR_CAPACITY);
+
+    mutable over_ops: |si|::SourceImportsInput = make_valid_source_imports_input();
+    over_ops.op_count = 33;
+    require_true(|si|::derive_source_evaluated_mechanisms(@over_ops).status == |si|::SI_ERR_CAPACITY);
+
+    mutable bad_op_kind: |si|::SourceImportsInput = make_valid_source_imports_input();
+    bad_op_kind.ops[3].kind = 99;
+    require_true(|si|::derive_source_evaluated_mechanisms(@bad_op_kind).status == |si|::SI_ERR_INVALID_INPUT);
+
+    mutable bad_bind_kind: |si|::SourceImportsInput = make_valid_source_imports_input();
+    bad_bind_kind.plan_rows[2].binding_kind = 99;
+    require_true(|si|::derive_source_evaluated_mechanisms(@bad_bind_kind).status == |si|::SI_ERR_INVALID_INPUT);
+
+    // 6. More than 8 callbacks attached to one demanded boundary fails closed with SI_ERR_CAPACITY.
+    mutable many_cbs: |si|::SourceImportsInput = make_valid_source_imports_input();
+    many_cbs.callbacks[1] = many_cbs.callbacks[0];
+    many_cbs.callbacks[2] = many_cbs.callbacks[0];
+    many_cbs.callbacks[3] = many_cbs.callbacks[0];
+    many_cbs.callbacks[4] = many_cbs.callbacks[0];
+    many_cbs.callbacks[5] = many_cbs.callbacks[0];
+    many_cbs.callbacks[6] = many_cbs.callbacks[0];
+    many_cbs.callbacks[7] = many_cbs.callbacks[0];
+    many_cbs.callbacks[8] = many_cbs.callbacks[0];
+    many_cbs.callback_count = 9;
+    require_true(|si|::derive_source_evaluated_mechanisms(@many_cbs).status == |si|::SI_ERR_CAPACITY);
 }

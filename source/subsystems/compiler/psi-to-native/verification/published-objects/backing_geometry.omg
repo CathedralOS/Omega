@@ -152,25 +152,67 @@ public machine source_operation_position(
 }
 
 // Mirrors `backing_geometry.rs::SourceOperationIndex::lookup` over `rows` sorted
-// non-decreasingly by `psi_operation` (with `has_psi_operation == true`).
+// non-decreasingly by `psi_operation`; falls back to linear scan if unsorted and
+// inspects the full equal-`psi_operation` cluster so `has_psi_operation == false`
+// rows cannot hide valid or duplicate entries.
 public machine source_operation_position_sorted(
     sorted_rows: @[SourceOpRow],
     operation: u64
 ) -> SourceOpPositionResult {
-    let start: u64 = lower_bound(sorted_rows, operation, 0u64, sorted_rows.length, sorted_rows.length);
-    transition start < sorted_rows.length && sorted_rows[start].has_psi_operation && sorted_rows[start].psi_operation == operation {
+    match sorted_rows.length <= 1u64 || is_sorted_ops(sorted_rows, 1u64) {
+        false -> source_operation_position(sorted_rows, operation),
         true -> {
-            let next_index: u64 = start + 1u64;
-            transition next_index < sorted_rows.length && sorted_rows[next_index].has_psi_operation && sorted_rows[next_index].psi_operation == operation {
-                true -> SourceOpPositionResult { status: POS_DUPLICATE, block_id: 0u32, ordinal: 0u32 },
-                _ -> SourceOpPositionResult {
-                        status: POS_OK,
-                        block_id: sorted_rows[start].block_id,
-                        ordinal: sorted_rows[start].ordinal
-                    }
-            }
-        },
-        _ -> SourceOpPositionResult { status: POS_MISSING, block_id: 0u32, ordinal: 0u32 }
+            let start: u64 = lower_bound(sorted_rows, operation, 0u64, sorted_rows.length, sorted_rows.length);
+            scan_cluster(sorted_rows, operation, start, false, 0u32, 0u32)
+        }
+    }
+
+    machine is_sorted_ops(
+        rows: @[SourceOpRow],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length {
+            true ->
+                match idx > 0u64 && rows[idx - 1u64].psi_operation > rows[idx].psi_operation {
+                    true -> false,
+                    _ -> is_sorted_ops(rows, idx + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine scan_cluster(
+        rows: @[SourceOpRow],
+        target_op: u64,
+        idx: u64,
+        found: bool,
+        found_block: u32,
+        found_ord: u32
+    ) -> SourceOpPositionResult
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        transition idx < rows.length && rows[idx].psi_operation == target_op {
+            true -> {
+                let r: SourceOpRow = rows[idx];
+                match r.has_psi_operation {
+                    true ->
+                        match found {
+                            true -> SourceOpPositionResult { status: POS_DUPLICATE, block_id: 0u32, ordinal: 0u32 },
+                            _ -> scan_cluster(rows, target_op, idx + 1u64, true, r.block_id, r.ordinal)
+                        },
+                    _ -> scan_cluster(rows, target_op, idx + 1u64, found, found_block, found_ord)
+                }
+            },
+            _ ->
+                match found {
+                    true -> SourceOpPositionResult { status: POS_OK, block_id: found_block, ordinal: found_ord },
+                    _ -> SourceOpPositionResult { status: POS_MISSING, block_id: 0u32, ordinal: 0u32 }
+                }
+        }
     }
 
     machine lower_bound(
@@ -271,29 +313,52 @@ public machine verify_resident_backing(
     }
 }
 
-// Mirrors sorted `BackingGeometry` resident lookup (`O(log N)` lower-bound with duplicate check).
+// Mirrors sorted `BackingGeometry` resident lookup (`O(log N)` lower-bound with duplicate check;
+// falls back to linear scan when `sorted_plans` is unsorted).
 public machine verify_resident_backing_sorted(
     sorted_plans: @[ResidentPlanRow],
     resident_carrier: u32,
     resident_schema: u32,
     resident_commitment: u64
 ) -> u8 {
-    let start: u64 = lower_bound(sorted_plans, resident_carrier, 0u64, sorted_plans.length, sorted_plans.length);
-    transition start < sorted_plans.length && sorted_plans[start].carrier == resident_carrier {
+    match sorted_plans.length <= 1u64 || is_sorted_plans(sorted_plans, 1u64) {
+        false -> verify_resident_backing(sorted_plans, resident_carrier, resident_schema, resident_commitment),
         true -> {
-            let next_index: u64 = start + 1u64;
-            transition next_index < sorted_plans.length && sorted_plans[next_index].carrier == resident_carrier {
-                true -> BG_ERR_RESIDENT_NOT_UNIQUE,
-                _ -> {
-                    let plan: ResidentPlanRow = sorted_plans[start];
-                    match plan.schema_id == resident_schema && plan.placement_commitment == resident_commitment {
-                        true -> BG_OK,
-                        _ -> BG_ERR_RESIDENT_MISMATCH
+            let start: u64 = lower_bound(sorted_plans, resident_carrier, 0u64, sorted_plans.length, sorted_plans.length);
+            transition start < sorted_plans.length && sorted_plans[start].carrier == resident_carrier {
+                true -> {
+                    let next_index: u64 = start + 1u64;
+                    transition next_index < sorted_plans.length && sorted_plans[next_index].carrier == resident_carrier {
+                        true -> BG_ERR_RESIDENT_NOT_UNIQUE,
+                        _ -> {
+                            let plan: ResidentPlanRow = sorted_plans[start];
+                            match plan.schema_id == resident_schema && plan.placement_commitment == resident_commitment {
+                                true -> BG_OK,
+                                _ -> BG_ERR_RESIDENT_MISMATCH
+                            }
+                        }
                     }
-                }
+                },
+                _ -> BG_ERR_RESIDENT_NOT_UNIQUE
             }
-        },
-        _ -> BG_ERR_RESIDENT_NOT_UNIQUE
+        }
+    }
+
+    machine is_sorted_plans(
+        plans: @[ResidentPlanRow],
+        idx: u64
+    ) -> bool
+        requires idx <= plans.length
+        terminates by plans.length - idx
+    {
+        transition idx < plans.length {
+            true ->
+                match idx > 0u64 && plans[idx - 1u64].carrier > plans[idx].carrier {
+                    true -> false,
+                    _ -> is_sorted_plans(plans, idx + 1u64)
+                },
+            _ -> true
+        }
     }
 
     machine lower_bound(
