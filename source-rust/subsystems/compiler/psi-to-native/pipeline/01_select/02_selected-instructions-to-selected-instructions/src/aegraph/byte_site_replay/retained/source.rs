@@ -60,10 +60,14 @@ pub(super) fn check_site(
 ) {
     use semantic_vocabulary::InvocationSite;
     use terminal_psi::execution::callable_reach::CallableInvocationTarget;
+    let (block, offset) = invocation.position;
+    let offset = offset as usize;
+    let block = machine.block(&block).expect("missing Psi call block");
     let values: &[ValueId] = match site {
         InvocationSite::Operation(id) => {
             assert_eq!(invocation.operation, Some(id));
-            let operation = machine.operation(id).expect("missing Psi call");
+            let operation = block.operations.get(offset).expect("missing Psi call");
+            assert_eq!(operation.id, id, "wrong Psi call position");
             assert!(
                 operation.suspension_crossing.is_none(),
                 "unverified suspension crossing"
@@ -89,27 +93,43 @@ pub(super) fn check_site(
         }
         InvocationSite::ExternalCompletion(edge) => {
             assert!(invocation.operation.is_none());
-            machine
-                .blocks
-                .iter()
-                .find_map(|block| {
-                    if let terminal_psi::Terminator::ExternalCompletion {
-                        edge: owner,
-                        boundary,
-                        arguments,
-                        ..
-                    } = &block.terminator
-                        && *owner == edge
-                    {
-                        assert_eq!(invocation.boundary, Some(*boundary));
-                        Some(arguments.as_slice())
-                    } else {
-                        None
-                    }
-                })
-                .expect("missing Psi completion")
+            assert_eq!(offset, block.operations.len());
+            let terminal_psi::Terminator::ExternalCompletion {
+                edge: owner,
+                boundary,
+                arguments,
+                ..
+            } = &block.terminator
+            else {
+                panic!("missing Psi completion")
+            };
+            assert_eq!(edge, *owner);
+            assert_eq!(invocation.boundary, Some(*boundary));
+            assert_eq!(invocation.target, CallableInvocationTarget::Opaque);
+            arguments
         }
-        _ => panic!("unsupported call site"),
+        InvocationSite::InvokeNoNormal(edge) => {
+            assert!(invocation.operation.is_none() && invocation.boundary.is_none());
+            assert_eq!(offset, block.operations.len());
+            let terminal_psi::Terminator::InvokeNoNormal {
+                edge: owner,
+                callee,
+                arguments,
+                ..
+            } = &block.terminator
+            else {
+                panic!("missing nonreturning Psi call")
+            };
+            assert_eq!(edge, *owner);
+            assert_eq!(
+                invocation.target,
+                CallableInvocationTarget::Machine(*callee)
+            );
+            arguments
+        }
+        InvocationSite::Cleanup { .. } => {
+            panic!("unsupported call site")
+        }
     };
     assert_eq!(
         values, invocation.scalar_arguments,
@@ -131,7 +151,8 @@ fn definition(machine: &TerminalMachine, value: ValueId) -> Option<&OperationKin
 
 // Walk backwards from the authored value. A block parameter may be
 // replaced only if every incoming edge supplies the same representative.
-// A cycle or a missing edge yields no evidence.
+// A self transfer preserves the incoming value. Require an independent
+// initializer and reject other cycles.
 pub(super) fn equivalent(
     machine: &TerminalMachine,
     original: ValueId,
@@ -184,17 +205,15 @@ pub(super) fn equivalent(
                 if block.id == machine.entry {
                     return false;
                 }
-                let mut incoming = machine
+                let incoming = machine
                     .blocks
                     .iter()
-                    .flat_map(|prior| prior.terminator.scalar_arguments_to(block.id));
-                let Some(&first) = incoming.next().and_then(|edge| edge.get(slot)) else {
+                    .flat_map(|prior| prior.terminator.scalar_arguments_to(block.id))
+                    .map(|edge| edge.get(slot).copied());
+                let Some(source) = invariant_input(value, incoming) else {
                     return false;
                 };
-                if !incoming.all(|edge| edge.get(slot) == Some(&first)) {
-                    return false;
-                }
-                pending.push(first);
+                pending.push(source);
             }
             _ => return false,
         }
@@ -202,10 +221,64 @@ pub(super) fn equivalent(
     true
 }
 
+fn invariant_input(
+    value: ValueId,
+    incoming: impl Iterator<Item = Option<ValueId>>,
+) -> Option<ValueId> {
+    let mut representative = None;
+    for argument in incoming {
+        let argument = argument?;
+        if argument == value {
+            continue;
+        }
+        if representative.is_some_and(|prior| prior != argument) {
+            return None;
+        }
+        representative = Some(argument);
+    }
+    representative
+}
+
 pub(super) fn explain(machine: &TerminalMachine, value: ValueId) -> String {
+    let incoming = machine
+        .blocks
+        .iter()
+        .filter_map(|block| {
+            let slot = block.parameters.iter().position(|row| row.id == value)?;
+            Some((
+                block.id,
+                machine
+                    .blocks
+                    .iter()
+                    .flat_map(|prior| prior.terminator.scalar_arguments_to(block.id))
+                    .map(|args| args.get(slot))
+                    .collect::<Vec<_>>(),
+            ))
+        })
+        .collect::<Vec<_>>();
     format!(
-        "{value:?} {:?} {:?}",
+        "{value:?} {incoming:?} {:?} {:?}",
         machine.scalar_values().find(|row| row.id == value),
         definition(machine, value)
     )
+}
+
+#[test]
+fn a_loop_argument_needs_an_initializer_and_every_back_edge() {
+    let parameter = ValueId::new(4).unwrap();
+    let initial = Some(ValueId::new(2).unwrap());
+    let other = Some(ValueId::new(3).unwrap());
+    let carry = Some(parameter);
+    assert_eq!(
+        invariant_input(parameter, [carry, initial, carry, initial].into_iter()),
+        initial
+    );
+    for invalid in [
+        vec![],
+        vec![carry],
+        vec![initial, None],
+        vec![initial, carry, other],
+    ] {
+        assert_eq!(invariant_input(parameter, invalid.into_iter()), None);
+    }
 }

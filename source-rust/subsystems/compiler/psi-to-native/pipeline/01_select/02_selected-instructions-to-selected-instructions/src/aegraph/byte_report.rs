@@ -114,6 +114,18 @@ impl Report {
         }
     }
 
+    // A bounded qualification has its own denominator. The large-corpus
+    // gate below remains independent and still requires a million keys.
+    pub(super) fn require_minima(&self, scope: &str, uncaptured: usize) {
+        assert_eq!(uncaptured, 0, "{scope} missing graphs");
+        for totals in [&self.unique, &self.visits] {
+            assert_ne!(totals.captured, 0, "{scope} empty inventory");
+            assert_eq!(totals.solved, totals.captured, "{scope} unproved minimum");
+            assert_eq!(totals.optimal, totals.solved, "{scope} suboptimal choice");
+            assert_eq!(totals.excess, 0, "{scope} excess bytes");
+        }
+    }
+
     pub(super) fn finish(&self, arch: &str, uncaptured: usize, enforce: bool) {
         // Without structural keys, assume each missed region was distinct.
         self.unique.print(arch, "unique_worst", uncaptured);
@@ -192,6 +204,25 @@ fn exact_gate_boundaries_include_uncaptured_regions() {
     totals.optimal += 1;
     totals.minimum -= 1;
     assert!(!totals.passes(0));
+}
+
+#[test]
+fn bounded_minima_refuse_missing_and_suboptimal_observations() {
+    let fails = |report: &Report, missing| {
+        std::panic::catch_unwind(|| report.require_minima("region", missing)).is_err()
+    };
+    let mut report = Report::default();
+    assert!(fails(&report, 0));
+    for totals in [&mut report.unique, &mut report.visits] {
+        totals.captured = 1;
+        totals.score(4, 4);
+    }
+    report.require_minima("region", 0);
+    assert!(fails(&report, 1));
+    report.visits.captured += 1;
+    assert!(fails(&report, 0));
+    report.visits.score(4, 5);
+    assert!(fails(&report, 0));
 }
 
 #[test]

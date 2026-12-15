@@ -728,6 +728,10 @@ impl Corpus {
         report.finish(&format!("proposal {arch}"), self.uncaptured, enforce);
         regions.finish(&format!("relaxed {arch}"), self.uncaptured, false);
         certified.finish(&format!("region {arch}"), self.uncaptured, enforce);
+        if std::env::var_os("OMEGA_DAG_REQUIRE_MINIMA").is_some_and(|value| value == "1") {
+            report.require_minima(&format!("proposal {arch}"), self.uncaptured);
+            certified.require_minima(&format!("region {arch}"), self.uncaptured);
+        }
         nontrivial
     }
 }

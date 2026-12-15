@@ -358,6 +358,12 @@ separately and fail the final identity check even if their words match.
 This comparison alone cannot establish the identity of equal-valued
 operands, a proof transfer or the sign of an immediate spelling.
 
+Set `OMEGA_DAG_REQUIRE_MINIMA=1` for a bounded replay. Both proposal
+and certified region reports must cover a nonempty population with zero
+uncaptured graphs, unsolved graphs, suboptimal choices or excess bytes.
+This applies to every observed architecture and both weightings. The
+million-key requirement of `OMEGA_DAG_ENFORCE` remains independent.
+
 Set `OMEGA_DAG_REQUIRE_SHIFTS=1` to require a nonempty x86 shift
 inventory and fail if the catalog audit skips even one observed shift.
 This checks the captured shift family only.
@@ -380,12 +386,19 @@ The verifier decodes the captured Psi and compares its program fingerprint
 with the execution record. It checks scalar call arguments against the
 original operation or completion edge. For a single execution root, each sealed caller and site must appear once
 in each selected snapshot. Check ordered scalar values, formal types,
-placements and the complete direct forwarding table. Check ARM64 and
+placements and the complete direct forwarding table. Trace changed scalar
+IDs through same-type representation views without landing obligations,
+equal typed constants, or block parameters with one non-self input value
+across every incoming edge. A self transfer alone cannot establish a value. Check ARM64 and
 System V x86-64 register inputs at visits and publication. A provider call
 also needs the boundary and candidate from its `DAGPROVIDER1` declaration.
 A normalized foreign call needs a `DAGFOREIGN1` contract and the corresponding
 opcode, operation and scalar register producers. The retained line counts
 each site once, including boundary resolutions of opaque execution edges.
+
+The Omega bridge checks typed site, target, provider and ordered value
+rows with positive and mutated inputs. Raw trace decoding, substitution
+proofs and the full snapshot comparison here run in Rust.
 
 The check rejects inline paths, additional roots, indirect targets,
 unverified suspension crossings and scalar arguments outside its register model.
