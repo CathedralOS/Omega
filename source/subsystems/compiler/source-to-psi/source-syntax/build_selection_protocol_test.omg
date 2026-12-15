@@ -74,9 +74,52 @@ machine verify(
     crashes? Trap
 {
     let bytes: @[u8] = "<build-prelude>public data Plan {} public data Entry {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine bind(a: u64) reaches none; machine bind_description(a: u64, e: Entry) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b }";
+    verify_protocol(entry, installed, operation, error, bytes);
+}
+
+public machine test_receiver_accepts_the_same_plan_with_an_elided_storage_lifetime()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "<build-prelude>public data Plan<'storage> { name: @'storage [u8]; } public data Other {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine bind(a: u64) reaches none; } public machine build_selection_receiver<'activation, 'storage>(b: @'activation mutable Plan<'storage>) -> @'activation mutable Plan<'storage> { b }";
+    verify_protocol("machine f(b: @mutable Plan) { Build::bind(b, Slot, main); }", true, "bind", 0, bytes);
+    verify_protocol("machine f<'a>(b: @mutable Plan<'a>) { Build::bind(b, Slot, main); }", true, "bind", 0, bytes);
+    verify_protocol(
+        "machine f(b: @mutable Plan) { forward(b); } machine forward<'a>(b: @mutable Plan<'a>) { Build::bind(b, Slot, main); }",
+        true,
+        "bind",
+        0,
+        bytes
+    );
+    verify_protocol("machine f(b: @Plan) { Build::bind(b, Slot, main); }", true, "", |types|::TYPE_REFUSAL_TYPE_MISMATCH, bytes);
+    verify_protocol("machine f(b: @mutable Other) { Build::bind(b, Slot, main); }", true, "", |types|::TYPE_REFUSAL_TYPE_MISMATCH, bytes);
+}
+
+public machine test_prepare_cannot_borrow_an_unrelated_plan()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "<build-prelude>public data Plan<'storage> { name: @'storage [u8]; } public data Other {} public boundary trait BuildBindingOperations { machine prepare(b: @Other) -> u64 reaches none; machine bind(a: u64) reaches none; } public machine build_selection_receiver<'activation, 'storage>(b: @'activation mutable Plan<'storage>) -> @'activation mutable Plan<'storage> { b }";
+    verify_protocol("machine f(b: @mutable Plan) { Build::bind(b, Slot, main); }", true, "", |types|::TYPE_REFUSAL_NOT_CALLABLE, bytes);
+}
+
+machine verify_protocol(
+    entry: @[u8],
+    installed: bool,
+    operation: @[u8],
+    error: u8,
+    bytes: @[u8]
+)
+    crashes? Trap
+{
     mutable main: |syntax|::ParsedText;
     mutable pages: [|batch|::ParsedSource; 1];
-    check(bytes.length > 15);
+    match bytes.length > 15 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     pages[0].file = file(1, 15, bytes.length - 15);
     pages[0].file.path = |custody|::TextSpan { start: 0, len: 15 };
     pages[0].file.origin = match installed {
