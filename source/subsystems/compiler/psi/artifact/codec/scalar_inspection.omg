@@ -377,6 +377,23 @@ public machine observation_profile(
     }
 }
 
+// A direct call owes CrashCoverage for each possible cause, even
+// if its caller contains no explicit crash or primitive. linked checks
+// the exact route mask against the callee and caller before admission.
+machine has_crashing_call(
+    operations: @[|scalar|::ScalarOperation],
+    first: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || first >= operations.length -> false,
+        |scalar|::direct_call(operations[first].kind) && operations[first].constant != 0 -> true,
+        _ -> has_crashing_call(operations, first + 1, remaining - 1)
+    }
+}
+
 machine bodies(
     bytes: @[u8],
     native_admission: bool,
@@ -423,6 +440,7 @@ machine bodies(
                         @mutable summary.blocks,
                         heads
                     );
+                    let crashing_call: bool = body.ok && has_crashing_call(operations, first_operation, body.operation_count);
                     transition {
                         !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
                             false,
@@ -431,8 +449,8 @@ machine bodies(
                         // Rust mints Trap coverage obligations at trapping operations
                         // as well as explicit exits. A declaration alone is insufficient.
                         // Older scalar writers omitted owners for crash sites.
-                        body.tail_count != 0 && !machine_row.owns_obligations -> false,
-                        machine_row.owns_obligations && body.tail_count == 0 && !body.has_crash_exit && !body.has_trapping_shift -> false,
+                        (body.tail_count != 0 || crashing_call) && !machine_row.owns_obligations -> false,
+                        machine_row.owns_obligations && body.tail_count == 0 && !body.has_crash_exit && !body.has_trapping_shift && !crashing_call -> false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
                                 id: machine_row.decl.machine,

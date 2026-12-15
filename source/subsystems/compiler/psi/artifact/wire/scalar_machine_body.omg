@@ -195,7 +195,8 @@ public data ScalarOperation [copy] {
     id: u64;
     result: ScalarValue;
     kind: u8;
-    // Literal bits for constants or the primitive tag for TrappingInteger.
+    // Literal bits, the TrappingInteger primitive, or the direct call's
+    // decoded Truth continuation mask (checked against the callee).
     constant: u64;
     callee: u64;
     argument_count: u64;
@@ -644,21 +645,75 @@ machine write_op_operands(
                 _ -> w0
             }
         },
-        direct_call(op.kind) -> write_target(out, offset, arguments, op.callee, op.argument_start, op.argument_count, op.kind == UNIT_CALL),
+        direct_call(op.kind) && op.constant <= 3 -> {
+            let prefix: |codec_bytes|::WriteResult = write_target(out, offset, arguments, op.callee, op.argument_start, op.argument_count);
+            write_call_tail(out, prefix, op.kind == UNIT_CALL, op.constant as u8)
+        },
         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     }
 }
 
-// Unit calls also carry structural arguments and claim transfers. All
-// lists beyond runtime scalars must be empty in this subset.
+public machine write_crash_routes(
+    out: @mutable [u8],
+    start: |codec_bytes|::WriteResult,
+    crash_mask: u8
+) -> |codec_bytes|::WriteResult {
+    transition {
+        !start.ok -> start,
+        (crash_mask & 252u8) != 0u8 -> |codec_bytes|::WriteResult { ok: false, next_pos: start.next_pos },
+        _ -> {
+            let has_trap: bool = (crash_mask & CRASH_MASK_TRAP) != 0u8;
+            let has_abort: bool = (crash_mask & CRASH_MASK_ABORT) != 0u8;
+            let count: u32 = (
+                match has_trap {
+                    true -> 1u32,
+                    _ -> 0u32
+                }
+            ) + (
+                match has_abort {
+                    true -> 1u32,
+                    _ -> 0u32
+                }
+            );
+            let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, start.next_pos, count);
+            let trap_bucket: [u8; 6] = [1u8, 1u8, 0u8, 0u8, 0u8, 0u8];
+            let w1: |codec_bytes|::WriteResult = match w0.ok && has_trap {
+                true -> |codec_bytes|::write_bytes(out, w0.next_pos, @trap_bucket[..]),
+                _ -> w0
+            };
+            let abort_bucket: [u8; 6] = [2u8, 1u8, 0u8, 0u8, 0u8, 0u8];
+            match w1.ok && has_abort {
+                true -> |codec_bytes|::write_bytes(out, w1.next_pos, @abort_bucket[..]),
+                _ -> w1
+            }
+        }
+    }
+}
+
+// Erasures, proofs and required obligations are empty. Unit calls
+// additionally carry structural arguments and claim transfers.
+public machine write_call_tail(
+    out: @mutable [u8],
+    prefix: |codec_bytes|::WriteResult,
+    unit_call: bool,
+    mask: u8
+) -> |codec_bytes|::WriteResult {
+    let empty: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let lists: |codec_bytes|::WriteResult = match {
+        !prefix.ok -> prefix,
+        unit_call -> |codec_bytes|::write_bytes(out, prefix.next_pos, @empty[..]),
+        _ -> |codec_bytes|::write_bytes(out, prefix.next_pos, @empty[0..12])
+    };
+    write_crash_routes(out, lists, mask)
+}
+
 machine write_target(
     out: @mutable [u8],
     offset: u64,
     arguments: @[u64],
     target: u64,
     start: u64,
-    count: u64,
-    unit_call: bool
+    count: u64
 ) -> |codec_bytes|::WriteResult {
     transition target == 0 || count > 4294967295 || start > arguments.length || count > arguments.length - start {
         true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
@@ -672,17 +727,7 @@ machine write_target(
                 true -> write_arguments(arguments, out, w1.next_pos, start, count, 0),
                 _ -> w1
             };
-            transition w2.ok {
-                true -> {
-                    let empty_lists: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-                    let lists: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, w2.next_pos, @empty_lists[..]);
-                    match lists.ok && unit_call {
-                        true -> |codec_bytes|::write_u64(out, lists.next_pos, 0),
-                        _ -> lists
-                    }
-                },
-                _ -> w2
-            }
+            w2
         }
     }
 }
@@ -817,7 +862,21 @@ machine write_successor(
         _ -> {
             let edge: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, successor.edge);
             transition edge.ok {
-                true -> write_target(out, edge.next_pos, arguments, successor.target, successor.argument_start, successor.argument_count, false),
+                true -> {
+                    let prefix: |codec_bytes|::WriteResult = write_target(
+                        out,
+                        edge.next_pos,
+                        arguments,
+                        successor.target,
+                        successor.argument_start,
+                        successor.argument_count
+                    );
+                    let lists: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                    match prefix.ok {
+                        true -> |codec_bytes|::write_bytes(out, prefix.next_pos, @lists[..]),
+                        _ -> prefix
+                    }
+                },
                 _ -> edge
             }
         }
@@ -1131,10 +1190,17 @@ machine operands(
             }
         },
         direct_call(op.kind) && site.operation == op.id && site.callee != 0 -> {
-            let target: DecodedTarget = read_target(bytes, pos, arguments, op.argument_start, op.kind == UNIT_CALL, 0);
+            let target: DecodedTarget = read_target(bytes, pos, arguments, op.argument_start);
             op.callee = target.id;
             op.argument_count = target.count;
-            target.id == site.callee
+            transition {
+                target.id != site.callee || !empty_lists(bytes, pos, 3) || (op.kind == UNIT_CALL && !empty_lists(bytes, pos, 2)) -> false,
+                _ -> {
+                    let mask: u8 = read_crash_routes_mask(bytes, pos);
+                    op.constant = mask as u64;
+                    mask != 255u8
+                }
+            }
         },
         _ -> false
     }
@@ -1149,9 +1215,7 @@ machine read_target(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     arguments: @mutable [u64],
-    start: u64,
-    unit_call: bool,
-    discard: u64
+    start: u64
 ) -> DecodedTarget {
     let target: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     let length: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
@@ -1162,7 +1226,7 @@ machine read_target(
             arguments,
             start,
             count
-        ) && empty_lists(bytes, pos, 3) && read_cleanup(bytes, pos, discard) && (!unit_call || empty_lists(bytes, pos, 2)) {
+        ) {
         true -> DecodedTarget { id: target.value, count: count },
         _ -> DecodedTarget { id: 0, count: 0 }
     }
@@ -1188,8 +1252,9 @@ machine read_successor(
 ) -> ScalarSuccessor {
     let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     let start: u64 = body.argument_end;
-    let target: DecodedTarget = read_target(bytes, pos, arguments, start, false, discard);
-    transition edge.ok && edge.value != 0 && target.id != 0 && start <= arguments.length && target.count <= arguments.length - start {
+    let target: DecodedTarget = read_target(bytes, pos, arguments, start);
+    transition edge.ok && edge.value != 0 && target.id != 0 && empty_lists(bytes, pos, 3) && read_cleanup(bytes, pos, discard) && start <= arguments.length
+            && target.count <= arguments.length - start {
         true -> {
             body.argument_end = start + target.count;
             ScalarSuccessor {
@@ -2935,6 +3000,7 @@ public machine call_at(
         op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
         recursive && !forwards_result(table.rows[block], ops[op_index], op_index) -> false,
+        ops[op_index].constant != (callee.crash_mask as u64) -> false,
         !direct_call(ops[op_index].kind) || (ops[op_index].kind == UNIT_CALL) != (callee.result.id == 0) || !same_type(ops[op_index].result.scalar_type, callee.result.scalar_type) ->
             false,
         ops[op_index].argument_count != callee.parameter_count || ops[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - ops[op_index].argument_start ->
