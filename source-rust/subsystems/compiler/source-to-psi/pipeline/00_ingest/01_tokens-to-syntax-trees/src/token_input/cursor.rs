@@ -764,8 +764,9 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         }
     }
 
-    /// Locate the end of the first `::<...>`. Direct calls belong to the postfix parser.
-    pub(crate) fn after_uninvoked_application(self) -> Option<Self> {
+    /// Stop before an application or other suffix without storing the path
+    /// or recording a file qualifier on behalf of the eventual parser.
+    pub(crate) fn after_static_path(self) -> Option<Self> {
         let mut cursor = self.after_optional_file_qualifier().ok()?;
         loop {
             if !cursor.at_name_like() {
@@ -773,10 +774,15 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             }
             cursor = cursor.advanced_range(cursor.start + 1, cursor.end);
             if !cursor.at_path_member() {
-                break;
+                return Some(cursor);
             }
             cursor = cursor.take_path_separator().ok()?;
         }
+    }
+
+    /// Locate the end of the first `::<...>`. Direct calls belong to the postfix parser.
+    pub(crate) fn after_uninvoked_application(self) -> Option<Self> {
+        let cursor = self.after_static_path()?;
         if !cursor.at_expression_arguments() {
             return None;
         }

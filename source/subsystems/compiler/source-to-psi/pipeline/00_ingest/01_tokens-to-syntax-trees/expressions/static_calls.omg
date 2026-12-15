@@ -67,33 +67,54 @@ public machine try_applied_requirement_head(
     cursor: |input|::ParserCursor,
     generation: u32
 ) -> RequirementHead {
-    transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
-        |input|::FileQualifierResult::Expected { .. } -> RequirementHead::Absent,
-        |input|::FileQualifierResult::Taken { rest,.. } -> receiver_path(stream, rest, generation, |tokens|::COMPACT_MAX_TOKENS)
+    transition after_static_path(stream, cursor, generation) {
+        PathEnd::Invalid -> RequirementHead::Absent,
+        PathEnd::Found { rest as separator,.. } -> {
+            transition at_expression_arguments(stream, separator) {
+                false -> RequirementHead::Absent,
+                true -> {
+                    transition |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, separator)) {
+                        |input|::StaticArgumentEnd::Closed { closing, rest } ->
+                            called_member(stream, rest, generation, separator.pos, closing +| 1, closing +| 1, |tokens|::COMPACT_MAX_TOKENS),
+                        _ -> RequirementHead::Absent
+                    }
+                }
+            }
+        }
     }
 }
 
-machine receiver_path(
+data PathEnd [copy] {
+    case Invalid;
+    case Found(rest: |input|::ParserCursor, single_member: bool);
+}
+
+// token_input/cursor.rs::after_static_path. The parser that owns the
+// operand records its qualifier and stores the members.
+machine after_static_path(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
-    generation: u32,
-    remaining: u64
-) -> RequirementHead
-    terminates by remaining
-{
-    let separator: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    transition {
-        !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, cursor)) -> RequirementHead::Absent,
-        remaining > 0 && |input|::at_path_member(stream, separator) ->
-            receiver_path(stream, |input|::cursor_advance(stream, separator), generation, remaining - 1),
-        at_expression_arguments(stream, separator) -> {
-            transition |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, separator)) {
-                |input|::StaticArgumentEnd::Closed { closing, rest } ->
-                    called_member(stream, rest, generation, separator.pos, closing +| 1, closing +| 1, remaining),
-                _ -> RequirementHead::Absent
-            }
-        },
-        _ -> RequirementHead::Absent
+    generation: u32
+) -> PathEnd {
+    transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
+        |input|::FileQualifierResult::Expected { .. } -> PathEnd::Invalid,
+        |input|::FileQualifierResult::Taken { rest,.. } -> after_members(stream, rest, true, |tokens|::COMPACT_MAX_TOKENS)
+    }
+
+    machine after_members(
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        single_member: bool,
+        remaining: u64
+    ) -> PathEnd
+        terminates by remaining
+    {
+        let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+        transition {
+            !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, cursor)) -> PathEnd::Invalid,
+            remaining > 0 && |input|::at_path_member(stream, rest) -> after_members(stream, |input|::cursor_advance(stream, rest), false, remaining - 1),
+            _ -> PathEnd::Found { rest: rest, single_member: single_member }
+        }
     }
 }
 
@@ -390,15 +411,25 @@ data Route [copy] {
 machine path_route(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
-    taken: Taken
+    cursor: |input|::ParserCursor,
+    generation: u32
 ) -> Route {
-    transition taken {
-        Taken::Value { item, rest } -> {
+    transition after_static_path(stream, cursor, generation) {
+        PathEnd::Invalid -> Route::Value,
+        PathEnd::Found { rest, single_member } -> {
             let tail: u8 = |input|::cursor_code(stream, rest);
             transition {
-                tail == GREATER || tail == |input|::PUNCT_COMMA -> Route::Inline,
-                item in |values|::StaticMachineArgument::Name && tail == LESS -> Route::Inline,
-                item in |values|::StaticMachineArgument::Name && at_expression_arguments(stream, rest) -> {
+                tail == GREATER || tail == |input|::PUNCT_COMMA || tail == LESS -> Route::Inline,
+                single_member && tail == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT -> {
+                    // A complete evidence projection needs no path members.
+                    let member: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    let after: u8 = |input|::cursor_code(stream, |input|::cursor_advance(stream, member));
+                    match |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, member)) && (after == GREATER || after == |input|::PUNCT_COMMA) {
+                        true -> Route::Inline,
+                        false -> Route::Value
+                    }
+                },
+                at_expression_arguments(stream, rest) -> {
                     transition |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, rest)) {
                         |input|::StaticArgumentEnd::Closed { rest as after,.. } ->
                             match |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN {
@@ -408,14 +439,11 @@ machine path_route(
                         _ -> Route::Inline
                     }
                 },
-                item in |values|::StaticMachineArgument::Name && tail == |input|::PUNCT_LEFT_BRACKET -> Route::Type,
-                item in |values|::StaticMachineArgument::Name && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in") ->
-                    Route::Type,
+                tail == |input|::PUNCT_LEFT_BRACKET -> Route::Type,
+                |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in") -> Route::Type,
                 _ -> Route::Value
             }
-        },
-        Taken::Invalid -> Route::Value,
-        _ -> Route::Inline
+        }
     }
 }
 
@@ -621,22 +649,18 @@ machine read_argument(
                 false -> ArgumentStep::Stop { result: Result::Incomplete }
             }
         },
-        !can_suspend -> {
-            let taken: Taken = take_path_argument(source, stream, cursor, generation, table);
-            store_argument(stream, generation, table, pending, taken, list)
-        },
-        head != |input|::PUNCT_PIPE && !|tokens|::compact_is_identifier_for_parser(head) -> suspend_operand(list, cursor, Route::Value),
+        can_suspend && head != |input|::PUNCT_PIPE && !|tokens|::compact_is_identifier_for_parser(head) -> suspend_operand(list, cursor, Route::Value),
         _ -> {
-            let before: |values|::ExpressionCheckpoint = |values|::checkpoint(table);
-            let taken: Taken = take_path_argument(source, stream, cursor, generation, table);
-            let route: Route = path_route(source, stream, taken);
+            let route: Route = match can_suspend {
+                true -> path_route(source, stream, cursor, generation),
+                false -> Route::Inline
+            };
             transition route {
-                Route::Inline -> store_argument(stream, generation, table, pending, taken, list),
-                _ -> {
-                    // The provisional name may have recorded a file qualifier.
-                    |values|::rewind(table, before);
-                    suspend_operand(list, cursor, route)
-                }
+                Route::Inline -> {
+                    let taken: Taken = take_path_argument(source, stream, cursor, generation, table);
+                    store_argument(stream, generation, table, pending, taken, list)
+                },
+                _ -> suspend_operand(list, cursor, route)
             }
         }
     }

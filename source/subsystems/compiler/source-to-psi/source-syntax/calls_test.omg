@@ -825,6 +825,31 @@ public machine test_call_modifiers_require_a_call_and_rewind()
     check(|syntax|::parse_text("machine await_packet() { suspends suspends? wait() }", @mutable file) in |syntax|::ParseResult::Parse);
 }
 
+public machine test_static_paths_use_the_storage_of_their_final_operand()
+    satisfies CallTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "use wire.omg; machine write_frame() { encode::<|wire|::Frame::Packet /* gap */ in Ready, |wire|::Width + 1, witness.key, Header>() }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.imports[0].qualifiers.count == 2 && file.roots.tables.expressions.static_count == 4);
+    // Only encode, |wire|::Width and Header need expression path members.
+    check(file.roots.tables.expressions.path_count == 3);
+    check(file.roots.tables.type_references.count == 3 && file.roots.tables.type_references.constraint_count == 1);
+    check(file.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::Constrained);
+    check(file.roots.tables.type_references.nodes[2] in |types|::TypeReferenceNode::ConstExpression);
+    match file.roots.tables.expressions.static_arguments[0] {
+        |values|::StaticMachineArgument::TypeReference { type_reference } -> check(type_reference.arena_index == 2),
+        _ -> check(false)
+    };
+    match file.roots.tables.expressions.static_arguments[1] {
+        |values|::StaticMachineArgument::TypeReference { type_reference } -> check(type_reference.arena_index == 3),
+        _ -> check(false)
+    };
+    check(file.roots.tables.expressions.static_arguments[2] in |values|::StaticMachineArgument::EvidenceProjection);
+    check(file.roots.tables.expressions.static_arguments[3] in |values|::StaticMachineArgument::Name);
+}
+
 public machine test_call_retains_domain_and_reference_type_operands()
     satisfies CallTests::run
     crashes? Trap
