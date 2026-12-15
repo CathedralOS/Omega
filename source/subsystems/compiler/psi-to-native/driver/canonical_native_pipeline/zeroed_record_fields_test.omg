@@ -7,6 +7,7 @@ use {psi_artifact_wire}/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
 use psiart_to_canonical_native.omg as psiart_bridge;
+use zeroed_record_fields.omg as places;
 
 public data RecordFieldTestBufs {
     publish_input: |canonical_publish|::CanonicalPublishInput;
@@ -311,6 +312,52 @@ machine prepare_array(
         ..
     };
     bufs.publish_input.machine_count = 1;
+}
+
+public machine test_projected_read_uses_the_program_operation_limit(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    // Reuse the decoded establishment and read after earlier machines
+    // have consumed all but one operation in the output table.
+    prepare_array(bufs, |scalar_body|::unsigned_type(64));
+    require_ok(admit(bufs));
+    mutable locals: |places|::LocalFields;
+    let capacity: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
+    let start: u64 = capacity - 1;
+    let established: |places|::FieldStep = |places|::lower(
+        @bufs.bridge_workspace.arguments,
+        @mutable locals,
+        bufs.bridge_workspace.operations[0],
+        |abstract_ir|::SCALAR_TYPE_UNIT,
+        true,
+        start,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(established.ok && established.next_dest == start);
+    let last: |places|::FieldStep = |places|::lower(
+        @bufs.bridge_workspace.arguments,
+        @mutable locals,
+        bufs.bridge_workspace.operations[1],
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        start,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(last.ok && last.next_dest == capacity);
+    require_ok(bufs.bridge_workspace.input_program.operations[start].operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT && bufs.bridge_workspace.input_program.operations[start].result_value_id == 1);
+    let over: |places|::FieldStep = |places|::lower(
+        @bufs.bridge_workspace.arguments,
+        @mutable locals,
+        bufs.bridge_workspace.operations[1],
+        |abstract_ir|::SCALAR_TYPE_U64,
+        true,
+        capacity,
+        @mutable bufs.bridge_workspace.input_program
+    );
+    require_ok(!over.ok && over.next_dest == capacity);
 }
 
 public machine test_zeroed_array_projection_preserves_element_type(
