@@ -22,10 +22,9 @@ public const ARG_SOURCE_CONST_EXPR: u8 = 3u8;
 
 public data TypeRefEntry [copy] {
     kind: u8;
-    // For TY_NODE_CONSTRAINED: base_type handle index.
-    // For TY_NODE_CALLABLE: contract handle index.
-    // For TY_NODE_CONST_EXPR: expression handle index.
+    // One-based base type, contract or expression handle index.
     payload: u32;
+    contract_generation: u32;
 }
 
 public data RuntimeCallableContractHandle [copy] {
@@ -43,11 +42,6 @@ public data ContractEntry [copy] {
 public data ContractInsertResult [copy] {
     count: u64;
     ok: bool;
-}
-
-public data CallableContractResult [copy] {
-    found: bool;
-    contract: u32;
 }
 
 public data FamilyParamSpec [copy] {
@@ -162,17 +156,21 @@ machine peel_callable_loop(
     carrier: u32,
     checkpoint: u32,
     depth: u64
-) -> CallableContractResult
+) -> RuntimeCallableContractHandle
     requires depth <= nodes.length
     terminates by nodes.length - depth
 {
-    let position: u64 = carrier as u64;
-    transition depth < nodes.length && position < nodes.length {
-        false -> CallableContractResult { .. },
+    let handle: u64 = carrier as u64;
+    transition depth < nodes.length && handle > 0u64 && handle <= nodes.length {
+        false -> RuntimeCallableContractHandle { .. },
         true -> {
-            let node: TypeRefEntry = nodes[position];
+            let node: TypeRefEntry = nodes[handle - 1u64];
             match {
-                node.kind == TY_NODE_CALLABLE -> CallableContractResult { found: true, contract: node.payload },
+                node.kind == TY_NODE_CALLABLE && node.payload != 0u32 ->
+                    RuntimeCallableContractHandle {
+                        arena_index: node.payload,
+                        generation: node.contract_generation
+                    },
                 node.kind == TY_NODE_CONSTRAINED && node.payload != checkpoint -> {
                     let next_depth: u64 = depth + 1u64;
                     let next_checkpoint: u32 = match (next_depth & depth) == 0u64 {
@@ -181,7 +179,7 @@ machine peel_callable_loop(
                     };
                     peel_callable_loop(nodes, node.payload, next_checkpoint, next_depth)
                 },
-                _ -> CallableContractResult { .. }
+                _ -> RuntimeCallableContractHandle { .. }
             }
         }
     }
@@ -190,7 +188,7 @@ machine peel_callable_loop(
 public machine callable_contract_of(
     type_references: @[TypeRefEntry],
     carrier: u32
-) -> CallableContractResult {
+) -> RuntimeCallableContractHandle {
     peel_callable_loop(type_references, carrier, carrier, 0u64)
 }
 

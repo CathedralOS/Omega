@@ -30,7 +30,7 @@ machine fill_constrained_chain(
         true -> {
             nodes[position] = |ff|::TypeRefEntry {
                 kind: |ff|::TY_NODE_CONSTRAINED,
-                payload: (position + 1u64) as u32,
+                payload: (position + 2u64) as u32,
                 ..
             };
             fill_constrained_chain(nodes, position + 1u64)
@@ -45,12 +45,16 @@ public machine test_deep_callable_contract()
 {
     mutable nodes: [|ff|::TypeRefEntry; 41];
     fill_constrained_chain(@mutable nodes, 0u64);
-    nodes[40] = |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CALLABLE, payload: 42u32 };
-    let resolved: |ff|::CallableContractResult = |ff|::callable_contract_of(@nodes[..], 0u32);
-    assert_true(resolved.found && resolved.contract == 42u32);
-    assert_true(!|ff|::callable_contract_of(@nodes[..40], 0u32).found);
-    nodes[40] = |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 35u32 };
-    assert_true(!|ff|::callable_contract_of(@nodes[..], 0u32).found);
+    nodes[40] = |ff|::TypeRefEntry {
+        kind: |ff|::TY_NODE_CALLABLE,
+        payload: 7u32,
+        contract_generation: 3u32
+    };
+    let resolved: |ff|::RuntimeCallableContractHandle = |ff|::callable_contract_of(@nodes[..], 1u32);
+    assert_true(resolved.arena_index == 7u32 && resolved.generation == 3u32);
+    assert_true(|ff|::callable_contract_of(@nodes[..40], 1u32).arena_index == 0u32);
+    nodes[40] = |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 36u32, .. };
+    assert_true(|ff|::callable_contract_of(@nodes[..], 1u32).arena_index == 0u32);
 }
 
 public machine test_contract_table_tracks_sparse_indices_and_overwrites()
@@ -146,25 +150,34 @@ public machine test_contract_table_rejects_invalid_handles()
     assert_true(|ff|::contract_table_get(@slots[..], @entries[..], outside).contract.arena_index == 0u32);
 }
 
-public machine test_callable_peeling()
+public machine test_callable_contract_rejects_missing_handles_and_cycles()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
-    let type_refs: [|ff|::TypeRefEntry; 6] = [
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 1u32 },
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 2u32 },
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CALLABLE, payload: 42u32 },
-        // Cycle: 3 -> 4 -> 3
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 4u32 },
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 3u32 },
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_OTHER, payload: 0u32 }
+    let nodes: [|ff|::TypeRefEntry; 9] = [
+        |ff|::TypeRefEntry {
+            kind: |ff|::TY_NODE_CALLABLE,
+            payload: 42u32,
+            contract_generation: 7u32
+        },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 1u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 2u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 5u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 4u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_OTHER, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONSTRAINED, payload: 8u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CALLABLE, contract_generation: 9u32, .. }
     ];
-    let peeled: |ff|::CallableContractResult = |ff|::callable_contract_of(@type_refs[..], 0u32);
-    let cyclic: |ff|::CallableContractResult = |ff|::callable_contract_of(@type_refs[..], 3u32);
-    let non_call: |ff|::CallableContractResult = |ff|::callable_contract_of(@type_refs[..], 5u32);
-    assert_true(peeled.found && peeled.contract == 42u32);
-    assert_true(!cyclic.found);
-    assert_true(!non_call.found);
+    let contract: |ff|::RuntimeCallableContractHandle = |ff|::callable_contract_of(@nodes[..], 3u32);
+    assert_true(contract.arena_index == 42u32 && contract.generation == 7u32);
+    assert_true(|ff|::callable_contract_of(@nodes[..], 0u32).arena_index == 0u32);
+    assert_true(|ff|::callable_contract_of(@nodes[..], 4u32).arena_index == 0u32);
+    assert_true(|ff|::callable_contract_of(@nodes[..], 6u32).arena_index == 0u32);
+    assert_true(|ff|::callable_contract_of(@nodes[..], 7u32).arena_index == 0u32);
+    assert_true(|ff|::callable_contract_of(@nodes[..], 8u32).arena_index == 0u32);
+    let absent: |ff|::RuntimeCallableContractHandle = |ff|::callable_contract_of(@nodes[..], 9u32);
+    assert_true(absent.arena_index == 0u32 && absent.generation == 0u32);
 }
 
 public machine test_first_invalid_argument_precedes_a_later_const_refusal()
@@ -196,12 +209,13 @@ public machine test_first_invalid_argument_precedes_a_later_const_refusal()
         @mutable plans[..]
     );
     assert_true(refused.kind == |ff|::DISPATCH_ERR_INVALID_RUNTIME_ARG && refused.runtime_arg_count == 0u64);
+    let runtime_arguments: [|ff|::FamilyCallArg; 2] = [arguments[2], |ff|::FamilyCallArg { .. }];
     let invalid_tail: |ff|::DispatchClassification = |ff|::classify_call_arguments(
         @references[..],
         @parameters[..2],
         @roster[..],
         0u64,
-        @arguments[..2],
+        @runtime_arguments[..],
         @enclosing[..],
         @mutable plans[..]
     );
@@ -213,8 +227,8 @@ public machine test_runtime_argument_requires_a_nonzero_expression_handle()
     crashes? Trap
 {
     let references: [|ff|::TypeRefEntry; 2] = [
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 0u32 },
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32 }
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 0u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32, .. }
     ];
     let parameters: [|ff|::FamilyParamSpec; 1] = [|ff|::FamilyParamSpec { .. }];
     let arguments: [|ff|::FamilyCallArg; 3] = [
@@ -259,13 +273,79 @@ public machine test_runtime_argument_requires_a_nonzero_expression_handle()
     assert_true(plans[0].source_kind == |ff|::ARG_SOURCE_CONST_EXPR && plans[0].value_or_id == 77u64);
 }
 
+machine fill_roster_arguments(
+    arguments: @mutable [|ff|::FamilyCallArg; 18],
+    roster: @mutable [u64; 34],
+    position: u64
+)
+    requires position <= 17u64
+    terminates by 17u64 - position
+{
+    transition position < 17u64 {
+        false -> {},
+        true -> {
+            arguments[position] = |ff|::FamilyCallArg { has_static_value: true, static_value: position, .. };
+            roster[position] = position;
+            roster[17u64 + position] = position;
+            fill_roster_arguments(arguments, roster, position + 1u64)
+        }
+    }
+}
+
+public machine test_roster_lookup_uses_the_active_argument_slice()
+    satisfies Stage04FiniteFamiliesTests::run
+    crashes? Trap
+{
+    mutable parameters: [|ff|::FamilyParamSpec; 18];
+    mutable arguments: [|ff|::FamilyCallArg; 18];
+    mutable roster: [u64; 34];
+    mutable plans: [|ff|::RuntimeArgPlan; 17];
+    let references: [|ff|::TypeRefEntry; 0] = [];
+    let enclosing: [|ff|::EnclosingParameter; 0] = [];
+    fill_roster_arguments(@mutable arguments, @mutable roster, 0u64);
+    roster[16] = 99u64;
+    let selected: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..17],
+        @roster[..],
+        2u64,
+        @arguments[..17],
+        @enclosing[..],
+        @mutable plans[..0]
+    );
+    assert_true(selected.kind == |ff|::DISPATCH_STATIC_ROW && selected.row_index == 1u64);
+    let truncated: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..17],
+        @roster[..33],
+        2u64,
+        @arguments[..17],
+        @enclosing[..],
+        @mutable plans[..0]
+    );
+    assert_true(truncated.kind == |ff|::DISPATCH_ERR_NOT_IN_ROSTER);
+    arguments[16] = |ff|::FamilyCallArg { symbol_id: 88u32, .. };
+    let runtime: |ff|::DispatchClassification = |ff|::classify_call_arguments(
+        @references[..],
+        @parameters[..17],
+        @roster[..],
+        2u64,
+        @arguments[..17],
+        @enclosing[..],
+        @mutable plans[..]
+    );
+    assert_true(runtime.kind == |ff|::DISPATCH_RUNTIME_VALUES && runtime.runtime_arg_count == 17u64);
+    assert_true(plans[15].source_kind == |ff|::ARG_SOURCE_STATIC_LIT && plans[15].value_or_id == 15u64);
+    assert_true(plans[16].source_kind == |ff|::ARG_SOURCE_SYMBOL && plans[16].value_or_id == 88u64);
+}
+
 public machine test_classify_call_arguments_static_runtime_and_refusals()
     satisfies Stage04FiniteFamiliesTests::run
     crashes? Trap
 {
     let type_references: [|ff|::TypeRefEntry; 2] = [
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32 },
-        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_OTHER, payload: 0u32 }
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32, .. },
+        |ff|::TypeRefEntry { kind: |ff|::TY_NODE_OTHER, payload: 0u32, .. }
     ];
     let parameters: [|ff|::FamilyParamSpec; 2] = [
         |ff|::FamilyParamSpec { is_const: true, carrier_kind: 0u8 },
@@ -421,7 +501,7 @@ public machine test_call_rewrite_borrows_the_enclosing_parameters()
     crashes? Trap
 {
     // Static projection leaves the output untouched.
-    let type_references: [|ff|::TypeRefEntry; 1] = [|ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32 }];
+    let type_references: [|ff|::TypeRefEntry; 1] = [|ff|::TypeRefEntry { kind: |ff|::TY_NODE_CONST_EXPR, payload: 77u32,.. }];
     let parameters: [|ff|::FamilyParamSpec; 2] = [
         |ff|::FamilyParamSpec { is_const: true, carrier_kind: 0u8 },
         |ff|::FamilyParamSpec { is_const: false, carrier_kind: 0u8 }
