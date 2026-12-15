@@ -911,6 +911,49 @@ fn exact_rem_is_truncating_and_rejects_undefined_quotients() {
 }
 
 #[test]
+fn wide_bitwise_terms_use_only_the_carrier_bits() {
+    use bignum::BigInt;
+
+    let signed = IntegerType::new(IntegerSign::Signed, 130).unwrap();
+    let one = BigInt::from_u64(1);
+    let minimum = one.shl_bits(129).negate();
+    let maximum = minimum.negate().sub(&one);
+    let literal = |value: &BigInt| ScalarTerm::integer_literal(signed, value.clone()).unwrap();
+    let inverted = ScalarTerm::integer_bitwise_not(signed, literal(&minimum)).unwrap();
+    let all_bits =
+        ScalarTerm::integer_bitwise_xor(signed, inverted.clone(), literal(&minimum)).unwrap();
+    let isolated =
+        ScalarTerm::integer_bitwise_and(signed, all_bits.clone(), literal(&minimum)).unwrap();
+    let incremented =
+        ScalarTerm::integer_bitwise_or(signed, literal(&minimum), literal(&one)).unwrap();
+    let restored = ScalarTerm::integer_bitwise_not(signed, literal(&maximum)).unwrap();
+    assert_eq!(inverted.integer_big(), Some((signed, maximum.clone())));
+    assert_eq!(all_bits.integer_big(), Some((signed, one.negate())));
+    assert_eq!(isolated.integer_big(), Some((signed, minimum.clone())));
+    assert_eq!(incremented.integer_big(), Some((signed, maximum.negate())));
+    assert_eq!(restored.integer_big(), Some((signed, minimum)));
+
+    let unsigned = IntegerType::new(IntegerSign::Unsigned, 97).unwrap();
+    let literal = |value| ScalarTerm::integer_literal(unsigned, value).unwrap();
+    let zero = literal(BigInt::from_u64(0));
+    let low = literal(BigInt::from_u64(u64::MAX));
+    let maximum = one.shl_bits(97).sub(&one);
+    let high = maximum.sub(&BigInt::from_u64(u64::MAX));
+    let inverted = ScalarTerm::integer_bitwise_not(unsigned, zero.clone()).unwrap();
+    let upper = ScalarTerm::integer_bitwise_xor(unsigned, inverted.clone(), low.clone()).unwrap();
+    let joined = ScalarTerm::integer_bitwise_or(unsigned, upper.clone(), low.clone()).unwrap();
+    let disjoint =
+        ScalarTerm::integer_bitwise_and(unsigned, literal(high.clone()), low.clone()).unwrap();
+    assert_eq!(inverted.integer_big(), Some((unsigned, maximum.clone())));
+    assert_eq!(upper.integer_big(), Some((unsigned, high)));
+    assert_eq!(joined.integer_big(), Some((unsigned, maximum.clone())));
+    assert_eq!(disjoint.integer_big(), zero.integer_big());
+    let overflow = ScalarTerm::exact_integer_add(unsigned, literal(maximum), low).unwrap();
+    let masked = ScalarTerm::integer_bitwise_and(unsigned, overflow, zero).unwrap();
+    assert_eq!(masked.integer_big(), None);
+}
+
+#[test]
 fn wide_arithmetic_policies_respect_carrier_bounds() {
     use bignum::BigInt;
 
