@@ -1,6 +1,7 @@
 use prepare_syntax.omg as prep;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
@@ -9,6 +10,7 @@ use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {stage04_call_sites}/call_sites.omg;
 use {stage04_callable_binder}/callable_binder.omg;
@@ -85,6 +87,8 @@ public machine test_const_eval_arithmetic_and_chaining()
 {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
     let name_alpha: u32 = |rside|::intern_name(@mutable resolved.names, "A");
     let name_beta: u32 = |rside|::intern_name(@mutable resolved.names, "B");
     let sym_alpha: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_alpha, true, 0u32, 0u64, 1u64);
@@ -103,7 +107,7 @@ public machine test_const_eval_arithmetic_and_chaining()
             left: make_handle(1u64),
             operator: |exprs|::BinaryOperator::Multiply,
             right: make_handle(2u64),
-            policy: 0u8,
+            policy: |numeric|::ARITH_EXACT,
             negation: false
         }
     };
@@ -113,7 +117,7 @@ public machine test_const_eval_arithmetic_and_chaining()
             left: make_handle(3u64),
             operator: |exprs|::BinaryOperator::Add,
             right: make_handle(4u64),
-            policy: 0u8,
+            policy: |numeric|::ARITH_EXACT,
             negation: false
         }
     };
@@ -124,8 +128,8 @@ public machine test_const_eval_arithmetic_and_chaining()
 
     let const_alpha: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(0u64), .. };
     let const_beta: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(5u64), .. };
-    |prep|::prepare_const_declaration(@tables, @resolved, const_alpha, sym_alpha, @mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, const_beta, sym_beta, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, const_alpha, sym_alpha, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, const_beta, sym_beta, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(prepared.metrics.const_folded_count == 2u32);
 
@@ -139,6 +143,8 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
 {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
     let name_gamma: u32 = |rside|::intern_name(@mutable resolved.names, "C");
     let sym_gamma: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name_gamma, true, 0u32, 0u64, 1u64);
 
@@ -153,7 +159,7 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
             left: make_handle(0u64),
             operator: |exprs|::BinaryOperator::Divide,
             right: make_handle(1u64),
-            policy: 0u8,
+            policy: |numeric|::ARITH_EXACT,
             negation: false
         }
     };
@@ -165,7 +171,7 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
             left: make_handle(3u64),
             operator: |exprs|::BinaryOperator::Add,
             right: make_handle(4u64),
-            policy: 0u8,
+            policy: |numeric|::ARITH_EXACT,
             negation: false
         }
     };
@@ -176,7 +182,7 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
             left: make_handle(3u64),
             operator: |exprs|::BinaryOperator::Multiply,
             right: make_handle(6u64),
-            policy: 0u8,
+            policy: |numeric|::ARITH_EXACT,
             negation: false
         }
     };
@@ -186,7 +192,7 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
             left: make_handle(4u64),
             operator: |exprs|::BinaryOperator::Subtract,
             right: make_handle(0u64),
-            policy: 0u8,
+            policy: |numeric|::ARITH_EXACT,
             negation: false
         }
     };
@@ -194,19 +200,19 @@ public machine test_const_eval_refuses_div_by_zero_and_overflow()
 
     mutable prepared: |pside|::PreparedSyntaxSideTable;
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(2u64),.. }, sym_gamma, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(2u64),.. }, sym_gamma, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_DIV_BY_ZERO);
 
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, sym_gamma, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, sym_gamma, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(7u64),.. }, sym_gamma, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(7u64),.. }, sym_gamma, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(8u64),.. }, sym_gamma, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(8u64),.. }, sym_gamma, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_OVERFLOW);
 }
 
@@ -216,6 +222,8 @@ public machine test_const_eval_dependency_group_and_cycles()
 {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
     let name_first: u32 = |rside|::intern_name(@mutable resolved.names, "FIRST");
     let name_second: u32 = |rside|::intern_name(@mutable resolved.names, "SECOND");
     let name_self: u32 = |rside|::intern_name(@mutable resolved.names, "SELF_CYCLE");
@@ -236,7 +244,7 @@ public machine test_const_eval_dependency_group_and_cycles()
             left: make_handle(1u64),
             operator: |exprs|::BinaryOperator::Add,
             right: make_handle(2u64),
-            policy: 0u8,
+            policy: |numeric|::ARITH_EXACT,
             negation: false
         }
     };
@@ -248,7 +256,7 @@ public machine test_const_eval_dependency_group_and_cycles()
             left: make_handle(4u64),
             operator: |exprs|::BinaryOperator::Add,
             right: make_handle(2u64),
-            policy: 0u8,
+            policy: |numeric|::ARITH_EXACT,
             negation: false
         }
     };
@@ -260,7 +268,7 @@ public machine test_const_eval_dependency_group_and_cycles()
             left: make_handle(6u64),
             operator: |exprs|::BinaryOperator::Add,
             right: make_handle(2u64),
-            policy: 0u8,
+            policy: |numeric|::ARITH_EXACT,
             negation: false
         }
     };
@@ -278,13 +286,13 @@ public machine test_const_eval_dependency_group_and_cycles()
             const_symbol: sym_first
         }
     ];
-    |prep|::prepare_const_dependency_group(@tables, @resolved, @ordered_group[..], @mutable prepared);
+    |prep|::prepare_const_dependency_group(@tables, @resolved, @typed, @ordered_group[..], @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(|pside|::get_sym_const(@prepared, sym_second).u64_val == 42u64);
 
     // Negative twin 1: direct self-cycle fails closed with PREP_REFUSAL_CONST_CYCLE.
     |prep|::init_prepared_side_table(@mutable prepared);
-    |prep|::prepare_const_declaration(@tables, @resolved, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, sym_self, @mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, |decl|::ConstSyntax { initializer: make_handle(5u64),.. }, sym_self, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_CYCLE);
 
     // Negative twin 2: mutual cycle fails closed with PREP_REFUSAL_CONST_CYCLE.
@@ -299,7 +307,7 @@ public machine test_const_eval_dependency_group_and_cycles()
             const_symbol: sym_second
         }
     ];
-    |prep|::prepare_const_dependency_group(@tables, @resolved, @cyclic_group[..], @mutable prepared);
+    |prep|::prepare_const_dependency_group(@tables, @resolved, @typed, @cyclic_group[..], @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CONST_CYCLE);
 }
 
@@ -428,6 +436,8 @@ public machine test_call_site_binding_arity_and_runtime_merge()
 {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
     let target_name: u32 = |rside|::intern_name(@mutable resolved.names, "add_pair");
     let state_name: u32 = |rside|::intern_name(@mutable resolved.names, "entry");
     let caller_name: u32 = |rside|::intern_name(@mutable resolved.names, "caller");
@@ -502,7 +512,7 @@ public machine test_call_site_binding_arity_and_runtime_merge()
 
     // Positive: both direct machine call and state-entry call bind to `target_spec`.
     let good_caller: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 2u64), .. };
-    |prep|::prepare_machine_body(@tables, @resolved, good_caller, caller_sym, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, good_caller, caller_sym, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared));
     require_ok(prepared.call_spec_ids[3] == target_spec && prepared.call_spec_ids[5] == target_spec);
     require_ok(prepared.metrics.call_sites_bound_count == 2u32);
@@ -535,14 +545,14 @@ public machine test_call_site_binding_arity_and_runtime_merge()
 
     // Negative twin 1: wrong runtime argument count fails closed with PREP_REFUSAL_CALL_ARITY_MISMATCH.
     let bad_arity_caller: |machines|::Machine = |machines|::Machine { statements: make_span(2u64, 1u64), .. };
-    |prep|::prepare_machine_body(@tables, @resolved, bad_arity_caller, caller_sym, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, bad_arity_caller, caller_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH);
 
     // Negative twin 2: unresolved call target fails closed with PREP_REFUSAL_UNRESOLVED_CALL_TARGET.
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, target_decl, target_sym, 0u32, @mutable prepared);
     let unresolved_caller: |machines|::Machine = |machines|::Machine { statements: make_span(3u64, 1u64), .. };
-    |prep|::prepare_machine_body(@tables, @resolved, unresolved_caller, caller_sym, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, unresolved_caller, caller_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
 }
 
