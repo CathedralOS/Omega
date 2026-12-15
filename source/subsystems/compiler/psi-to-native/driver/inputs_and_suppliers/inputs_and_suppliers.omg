@@ -504,55 +504,52 @@ public machine verify_supplier_dag_closure(
                                                             true -> {
                                                                 result.status = SUPPLIER_VERIFY_ERR_MISSING_NODE;
                                                             },
-                                                            false -> {
-                                                                let node: SupplierNodeSpec = match node_index < nodes.length {
-                                                                    true -> nodes[node_index],
-                                                                    false ->
-                                                                        SupplierNodeSpec {
-                                                                            package_id: 0u64,
-                                                                            published_owner_id: 1u64,
-                                                                            dependency_count: 0u64,
-                                                                            dependency_ids: [0u64, 0u64, 0u64, 0u64]
-                                                                        }
-                                                                };
-                                                                match node.published_owner_id != frame.package_id {
-                                                                    true -> {
-                                                                        result.status = SUPPLIER_VERIFY_ERR_OWNER_MISMATCH;
+                                                            false ->
+                                                                match node_index < nodes.length {
+                                                                    false -> {
+                                                                        result.status = SUPPLIER_VERIFY_ERR_MISSING_NODE;
                                                                     },
-                                                                    false ->
-                                                                        match open_count >= MAX_SUPPLIERS || node.dependency_count > 4u64 || $stack_count_ref >= MAX_VISIT_STACK
-                                                                                || node.dependency_count >(MAX_VISIT_STACK - 1u64) - $stack_count_ref {
+                                                                    true -> {
+                                                                        let node: SupplierNodeSpec = nodes[node_index];
+                                                                        match node.published_owner_id != frame.package_id {
                                                                             true -> {
-                                                                                result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
+                                                                                result.status = SUPPLIER_VERIFY_ERR_OWNER_MISMATCH;
                                                                             },
-                                                                            false -> {
-                                                                                open_buf[open_count] = frame.package_id;
-                                                                                $open_count_ref = open_count + 1u64;
-                                                                                push_frame(
-                                                                                    SupplierVisitFrame { is_finish: true, package_id: frame.package_id },
-                                                                                    stack_buf,
-                                                                                    stack_count_ref
-                                                                                );
-                                                                                push_dependency_frames(
-                                                                                    @node.dependency_ids,
-                                                                                    node.dependency_count,
-                                                                                    0u64,
-                                                                                    stack_buf,
-                                                                                    stack_count_ref
-                                                                                );
-                                                                                step_dfs(
-                                                                                    nodes,
-                                                                                    stack_buf,
-                                                                                    stack_count_ref,
-                                                                                    open_buf,
-                                                                                    open_count_ref,
-                                                                                    result,
-                                                                                    remaining_steps - 1u64
-                                                                                )
-                                                                            }
+                                                                            false ->
+                                                                                match open_count >= MAX_SUPPLIERS || node.dependency_count > 4u64
+                                                                                        || $stack_count_ref >= MAX_VISIT_STACK || node.dependency_count >(MAX_VISIT_STACK - 1u64) - $stack_count_ref {
+                                                                                    true -> {
+                                                                                        result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
+                                                                                    },
+                                                                                    false -> {
+                                                                                        open_buf[open_count] = frame.package_id;
+                                                                                        $open_count_ref = open_count + 1u64;
+                                                                                        push_frame(
+                                                                                            SupplierVisitFrame { is_finish: true, package_id: frame.package_id },
+                                                                                            stack_buf,
+                                                                                            stack_count_ref
+                                                                                        );
+                                                                                        push_dependency_frames(
+                                                                                            @node.dependency_ids,
+                                                                                            node.dependency_count,
+                                                                                            0u64,
+                                                                                            stack_buf,
+                                                                                            stack_count_ref
+                                                                                        );
+                                                                                        step_dfs(
+                                                                                            nodes,
+                                                                                            stack_buf,
+                                                                                            stack_count_ref,
+                                                                                            open_buf,
+                                                                                            open_count_ref,
+                                                                                            result,
+                                                                                            remaining_steps - 1u64
+                                                                                        )
+                                                                                    }
+                                                                                }
                                                                         }
+                                                                    }
                                                                 }
-                                                            }
                                                         }
                                                     }
                                                 }

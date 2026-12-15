@@ -362,8 +362,9 @@ machine find_slot_conflict(
         false -> false,
         true -> {
             let other: ComponentProductRow = products[product_index];
-            match other.slot_commitment == candidate.slot_commitment {
-                true -> other.locator_digest != candidate.locator_digest || other.description_digest != candidate.description_digest,
+            let conflicts: bool = other.slot_commitment == candidate.slot_commitment && (other.locator_digest != candidate.locator_digest || other.description_digest != candidate.description_digest);
+            match conflicts {
+                true -> true,
                 false -> find_slot_conflict(products, len, product_index + 1u64, candidate)
             }
         }

@@ -557,6 +557,19 @@ public machine test_wasm_cfg_stackifier_copies_irreducibility_and_loops(
     ];
     require_ok(|cfg|::is_any_scc_irreducible(4u64, 3u64, @reach4[..], @scc_of4[..], @scc_sizes3[..], @irred_edges[..], @mutable bufs.scc_entries[..]));
 
+    // Undersized scratch or out-of-range SCC id must fail closed as conservatively irreducible.
+    require_ok(|cfg|::is_any_scc_irreducible(
+        4u64,
+        3u64,
+        @reach4[..],
+        @scc_of4[..],
+        @scc_sizes3[..],
+        @reducible_edges[..],
+        @mutable bufs.scc_entries[0u64..2u64]
+    ));
+    let bad_scc_of4: [u64; 4] = [0u64, 99u64, 1u64, 2u64];
+    require_ok(|cfg|::is_any_scc_irreducible(4u64, 3u64, @reach4[..], @bad_scc_of4[..], @scc_sizes3[..], @reducible_edges[..], @mutable bufs.scc_entries[..]));
+
     // 3. Natural loop max RPO position discovery across nested body blocks (1 -> 2 -> 3 -> 1, plus 1 -> 4 exit).
     let loop_edges: [|cfg|::CfgEdgePair; 5] = [
         |cfg|::CfgEdgePair { src_node: 0u64, dst_node: 1u64 },
