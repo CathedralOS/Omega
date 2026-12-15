@@ -53,7 +53,7 @@ a higher universe can store its function from natural numbers to rationals.
 `core/` groups its files into `snake_case` domain folders (one level deep, no single-file `foo/foo.omg` wrappers):
 
 - `authority/` — host capability tokens (`filesystem_authority`, `native_execution_authority`, `network_authority`, `presentation_authority`, `process_authority`, `time_authority`)
-- `collections/` — contiguous views, indexing, iteration, vectors, and byte observations
+- `collections/` — contiguous views, indexing, iteration, vectors, dense tables, byte-key interning, and byte observations
 - `concurrency/` — atomics, fences, wait/wake, tasks, scheduler, activations, replies, and generators
 - `cryptography/` — BLAKE3, SHA-256, SHA-512, Ed25519 signing and field arithmetic
 - `defaults/build.omg` — fixed fallback Build entry; `main.omg` — validation-subject root
@@ -138,9 +138,13 @@ for each ID space. Both collections use fixed inline storage and reach no servic
    `Found { id }` reuse the existing row. On `Full` the pool
    remains unchanged because the slot or byte limit was reached. Existing keys remain available. Use `lookup`
    for a read-only search and `resolve` to borrow the bytes for a live ID.
-3. Start a zero-initialized `Table<Tag, Capacity>` alongside the pool.
-   Append one `u64` row per new ID. Prove spare capacity for `append` and a
-   live index for `get` and `set`. All three take worst-case O(1) time.
+3. Use a `Table<Tag, Value, Capacity>` for each column of values. For
+   example, `Table<Symbol, u64, 32>` and `Table<Symbol, Metadata, 32>` share
+   `Id<Symbol>` when populated in the same order. Rows must support `[copy]`.
+   Start with zero live rows and initialized backing, using zero initialization
+   when the row type allows it. Append once per new ID. Prove spare capacity
+   for `append` and a live index for `get` and `set`. Each takes worst-case
+   O(1) time in the row count plus the cost of copying a value.
    Tags distinguish domains. Callers must keep IDs with their originating
    pool and avoid changing the backing fields directly.
 

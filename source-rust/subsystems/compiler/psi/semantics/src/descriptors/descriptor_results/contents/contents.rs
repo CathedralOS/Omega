@@ -492,9 +492,26 @@ impl DescriptorContentsQuery {
         }
     }
 
-    // When a local selector cannot travel into a caller, dataflow enumerates
-    // a fixed array and combines the old and new loans for each possible
-    // destination. That requires a finite set of inline storage locations.
+    pub(crate) fn selects_packet(&self, root: PlaceId, parent: &[DescriptorPathSegment]) -> bool {
+        let [
+            prefix @ ..,
+            DescriptorContentsStep::Element { .. },
+            DescriptorContentsStep::Address(DescriptorPathSegment::UnknownContents),
+        ] = self.steps.as_slice()
+        else {
+            return false;
+        };
+        self.root == root
+            && prefix.len() == parent.len()
+            && prefix
+                .iter()
+                .zip(parent)
+                .all(|(step, segment)| *step == DescriptorContentsStep::Address(*segment))
+    }
+
+    // A wildcard normally needs a finite set of slots to merge old and
+    // new loans. A caller-supplied array of copy parameters instead uses
+    // an incoming element query; bounds are still proved at the access.
     fn can_identify_packet_storage(
         &self,
         index: &crate::descriptors::descriptor_lifetimes::StructuralTypeIndex<'_>,
@@ -510,7 +527,14 @@ impl DescriptorContentsQuery {
             return true;
         }
         self.inline_layout_indexed(index, root_type)
-            .is_some_and(|layout| layout.is_inline() && !layout.wildcard_without_positive_extent)
+            .is_some_and(|layout| {
+                if !layout.is_inline() || !layout.wildcard_without_positive_extent {
+                    return layout.is_inline();
+                }
+                let parent = self.observation().path;
+                self.steps.len() == parent.len() + 1
+                    && index.symbolic_copy_array(root_type, &parent)
+            })
     }
 
     pub(crate) fn is_symbolic_location(&self) -> bool {

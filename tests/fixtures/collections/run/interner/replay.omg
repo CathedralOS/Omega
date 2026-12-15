@@ -138,6 +138,7 @@ machine scenario<const Capacity: u64>(
     expect_oak(|interner|::resolve::<Symbol, Capacity, 9>(pool, repeat));
     expect_ash(|interner|::lookup::<Symbol, Capacity, 9>(pool, @batch.names[1][..]));
     verify_rows(oak, ash, repeat);
+    verify_records(oak, ash, repeat);
 }
 
 machine verify_rows(
@@ -147,7 +148,7 @@ machine verify_rows(
 )
     crashes? Trap
 {
-    mutable table: |dense|::Table<Symbol, 2>;
+    mutable table: |dense|::Table<Symbol, u64, 2>;
     let first: |dense|::Id<Symbol> = |dense|::append(@mutable table, 17u64);
     check(first.index == oak.index);
     match table.count < table.rows.length {
@@ -318,6 +319,44 @@ machine no_bytes()
     transition resolved {
         |option|::Optional::<@[u8]>::Some { value } -> {
             check(value.length == 0u64);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Exercise the same typed IDs across columns with different row layouts.
+data Metadata [copy] {
+    offset: u64;
+    width: u32;
+}
+
+machine verify_records(
+    oak: |dense|::Id<Symbol>,
+    ash: |dense|::Id<Symbol>,
+    repeat: |dense|::Id<Symbol>
+)
+    crashes? Trap
+{
+    mutable table: |dense|::Table<Symbol, Metadata, 3>;
+    let first: |dense|::Id<Symbol> = |dense|::append(@mutable table, Metadata { offset: 19u64, width: 4u32 });
+    match table.count < table.rows.length {
+        true -> {
+            let second: |dense|::Id<Symbol> = |dense|::append(@mutable table, Metadata { offset: 31u64, width: 7u32 });
+            check(first.index == oak.index && second.index == ash.index);
+            match repeat.index < table.count && ash.index < table.count && table.count <= table.rows.length {
+                true -> {
+                    let row: Metadata = |dense|::get(@table, repeat);
+                    check(row.offset == 19u64 && row.width == 4u32);
+                    |dense|::set(@mutable table, ash, Metadata { offset: 42u64, width: 8u32 });
+                    check(table.rows[0].offset == 19u64 && table.rows[0].width == 4u32);
+                    check(table.rows[1].offset == 42u64 && table.rows[1].width == 8u32);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            }
         },
         _ -> {
             crash Trap;
