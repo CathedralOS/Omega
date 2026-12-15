@@ -1446,7 +1446,7 @@ machine argument_shape(
     let shape: u64 = |acor|::parameter_operand(kind);
     transition shape != 0 {
         true -> shape,
-        _ -> record
+        _ -> |acor|::record_parameter(record)
     }
 }
 
@@ -3757,7 +3757,7 @@ machine check_argument_result(
     transition slot < |acor|::MAX_MACHINES * |acor|::MAX_VARS && callee < |acor|::MAX_MACHINES {
         true -> {
             // Both declarations are available by the time calls are patched.
-            let tag: u64 = st.m_param[slot] as u64 % 128 / 4;
+            let tag: u64 = st.m_param[slot] as u64 % 128;
             transition tag >= |acor|::SCALAR_U8 + 1 && tag <= |acor|::UNKNOWN_PARAMETER + 1 {
                 true -> |acor|::constrain_result(st, callee, |acor|::slot_result(tag - 1)),
                 _ -> {}
