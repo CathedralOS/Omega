@@ -190,13 +190,13 @@ enum Step {
     Unwind(TypeReferenceHandle),
 }
 
-// Only arguments followed by a comma need scratch space. Each frame
-// drains its own suffix and publishes the final handle directly.
+// Only a comma or ampersand suspends a row. Each frame drains its own
+// suffix and publishes the closing argument or constraint directly.
 #[derive(Default)]
 pub(crate) struct TypeParser<'tokens, 'source> {
     frames: Vec<TypeFrame<'tokens, 'source>>,
     pending_arguments: Vec<TypeReferenceHandle>,
-    pending_constraints: Vec<TypeConstraintNode>,
+    pending_constraints: Vec<DomainConstraint>,
 }
 
 fn take_type_parser<'tokens, 'source>(
@@ -324,13 +324,13 @@ fn finish_domain<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     base_type: TypeReferenceHandle,
-    pending_constraints: &mut Vec<TypeConstraintNode>,
+    pending_constraints: &mut Vec<DomainConstraint>,
     constraint_start: usize,
     domain: DomainConstraint,
 ) -> ParseResult<'tokens, 'source, Step> {
-    pending_constraints.push(TypeConstraintNode::Domain(domain));
     if input.at_punctuation(PunctuationKind::Ampersand) {
         let rest = input.take_punctuation(PunctuationKind::Ampersand, "&")?;
+        pending_constraints.push(domain);
         return Ok((
             Step::NextDomainConstraint {
                 base_type,
@@ -340,7 +340,12 @@ fn finish_domain<'tokens, 'source>(
         ));
     }
     let types = &mut syntax_trees.type_references;
-    let constraints = types.insert_constraints(pending_constraints.drain(constraint_start..));
+    let constraints = types.insert_constraints(
+        pending_constraints
+            .drain(constraint_start..)
+            .chain([domain])
+            .map(TypeConstraintNode::Domain),
+    );
     Ok((
         Step::Unwind(types.insert_constrained(base_type, constraints)),
         input,
