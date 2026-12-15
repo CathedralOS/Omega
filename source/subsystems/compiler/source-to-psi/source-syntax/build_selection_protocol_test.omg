@@ -283,7 +283,8 @@ machine verify_pages(
                             };
                             check(id < typed.selection_count && id < typed.selections.length);
                             let row: |types|::BuildSelection = typed.selections[id];
-                            check(row.commit == picked && row.prepare != 0 && row.receiver == symbols.selection_receiver);
+                            check(row.commit > 0 && (row.commit as u64) <= typed.boundary_applications.length && row.prepare != 0 && row.receiver == symbols.selection_receiver);
+                            check(typed.boundary_applications[(row.commit - 1) as u64].symbol == picked);
                             check(row.builder.generation == 1 && row.builder.arena_index > 0);
                             check(row.names.count > 0 && row.names.start.generation == 1);
                             match row.route.kind {
@@ -294,35 +295,29 @@ machine verify_pages(
                                     crash Trap;
                                 }
                             };
-                            // Generic commit members still need their applied signature.
-                            match |types|::boundary_signature(@typed, picked) != |types|::TYPE_NONE {
-                                false -> {},
-                                true -> {
-                                    mutable program: |ir|::LoweredProgram;
-                                    check(|lower|::lower_with_entry(
-                                        entry,
-                                        @main,
-                                        @first,
-                                        bytes,
-                                        @pages[..count_pages],
-                                        @bindings[..count_pages],
-                                        @output[..count_pages + 1],
-                                        @facts[..count_pages + 1],
-                                        @mutable symbols,
-                                        @mutable typed,
-                                        @mutable prepared,
-                                        @mutable program
-                                    ) in |lower|::ModuleResult::Complete);
-                                    mutable checked: |verdict|::CheckedProgramVerdict;
-                                    |checking|::check_lowered_program(@program, @typed, @mutable checked);
-                                    check(|checking|::is_admitted(@checked));
-                                    let at: u64 = find_commit(@program, request, 0);
-                                    check(at > 0 && at < program.insts.length);
-                                    program.insts[at - 1].selection = 0;
-                                    |checking|::check_lowered_program(@program, @typed, @mutable checked);
-                                    check(!|checking|::is_admitted(@checked));
-                                }
-                            }
+                            mutable program: |ir|::LoweredProgram;
+                            check(|lower|::lower_with_entry(
+                                entry,
+                                @main,
+                                @first,
+                                bytes,
+                                @pages[..count_pages],
+                                @bindings[..count_pages],
+                                @output[..count_pages + 1],
+                                @facts[..count_pages + 1],
+                                @mutable symbols,
+                                @mutable typed,
+                                @mutable prepared,
+                                @mutable program
+                            ) in |lower|::ModuleResult::Complete);
+                            mutable checked: |verdict|::CheckedProgramVerdict;
+                            |checking|::check_lowered_program(@program, @typed, @mutable checked);
+                            check(|checking|::is_admitted(@checked));
+                            let at: u64 = find_commit(@program, request, 0);
+                            check(at > 0 && at < program.insts.length);
+                            program.insts[at - 1].selection = 0;
+                            |checking|::check_lowered_program(@program, @typed, @mutable checked);
+                            check(!|checking|::is_admitted(@checked));
                         },
                         _ -> {
                             crash Trap;

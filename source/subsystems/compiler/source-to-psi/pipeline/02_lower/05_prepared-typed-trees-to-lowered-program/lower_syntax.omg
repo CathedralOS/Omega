@@ -508,11 +508,12 @@ machine append_call_args_from_span(
                 let val_id: u32 = get_expr_val(val_map, argument);
                 let kind: u8 = |tside|::type_kind(@typed.pool, signature);
                 let first: u32 = |tside|::type_data_a(@typed.pool, signature);
-                let param_base: u64 = (first as u64) + (skip as u64);
+                let position: u64 = (skip as u64) +| offset;
+                let parameter: u64 = (first as u64) +| position;
                 let destination: u32 = match {
                     kind == |tside|::TY_KIND_ARRAY -> first,
-                    kind == |tside|::TY_KIND_MACHINE && offset +| (skip as u64) < |tside|::type_data_b(@typed.pool, signature) as u64 && param_base <= |tside|::MAX_TYPE_ARGS && offset < |tside|::MAX_TYPE_ARGS - param_base ->
-                        typed.pool.args[param_base + offset],
+                    kind == |tside|::TY_KIND_MACHINE && position < (|tside|::type_data_b(@typed.pool, signature) as u64) && parameter < typed.pool.args.length ->
+                        typed.pool.args[parameter],
                     _ -> |tside|::TYPE_NONE
                 };
                 _ = land_integer_destination(tables, typed, prepared, argument, val_id, destination, program);
@@ -849,34 +850,60 @@ machine emit_selection(
         index >= typed.selection_count || index >= typed.selections.length -> missing(program, 0),
         _ -> {
             let row: |tside|::BuildSelection = typed.selections[index];
-            let setup: u32 = |tside|::find_boundary_application(typed, row.prepare, |tside|::TYPE_NONE);
-            let commit: u32 = |tside|::find_boundary_application(typed, row.commit, |tside|::TYPE_NONE);
-            let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, row.receiver);
-            let builder: u32 = get_expr_val(map, row.builder);
+            let signature: u32 = |tside|::applied_boundary_signature(typed, row.commit);
+            let receiver: u32 = helper(typed, prepared, block, row.receiver, get_expr_val(map, row.builder), program);
+            let at: u64 = row.values.start.arena_index as u64;
+            let target: u32 = match row.target != 0 && at > 0 && at <= tables.expressions.expression_handles.length {
+                true -> helper(typed, prepared, block, row.target, get_expr_val(map, tables.expressions.expression_handles[at - 1]), program),
+                false -> 0
+            };
             let first: u32 = program.arg_count;
             transition {
-                setup == 0 || commit == 0 || spec == 0 || builder == 0 -> missing(program, row.commit),
-                !|lpir|::append_arg(program, builder) -> |lpir|::VALUE_NONE,
+                signature == |tside|::TYPE_NONE || row.prepare == 0 || receiver == 0 || (row.target != 0 && target == 0) -> missing(program, row.commit),
+                !|lpir|::append_arg(program, receiver) -> |lpir|::VALUE_NONE,
                 _ -> {
-                    let view: u32 = |tside|::type_data_c(@typed.pool, get_sym_type(typed, row.receiver));
-                    let receiver: u32 = |lpir|::append_inst(program, block, |lpir|::OP_CALL, view, spec, first, 1);
-                    let start: u32 = program.arg_count;
-                    transition receiver != 0 && |lpir|::append_arg(program, receiver) {
-                        false -> |lpir|::VALUE_NONE,
-                        true -> {
-                            let activation: u32 = boundary(program, block, id, setup, |tside|::TYPE_U64, start, 1);
-                            let offset: u32 = program.arg_count;
-                            transition activation != 0 && |lpir|::append_arg(program, activation) {
-                                false -> |lpir|::VALUE_NONE,
-                                true -> {
-                                    _ = append_call_args_from_span(tables, typed, prepared, get_sym_type(typed, row.commit), 1, row.values, map, program);
-                                    boundary(program, block, id, commit, result, offset, (row.values.count as u64) + 1)
-                                }
-                            }
+                    let activation: u32 = boundary(program, block, id, row.prepare, |tside|::TYPE_U64, first, 1);
+                    let offset: u32 = program.arg_count;
+                    transition {
+                        activation == 0 || !|lpir|::append_arg(program, activation) -> |lpir|::VALUE_NONE,
+                        target != 0 && !|lpir|::append_arg(program, target) -> |lpir|::VALUE_NONE,
+                        _ -> {
+                            let skip: u32 = match target == 0 {
+                                true -> 1,
+                                false -> 2
+                            };
+                            let rest: |rel|::PageHandleSpan = match target == 0 {
+                                true -> row.values,
+                                false ->
+                                    |rel|::page_handle_span(
+                                        row.values.start.arena_index,
+                                        row.values.start.arena_index +| (row.values.count -| 1),
+                                        row.values.start.generation
+                                    )
+                            };
+                            _ = append_call_args_from_span(tables, typed, prepared, signature, skip, rest, map, program);
+                            boundary(program, block, id, row.commit, result, offset, (row.values.count as u64) + 1)
                         }
                     }
                 }
             }
+        }
+    }
+
+    machine helper(
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        block: u32,
+        symbol: u32,
+        input: u32,
+        program: @mutable |lpir|::LoweredProgram
+    ) -> u32 {
+        let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, symbol);
+        let first: u32 = program.arg_count;
+        transition {
+            spec == 0 || input == 0 -> 0,
+            !|lpir|::append_arg(program, input) -> 0,
+            _ -> |lpir|::append_inst(program, block, |lpir|::OP_CALL, |tside|::type_data_c(@typed.pool, get_sym_type(typed, symbol)), spec, first, 1)
         }
     }
 

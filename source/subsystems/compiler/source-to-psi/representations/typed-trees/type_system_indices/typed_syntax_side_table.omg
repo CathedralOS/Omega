@@ -206,6 +206,8 @@ public data ProjectionSymbols [copy] {
 // Two applications may share both the member and its function type while
 // selecting different providers. Keep the applied trait identity as well.
 public data BoundaryApplication [copy] {
+    // Trait and member arguments have distinct binders.
+    member_arguments: u32;
     symbol: u32;
     receiver: u32;
     signature: u32;
@@ -225,6 +227,7 @@ public data BuildSelection [copy] {
     route: |symbols|::CallRoute;
     protocol: u8;
     receiver: u32;
+    // IDs in boundary_applications, shared by checking and lowering.
     prepare: u32;
     commit: u32;
     target: u32;
@@ -509,14 +512,16 @@ public machine boundary_signature(
 public machine find_boundary_application(
     typed: @TypedSyntaxSideTable,
     symbol: u32,
-    receiver: u32
+    receiver: u32,
+    member_arguments: u32
 ) -> u32 {
-    scan(typed, symbol, receiver, 0)
+    scan(typed, symbol, receiver, member_arguments, 0)
 
     machine scan(
         typed: @TypedSyntaxSideTable,
         symbol: u32,
         receiver: u32,
+        member_arguments: u32,
         index: u64
     ) -> u32
         requires index <= MAX_TYPES
@@ -524,8 +529,9 @@ public machine find_boundary_application(
     {
         transition {
             index >= typed.boundary_count || index >= typed.boundary_applications.length -> 0,
-            typed.boundary_applications[index].symbol == symbol && typed.boundary_applications[index].receiver == receiver -> (index + 1) as u32,
-            _ -> scan(typed, symbol, receiver, index + 1)
+            typed.boundary_applications[index].symbol == symbol && typed.boundary_applications[index].receiver == receiver && typed.boundary_applications[index].member_arguments == member_arguments ->
+                (index + 1) as u32,
+            _ -> scan(typed, symbol, receiver, member_arguments, index + 1)
         }
     }
 }
@@ -534,18 +540,29 @@ public machine retain_boundary_application(
     typed: @mutable TypedSyntaxSideTable,
     symbol: u32,
     receiver: u32,
+    member_arguments: u32,
     signature: u32,
     start: u64,
     end: u64
-) {
+) -> u32 {
     let index: u64 = typed.boundary_count;
+    let existing: u32 = find_boundary_application(typed, symbol, receiver, member_arguments);
     transition {
-        !is_ok(typed) || boundary_signature(typed, symbol) == TYPE_NONE -> {},
-        find_boundary_application(typed, symbol, receiver) != 0 -> {},
-        index >= typed.boundary_applications.length -> record_refusal(typed, TYPE_REFUSAL_CAPACITY, start, end, symbol, 0),
+        !is_ok(typed) || boundary_signature(typed, symbol) == TYPE_NONE -> 0,
+        existing != 0 -> existing,
+        index >= typed.boundary_applications.length -> {
+            record_refusal(typed, TYPE_REFUSAL_CAPACITY, start, end, symbol, 0);
+            0
+        },
         _ -> {
-            typed.boundary_applications[index] = BoundaryApplication { symbol: symbol, receiver: receiver, signature: signature };
+            typed.boundary_applications[index] = BoundaryApplication {
+                symbol: symbol,
+                receiver: receiver,
+                member_arguments: member_arguments,
+                signature: signature
+            };
             typed.boundary_count = index + 1;
+            (index + 1) as u32
         }
     }
 }
@@ -563,7 +580,18 @@ public machine applied_boundary_signature(
             let declared: u32 = boundary_signature(typed, row.symbol);
             transition {
                 member == 0 || member > typed.boundary_owner.length || declared == TYPE_NONE -> TYPE_NONE,
-                row.receiver == TYPE_NONE && row.signature == declared -> declared,
+                row.receiver == TYPE_NONE && row.member_arguments == TYPE_NONE && row.signature == declared -> declared,
+                row.member_arguments != TYPE_NONE ->
+                    match row.receiver == TYPE_NONE && type_kind(@typed.pool, row.member_arguments) == TY_KIND_GENERIC_INSTANCE && type_data_a(
+                            @typed.pool,
+                            row.member_arguments
+                        ) == row.symbol && type_kind(@typed.pool, row.signature) == TY_KIND_MACHINE && type_data_b(@typed.pool, row.signature) == type_data_b(
+                            @typed.pool,
+                            declared
+                        ) && type_data_c(@typed.pool, row.signature) == type_data_c(@typed.pool, declared) {
+                        true -> row.signature,
+                        false -> TYPE_NONE
+                    },
                 type_kind(@typed.pool, row.receiver) != TY_KIND_GENERIC_INSTANCE || type_data_a(@typed.pool, row.receiver) != typed.boundary_owner[member - 1] ->
                     TYPE_NONE,
                 type_kind(@typed.pool, row.signature) != TY_KIND_MACHINE || type_data_c(@typed.pool, row.signature) == TYPE_NEVER || type_data_c(@typed.pool, row.signature) == TYPE_NONE ->
@@ -784,6 +812,7 @@ machine closed_argument(
         let valid: bool = match {
             kind == TY_KIND_REFERENCE -> !boundary && child && (b == REF_ACCESS_SHARED || b == REF_ACCESS_MUTABLE),
             kind == TY_KIND_SLICE -> child,
+            kind == TY_KIND_CONST_INTEGER -> a == (TYPE_U64 as u64) && slot + 1 < limit,
             kind == TY_KIND_ARRAY -> child && (array_length(pool, (slot + 1) as u32) in FixedArrayLength::Literal),
             kind == TY_KIND_DATA || kind == TY_KIND_GENERIC_INSTANCE ->
                 a > 0 && a <= |symbols|::MAX_SYMBOLS && a <= (resolved.symbol_count as u64) && resolved.symbol_kind[a - 1] == owner && resolved.type_parameters[a - 1].count == count

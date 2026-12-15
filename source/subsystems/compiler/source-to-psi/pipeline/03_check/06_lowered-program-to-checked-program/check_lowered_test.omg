@@ -1131,7 +1131,7 @@ public machine test_boundary_target_keeps_its_exact_signature()
     typed.sym_types[1] = signature;
     typed.sym_types[2] = signature;
     typed.boundary_owner[1] = 1;
-    |tside|::retain_boundary_application(@mutable typed, 2, 0, signature, 0, 0);
+    _ = |tside|::retain_boundary_application(@mutable typed, 2, 0, 0, signature, 0, 0);
     mutable program: |lpir|::LoweredProgram;
     |lpir|::init_lowered_program(@mutable program);
     let block: u32 = |lpir|::append_block(@mutable program);

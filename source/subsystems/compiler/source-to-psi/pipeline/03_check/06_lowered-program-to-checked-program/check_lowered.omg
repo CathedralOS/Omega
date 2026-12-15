@@ -1283,28 +1283,46 @@ machine valid_selection(
         inst.imm_u64 == 0 || first >= program.args.length || first >= (program.arg_count as u64) -> false,
         _ -> {
             let row: |tside|::BuildSelection = typed.selections[id];
-            let member: u32 = typed.boundary_applications[app].symbol;
             let source: u64 = slot(program.args[first]);
             transition source < program.insts.length && source < (program.inst_count as u64) {
                 false -> false,
                 true -> {
                     let input: |lpir|::LoweredInst = program.insts[source];
                     transition {
-                        member == row.prepare -> {
-                            let called: u64 = slot(|lpir|::find_machine_by_spec(program, input.arg_a));
-                            input.op == |lpir|::OP_CALL && called < program.machines.length && program.machines[called].sym_id == row.receiver
+                        inst.arg_a == row.prepare -> helper(program, input, row.receiver),
+                        inst.arg_a == row.commit -> {
+                            transition input.op == |lpir|::OP_BOUNDARY_CALL && input.selection == inst.selection && input.arg_a == row.prepare {
+                                false -> false,
+                                true ->
+                                    match row.target == 0 {
+                                        true -> true,
+                                        false -> {
+                                            let next: u64 = first + 1;
+                                            transition next < program.args.length && inst.imm_u64 > 1 {
+                                                false -> false,
+                                                true -> {
+                                                    let index: u64 = slot(program.args[next]);
+                                                    index < program.insts.length && helper(program, program.insts[index], row.target)
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
                         },
-                        member == row.commit ->
-                            input.op == |lpir|::OP_BOUNDARY_CALL && input.selection == inst.selection && input.arg_a == |tside|::find_boundary_application(
-                                typed,
-                                row.prepare,
-                                |tside|::TYPE_NONE
-                            ),
                         _ -> false
                     }
                 }
             }
         }
+    }
+
+    machine helper(
+        program: @|lpir|::LoweredProgram,
+        call: |lpir|::LoweredInst,
+        symbol: u32
+    ) -> bool {
+        let called: u64 = slot(|lpir|::find_machine_by_spec(program, call.arg_a));
+        call.op == |lpir|::OP_CALL && called < program.machines.length && program.machines[called].sym_id == symbol
     }
 
     machine slot(
