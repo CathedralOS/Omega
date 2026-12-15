@@ -88,14 +88,14 @@ public machine test_admit_and_cohort_roots()
     mutable extra: [u64; 16];
     extra[0] = 20;
 
-    let src_cohort: |nes|::NativeScopeSource = |nes|::with_cohort_extra_roots(@src, 777, @extra, 1, @machines, 2);
+    let src_cohort: |nes|::NativeScopeSource = |nes|::with_cohort_extra_roots(@src, 777, @extra[..], 1, @machines[..], 2);
     require_true(src_cohort.status == |nes|::NES_OK && src_cohort.cohort_extra_count == 1 && src_cohort.cohort_extra_roots[0] == 20);
 
     extra[0] = 21;
-    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra, 1, @machines, 2).status == |nes|::NES_ERR_COHORT_NOT_FREE_UNIT);
+    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra[..], 1, @machines[..], 2).status == |nes|::NES_ERR_COHORT_NOT_FREE_UNIT);
 
     extra[0] = 99;
-    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra, 1, @machines, 2).status == |nes|::NES_ERR_COHORT_MACHINE_ABSENT);
+    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra[..], 1, @machines[..], 2).status == |nes|::NES_ERR_COHORT_MACHINE_ABSENT);
 
     // Duplicate machine_id in module signatures fails closed rather than picking the first row.
     machines[2] = |nes|::ModuleMachineSig {
@@ -105,11 +105,11 @@ public machine test_admit_and_cohort_roots()
         is_unit_result: false
     };
     extra[0] = 20;
-    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra, 1, @machines, 3).status == |nes|::NES_ERR_COHORT_MACHINE_ABSENT);
+    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra[..], 1, @machines[..], 3).status == |nes|::NES_ERR_COHORT_MACHINE_ABSENT);
 
     let src_with_ec: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @root, 500, 500, 600, 700, true, true, 5);
     extra[0] = 20;
-    require_true(|nes|::with_cohort_extra_roots(@src_with_ec, 777, @extra, 1, @machines, 2).status == |nes|::NES_ERR_COHORT_REQUIRES_FREE_PROGRAM);
+    require_true(|nes|::with_cohort_extra_roots(@src_with_ec, 777, @extra[..], 1, @machines[..], 2).status == |nes|::NES_ERR_COHORT_REQUIRES_FREE_PROGRAM);
 
     // 5. Shared library root admitted; oversized shared_extra_count and unknown root kind rejected; oversized cohort counts and failed source rejected
     mutable shlib: |nes|::NativeRoot;
@@ -123,8 +123,10 @@ public machine test_admit_and_cohort_roots()
     bad_root.kind = 99;
     let bad_src: |nes|::NativeScopeSource = |nes|::admit_scope_source(777, 888, @bad_root, 500, 500, 600, 700, true, false, 0);
     require_true(bad_src.status == |nes|::NES_ERR_UNKNOWN_ROOT_KIND);
-    require_true(|nes|::with_cohort_extra_roots(@bad_src, 777, @extra, 0, @machines, 2).status == |nes|::NES_ERR_UNKNOWN_ROOT_KIND);
-    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra, |nes|::MAX_ROOTS + 1, @machines, 2).status == |nes|::NES_ERR_CAPACITY_EXCEEDED);
+    require_true(|nes|::with_cohort_extra_roots(@bad_src, 777, @extra[..], 0, @machines[..], 2).status == |nes|::NES_ERR_UNKNOWN_ROOT_KIND);
+    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra[..], |nes|::MAX_ROOTS + 1, @machines[..], 2).status == |nes|::NES_ERR_CAPACITY_EXCEEDED);
+    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra[0..0], 1, @machines[..], 2).status == |nes|::NES_ERR_CAPACITY_EXCEEDED);
+    require_true(|nes|::with_cohort_extra_roots(@src, 777, @extra[..], 1, @machines[0..1], 2).status == |nes|::NES_ERR_CAPACITY_EXCEEDED);
 }
 
 public machine test_bind_target_reach_and_queries()
