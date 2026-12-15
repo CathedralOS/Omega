@@ -242,8 +242,10 @@ debug = 0
 # on; only codegen changes.
 opt-level = 1
 
-# Strip symbol tables from release binaries so release artifacts stay compact
-# without adding LTO link-time overhead (choosing `strip = "symbols"` over
-# `lto = "thin"` keeps release builds fast).
+# Four units per crate let LLVM work in parallel without the memory peak of
+# one large unit. Disable local ThinLTO to avoid optimizing across the same
+# units again. Keep the release optimization level and strip symbol tables.
 [profile.release]
+codegen-units = 4
+lto = "off"
 strip = "symbols"
