@@ -5,6 +5,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "pm_dependency_declarations_edit" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = builder.tests.group::<|test|::DependencyDeclarationsEditTests::run, |test|::with_edit_bufs>();
 }

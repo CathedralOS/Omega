@@ -6,7 +6,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "package_manager_local_capture_policy_and_identity" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
     _ = builder.tests.group::<|tests|::LocalCapturePolicyAndIdentityTests::run>();
     _ = builder.tests.group::<|inventory_tests|::TreeInventoryTests::run>();
 }

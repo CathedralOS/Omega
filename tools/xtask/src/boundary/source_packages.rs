@@ -363,12 +363,12 @@ const SHARED_INPUTS: &[(&str, &str)] = &[
         "source/subsystems/compiler/build/model",
     ),
     (
-        "source/subsystems/package-manager/bundled-build-store",
+        "source/subsystems/package-manager/project/bundled-build-store",
         "source/subsystems/compiler/build/inputs/build-declarations-and-library",
     ),
     (
-        "source/subsystems/package-manager/bundled-build-store",
-        "source/subsystems/package-manager/source-acquisition-local",
+        "source/subsystems/package-manager/project/bundled-build-store",
+        "source/subsystems/package-manager/source-acquisition/local",
     ),
     (
         "source/subsystems/interpreter/host/native-sponsor",

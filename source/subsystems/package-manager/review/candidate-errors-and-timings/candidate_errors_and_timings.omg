@@ -164,8 +164,7 @@ public machine timing_end_requested(
         true -> {
             state.requested = guard.previous_requested;
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
