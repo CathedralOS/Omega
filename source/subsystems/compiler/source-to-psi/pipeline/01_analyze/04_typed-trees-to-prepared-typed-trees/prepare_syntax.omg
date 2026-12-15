@@ -1030,6 +1030,41 @@ machine admits(
     }
 }
 
+// Explicit integer operands retain their own ranges. Only an anonymous
+// integer adopts its partner's carrier before the mathematical comparison.
+machine comparison_refusal(
+    typed: @|tside|::TypedSyntaxSideTable,
+    expression: |exprs|::TableBinaryExpression,
+    left: |pside|::ConstValue,
+    right: |pside|::ConstValue
+) -> u8 {
+    let lhs: u64 = expression.left.arena_index as u64;
+    let rhs: u64 = expression.right.arena_index as u64;
+    transition {
+        lhs == 0 || lhs > typed.expr_types.length || rhs == 0 || rhs > typed.expr_types.length -> |pside|::PREP_REFUSAL_NON_CONST_EXPR,
+        _ -> {
+            let a: u32 = typed.expr_types[lhs - 1];
+            let b: u32 = typed.expr_types[rhs - 1];
+            let first: IntegerRange = integer_range(typed, a);
+            let second: IntegerRange = integer_range(typed, b);
+            let left_range: IntegerRange = match first.anonymous {
+                true -> second,
+                false -> first
+            };
+            let right_range: IntegerRange = match second.anonymous {
+                true -> first,
+                false -> second
+            };
+            match {
+                !|tside|::is_int_type(@typed.pool, a) || !|tside|::is_int_type(@typed.pool, b) || (first.anonymous && second.anonymous) ->
+                    |pside|::PREP_REFUSAL_NON_CONST_EXPR,
+                !admits(left_range, as_literal(left)) || !admits(right_range, as_literal(right)) -> |pside|::PREP_REFUSAL_CONST_OVERFLOW,
+                _ -> |pside|::PREP_REFUSAL_NONE
+            }
+        }
+    }
+}
+
 machine integer_result(
     negative: bool,
     magnitude: u64,
@@ -1598,31 +1633,20 @@ machine finish_prep_expr(
                             let left: |pside|::ConstValue = get_expr_const(prepared, expression.left);
                             let right: |pside|::ConstValue = get_expr_const(prepared, expression.right);
                             let result_type: u32 = typed.expr_types[expr_slot];
-                            // A comparison lands at its operands' common integer type,
-                            // never at the boolean result. Two anonymous numbers have
-                            // no integer comparison carrier.
-                            let comparison: bool = result_type == |tside|::TYPE_BOOL && is_integer(left) && is_integer(right);
-                            let lhs: u64 = expression.left.arena_index as u64;
-                            let rhs: u64 = expression.right.arena_index as u64;
-                            let carrier: u32 = match comparison && lhs > 0 && lhs <= typed.expr_types.length && rhs > 0 && rhs <= typed.expr_types.length {
-                                true -> |tside|::unify_types(@typed.pool, typed.expr_types[lhs - 1], typed.expr_types[rhs - 1]),
-                                false -> result_type
+                            let refusal: u8 = match result_type == |tside|::TYPE_BOOL && is_integer(left) && is_integer(right) {
+                                true -> comparison_refusal(typed, expression, left, right),
+                                false -> |pside|::PREP_REFUSAL_NONE
                             };
-                            let limits: IntegerRange = integer_range(typed, carrier);
-                            match {
-                                comparison && limits.anonymous -> {
-                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_NON_CONST_EXPR, span_start, span_end, 0);
+                            match refusal != |pside|::PREP_REFUSAL_NONE {
+                                true -> {
+                                    |pside|::record_refusal(prepared, refusal, span_start, span_end, 0);
                                     |pside|::const_none()
                                 },
-                                comparison && (!admits(limits, as_literal(left)) || !admits(limits, as_literal(right))) -> {
-                                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CONST_OVERFLOW, span_start, span_end, 0);
-                                    |pside|::const_none()
-                                },
-                                _ ->
+                                false ->
                                     eval_binary_const(
                                         expression.operator,
                                         expression.policy,
-                                        limits,
+                                        integer_range(typed, result_type),
                                         left,
                                         right,
                                         span_start,
