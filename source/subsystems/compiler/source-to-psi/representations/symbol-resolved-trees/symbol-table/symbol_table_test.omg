@@ -211,3 +211,63 @@ public machine test_name_slots_and_bytes_exhaust_independently(
     require_true(names.count == last && names.byte_len == 4);
     require_true(|side|::intern_name(@mutable names, "tail") == last);
 }
+
+// Third column of Rust BuiltinTypeAtom::SPELLINGS. The table's first
+// slot is the root; these are its zero-based child ordinals.
+public machine test_builtin_type_sequence(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap
+{
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    |side|::init_side_table(@mutable symbols);
+    require_true(|side|::is_ok(@symbols));
+    installed(@symbols, 0, "bool");
+    installed(@symbols, 1, "i8");
+    installed(@symbols, 2, "i16");
+    installed(@symbols, 3, "i32");
+    installed(@symbols, 4, "i64");
+    installed(@symbols, 5, "u8");
+    installed(@symbols, 6, "u16");
+    installed(@symbols, 7, "u32");
+    installed(@symbols, 8, "u64");
+    installed(@symbols, 9, "address");
+    installed(@symbols, 10, "f32");
+    installed(@symbols, 11, "f64");
+    installed(@symbols, 12, "Slice");
+    installed(@symbols, 13, "SyscallResult");
+    installed(@symbols, 14, "Terminal");
+    installed(@symbols, 15, "UInt");
+    installed(@symbols, 16, "Int");
+    installed(@symbols, 17, "AtomicBool");
+    installed(@symbols, 18, "AtomicI8");
+    installed(@symbols, 19, "AtomicI16");
+    installed(@symbols, 20, "AtomicI32");
+    installed(@symbols, 21, "AtomicI64");
+    installed(@symbols, 22, "AtomicU8");
+    installed(@symbols, 23, "AtomicU16");
+    installed(@symbols, 24, "AtomicU32");
+    installed(@symbols, 25, "AtomicU64");
+    installed(@symbols, 26, "Atomic");
+    installed(@symbols, 27, "AtomicU128");
+    require_true(symbols.symbol_kind[29] == |side|::KIND_DOMAIN);
+    require_true(|side|::lookup_name_id(@symbols.names, "int") == 0 && |side|::lookup_name_id(@symbols.names, "uint") == 0);
+    require_true(|side|::lookup_name_id(@symbols.names, "str") == 0 && |side|::lookup_name_id(@symbols.names, "Never") == 0);
+
+    machine installed(
+        table: @|side|::ResolvedSyntaxSideTable,
+        ordinal: u64,
+        text: @[u8]
+    )
+        requires ordinal < 28
+        crashes? Trap
+    {
+        let slot: u64 = ordinal + 1;
+        let name: u32 = |side|::lookup_name_id(@table.names, text);
+        require_true(name != 0 && table.symbol_name[slot] == name);
+        require_true(table.symbol_parent[slot] == |side|::ROOT_SYMBOL && table.symbol_kind[slot] == |side|::KIND_BUILTIN_TYPE);
+        require_true(table.symbol_is_public[slot] && table.symbol_decl_index[slot] == |side|::NO_ROOT_DECLARATION);
+        require_true(|side|::lookup_lexical(table, |side|::ROOT_SYMBOL, name, |side|::NS_TYPE) == (slot + 1) as u32);
+    }
+}
