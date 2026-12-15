@@ -199,6 +199,22 @@ public machine test_cleanup_binds_explicit_lifetimes_in_authored_order()
     |type_batch|::type_resolved_file(bytes, @page.roots, @resolved, @mutable typed);
     check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
     check(typed.cleanup_selections[(lease - 1) as u64].application.arena_index == 0);
+
+    // Restoring the row count cannot make a stale lifetime handle valid.
+    page.roots.tables.expressions.lifetime_count = 2;
+    match page.roots.tables.expressions.static_arguments[0] {
+        |values|::StaticMachineArgument::Name { path, application } -> {
+            mutable stale: |values|::StaticSymbolApplication = application;
+            stale.lifetime_arguments.start.generation = 0;
+            page.roots.tables.expressions.static_arguments[0] = |values|::StaticMachineArgument::Name { path: path, application: stale };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    |type_batch|::type_resolved_file(bytes, @page.roots, @resolved, @mutable typed);
+    check(typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
+    check(typed.cleanup_selections[(lease - 1) as u64].application.arena_index == 0);
 }
 
 public machine test_cleanup_lifetime_arguments_must_match_the_selected_machine()
