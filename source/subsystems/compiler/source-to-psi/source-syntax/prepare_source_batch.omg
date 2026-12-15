@@ -52,6 +52,23 @@ machine prepare_roots(
                             },
                         _ -> {}
                     },
+                |parser|::Root::Measure { declaration } -> {
+                    // Preserve the declaration until ranking can apply its body.
+                    let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MEASURE, prepared);
+                    let first: u64 = declaration.name.start.arena_index as u64;
+                    let end: u64 = first + (declaration.name.count as u64);
+                    match first > 0 && declaration.name.count > 0 && end >= 2 && end - 2 < (roots.tables.expressions.path_count as u64) && end - 2 < roots.tables.expressions.path_members.length {
+                        true ->
+                            |pside|::record_refusal(
+                                prepared,
+                                |pside|::PREP_REFUSAL_UNSUPPORTED_MEASURE,
+                                roots.tables.expressions.path_members[end - 2].source_span.span.start,
+                                roots.tables.expressions.path_members[end - 2].source_span.span.end,
+                                sym
+                            ),
+                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, sym)
+                    };
+                },
                 |parser|::Root::Constant { declaration } ->
                     match declarations {
                         true -> {
