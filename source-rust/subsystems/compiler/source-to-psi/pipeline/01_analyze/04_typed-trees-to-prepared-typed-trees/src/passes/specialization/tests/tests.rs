@@ -1625,8 +1625,15 @@ fn an_existing_nested_copy_does_not_accept_another_argument_or_source_selection(
     }
 }
 
-#[test]
-fn an_already_bound_tuple_keeps_even_an_unused_parameter() {
+fn captured_type_parameters<const COUNT: usize>(
+    names: [&'static str; COUNT],
+) -> (
+    TypedTrees,
+    SymbolHandle,
+    [TypeParameter; COUNT],
+    SymbolHandle,
+    SymbolHandle,
+) {
     let mut builder = SymbolTableBuilder::default();
     let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
     let declarations = builder.insert_children(
@@ -1642,24 +1649,77 @@ fn an_already_bound_tuple_keeps_even_an_unused_parameter() {
     let owner = declarations.handle_at(2);
     let binders = builder.insert_children(
         owner,
-        [
-            (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
-            (SymbolKind::TypeParameter, SymbolNameRef::Static("Unused")),
-        ],
+        names.map(|name| (SymbolKind::TypeParameter, SymbolNameRef::Static(name))),
     );
-    let parameters = binders
-        .handles()
-        .zip(["T", "Unused"])
-        .map(|(symbol, name)| TypeParameter {
-            symbol,
-            name: Identifier::generated(name),
-            ..Default::default()
-        })
-        .collect::<Vec<_>>();
-    let mut program = TypedTrees {
+    let parameters = std::array::from_fn(|position| TypeParameter {
+        symbol: binders.handle_at(position as u32),
+        name: Identifier::generated(names[position]),
+        ..Default::default()
+    });
+    let program = TypedTrees {
         symbols: builder.finish(),
         ..Default::default()
     };
+    (program, owner, parameters, byte, boolean)
+}
+
+#[test]
+fn an_already_bound_tuple_preserves_a_long_permutation() {
+    use typed_trees::static_operand_binding::{Operand, bind};
+    let (mut program, owner, parameters, byte, boolean) = captured_type_parameters([
+        "Input", "Output", "Item", "Key", "Value", "Index", "Count", "Error", "Storage",
+    ]);
+    let arguments = parameters.each_ref().map(|parameter| {
+        if parameter.symbol == parameters[0].symbol {
+            argument(byte, "u8")
+        } else {
+            argument(boolean, "bool")
+        }
+    });
+    let mut retained = arguments.clone();
+    retained.rotate_left(3);
+    let application = program.expression_table.retain_static_machine_application(
+        owner,
+        Identifier::generated("owner"),
+        &retained,
+    );
+    let mut selected = parameters
+        .iter()
+        .zip(&arguments)
+        .map(|(parameter, argument)| {
+            Operand::read(&mut program, parameter, argument, owner).unwrap()
+        })
+        .collect::<Vec<_>>();
+    selected.rotate_left(3);
+    bind(&mut program, application, &selected).unwrap();
+    let matched = super::application::bound_arguments(
+        &mut program,
+        &parameters,
+        &parameters,
+        application,
+        &arguments,
+    )
+    .unwrap();
+    assert!(
+        matched
+            .iter()
+            .map(|operand| operand.parameter)
+            .eq(parameters.iter().map(|parameter| parameter.symbol))
+    );
+    program
+        .expression_table
+        .static_machine_application_bindings_mut(application)[0]
+        .parameter = parameters[0].symbol;
+    assert!(matches!(
+        super::application::bound_arguments(&mut program, &parameters, &parameters, application, &arguments),
+        Err(super::Stop::Unserved(reason)) if reason == "a captured selection repeats a static binder"
+    ));
+}
+
+#[test]
+fn an_already_bound_tuple_keeps_even_an_unused_parameter() {
+    let (mut program, owner, parameters, byte, boolean) =
+        captured_type_parameters(["Item", "Unused"]);
     let actual = [argument(byte, "u8"), argument(boolean, "bool")];
     let application = program.expression_table.retain_static_machine_application(
         owner,
@@ -1690,6 +1750,10 @@ fn an_already_bound_tuple_keeps_even_an_unused_parameter() {
         )
         .is_ok()
     );
+    assert!(matches!(
+        super::application::bound_arguments(&mut program, &parameters, &parameters, Default::default(), &actual),
+        Err(super::Stop::Unserved(reason)) if reason == "a captured selection has incomplete argument bindings"
+    ));
     let different_unused = [argument(byte, "u8"), argument(byte, "u8")];
     assert!(matches!(
         super::application::bound_arguments(
@@ -1700,6 +1764,64 @@ fn an_already_bound_tuple_keeps_even_an_unused_parameter() {
             &different_unused
         ),
         Err(super::Stop::Unserved(reason)) if reason == "a captured static argument is open or differs from its selected value"
+    ));
+
+    // Each retained binding travels with its argument. Matching works in
+    // both directions even when only one tuple is in declaration order.
+    let reversed_parameters = [parameters[1].clone(), parameters[0].clone()];
+    let reversed_arguments = [actual[1].clone(), actual[0].clone()];
+    let reordered = super::application::bound_arguments(
+        &mut program,
+        &reversed_parameters,
+        &reversed_parameters,
+        application,
+        &reversed_arguments,
+    )
+    .unwrap();
+    assert!(reordered[0].identity == selected[1].identity);
+    assert!(reordered[1].identity == selected[0].identity);
+    program
+        .expression_table
+        .static_machine_application_bindings_mut(application)
+        .reverse();
+    program
+        .expression_table
+        .static_machine_application_arguments_mut(application)
+        .reverse();
+    let reordered = super::application::bound_arguments(
+        &mut program,
+        &parameters,
+        &parameters,
+        application,
+        &actual,
+    )
+    .unwrap();
+    assert!(reordered[0].identity == selected[0].identity);
+    assert!(reordered[1].identity == selected[1].identity);
+
+    let mut missing = reversed_parameters;
+    missing[0].symbol = SymbolHandle::invalid();
+    program
+        .expression_table
+        .static_machine_application_bindings_mut(application)[0]
+        .parameter = SymbolHandle::invalid();
+    assert!(matches!(
+        super::application::bound_arguments(&mut program, &missing, &missing, application, &reversed_arguments),
+        Err(super::Stop::Unserved(reason)) if reason == "a captured static argument tuple does not match its declared binders"
+    ));
+
+    let repeated = [parameters[0].clone(), parameters[0].clone()];
+    program
+        .expression_table
+        .static_machine_application_bindings_mut(application)[0]
+        .parameter = parameters[0].symbol;
+    assert!(matches!(
+        super::application::bound_arguments(&mut program, &repeated, &repeated, application, &reversed_arguments),
+        Err(super::Stop::Unserved(reason)) if reason == "a captured selection repeats a static binder"
+    ));
+    assert!(matches!(
+        super::application::bound_arguments(&mut program, &parameters, &parameters, application, &actual),
+        Err(super::Stop::Unserved(reason)) if reason == "a captured selection repeats a static binder"
     ));
 }
 

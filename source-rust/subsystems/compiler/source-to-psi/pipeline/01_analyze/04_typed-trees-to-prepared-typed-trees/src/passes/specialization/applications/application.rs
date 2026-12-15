@@ -1,7 +1,7 @@
 //! Call-site dispatch, static application closing, and copied-nested receipts.
 
 use crate::source_state::TypedTrees;
-use crate::source_state::data::TypeParameterKind;
+use crate::source_state::data::{TypeParameter, TypeParameterKind};
 use crate::source_state::expression::StaticMachineArgument;
 use crate::source_state::references::StaticArgumentRole;
 use crate::source_state::static_applications::{
@@ -1184,11 +1184,48 @@ fn enter_generated(
 /// Capturing a binder preserves its declaration. Copying carrier and contract
 /// type references does not create another binder or another application.
 fn same_declared_binders<'a>(
-    left: impl Iterator<Item = &'a crate::source_state::data::TypeParameter>,
-    right: impl Iterator<Item = &'a crate::source_state::data::TypeParameter>,
+    parameters: impl ExactSizeIterator<Item = &'a TypeParameter>,
+    source: impl ExactSizeIterator<Item = &'a TypeParameter>,
 ) -> bool {
-    left.map(|parameter| parameter.symbol)
-        .eq(right.map(|parameter| parameter.symbol))
+    parameters.len() == source.len()
+        && parameters.zip(source).all(|(parameter, original)| {
+            parameter.symbol.is_valid() && parameter.symbol == original.symbol
+        })
+}
+
+enum BinderOrder {
+    Increasing,
+    ShortPermutation,
+    Indexed(Box<[usize]>),
+}
+
+// Reject repeated declarations before comparing values, even for positional
+// selections. Only long permutations need an index. Store positions alone.
+fn binder_order<Row>(rows: &[Row], symbol: impl Fn(&Row) -> SymbolHandle) -> Served<BinderOrder> {
+    let key = |position: usize| symbol_order(symbol(&rows[position]));
+    if (1..rows.len()).all(|position| key(position - 1) < key(position)) {
+        return Ok(BinderOrder::Increasing);
+    }
+    if rows.len() <= 8 {
+        for (position, row) in rows.iter().enumerate() {
+            if rows[..position]
+                .iter()
+                .any(|earlier| symbol(earlier) == symbol(row))
+            {
+                return Err(unserved("a captured selection repeats a static binder"));
+            }
+        }
+        return Ok(BinderOrder::ShortPermutation);
+    }
+    let mut positions = (0..rows.len()).collect::<Box<[_]>>();
+    positions.sort_unstable_by_key(|&position| key(position));
+    if positions
+        .windows(2)
+        .any(|pair| key(pair[0]) == key(pair[1]))
+    {
+        return Err(unserved("a captured selection repeats a static binder"));
+    }
+    Ok(BinderOrder::Indexed(positions))
 }
 
 /// Compare a requested tuple with the complete original selection, including
@@ -1196,8 +1233,8 @@ fn same_declared_binders<'a>(
 /// the caller separately authenticates its source association.
 pub(super) fn bound_arguments(
     program: &mut TypedTrees,
-    parameters: &[crate::source_state::data::TypeParameter],
-    source_parameters: &[crate::source_state::data::TypeParameter],
+    parameters: &[TypeParameter],
+    source_parameters: &[TypeParameter],
     selection: StaticMachineApplicationHandle,
     arguments: &[StaticMachineArgument],
 ) -> Served<Vec<Operand>> {
@@ -1212,6 +1249,11 @@ pub(super) fn bound_arguments(
         ));
     }
     let table = &program.expression_table;
+    if !table.static_machine_application_is_valid(selection) {
+        return Err(unserved(
+            "a captured selection has incomplete argument bindings",
+        ));
+    }
     let actual_arguments = table.static_machine_application_arguments(selection);
     let bindings = table.static_machine_application_bindings(selection);
     if actual_arguments.len() != bindings.len() || bindings.len() != source_parameters.len() {
@@ -1226,47 +1268,37 @@ pub(super) fn bound_arguments(
         .iter()
         .zip(source_parameters)
         .all(|(binding, parameter)| binding.parameter == parameter.symbol);
-    let selected = if positional {
-        None
-    } else {
-        let mut selected = bindings
-            .iter()
-            .enumerate()
-            .map(|(index, binding)| (symbol_order(binding.parameter), index))
-            .collect::<Vec<_>>();
-        if selected.len() > 1 && !selected.windows(2).all(|pair| pair[0].0 < pair[1].0) {
-            selected.sort_unstable_by_key(|(symbol, _)| *symbol);
-            if selected.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-                return Err(unserved("a captured selection repeats a static binder"));
-            }
-        }
-        Some(selected)
-    };
-    let supplying_owner = program
-        .expression_table
-        .static_machine_application(selection)
-        .lexical_owner;
+    let order = binder_order(bindings, |binding| binding.parameter)?;
+    if !positional {
+        binder_order(parameters, |parameter| parameter.symbol)?;
+    }
+    let supplying_owner = table.static_machine_application(selection).lexical_owner;
     let mut operands = Vec::with_capacity(parameters.len());
     for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
-        let actual_index = match selected.as_deref() {
-            None => index,
-            Some([(single_key, single_index)]) => {
-                let key = symbol_order(parameter.symbol);
-                (*single_key == key)
-                    .then_some(*single_index)
-                    .ok_or_else(|| {
-                        unserved("a captured selection has no argument for the requested binder")
-                    })?
+        let actual_index = if positional {
+            index
+        } else {
+            let bindings = program
+                .expression_table
+                .static_machine_application_bindings(selection);
+            let key = symbol_order(parameter.symbol);
+            match &order {
+                BinderOrder::Increasing => bindings
+                    .binary_search_by_key(&key, |binding| symbol_order(binding.parameter))
+                    .ok(),
+                BinderOrder::ShortPermutation => bindings
+                    .iter()
+                    .position(|binding| binding.parameter == parameter.symbol),
+                BinderOrder::Indexed(positions) => positions
+                    .binary_search_by_key(&key, |&position| {
+                        symbol_order(bindings[position].parameter)
+                    })
+                    .ok()
+                    .map(|index| positions[index]),
             }
-            Some(selected) => {
-                let key = symbol_order(parameter.symbol);
-                let position = selected
-                    .binary_search_by_key(&key, |(symbol, _)| *symbol)
-                    .map_err(|_| {
-                        unserved("a captured selection has no argument for the requested binder")
-                    })?;
-                selected[position].1
-            }
+            .ok_or_else(|| {
+                unserved("a captured selection has no argument for the requested binder")
+            })?
         };
         let actual = program
             .expression_table
@@ -1276,7 +1308,10 @@ pub(super) fn bound_arguments(
             Operand::read_after(program, parameter, argument, supplying_owner, &operands)?;
         let existing =
             Operand::read_after(program, parameter, &actual, supplying_owner, &operands)?;
-        if operand.is_open(program) || operand.identity != existing.identity {
+        if operand.is_open(program)
+            || operand.identity != existing.identity
+            || existing.is_open(program)
+        {
             return Err(unserved(
                 "a captured static argument is open or differs from its selected value",
             ));
