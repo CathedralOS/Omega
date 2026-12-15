@@ -126,33 +126,40 @@ pub(crate) fn lower(
     if !lowered.ordering_is_legal() || !lowered.custody_is_consistent() {
         return Err(malformed());
     }
-    let reached = reaching_fact(machine, operation.id, types)?;
     let retained = if !lowered.observes_resident() && !lowered.joins_modification_order() {
         None
     } else {
-        let source = |reaching| match reaching {
-            Reaching::Initial => Ok(AtomicResidencySource::Initial),
-            Reaching::Atomic(operation) => Ok(AtomicResidencySource::Write { operation }),
-            Reaching::Effect(operation) => Ok(AtomicResidencySource::AfterEffect { operation }),
-            Reaching::Unknown => Err(LoweringError::UnsupportedAtomicCoherence(operation.id)),
-        };
-        let sources = reached
-            .iter()
-            .copied()
-            .map(source)
-            .collect::<Result<Vec<_>, _>>()?;
-        Some(match sources.as_slice() {
-            [AtomicResidencySource::Initial] => AtomicResidencyEdge::InitialResidency,
-            [AtomicResidencySource::Write { operation }] => AtomicResidencyEdge::Write {
-                operation: *operation,
-            },
-            [AtomicResidencySource::AfterEffect { operation }] => {
-                AtomicResidencyEdge::AfterEffect {
-                    operation: *operation,
-                }
-            }
+        let reached = reaching_fact(machine, operation.id, types)?;
+        Some(match reached.as_slice() {
             [] => return Err(LoweringError::UnsupportedAtomicCoherence(operation.id)),
-            _ => AtomicResidencyEdge::PathAlternatives { sources },
+            [Reaching::Initial] => AtomicResidencyEdge::InitialResidency,
+            [Reaching::Atomic(write_op)] => AtomicResidencyEdge::Write {
+                operation: *write_op,
+            },
+            [Reaching::Effect(effect_op)] => AtomicResidencyEdge::AfterEffect {
+                operation: *effect_op,
+            },
+            [Reaching::Unknown] => {
+                return Err(LoweringError::UnsupportedAtomicCoherence(operation.id));
+            }
+            many => {
+                let mut sources = Vec::with_capacity(many.len());
+                for &reaching in many {
+                    sources.push(match reaching {
+                        Reaching::Initial => AtomicResidencySource::Initial,
+                        Reaching::Atomic(write_op) => AtomicResidencySource::Write {
+                            operation: write_op,
+                        },
+                        Reaching::Effect(effect_op) => AtomicResidencySource::AfterEffect {
+                            operation: effect_op,
+                        },
+                        Reaching::Unknown => {
+                            return Err(LoweringError::UnsupportedAtomicCoherence(operation.id));
+                        }
+                    });
+                }
+                AtomicResidencyEdge::PathAlternatives { sources }
+            }
         })
     };
     let (reads_from, modification_after) = match retained {
@@ -313,8 +320,7 @@ fn reaching_fact(
         }
         let coordinate = (block, before, location.root);
         if ancestry.contains(&coordinate) {
-            insert_unique_sorted(&mut reached, Reaching::Unknown);
-            continue;
+            return Err(unsupported());
         }
         ancestry.push(coordinate);
         let declaration = &machine.blocks[block_index];
@@ -325,22 +331,21 @@ fn reaching_fact(
                 latest_write(operation, location.root, &location.path, machine, types)
             })
         {
+            if matches!(write, Reaching::Unknown) {
+                return Err(unsupported());
+            }
             insert_unique_sorted(&mut reached, write);
             continue;
         }
         if block == machine.entry {
-            insert_unique_sorted(
-                &mut reached,
-                if machine
-                    .structural_parameters
-                    .iter()
-                    .any(|row| row.place == location.root)
-                {
-                    Reaching::Initial
-                } else {
-                    Reaching::Unknown
-                },
-            );
+            if !machine
+                .structural_parameters
+                .iter()
+                .any(|row| row.place == location.root)
+            {
+                return Err(unsupported());
+            }
+            insert_unique_sorted(&mut reached, Reaching::Initial);
         }
         if block == machine.entry
             && machine.blocks.len() == 1
@@ -352,8 +357,7 @@ fn reaching_fact(
             predecessors.get_or_insert_with(|| PredecessorGraph::build(machine));
         let block_predecessors = predecessor_table.predecessors_of(block_index);
         if block != machine.entry && block_predecessors.is_empty() {
-            insert_unique_sorted(&mut reached, Reaching::Unknown);
-            continue;
+            return Err(unsupported());
         }
         for (predecessor_position, &predecessor_index) in block_predecessors.iter().enumerate() {
             let predecessor = &machine.blocks[predecessor_index];
@@ -384,7 +388,7 @@ fn reaching_fact(
                     ));
                 }
                 None => {
-                    insert_unique_sorted(&mut reached, Reaching::Unknown);
+                    return Err(unsupported());
                 }
             }
         }

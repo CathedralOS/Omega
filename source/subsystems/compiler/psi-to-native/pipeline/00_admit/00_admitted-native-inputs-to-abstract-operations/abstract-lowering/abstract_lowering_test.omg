@@ -11,8 +11,7 @@ machine require_ok(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -136,4 +135,34 @@ public machine test_atomic_reaching_writes_and_residency_edge_collapse()
     let r_unk: |ea|::ResidencyEdgeSummary = |ea|::collapse_residency_edge(true, @with_unknown[..]);
     require_ok(r_none.edge_kind == |ea|::EDGE_NONE && r_single.edge_kind == |ea|::EDGE_WRITE && r_single.single_op_id == 55u32 && r_single.source_count == 1u64
         && r_alt.edge_kind == |ea|::EDGE_ALTERNATIVES && r_alt.source_count == 2u64 && r_unk.edge_kind == |ea|::EDGE_ERROR);
+
+    // Invalid ReachingFact.kind tags (> REACHING_UNKNOWN) must fail closed with EDGE_ERROR, never EDGE_AFTER_EFFECT.
+    let invalid_tag_only: [|ea|::ReachingFact; 1] = [|ea|::ReachingFact { kind: 4u8, op_id: 99u32 }];
+    let invalid_tag_mixed: [|ea|::ReachingFact; 2] = [
+        |ea|::ReachingFact { kind: |ea|::REACHING_INITIAL, op_id: 0u32 },
+        |ea|::ReachingFact { kind: 255u8, op_id: 1u32 }
+    ];
+    let empty_facts: [|ea|::ReachingFact; 0] = [];
+    let single_init: [|ea|::ReachingFact; 1] = [|ea|::ReachingFact { kind: |ea|::REACHING_INITIAL, op_id: 0u32 }];
+    let single_eff: [|ea|::ReachingFact; 1] = [|ea|::ReachingFact { kind: |ea|::REACHING_EFFECT, op_id: 88u32 }];
+    let r_inv_only: |ea|::ResidencyEdgeSummary = |ea|::collapse_residency_edge(true, @invalid_tag_only[..]);
+    let r_inv_mix: |ea|::ResidencyEdgeSummary = |ea|::collapse_residency_edge(true, @invalid_tag_mixed[..]);
+    let r_empty: |ea|::ResidencyEdgeSummary = |ea|::collapse_residency_edge(true, @empty_facts[..]);
+    let r_init: |ea|::ResidencyEdgeSummary = |ea|::collapse_residency_edge(true, @single_init[..]);
+    let r_eff: |ea|::ResidencyEdgeSummary = |ea|::collapse_residency_edge(true, @single_eff[..]);
+    require_ok(r_inv_only.edge_kind == |ea|::EDGE_ERROR && r_inv_mix.edge_kind == |ea|::EDGE_ERROR && r_empty.edge_kind == |ea|::EDGE_ERROR && r_init.edge_kind == |ea|::EDGE_INITIAL
+        && r_init.source_count == 1u64 && r_eff.edge_kind == |ea|::EDGE_AFTER_EFFECT && r_eff.single_op_id == 88u32 && r_eff.source_count == 1u64);
+}
+
+public machine test_access_view_establishment_empty_and_capacity()
+    satisfies AdmitAbstractLoweringTests::run
+    crashes? Trap
+{
+    let empty_rows: [|ea|::AccessViewInputRow; 0] = [];
+    let empty_ests: [|ea|::AccessViewEstRow; 0] = [];
+    require_ok(|ea|::validate_access_view_establishments(@empty_rows[..], @empty_ests[..]) == |ea|::EST_OK);
+
+    let r: |ea|::AccessViewInputRow = |ea|::AccessViewInputRow { machine_id: 1u32, position: 0u32, is_exclusive: false };
+    let over_cap: [|ea|::AccessViewInputRow; 17] = [r, r, r, r, r, r, r, r, r, r, r, r, r, r, r, r, r];
+    require_ok(|ea|::validate_access_view_establishments(@over_cap[..], @empty_ests[..]) == |ea|::EST_CAPACITY);
 }
