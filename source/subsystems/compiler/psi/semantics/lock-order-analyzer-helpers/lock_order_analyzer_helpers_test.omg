@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -115,4 +114,49 @@ public machine test_insert_async_backed_and_cycle_wait_propagation()
 
     let prov: |loah|::CycleWaitOutcome = |loah|::classify_cycle_wait_resource(true, true, |loah|::RESOURCE_KIND_PROVIDER, true);
     assert_true(!prov.propagated_formal && prov.unresolved);
+}
+
+public machine test_fail_closed_write_effects_and_resource_intersection()
+    satisfies LockOrderAnalyzerHelpersTests::run
+    crashes? Trap
+{
+    // 1. Unknown WriteEffectEntry.kind >= 3 and mismatched resources downgrade to canonical WRITE_EFFECT_ANY(0).
+    let unk_a: |loah|::WriteEffectEntry = |loah|::WriteEffectEntry { resource: 1u64, kind: 9u64, bits: 7u64 };
+    let or_r1: |loah|::WriteEffectEntry = |loah|::WriteEffectEntry {
+        resource: 1u64,
+        kind: |loah|::WRITE_EFFECT_FETCH_OR,
+        bits: 3u64
+    };
+    let or_r2: |loah|::WriteEffectEntry = |loah|::WriteEffectEntry {
+        resource: 2u64,
+        kind: |loah|::WRITE_EFFECT_FETCH_OR,
+        bits: 3u64
+    };
+
+    let c_unk: |loah|::WriteEffectEntry = |loah|::compose_write_effect(or_r1, unk_a);
+    assert_true(c_unk.kind == |loah|::WRITE_EFFECT_ANY && c_unk.bits == 0u64);
+
+    let c_mis: |loah|::WriteEffectEntry = |loah|::compose_write_effect(or_r1, or_r2);
+    assert_true(c_mis.kind == |loah|::WRITE_EFFECT_ANY && c_mis.bits == 0u64);
+
+    let m_unk: |loah|::WriteEffectEntry = |loah|::meet_write_effect(unk_a, unk_a);
+    assert_true(m_unk.kind == |loah|::WRITE_EFFECT_ANY && m_unk.bits == 0u64);
+
+    let m_mis: |loah|::WriteEffectEntry = |loah|::meet_write_effect(or_r1, or_r2);
+    assert_true(m_mis.kind == |loah|::WRITE_EFFECT_ANY && m_mis.bits == 0u64);
+
+    // 2. Oversized resource counts (> 8) fail closed to conservative bottom (remaining: 0, changed: true).
+    let arr: [u64; 8] = [10u64, 20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let over_init: |loah|::IntersectResult = |loah|::intersect_resources_step(false, arr, 0u64, arr, 9u64);
+    assert_true(over_init.changed && over_init.remaining == 0u64);
+    let over_existing: |loah|::IntersectResult = |loah|::intersect_resources_step(true, arr, 9u64, arr, 2u64);
+    assert_true(over_existing.changed && over_existing.remaining == 0u64);
+
+    // 3. Duplicate resources in existing or incoming are deduplicated instead of inflating remaining count.
+    let dup_arr: [u64; 8] = [10u64, 10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let one_arr: [u64; 8] = [10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let dedup_init: |loah|::IntersectResult = |loah|::intersect_resources_step(false, one_arr, 0u64, dup_arr, 2u64);
+    assert_true(dedup_init.changed && dedup_init.remaining == 1u64);
+    let dedup_step: |loah|::IntersectResult = |loah|::intersect_resources_step(true, dup_arr, 2u64, one_arr, 1u64);
+    assert_true(dedup_step.changed && dedup_step.remaining == 1u64);
 }
