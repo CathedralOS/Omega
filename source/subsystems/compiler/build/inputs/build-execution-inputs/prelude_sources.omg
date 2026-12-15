@@ -2,13 +2,16 @@
 // Bind the Build declarations and namespace sources by their virtual paths.
 // A matching path alone never grants toolchain origin.
 use installed_prelude.omg as installed;
+use installed_core.omg as core_files;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {build_inputs}/package_construction.omg as package_sources;
 use {build_inputs_declarations_and_library}/build_library.omg as vocabulary;
 use {symbol_table}/source_selection.omg as sources;
 
-public const PRELUDE_UNIT_COUNT: u64 = |installed|::UNIT_COUNT;
+// Keep declaration and namespace coordinates stable. Follow them with the
+// distinct core sources imported by the Build vocabulary (assembly/toolchain.rs).
+public const PRELUDE_UNIT_COUNT: u64 = |installed|::UNIT_COUNT + |core_files|::FILE_COUNT;
 public const PRELUDE_OK: u8 = 0;
 public const PRELUDE_INVALID_SOURCE: u8 = 1;
 public const PRELUDE_DUPLICATE: u8 = 2;
@@ -24,6 +27,24 @@ public data PreludeSources [copy] {
     alias_source_id: u64;
 }
 
+machine unit_path(
+    slot: u64
+) -> @[u8] {
+    transition slot < |installed|::UNIT_COUNT {
+        true -> |installed|::unit_path(slot),
+        false -> |core_files|::path(slot - |installed|::UNIT_COUNT)
+    }
+}
+
+machine unit_source(
+    slot: u64
+) -> @[u8] {
+    transition slot < |installed|::UNIT_COUNT {
+        true -> |installed|::unit_source(slot),
+        false -> |core_files|::source(slot - |installed|::UNIT_COUNT)
+    }
+}
+
 machine unit_slot(
     path: @[u8],
     slot: u64
@@ -33,7 +54,7 @@ machine unit_slot(
 {
     transition {
         slot == PRELUDE_UNIT_COUNT -> slot,
-        |package_sources|::bytes_equal(path, |installed|::unit_path(slot)) -> slot,
+        |package_sources|::bytes_equal(path, unit_path(slot)) -> slot,
         _ -> unit_slot(path, slot + 1)
     }
 }
@@ -46,7 +67,7 @@ machine matches_source(
     transition {
         span.start > bytes.length -> false,
         span.len > bytes.length - span.start -> false,
-        _ -> |package_sources|::bytes_equal(@bytes[span.start..span.start + span.len], |installed|::unit_source(slot))
+        _ -> |package_sources|::bytes_equal(@bytes[span.start..span.start + span.len], unit_source(slot))
     }
 }
 
@@ -72,10 +93,14 @@ machine collect(
                 path.len > bytes.length - path.start -> PRELUDE_INVALID_SOURCE,
                 _ -> {
                     let name: @[u8] = @bytes[path.start..path.start + path.len];
-                    transition |custody|::is_build_prelude_path(name) {
+                    let slot: u64 = unit_slot(name, 0);
+                    // Core imports share their spelling with ordinary paths. Only the
+                    // toolchain's Build occurrence can supply the installed vocabulary.
+                    let core: bool = slot >= |installed|::UNIT_COUNT && slot < PRELUDE_UNIT_COUNT && file.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN
+                        && file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
+                    transition core || |custody|::is_build_prelude_path(name) {
                         false -> collect(files, bytes, index + 1, seen, result),
                         true -> {
-                            let slot: u64 = unit_slot(name, 0);
                             transition {
                                 slot >= PRELUDE_UNIT_COUNT || file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE ->
                                     PRELUDE_INVALID_SOURCE,
@@ -215,21 +240,23 @@ public data PreparedSources [copy] {
 }
 
 machine fits(
+    admitted: @[bool; PRELUDE_UNIT_COUNT],
     available: u64,
     slot: u64
 ) -> bool
     requires slot <= PRELUDE_UNIT_COUNT
     terminates by PRELUDE_UNIT_COUNT - slot
 {
-    transition slot == PRELUDE_UNIT_COUNT {
-        true -> true,
-        false -> {
-            let path: @[u8] = |installed|::unit_path(slot);
-            let source: @[u8] = |installed|::unit_source(slot);
+    transition {
+        slot == PRELUDE_UNIT_COUNT -> true,
+        admitted[slot] -> fits(admitted, available, slot + 1),
+        _ -> {
+            let path: @[u8] = unit_path(slot);
+            let source: @[u8] = unit_source(slot);
             transition {
                 path.length > available -> false,
                 source.length > available - path.length -> false,
-                _ -> fits(available - path.length - source.length, slot + 1)
+                _ -> fits(admitted, available - path.length - source.length, slot + 1)
             }
         }
     }
@@ -274,6 +301,7 @@ machine append_bytes(
 }
 
 machine append_units(
+    admitted: @[bool; PRELUDE_UNIT_COUNT],
     files: @mutable [|custody|::SourceFile],
     index: u64,
     bytes: @mutable [u8],
@@ -285,10 +313,11 @@ machine append_units(
 {
     transition {
         slot == PRELUDE_UNIT_COUNT -> offset,
+        admitted[slot] -> append_units(admitted, files, index, bytes, offset, slot + 1),
         index >= files.length || offset > bytes.length -> 0,
         _ -> {
-            let path: @[u8] = |installed|::unit_path(slot);
-            let source: @[u8] = |installed|::unit_source(slot);
+            let path: @[u8] = unit_path(slot);
+            let source: @[u8] = unit_source(slot);
             let body: u64 = append_bytes(bytes, offset, path);
             transition body == 0 {
                 true -> 0,
@@ -305,7 +334,7 @@ machine append_units(
                             row.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
                             row.resolution_stratum = |custody|::STRATUM_BASE;
                             files[index] = row;
-                            append_units(files, index + 1, bytes, end, slot + 1)
+                            append_units(admitted, files, index + 1, bytes, end, slot + 1)
                         }
                     }
                 }
@@ -331,24 +360,35 @@ public machine prepare_sources(
         !decision.inject -> PreparedSources { file_count: file_count, byte_count: byte_count, .. },
         entry_source_id >= file_count -> refused(PRELUDE_INVALID_SOURCE),
         selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len != file_count -> refused(PRELUDE_INVALID_SOURCE),
-        PRELUDE_UNIT_COUNT > files.length - file_count || !fits(bytes.length - byte_count, 0) -> refused(PRELUDE_CAPACITY),
         _ -> {
-            let count: u64 = file_count + PRELUDE_UNIT_COUNT;
-            let used: u64 = append_units(files, file_count, bytes, byte_count, 0);
+            // A core file can already be present through an authored import.
+            // Reuse its admitted source ID and reserve only the missing rows.
+            mutable admitted: [bool; PRELUDE_UNIT_COUNT];
+            mutable existing: PreludeSources;
+            let status: u8 = collect(@files[..file_count], @bytes[..byte_count], 0, @mutable admitted, @mutable existing);
             transition {
-                used == 0 || used > bytes.length || count > files.length -> refused(PRELUDE_INVALID_SOURCE),
+                status != PRELUDE_OK -> refused(status),
+                existing.count > PRELUDE_UNIT_COUNT -> refused(PRELUDE_INVALID_SOURCE),
+                PRELUDE_UNIT_COUNT - existing.count > files.length - file_count || !fits(@admitted, bytes.length - byte_count, 0) -> refused(PRELUDE_CAPACITY),
                 _ -> {
-                    mutable pending: |sources|::SourceSelection;
-                    pending.kind = selection.kind;
-                    pending.flags = selection.flags;
-                    pending.flag_len = count;
-                    let units: PreludeSources = install_prelude(decision, entry_source_id, @files[..count], @bytes[..used], @mutable pending);
-                    transition units.status == PRELUDE_OK {
-                        false -> refused(units.status),
-                        true -> {
-                            selection.flags = pending.flags;
-                            selection.flag_len = pending.flag_len;
-                            PreparedSources { units: units, file_count: count, byte_count: used }
+                    let count: u64 = file_count + (PRELUDE_UNIT_COUNT - existing.count);
+                    let used: u64 = append_units(@admitted, files, file_count, bytes, byte_count, 0);
+                    transition {
+                        used == 0 || used > bytes.length || count > files.length -> refused(PRELUDE_INVALID_SOURCE),
+                        _ -> {
+                            mutable pending: |sources|::SourceSelection;
+                            pending.kind = selection.kind;
+                            pending.flags = selection.flags;
+                            pending.flag_len = count;
+                            let units: PreludeSources = install_prelude(decision, entry_source_id, @files[..count], @bytes[..used], @mutable pending);
+                            transition units.status == PRELUDE_OK {
+                                false -> refused(units.status),
+                                true -> {
+                                    selection.flags = pending.flags;
+                                    selection.flag_len = pending.flag_len;
+                                    PreparedSources { units: units, file_count: count, byte_count: used }
+                                }
+                            }
                         }
                     }
                 }
