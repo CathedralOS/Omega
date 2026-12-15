@@ -1,0 +1,31 @@
+use {omega}/language/core/process/external_binding.omg as native;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::SharedLibrary { name: "private_callback_registration_valid" };
+    Build::bind(builder, InitSlot, plugin_init);
+
+    Build::export_native::<PLUGIN_ENTRY>(builder, windows_x86_64, |native|::ForeignExport::PeByName { export: "plugin_entry", section: ".rdata", });
+    Build::export_native::<PLUGIN_ENTRY>(builder, windows_arm64, |native|::ForeignExport::PeByName { export: "plugin_entry", section: ".rdata", });
+    Build::export_native::<PLUGIN_ENTRY>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned { symbol: "plugin_entry", version: "", section: ".data.rel.ro" }
+    );
+    Build::export_native::<PLUGIN_ENTRY>(
+        builder,
+        linux_arm64,
+        |native|::ForeignExport::ElfVersioned { symbol: "plugin_entry", version: "", section: ".data.rel.ro" }
+    );
+    Build::export_native::<PLUGIN_ENTRY>(
+        builder,
+        macos_arm64,
+        |native|::ForeignExport::MachOSymbol { symbol: "_plugin_entry", section: "__DATA_CONST,__const" }
+    );
+    Build::export_native::<PLUGIN_ENTRY>(
+        builder,
+        macos_x86_64,
+        |native|::ForeignExport::MachOSymbol { symbol: "_plugin_entry", section: "__DATA_CONST,__const" }
+    );
+}
