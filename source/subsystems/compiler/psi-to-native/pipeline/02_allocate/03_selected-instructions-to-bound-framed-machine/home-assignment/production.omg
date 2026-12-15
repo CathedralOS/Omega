@@ -1,0 +1,530 @@
+// Production placement works on dense slices. The exponential oracle keeps
+// its own smaller workspace. Both paths share view and relation semantics.
+use exact_home_solver.omg as exact;
+use recolor.omg;
+
+public const DOMAIN_LIMIT: u64 = 1024u64;
+public const CONFLICT_LIMIT: u64 = 4096u64;
+public const COPY_LIMIT: u64 = 1024u64;
+
+data Placement {
+    domains: [|recolor|::RecolorDomain; 1024];
+    neighbors: [u32; 8192];
+    affinities: [|recolor|::WeightedAffinity; 2048];
+    aliases: [u64; 192];
+    costs: [u8; 64];
+    volatile_views: u64;
+    homes: [u16; 1024];
+    exchange: |recolor|::ExchangeWorkspace;
+}
+
+machine prepare_views(
+    views: @[|exact|::ViewSpec],
+    placement: @mutable Placement,
+    peer: u64
+)
+    requires peer <= views.length && views.length <= 64u64
+    terminates by views.length - peer
+{
+    transition peer < views.length {
+        false -> {},
+        true -> {
+            let spec: |exact|::ViewSpec = views[peer];
+            match spec.saved_mask == 0u64 {
+                true -> {
+                    placement.volatile_views = placement.volatile_views | (1u64 << peer);
+                },
+                false -> {}
+            };
+            placement.costs[peer] = match spec.saved_mask == 0u64 {
+                true -> 0u8,
+                false -> 3u8
+            };
+            placement.aliases[peer] = 0u64;
+            placement.aliases[64u64 + peer] = 0u64;
+            placement.aliases[128u64 + peer] = 0u64;
+            fill_row(views, placement, peer, 0u64);
+            prepare_views(views, placement, peer + 1u64)
+        }
+    }
+
+    machine fill_row(
+        views: @[|exact|::ViewSpec],
+        placement: @mutable Placement,
+        peer: u64,
+        local: u64
+    )
+        requires peer < views.length && views.length <= 64u64 && local <= views.length
+        terminates by views.length - local
+    {
+        transition local < views.length {
+            false -> {},
+            true -> {
+                let bit: u64 = 1u64 << local;
+                let candidate: |exact|::ViewSpec = views[local];
+                let other: |exact|::ViewSpec = views[peer];
+                match |exact|::views_interfere(candidate, other) {
+                    true -> {
+                        placement.aliases[peer] = placement.aliases[peer] | bit;
+                    },
+                    false -> {}
+                };
+                match |exact|::early_overlaps(candidate, other) {
+                    true -> {
+                        placement.aliases[64u64 + peer] = placement.aliases[64u64 + peer] | bit;
+                    },
+                    false -> {}
+                };
+                match |exact|::early_overlaps(other, candidate) {
+                    true -> {
+                        placement.aliases[128u64 + peer] = placement.aliases[128u64 + peer] | bit;
+                    },
+                    false -> {}
+                };
+                fill_row(views, placement, peer, local + 1u64)
+            }
+        }
+    }
+}
+
+// Count each endpoint, prefix-sum the lengths, then scatter both directions.
+// Repeated copy edges retain independent votes.
+machine endpoint(
+    placement: @mutable Placement,
+    domain: u64,
+    peer: u64,
+    tag: u32,
+    copy: bool,
+    scatter: bool
+) -> bool
+    requires domain < DOMAIN_LIMIT && peer < DOMAIN_LIMIT
+{
+    let row: |recolor|::RecolorDomain = placement.domains[domain];
+    transition copy {
+        true -> {
+            let slot: u64 = (row.affinities_start as u64) + (row.affinities_len as u64);
+            transition slot < 2048u64 {
+                false -> false,
+                true -> {
+                    match scatter {
+                        true -> {
+                            placement.affinities[slot] = |recolor|::WeightedAffinity {
+                                partner_vreg: peer as u32,
+                                has_partner_domain: true,
+                                partner_domain: peer as u32,
+                                weight: 1u16
+                            };
+                        },
+                        false -> {}
+                    };
+                    placement.domains[domain].affinities_len = row.affinities_len +% 1u32;
+                    true
+                }
+            }
+        },
+        false -> {
+            let slot: u64 = (row.conflicts_start as u64) + (row.conflicts_len as u64);
+            transition slot < 8192u64 {
+                false -> false,
+                true -> {
+                    match scatter {
+                        true -> {
+                            placement.neighbors[slot] = (peer as u32) | tag;
+                        },
+                        false -> {}
+                    };
+                    placement.domains[domain].conflicts_len = row.conflicts_len +% 1u32;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine index_edges(
+    placement: @mutable Placement,
+    count: u64,
+    edges: @[|exact|::SolverEdge],
+    early: bool,
+    copy: bool,
+    scatter: bool,
+    index: u64
+) -> bool
+    requires index <= edges.length && count <= DOMAIN_LIMIT
+    terminates by edges.length - index
+{
+    transition index < edges.length {
+        false -> true,
+        true -> {
+            let left: u64 = edges[index].left_domain;
+            let right: u64 = edges[index].right_domain;
+            let forward: u32 = match early {
+                true -> |recolor|::EARLY_DEF,
+                false -> 0u32
+            };
+            let reverse: u32 = match early {
+                true -> |recolor|::EARLY_USE,
+                false -> 0u32
+            };
+            transition left < count && right < count && endpoint(placement, left, right, forward, copy, scatter) && endpoint(
+                    placement,
+                    right,
+                    left,
+                    reverse,
+                    copy,
+                    scatter
+                ) {
+                false -> false,
+                true -> index_edges(placement, count, edges, early, copy, scatter, index + 1u64)
+            }
+        }
+    }
+}
+
+machine rows(
+    placement: @mutable Placement,
+    masks: @[u64],
+    index: u64,
+    conflicts: u32,
+    copies: u32,
+    prefix: bool
+)
+    requires index <= masks.length && masks.length <= DOMAIN_LIMIT
+    terminates by masks.length - index
+{
+    transition index < masks.length {
+        false -> {},
+        true -> {
+            let next_conflict: u32 = match prefix {
+                true -> conflicts +% placement.domains[index].conflicts_len,
+                false -> 0u32
+            };
+            let next_copy: u32 = match prefix {
+                true -> copies +% placement.domains[index].affinities_len,
+                false -> 0u32
+            };
+            placement.domains[index] = |recolor|::RecolorDomain {
+                leader_vreg: index as u32,
+                candidates_mask: masks[index],
+                conflicts_start: conflicts,
+                affinities_start: copies,
+                ..
+            };
+            placement.homes[index] = |recolor|::RECOLOR_VIEW_NONE;
+            rows(placement, masks, index + 1u64, next_conflict, next_copy, prefix)
+        }
+    }
+}
+
+machine available_views(
+    placement: @Placement,
+    cursor: u64,
+    end: u64,
+    available: u64
+) -> u64
+    requires cursor <= end && end <= 8192u64
+    terminates by end - cursor
+{
+    transition cursor < end {
+        false -> available,
+        true -> {
+            let neighbor: u32 = placement.neighbors[cursor];
+            let peer: u64 = (neighbor & 0x3fffffffu32) as u64;
+            let view: u64 = match peer < DOMAIN_LIMIT {
+                true -> placement.homes[peer] as u64,
+                false -> 64u64
+            };
+            let blocked: u64 = match view < 64u64 {
+                true -> |recolor|::blocked_views(@placement.aliases[..], neighbor, view),
+                false -> 0u64
+            };
+            available_views(placement, cursor + 1u64, end, available & (18446744073709551615u64 ^ blocked))
+        }
+    }
+}
+machine first_view(
+    mask: u64,
+    view: u64
+) -> u16
+    requires view <= 64u64
+    terminates by 64u64 - view
+{
+    transition view < 64u64 {
+        false -> |recolor|::RECOLOR_VIEW_NONE,
+        true ->
+            match (mask & (1u64 <<% view)) != 0u64 {
+                true -> view as u16,
+                false -> first_view(mask, view + 1u64)
+            }
+    }
+}
+
+// Prefer an already placed copy partner within the cheapest legal tier.
+machine preferred_view(
+    placement: @Placement,
+    choices: u64,
+    cursor: u64,
+    remaining: u64
+) -> u16
+    terminates by remaining
+{
+    transition remaining > 0u64 && cursor < 2048u64 {
+        false -> first_view(choices, 0u64),
+        true -> {
+            let peer: u64 = placement.affinities[cursor].partner_domain as u64;
+            let view: u64 = match peer < DOMAIN_LIMIT {
+                true -> placement.homes[peer] as u64,
+                false -> 64u64
+            };
+            transition view < 64u64 && (choices & (1u64 <<% view)) != 0u64 {
+                true -> view as u16,
+                false -> preferred_view(placement, choices, cursor + 1u64, remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine assign(
+    placement: @mutable Placement,
+    homes: @[u64],
+    seed: bool,
+    domain: u64,
+    missing: u64
+) -> u64
+    requires domain <= homes.length && homes.length <= DOMAIN_LIMIT
+    terminates by homes.length - domain
+{
+    transition domain < homes.length {
+        false -> missing,
+        true -> {
+            let row: |recolor|::RecolorDomain = placement.domains[domain];
+            let start: u64 = row.conflicts_start as u64;
+            let end: u64 = start + (row.conflicts_len as u64);
+            transition start <= end && end <= 8192u64 {
+                false -> DOMAIN_LIMIT + 1u64,
+                true -> {
+                    let available: u64 = available_views(placement, start, end, row.candidates_mask);
+                    let volatile: u64 = available & placement.volatile_views;
+                    let view: u16 = match seed {
+                        true ->
+                            match homes[domain] < 64u64 {
+                                true -> homes[domain] as u16,
+                                false -> |recolor|::RECOLOR_VIEW_NONE
+                            },
+                        false ->
+                            preferred_view(
+                                placement,
+                                match volatile == 0u64 {
+                                    true -> available,
+                                    false -> volatile
+                                },
+                                row.affinities_start as u64,
+                                row.affinities_len as u64
+                            )
+                    };
+                    placement.homes[domain] = view;
+                    let next_missing: u64 = match view == |recolor|::RECOLOR_VIEW_NONE {
+                        true ->
+                            match missing == DOMAIN_LIMIT {
+                                true -> domain,
+                                false -> DOMAIN_LIMIT + 1u64
+                            },
+                        false -> missing
+                    };
+                    assign(placement, homes, seed, domain + 1u64, next_missing)
+                }
+            }
+        }
+    }
+}
+
+machine verify(
+    placement: @Placement,
+    count: u64,
+    domain: u64
+) -> bool
+    requires domain <= count && count <= DOMAIN_LIMIT
+    terminates by count - domain
+{
+    transition domain < count {
+        false -> true,
+        true -> {
+            let row: |recolor|::RecolorDomain = placement.domains[domain];
+            let start: u64 = row.conflicts_start as u64;
+            let end: u64 = start + (row.conflicts_len as u64);
+            let view: u64 = placement.homes[domain] as u64;
+            transition start <= end && end <= 8192u64 && view < 64u64 && (available_views(placement, start, end, row.candidates_mask) & (1u64 <<% view)) != 0u64 {
+                false -> false,
+                true -> verify(placement, count, domain + 1u64)
+            }
+        }
+    }
+}
+
+machine publish(
+    placement: @Placement,
+    homes: @mutable [u64],
+    domain: u64
+)
+    requires domain <= homes.length && homes.length <= DOMAIN_LIMIT
+    terminates by homes.length - domain
+{
+    transition domain < homes.length {
+        false -> {},
+        true -> {
+            homes[domain] = placement.homes[domain] as u64;
+            publish(placement, homes, domain + 1u64)
+        }
+    }
+}
+
+machine valid_masks(
+    masks: @[u64],
+    allowed: u64,
+    index: u64
+) -> bool
+    requires index <= masks.length
+    terminates by masks.length - index
+{
+    transition index < masks.length {
+        false -> true,
+        true ->
+            match masks[index] != 0u64 && (masks[index] & allowed) == masks[index] {
+                true -> valid_masks(masks, allowed, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+// A supplied incumbent is checked before any exchange. Leave the caller's
+// homes unchanged on malformed input, incomplete repair or a failed check.
+public machine place_homes(
+    views: @[|exact|::ViewSpec],
+    masks: @[u64],
+    interference: @[|exact|::SolverEdge],
+    early: @[|exact|::SolverEdge],
+    copies: @[|exact|::SolverEdge],
+    use_incumbent: bool,
+    homes: @mutable [u64]
+) -> bool {
+    mutable placement: Placement;
+    placement.volatile_views = 0u64;
+    let count: u64 = masks.length;
+    let allowed: u64 = match views.length < 64u64 {
+        true -> (1u64 << views.length) -% 1u64,
+        false -> 18446744073709551615u64
+    };
+    transition count <= DOMAIN_LIMIT && homes.length == count && views.length <= 64u64 && interference.length <= CONFLICT_LIMIT && early.length <= CONFLICT_LIMIT - interference.length
+            && copies.length <= COPY_LIMIT && valid_masks(masks, allowed, 0u64) {
+        false -> false,
+        true -> {
+            prepare_views(views, @mutable placement, 0u64);
+            rows(@mutable placement, masks, 0u64, 0u32, 0u32, false);
+            let counted: bool = index_edges(@mutable placement, count, interference, false, false, false, 0u64) && index_edges(
+                @mutable placement,
+                count,
+                early,
+                true,
+                false,
+                false,
+                0u64
+            ) && index_edges(@mutable placement, count, copies, false, true, false, 0u64);
+            rows(@mutable placement, masks, 0u64, 0u32, 0u32, true);
+            transition counted && index_edges(@mutable placement, count, interference, false, false, true, 0u64) && index_edges(
+                    @mutable placement,
+                    count,
+                    early,
+                    true,
+                    false,
+                    true,
+                    0u64
+                ) && index_edges(@mutable placement, count, copies, false, true, true, 0u64) {
+                false -> false,
+                true -> {
+                    let missing: u64 = assign(@mutable placement, @homes[..], use_incumbent, 0u64, DOMAIN_LIMIT);
+                    let members: [u32; 1] = [0u32];
+                    let repaired: bool = missing == DOMAIN_LIMIT || (!use_incumbent && missing < count && |recolor|::recolor_repair(
+                        count,
+                        @placement.domains[..],
+                        @members[..],
+                        @placement.neighbors[..],
+                        @placement.affinities[..],
+                        @placement.aliases[..],
+                        @placement.costs[..],
+                        missing,
+                        @mutable placement.homes[..]
+                    ));
+                    transition repaired && (!use_incumbent || verify(@placement, count, 0u64)) {
+                        false -> false,
+                        true -> {
+                            |recolor|::recolor_coalesce(
+                                count,
+                                @placement.domains[..],
+                                @members[..],
+                                @placement.neighbors[..],
+                                @placement.affinities[..],
+                                @placement.aliases[..],
+                                @placement.costs[..],
+                                @mutable placement.homes[..],
+                                @mutable placement.exchange
+                            );
+                            transition verify(@placement, count, 0u64) {
+                                false -> false,
+                                true -> {
+                                    publish(@placement, homes, 0u64);
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine place_scalar_homes(
+    problem: @|exact|::SolverProblem,
+    homes: @mutable [u64]
+) -> bool {
+    transition problem.view_count <= 64u64 && problem.domain_count <= 32u64 && problem.interference_len <= 128u64 && problem.early_len <= 128u64
+            && problem.copies_len <= 128u64 {
+        false -> false,
+        true ->
+            place_homes(
+                @problem.views[0u64..problem.view_count],
+                @problem.domain_masks[0u64..problem.domain_count],
+                @problem.interference[0u64..problem.interference_len],
+                @problem.early[0u64..problem.early_len],
+                @problem.copies[0u64..problem.copies_len],
+                false,
+                homes
+            )
+    }
+}
+
+// The prepared-problem entry promises an optimum. A legal zero-cost
+// placement attains both lower bounds. Other cases retain exact search.
+public machine solve_prepared_homes(
+    problem: @|exact|::SolverProblem,
+    max_trials: u64,
+    workspace: @mutable |exact|::ExactSolverWorkspace
+) -> |exact|::SolveResult {
+    let count: u64 = problem.domain_count;
+    transition count <= 32u64 && place_scalar_homes(problem, @mutable workspace.assigned_homes[0u64..count]) {
+        false -> |exact|::solve_exact_homes(problem, max_trials, workspace),
+        true -> {
+            let score: |exact|::ScoreResult = |exact|::score_homes(problem, @workspace.assigned_homes[0u64..count]);
+            transition score.valid && score.saved_count == 0u64 && score.broken_copies == 0u64 {
+                true -> |exact|::SolveResult {
+                        status: |exact|::SOLVER_STATUS_OPTIMAL,
+                        has_optimum: true,
+                        saved_count: 0u64,
+                        broken_copies: 0u64,
+                        trials: 0u64
+                    },
+                false -> |exact|::solve_exact_homes(problem, max_trials, workspace)
+            }
+        }
+    }
+}

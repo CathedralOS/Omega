@@ -77,6 +77,7 @@ public data ExactSolverWorkspace {
     copy_offsets: [u64; 33];
     copy_peers: [u64; 128];
     // Iterative DFS stack state (depth 0..=32)
+    best_homes: [u64; 32];
     assigned_homes: [u64; 32];
     stack_next_cand: [u64; 33];
     stack_saved_mask: [u64; 33];
@@ -1150,6 +1151,7 @@ machine branch_and_bound_loop(
                 false ->
                     match depth == problem.domain_count {
                         true -> {
+                            workspace.best_homes = workspace.assigned_homes;
                             $has_best = true;
                             $best_saved = saved_cnt;
                             $best_broken = broken_cnt;
@@ -1369,14 +1371,16 @@ public machine solve_exact_homes(
                             },
                         false ->
                             match has_best {
-                                true ->
+                                true -> {
+                                    workspace.assigned_homes = workspace.best_homes;
                                     SolveResult {
                                         status: SOLVER_STATUS_OPTIMAL,
                                         has_optimum: true,
                                         saved_count: best_saved,
                                         broken_copies: best_broken,
                                         trials: trials
-                                    },
+                                    }
+                                },
                                 false ->
                                     SolveResult {
                                         status: SOLVER_STATUS_INFEASIBLE,

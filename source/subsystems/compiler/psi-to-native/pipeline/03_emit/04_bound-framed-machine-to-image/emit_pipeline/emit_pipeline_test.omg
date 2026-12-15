@@ -1034,3 +1034,56 @@ public machine test_emit_signed_div_rem_across_all_six_hosted_targets(
     require_ok(win_arm64.object_format == |target_profile_mod|::FMT_COFF && win_arm64.architecture == |target_profile_mod|::ARCH_AARCH64);
     require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
 }
+
+public machine test_coalesced_copy_elision(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    check_copy(bufs, |bound_ir|::BOUND_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64);
+    check_copy(bufs, |bound_ir|::BOUND_ARCH_AARCH64, |target_profile_mod|::PROFILE_LINUX_ARM64);
+
+    machine check_copy(
+        bufs: @mutable EmitTestBuffers,
+        arch: u8,
+        profile: u8
+    )
+        crashes? Trap
+    {
+        seed_bound_add_constants(arch, @mutable bufs.bound);
+        bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_COPY_I64,
+            destination_preg: 1u8,
+            source_left_preg: 0u8,
+            source_right_preg: |bound_ir|::PHYS_REG_NONE,
+            ..
+        };
+        bufs.bound.terminators[0].condition_preg = 1u8;
+        let distinct: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+            @bufs.bound,
+            profile,
+            @mutable bufs.workspace,
+            @mutable bufs.image_output[..]
+        );
+        bufs.bound.instructions[2].destination_preg = 0u8;
+        bufs.bound.terminators[0].condition_preg = 0u8;
+        let same: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+            @bufs.bound,
+            profile,
+            @mutable bufs.workspace,
+            @mutable bufs.image_output[..]
+        );
+        require_ok(distinct.admitted && same.admitted && same.text_byte_length < distinct.text_byte_length);
+        require_ok(distinct.encoded_instruction_count == 4u64 && same.encoded_instruction_count == 3u64);
+        bufs.bound.instructions[2].destination_preg = |bound_ir|::PHYS_REG_NONE;
+        bufs.bound.instructions[2].source_left_preg = |bound_ir|::PHYS_REG_NONE;
+        let invalid: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+            @bufs.bound,
+            profile,
+            @mutable bufs.workspace,
+            @mutable bufs.image_output[..]
+        );
+        require_ok(!invalid.admitted && invalid.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+    }
+}

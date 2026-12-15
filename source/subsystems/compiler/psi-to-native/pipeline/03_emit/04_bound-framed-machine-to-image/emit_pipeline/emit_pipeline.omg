@@ -825,6 +825,7 @@ machine encode_x86_64_instruction(
                 }
             }
         },
+        op == |selected_ir|::SEL_OP_COPY_I64 && dst == lhs && dst < 16u8 -> cursor,
         op == |selected_ir|::SEL_OP_COPY_I64 -> {
             transition dst >= 16u8 || lhs >= 16u8 {
                 true -> EncodeCursor {
@@ -1823,6 +1824,7 @@ machine encode_aarch64_instruction(
                 }
             }
         },
+        op == |selected_ir|::SEL_OP_COPY_I64 && dst == lhs && dst <= 30u8 -> cursor,
         op == |selected_ir|::SEL_OP_COPY_I64 -> {
             transition dst > 30u8 || lhs > 30u8 {
                 true -> EncodeCursor {

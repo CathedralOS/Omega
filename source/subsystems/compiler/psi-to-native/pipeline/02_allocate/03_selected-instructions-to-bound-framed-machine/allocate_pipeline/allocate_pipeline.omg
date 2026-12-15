@@ -1,7 +1,7 @@
 // Canonical Stage 03 (`03_selected-instructions-to-bound-framed-machine`)
 // executable pipeline: consumes a Stage 01/02 `SelectedInstructionProgram`,
 // performs target-ABI physical register allocation (liveness last-use tracking,
-// ABI parameter pre-binding, volatile-first + callee-saved allocation, and
+// ABI parameter pre-binding, whole-function scalar placement, and
 // spill-slot fallback), derives 16-byte aligned stack frames and return-address
 // custody via `frame-layout` and `frame-protocol`, and emits a fail-closed
 // `BoundFramedMachineProgram` for Stage 04 emission.
@@ -11,15 +11,41 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {native_stage03_frame_layout}/callee_save_storage.omg as frame_layout;
 use {native_stage03_frame_protocol}/frame_protocol.omg as frame_proto;
 
-const MAX_TRACKED_VREGS: u64 = 64u64;
+use {home_assignment}/exact_home_solver.omg as exact;
+use {home_assignment}/production.omg;
+
+const MAX_TRACKED_VREGS: u64 = 1025u64;
 const MAX_PHYS_POOL: u64 = 16u64;
 const FRAME_ALIGN_BYTES: u64 = 16u64;
 
+// Scalar selected instructions have at most two incoming operands and
+// one copy per destination. They do not have early-clobber rows.
+data SelectedDomains {
+    domain_count: u64;
+    interference_len: u64;
+    copies_len: u64;
+    domain_masks: [u64; 1024];
+    views: [|exact|::ViewSpec; 16];
+    interference: [|exact|::SolverEdge; 4096];
+    copies: [|exact|::SolverEdge; 1024];
+}
+
 data VregAllocationState {
-    defined: [bool; 64];
-    last_use: [u64; 64];
-    assigned_preg: [u8; 64];
-    assigned_spill: [u16; 64];
+    problem: SelectedDomains;
+    homes: [u64; 1024];
+    planned: bool;
+    domain_of: [u64; 1025];
+    vregs: [u64; 1024];
+    first_point: [u64; 1025];
+    copy_from: [u64; 1025];
+    across_call: [bool; 1025];
+    last_call: u64;
+    return_vreg: u64;
+    saved_views: u64;
+    defined: [bool; 1025];
+    last_use: [u64; 1025];
+    assigned_preg: [u8; 1025];
+    assigned_spill: [u16; 1025];
     pool_reg_codes: [u8; 16];
     pool_is_callee_saved: [bool; 16];
     pool_in_use_by_vreg: [u64; 16];
@@ -101,6 +127,13 @@ machine init_vreg_state(
     abi: u8,
     state: @mutable VregAllocationState
 ) {
+    state.problem.domain_count = 0u64;
+    state.problem.interference_len = 0u64;
+    state.problem.copies_len = 0u64;
+    state.saved_views = 0u64;
+    state.last_call = 0u64;
+    state.return_vreg = 0u64;
+    state.planned = false;
     clear_vregs(state, 0u64);
     clear_pool(state, 0u64);
     state.callee_saved_mask = 0u32;
@@ -195,6 +228,9 @@ machine init_vreg_state(
     {
         transition vreg_index < MAX_TRACKED_VREGS {
             true -> {
+                target.domain_of[vreg_index] = 1024u64;
+                target.first_point[vreg_index] = 0u64;
+                target.across_call[vreg_index] = false;
                 target.defined[vreg_index] = false;
                 target.last_use[vreg_index] = 0u64;
                 target.assigned_preg[vreg_index] = |bound_ir|::PHYS_REG_NONE;
@@ -259,6 +295,221 @@ machine mark_pool_reg_used(
     }
 }
 
+// Build dense solver domains in definition order. Parameter domains stay
+// pinned to ABI registers. A dying copy input can share the output home.
+machine record_definition(
+    state: @mutable VregAllocationState,
+    vreg: u64,
+    point: u64,
+    copy_from: u64
+) {
+    match vreg > 0u64 && vreg < MAX_TRACKED_VREGS {
+        true -> {
+            let index: u64 = state.problem.domain_count;
+            match index < 1024u64 && state.domain_of[vreg] == 1024u64 {
+                true -> {
+                    state.domain_of[vreg] = index;
+                    state.vregs[index] = vreg;
+                    state.first_point[vreg] = point;
+                    state.copy_from[vreg] = copy_from;
+                    state.problem.domain_count = index + 1u64;
+                },
+                false -> {
+                    state.problem.domain_count = 1025u64;
+                }
+            };
+        },
+        false -> {}
+    }
+}
+
+machine initialize_views(
+    state: @mutable VregAllocationState,
+    slot: u64
+)
+    requires slot <= MAX_PHYS_POOL
+    terminates by MAX_PHYS_POOL - slot
+{
+    transition slot < state.pool_len && slot < MAX_PHYS_POOL {
+        false -> {},
+        true -> {
+            let bit: u64 = 1u64 << slot;
+            let saved: u64 = match
+            state.pool_is_callee_saved[slot] {
+                true -> bit, false -> 0u64
+            }
+            ;
+            state.saved_views = state.saved_views | saved;
+            state.problem.views[slot] = |exact|::ViewSpec { read_mask: bit, write_mask: bit, saved_mask: saved };
+            initialize_views(state, slot + 1u64)
+        }
+    }
+}
+
+machine connect_previous(
+    state: @mutable VregAllocationState,
+    domain: u64,
+    vreg: u64,
+    peer: u64
+) -> bool
+    requires peer <= domain && domain < 1024u64 && vreg < MAX_TRACKED_VREGS
+    terminates by domain - peer
+{
+    transition peer < domain {
+        false -> true,
+        true -> {
+            let other: u64 = state.vregs[peer];
+            transition other >= MAX_TRACKED_VREGS {
+                true -> false,
+                false -> {
+                    let copy: bool = state.copy_from[vreg] == other;
+                    let point: u64 = state.first_point[vreg];
+                    let overlaps: bool = state.last_use[other] > point || (state.last_use[other] == point && !copy);
+                    let edge: |exact|::SolverEdge = |exact|::SolverEdge { left_domain: peer, right_domain: domain };
+                    let index: u64 = state.problem.interference_len;
+                    let vote: u64 = state.problem.copies_len;
+                    transition (overlaps && index >= 4096u64) || (copy && vote >= 1024u64) {
+                        true -> false,
+                        false -> {
+                            match overlaps && index < 4096u64 {
+                                true -> {
+                                    state.problem.interference[index] = edge;
+                                    state.problem.interference_len = index + 1u64;
+                                },
+                                false -> {}
+                            };
+                            match copy && vote < 1024u64 {
+                                true -> {
+                                    state.problem.copies[vote] = edge;
+                                    state.problem.copies_len = vote + 1u64;
+                                },
+                                false -> {}
+                            };
+                            connect_previous(state, domain, vreg, peer + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_domains(
+    state: @mutable VregAllocationState,
+    domain: u64
+) -> bool
+    requires domain <= 1024u64
+    terminates by 1024u64 - domain
+{
+    transition domain < state.problem.domain_count && domain < 1024u64 {
+        false -> true,
+        true -> {
+            let vreg: u64 = state.vregs[domain];
+            transition vreg >= MAX_TRACKED_VREGS || state.pool_len > MAX_PHYS_POOL {
+                true -> false,
+                false -> {
+                    let pool: u64 = (1u64 << state.pool_len) -% 1u64;
+                    let allowed: u64 = match
+                    state.across_call[vreg] {
+                        true -> state.saved_views, false -> pool
+                    }
+                    ;
+                    let mask: u64 = match
+                    state.defined[vreg] {
+                        true -> allowed & pinned_mask(state, state.assigned_preg[vreg], 0u64), false -> allowed
+                    }
+                    ;
+                    state.problem.domain_masks[domain] = mask;
+                    transition mask != 0u64 && connect_previous(state, domain, vreg, 0u64) {
+                        true -> build_domains(state, domain + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+
+    machine pinned_mask(
+        state: @VregAllocationState,
+        preg: u8,
+        slot: u64
+    ) -> u64
+        requires slot <= MAX_PHYS_POOL
+        terminates by MAX_PHYS_POOL - slot
+    {
+        transition slot < MAX_PHYS_POOL && slot < state.pool_len {
+            false -> 0u64,
+            true ->
+                match state.pool_reg_codes[slot] == preg {
+                    true -> 1u64 << slot,
+                    false -> pinned_mask(state, preg, slot + 1u64)
+                }
+        }
+    }
+}
+
+machine plan_registers(
+    state: @mutable VregAllocationState
+) -> bool {
+    let count: u64 = state.problem.domain_count;
+    transition count > 1024u64 || count == 0u64 || state.pool_len > MAX_PHYS_POOL {
+        true -> false,
+        false -> {
+            initialize_views(state, 0u64);
+            transition build_domains(state, 0u64) {
+                false -> false,
+                true -> {
+                    let conflicts: u64 = state.problem.interference_len;
+                    let copies: u64 = state.problem.copies_len;
+                    let views: u64 = state.pool_len;
+                    transition conflicts <= 4096u64 && copies <= 1024u64 && views <= MAX_PHYS_POOL {
+                        false -> false,
+                        true ->
+                            |production|::place_homes(
+                                @state.problem.views[0u64..views],
+                                @state.problem.domain_masks[0u64..count],
+                                @state.problem.interference[0u64..conflicts],
+                                @state.problem.interference[0u64..0u64],
+                                @state.problem.copies[0u64..copies],
+                                false,
+                                @mutable state.homes[0u64..count]
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Each scalar ABI returns in register zero. Rename two interchangeable
+// volatile slots together so every live range and copy keeps its relation.
+// Entry parameters pin their slots. Calls and distinct return values can
+// impose competing preferences, so leave those assignments alone.
+machine prefer_return_register(
+    state: @mutable VregAllocationState
+) {
+    let result: u64 = state.return_vreg;
+    match state.planned && state.last_call == 0u64 && result > 0u64 && result < MAX_TRACKED_VREGS && state.pool_in_use_by_vreg[0] == 0u64 {
+        false -> {},
+        true -> {
+            let domain: u64 = state.domain_of[result];
+            match domain < state.problem.domain_count && domain < 1024u64 {
+                false -> {},
+                true -> {
+                    let slot: u64 = state.homes[domain];
+                    match slot > 0u64 && slot < state.pool_len && slot < MAX_PHYS_POOL && !state.pool_is_callee_saved[slot] && state.pool_in_use_by_vreg[slot] == 0u64 {
+                        false -> {},
+                        true -> {
+                            state.pool_reg_codes[0] = state.pool_reg_codes[slot];
+                            state.pool_reg_codes[slot] = 0u8;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine record_vreg_last_use(
     state: @mutable VregAllocationState,
     vreg_id: u64,
@@ -266,6 +517,12 @@ machine record_vreg_last_use(
 ) {
     match vreg_id > 0u64 && vreg_id < MAX_TRACKED_VREGS {
         true -> {
+            match state.last_call > state.first_point[vreg_id] && state.last_call < use_point {
+                true -> {
+                    state.across_call[vreg_id] = true;
+                },
+                false -> {}
+            };
             match use_point > state.last_use[vreg_id] {
                 true -> {
                     state.last_use[vreg_id] = use_point;
@@ -371,8 +628,13 @@ machine allocate_destination_vreg(
                                 true -> state.pool_len, false -> MAX_PHYS_POOL
                             }
                             ;
-                            let free_slot: u64 = find_free_pool_slot(state, 0u64, limit);
-                            match free_slot < limit {
+                            let domain: u64 = state.domain_of[vreg_id];
+                            let free_slot: u64 = match
+                            state.planned && domain < 1024u64 {
+                                true -> state.homes[domain], false -> find_free_pool_slot(state, 0u64, limit, state.across_call[vreg_id])
+                            }
+                            ;
+                            match free_slot < limit && free_slot < MAX_PHYS_POOL {
                                 true -> {
                                     let chosen_preg: u8 = state.pool_reg_codes[free_slot];
                                     state.pool_in_use_by_vreg[free_slot] = vreg_id;
@@ -452,16 +714,17 @@ machine allocate_destination_vreg(
     machine find_free_pool_slot(
         target: @VregAllocationState,
         slot_index: u64,
-        limit: u64
+        limit: u64,
+        saved_only: bool
     ) -> u64
         requires slot_index <= limit && limit <= MAX_PHYS_POOL
         terminates by limit - slot_index
     {
         transition slot_index < limit {
             true ->
-                match target.pool_in_use_by_vreg[slot_index] == 0u64 {
+                match target.pool_in_use_by_vreg[slot_index] == 0u64 && (!saved_only || target.pool_is_callee_saved[slot_index]) {
                     true -> slot_index,
-                    false -> find_free_pool_slot(target, slot_index + 1u64, limit)
+                    false -> find_free_pool_slot(target, slot_index + 1u64, limit, saved_only)
                 },
             false -> limit
         }
@@ -490,6 +753,7 @@ machine prebind_parameters(
                             state.defined[vreg_id] = true;
                             state.assigned_preg[vreg_id] = abi_preg;
                             state.assigned_spill[vreg_id] = |bound_ir|::SPILL_SLOT_NONE;
+                            record_definition(state, vreg_id, 0u64, 0u64);
                             mark_pool_reg_used(state, abi_preg, vreg_id);
                             match state.allocated_vregs < 18446744073709551615u64 {
                                 true -> {
@@ -613,6 +877,16 @@ public machine allocate_selected_instructions(
                         scan_block_uses(src, istart, 0u64, ilen, state);
                         let term: |selected_ir|::SelectedTerminatorEntry = src.terminators[bslot];
                         let term_point: u64 = istart + ilen + 1u64;
+                        match term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
+                            true -> {
+                                state.return_vreg = match
+                                state.return_vreg == 0u64 || state.return_vreg == term.condition_vreg {
+                                    true -> term.condition_vreg, false -> MAX_TRACKED_VREGS
+                                }
+                                ;
+                            },
+                            false -> {}
+                        };
                         match term.terminator_kind != |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH {
                             true -> {
                                 record_vreg_last_use(state, term.condition_vreg, term_point);
@@ -642,6 +916,17 @@ public machine allocate_selected_instructions(
                     let point: u64 = islot +% 1u64;
                     record_vreg_last_use(vstate, inst.source_left_vreg, point);
                     record_vreg_last_use(vstate, inst.source_right_vreg, point);
+                    let copy: u64 = match inst.opcode == |selected_ir|::SEL_OP_COPY_I64 && inst.source_right_vreg == 0u64 {
+                        true -> inst.source_left_vreg,
+                        false -> 0u64
+                    };
+                    record_definition(vstate, inst.destination_vreg, point, copy);
+                    match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
+                        true -> {
+                            vstate.last_call = point;
+                        },
+                        false -> {}
+                    };
                     scan_block_uses(src_prog, istart, ioffset + 1u64, ilen, vstate)
                 },
                 false -> {}
@@ -811,6 +1096,9 @@ public machine allocate_selected_instructions(
                                 transition live_res.status != |bound_ir|::ALLOC_OK {
                                     true -> live_res,
                                     false -> {
+                                        let planned: bool = plan_registers(state);
+                                        state.planned = planned;
+                                        prefer_return_register(state);
                                         let blk_res: AllocStepResult = allocate_function_blocks(src, func.blocks_start, 0u64, func.blocks_len, state, out_prog);
                                         transition blk_res.status != |bound_ir|::ALLOC_OK {
                                             true -> blk_res,
