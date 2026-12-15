@@ -34,7 +34,14 @@ pub(crate) fn check<'a>(
     let has_work = machine.plan.has_work();
     let reuse = machine.formed_body_facts && prior_len.is_some() && has_work;
     let invariants = &machine.module.proofs.scalar_block_invariants;
-    // Still admit declared invariants on machines without candidates or arrivals.
+    // No rows can be inferred or checked without candidates or arrivals.
+    // Authored invariants still need admission even on a straight-line body.
+    if !has_work && !invariants.iter().any(|row| row.machine == machine.id) {
+        if decided.is_some() {
+            machine.plan.release_caches();
+        }
+        return Ok((Vec::new(), None));
+    }
     let block_count = if has_work {
         machine.lowered.blocks.len()
     } else {
