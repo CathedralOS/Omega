@@ -418,8 +418,8 @@ public machine test_iterative_declared_type_argument_inference()
         @mutable stack[..]
     );
     assert_equal_bool(ok, true);
-    // Stack pops LIFO (index 1 first -> node 7), and first-write-wins preserves node 7.
-    assert_equal_u32(substs[0u64], 7u32);
+    // The leftmost argument binds symbol 10 to node 6. The second occurrence cannot replace it.
+    assert_equal_u32(substs[0u64], 6u32);
 
     // Undersized work stack (1 slot cannot hold 2 generic arguments) must fail closed (`false`).
     mutable substs2: [u32; 1] = [|result_types|::RESULT_ABSENT];
