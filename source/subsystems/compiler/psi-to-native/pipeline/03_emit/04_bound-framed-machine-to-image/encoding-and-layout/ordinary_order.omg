@@ -19,37 +19,70 @@ public data OrderBlock [copy] {
     fallthrough_target: u64;
 }
 
-public machine derive_block_order(
+public machine derive_block_order_with_scratch(
     blocks: @[OrderBlock],
     count: u64,
     entry_block_id: u64,
     single_entry_policy: bool,
+    positions: @mutable [|jt|::BlockIndexEntry],
+    following: @mutable [u64],
+    preceding: @mutable [u64],
+    in_degree: @mutable [u64],
+    jump_target: @mutable [u64],
+    chain_head: @mutable [u64],
+    chain_tail: @mutable [u64],
+    visited: @mutable [bool],
     out_order: @mutable [u64]
 ) -> bool
-    requires count <=
-    blocks.length && count <= out_order.length
+    requires count <= blocks.length && count <= out_order.length
 {
-    match count == 0u64 || count > MAX_ORDER_BLOCKS {
-        true -> false,
-        _ -> run_bounded(blocks, count, entry_block_id, single_entry_policy, out_order)
+    let scratch_ok: bool = count > 0u64 && count <= positions.length && count <= following.length && count <= preceding.length
+        && count <= in_degree.length && count <= jump_target.length && count <= chain_head.length && count <= chain_tail.length
+        && count <= visited.length;
+    match scratch_ok {
+        false -> false,
+        true -> run_with_scratch(
+            blocks,
+            count,
+            entry_block_id,
+            single_entry_policy,
+            positions,
+            following,
+            preceding,
+            in_degree,
+            jump_target,
+            chain_head,
+            chain_tail,
+            visited,
+            out_order
+        )
     }
 
-    machine run_bounded(
+    machine run_with_scratch(
         blocks: @[OrderBlock],
         count: u64,
         entry_block_id: u64,
         single_entry_policy: bool,
+        positions: @mutable [|jt|::BlockIndexEntry],
+        following: @mutable [u64],
+        preceding: @mutable [u64],
+        in_degree: @mutable [u64],
+        jump_target: @mutable [u64],
+        chain_head: @mutable [u64],
+        chain_tail: @mutable [u64],
+        visited: @mutable [bool],
         out_order: @mutable [u64]
     ) -> bool
-        requires count > 0u64 && count <= MAX_ORDER_BLOCKS && count <=
-        blocks.length && count <= out_order.length
+        requires count > 0u64 && count <= blocks.length && count <= out_order.length
+        requires count <= positions.length && count <= following.length && count <= preceding.length
+        requires count <= in_degree.length && count <= jump_target.length && count <= chain_head.length
+        requires count <= chain_tail.length && count <= visited.length
     {
-        mutable positions: [|jt|::BlockIndexEntry; 32];
-        let unique_ok: bool = build_positions(blocks, count, @mutable positions);
+        let unique_ok: bool = build_positions(blocks, count, positions);
         match !unique_ok {
             true -> false,
             _ -> {
-                let entry_opt: |cb|::OptU64 = |jt|::lookup_block_index(@positions[..], count, entry_block_id);
+                let entry_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, entry_block_id);
                 match !entry_opt.some || entry_opt.value >= count {
                     true -> false,
                     _ -> {
@@ -57,7 +90,20 @@ public machine derive_block_order(
                         let policy_ok: bool = !single_entry_policy || (count == 1u64 && blocks[entry].term_kind == TERM_RETURN);
                         match !policy_ok {
                             true -> false,
-                            _ -> run_with_entry(blocks, count, entry, @positions, out_order)
+                            _ -> run_with_entry(
+                                blocks,
+                                count,
+                                entry,
+                                positions,
+                                following,
+                                preceding,
+                                in_degree,
+                                jump_target,
+                                chain_head,
+                                chain_tail,
+                                visited,
+                                out_order
+                            )
                         }
                     }
                 }
@@ -68,10 +114,9 @@ public machine derive_block_order(
     machine build_positions(
         blocks: @[OrderBlock],
         count: u64,
-        positions: @mutable [|jt|::BlockIndexEntry; 32]
+        positions: @mutable [|jt|::BlockIndexEntry]
     ) -> bool
-        requires count <= MAX_ORDER_BLOCKS && count <=
-        blocks.length
+        requires count <= positions.length && count <= blocks.length
     {
         match count == 0u64 {
             true -> true,
@@ -85,13 +130,12 @@ public machine derive_block_order(
 
     machine copy_strictly_increasing(
         blocks: @[OrderBlock],
-        positions: @mutable [|jt|::BlockIndexEntry; 32],
+        positions: @mutable [|jt|::BlockIndexEntry],
         i: u64,
         n: u64,
         prev_id: u64
     ) -> bool
-        requires n <= MAX_ORDER_BLOCKS && n <=
-        blocks.length && i >= 1u64 && i <= n
+        requires n <= positions.length && n <= blocks.length && i >= 1u64 && i <= n
         terminates by n - i
     {
         transition i < n {
@@ -114,12 +158,11 @@ public machine derive_block_order(
 
     machine copy_sort(
         blocks: @[OrderBlock],
-        positions: @mutable [|jt|::BlockIndexEntry; 32],
+        positions: @mutable [|jt|::BlockIndexEntry],
         i: u64,
         n: u64
     )
-        requires n <= MAX_ORDER_BLOCKS && n <=
-        blocks.length && i <= n
+        requires n <= positions.length && n <= blocks.length && i <= n
         terminates by n - i
     {
         transition i < n {
@@ -133,11 +176,11 @@ public machine derive_block_order(
     }
 
     machine insert_pos(
-        positions: @mutable [|jt|::BlockIndexEntry; 32],
+        positions: @mutable [|jt|::BlockIndexEntry],
         pos: u64,
         entry: |jt|::BlockIndexEntry
     )
-        requires pos < MAX_ORDER_BLOCKS
+        requires pos < positions.length
         terminates by pos
     {
         transition pos > 0u64 {
@@ -160,11 +203,11 @@ public machine derive_block_order(
     }
 
     machine check_unique(
-        positions: @[|jt|::BlockIndexEntry; 32],
+        positions: @[|jt|::BlockIndexEntry],
         i: u64,
         n: u64
     ) -> bool
-        requires n <= MAX_ORDER_BLOCKS && i >= 1u64 && i <= n
+        requires n <= positions.length && i >= 1u64 && i <= n
         terminates by n - i
     {
         transition i < n {
@@ -177,71 +220,58 @@ public machine derive_block_order(
         }
     }
 
+    machine clear_bool_prefix(
+        buf: @mutable [bool],
+        i: u64,
+        n: u64
+    )
+        requires n <= buf.length && i <= n
+        terminates by n - i
+    {
+        transition i < n {
+            false -> {},
+            true -> {
+                buf[i] = false;
+                clear_bool_prefix(buf, i + 1u64, n)
+            }
+        }
+    }
+
     machine run_with_entry(
         blocks: @[OrderBlock],
         count: u64,
         entry: u64,
-        positions: @[|jt|::BlockIndexEntry; 32],
+        positions: @[|jt|::BlockIndexEntry],
+        following: @mutable [u64],
+        preceding: @mutable [u64],
+        in_degree: @mutable [u64],
+        jump_target: @mutable [u64],
+        chain_head: @mutable [u64],
+        chain_tail: @mutable [u64],
+        visited: @mutable [bool],
         out_order: @mutable [u64]
     ) -> bool
-        requires count > 0u64 && count <= MAX_ORDER_BLOCKS && count <=
-        blocks.length && count <= out_order.length && entry < count
+        requires count > 0u64 && count <= blocks.length && count <= out_order.length && entry < count
+        requires count <= positions.length && count <= following.length && count <= preceding.length
+        requires count <= in_degree.length && count <= jump_target.length && count <= chain_head.length
+        requires count <= chain_tail.length && count <= visited.length
     {
-        mutable following: [u64; 32];
-        mutable preceding: [u64; 32];
-        mutable in_degree: [u64; 32];
-        mutable jump_target: [u64; 32];
-        mutable chain_head: [u64; 32];
-        mutable chain_tail: [u64; 32];
-        init_arrays(@mutable following, @mutable preceding, @mutable in_degree, @mutable jump_target, @mutable chain_head, @mutable chain_tail, 0u64, count);
-        let ft_ok: bool = link_fallthroughs(blocks, count, positions, @mutable following, @mutable preceding, 0u64);
+        init_arrays(following, preceding, in_degree, jump_target, chain_head, chain_tail, 0u64, count);
+        let ft_ok: bool = link_fallthroughs(blocks, count, positions, following, preceding, 0u64);
         match !ft_ok || preceding[entry] != POS_NONE {
             true -> false,
             _ -> {
-                count_edges(blocks, count, positions, @mutable in_degree, @mutable jump_target, 0u64);
-                mutable init_visited: [bool; 32];
-                let chains_ok: bool = init_chains(count, @following, @preceding, @mutable chain_head, @mutable chain_tail, @mutable init_visited, 0u64);
+                count_edges(blocks, count, positions, in_degree, jump_target, 0u64);
+                clear_bool_prefix(visited, 0u64, count);
+                let chains_ok: bool = init_chains(count, following, preceding, chain_head, chain_tail, visited, 0u64);
                 match !chains_ok {
                     true -> false,
                     _ -> {
-                        link_jumps_pass(
-                            0u8,
-                            count,
-                            entry,
-                            @in_degree,
-                            @jump_target,
-                            @mutable following,
-                            @mutable preceding,
-                            @mutable chain_head,
-                            @mutable chain_tail,
-                            0u64
-                        );
-                        link_jumps_pass(
-                            1u8,
-                            count,
-                            entry,
-                            @in_degree,
-                            @jump_target,
-                            @mutable following,
-                            @mutable preceding,
-                            @mutable chain_head,
-                            @mutable chain_tail,
-                            0u64
-                        );
-                        link_jumps_pass(
-                            2u8,
-                            count,
-                            entry,
-                            @in_degree,
-                            @jump_target,
-                            @mutable following,
-                            @mutable preceding,
-                            @mutable chain_head,
-                            @mutable chain_tail,
-                            0u64
-                        );
-                        mutable visited: [bool; 32];
-                        let w1: |cb|::OptU64 = emit_chain(blocks, count, @following, @mutable visited, entry, out_order, 0u64, MAX_ORDER_BLOCKS);
+                        link_jumps_pass(0u8, count, entry, in_degree, jump_target, following, preceding, chain_head, chain_tail, 0u64);
+                        link_jumps_pass(1u8, count, entry, in_degree, jump_target, following, preceding, chain_head, chain_tail, 0u64);
+                        link_jumps_pass(2u8, count, entry, in_degree, jump_target, following, preceding, chain_head, chain_tail, 0u64);
+                        clear_bool_prefix(visited, 0u64, count);
+                        let w1: |cb|::OptU64 = emit_chain(blocks, count, following, visited, entry, out_order, 0u64, count);
                         match !w1.some {
                             true -> false,
                             _ -> {
@@ -249,9 +279,9 @@ public machine derive_block_order(
                                     blocks,
                                     count,
                                     entry,
-                                    @following,
-                                    @preceding,
-                                    @mutable visited,
+                                    following,
+                                    preceding,
+                                    visited,
                                     out_order,
                                     0u64,
                                     w1.value
@@ -266,16 +296,17 @@ public machine derive_block_order(
     }
 
     machine init_arrays(
-        following: @mutable [u64; 32],
-        preceding: @mutable [u64; 32],
-        in_degree: @mutable [u64; 32],
-        jump_target: @mutable [u64; 32],
-        chain_head: @mutable [u64; 32],
-        chain_tail: @mutable [u64; 32],
+        following: @mutable [u64],
+        preceding: @mutable [u64],
+        in_degree: @mutable [u64],
+        jump_target: @mutable [u64],
+        chain_head: @mutable [u64],
+        chain_tail: @mutable [u64],
         i: u64,
         n: u64
     )
-        requires n <= MAX_ORDER_BLOCKS && i <= n
+        requires n <= following.length && n <= preceding.length && n <= in_degree.length
+        requires n <= jump_target.length && n <= chain_head.length && n <= chain_tail.length && i <= n
         terminates by n - i
     {
         transition i < n {
@@ -295,13 +326,12 @@ public machine derive_block_order(
     machine link_fallthroughs(
         blocks: @[OrderBlock],
         count: u64,
-        positions: @[|jt|::BlockIndexEntry; 32],
-        following: @mutable [u64; 32],
-        preceding: @mutable [u64; 32],
+        positions: @[|jt|::BlockIndexEntry],
+        following: @mutable [u64],
+        preceding: @mutable [u64],
         src: u64
     ) -> bool
-        requires count <= MAX_ORDER_BLOCKS && count <=
-        blocks.length && src <= count
+        requires count <= blocks.length && count <= positions.length && count <= following.length && count <= preceding.length && src <= count
         terminates by count - src
     {
         transition src < count {
@@ -312,7 +342,7 @@ public machine derive_block_order(
                     false ->
                         match blk.term_kind == TERM_COND {
                             true -> {
-                                let dst_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions[..], count, blk.fallthrough_target);
+                                let dst_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, blk.fallthrough_target);
                                 match !dst_opt.some || dst_opt.value >= count {
                                     true -> false,
                                     _ -> {
@@ -339,13 +369,12 @@ public machine derive_block_order(
     machine count_edges(
         blocks: @[OrderBlock],
         count: u64,
-        positions: @[|jt|::BlockIndexEntry; 32],
-        in_degree: @mutable [u64; 32],
-        jump_target: @mutable [u64; 32],
+        positions: @[|jt|::BlockIndexEntry],
+        in_degree: @mutable [u64],
+        jump_target: @mutable [u64],
         src: u64
     )
-        requires count <= MAX_ORDER_BLOCKS && count <=
-        blocks.length && src <= count
+        requires count <= blocks.length && count <= positions.length && count <= in_degree.length && count <= jump_target.length && src <= count
         terminates by count - src
     {
         transition src < count {
@@ -353,7 +382,7 @@ public machine derive_block_order(
                 let blk: OrderBlock = blocks[src];
                 match blk.term_kind == TERM_JUMP {
                     true -> {
-                        let dst_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions[..], count, blk.taken_or_jump_target);
+                        let dst_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, blk.taken_or_jump_target);
                         match dst_opt.some && dst_opt.value < count {
                             true -> {
                                 let d0: u64 = in_degree[dst_opt.value];
@@ -371,7 +400,7 @@ public machine derive_block_order(
                     _ ->
                         match blk.term_kind == TERM_COND {
                             true -> {
-                                let t_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions[..], count, blk.taken_or_jump_target);
+                                let t_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, blk.taken_or_jump_target);
                                 match t_opt.some && t_opt.value < count {
                                     true -> {
                                         let d1: u64 = in_degree[t_opt.value];
@@ -384,7 +413,7 @@ public machine derive_block_order(
                                     },
                                     _ -> {}
                                 };
-                                let f_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions[..], count, blk.fallthrough_target);
+                                let f_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions, count, blk.fallthrough_target);
                                 match f_opt.some && f_opt.value < count {
                                     true -> {
                                         let d2: u64 = in_degree[f_opt.value];
@@ -409,18 +438,18 @@ public machine derive_block_order(
 
     machine walk_fallthrough_chain(
         count: u64,
-        following: @[u64; 32],
-        init_visited: @mutable [bool; 32],
+        following: @[u64],
+        init_visited: @mutable [bool],
         cur: u64,
         rem: u64
     ) -> |cb|::OptU64
-        requires count <= MAX_ORDER_BLOCKS && cur < count
+        requires count <= following.length && count <= init_visited.length && cur < count
         terminates by rem
     {
         transition rem > 0u64 {
             true -> {
                 let nxt: u64 = following[cur];
-                match nxt < count {
+                match nxt < count && nxt < init_visited.length {
                     true ->
                         match init_visited[nxt] {
                             true -> |cb|::OptU64 { some: false, value: 0u64 },
@@ -438,14 +467,15 @@ public machine derive_block_order(
 
     machine init_chains(
         count: u64,
-        following: @[u64; 32],
-        preceding: @[u64; 32],
-        chain_head: @mutable [u64; 32],
-        chain_tail: @mutable [u64; 32],
-        init_visited: @mutable [bool; 32],
+        following: @[u64],
+        preceding: @[u64],
+        chain_head: @mutable [u64],
+        chain_tail: @mutable [u64],
+        init_visited: @mutable [bool],
         root: u64
     ) -> bool
-        requires count <= MAX_ORDER_BLOCKS && root <= count
+        requires count <= following.length && count <= preceding.length && count <= chain_head.length
+        requires count <= chain_tail.length && count <= init_visited.length && root <= count
         terminates by count - root
     {
         transition root < count {
@@ -453,7 +483,7 @@ public machine derive_block_order(
                 match preceding[root] == POS_NONE {
                     true -> {
                         init_visited[root] = true;
-                        let tail_opt: |cb|::OptU64 = walk_fallthrough_chain(count, following, init_visited, root, MAX_ORDER_BLOCKS);
+                        let tail_opt: |cb|::OptU64 = walk_fallthrough_chain(count, following, init_visited, root, count);
                         match !tail_opt.some || tail_opt.value >= count {
                             true -> false,
                             _ -> {
@@ -474,12 +504,13 @@ public machine derive_block_order(
         dst: u64,
         count: u64,
         entry: u64,
-        following: @mutable [u64; 32],
-        preceding: @mutable [u64; 32],
-        chain_head: @mutable [u64; 32],
-        chain_tail: @mutable [u64; 32]
+        following: @mutable [u64],
+        preceding: @mutable [u64],
+        chain_head: @mutable [u64],
+        chain_tail: @mutable [u64]
     )
-        requires count <= MAX_ORDER_BLOCKS && src < count && dst < count
+        requires count <= following.length && count <= preceding.length && count <= chain_head.length
+        requires count <= chain_tail.length && src < count && dst < count
     {
         let blocked: bool = following[src] != POS_NONE || dst == entry || dst == src || preceding[dst] != POS_NONE || chain_head[src] == dst;
         match blocked {
@@ -504,21 +535,22 @@ public machine derive_block_order(
         pass_kind: u8,
         count: u64,
         entry: u64,
-        in_degree: @[u64; 32],
-        jump_target: @[u64; 32],
-        following: @mutable [u64; 32],
-        preceding: @mutable [u64; 32],
-        chain_head: @mutable [u64; 32],
-        chain_tail: @mutable [u64; 32],
+        in_degree: @[u64],
+        jump_target: @[u64],
+        following: @mutable [u64],
+        preceding: @mutable [u64],
+        chain_head: @mutable [u64],
+        chain_tail: @mutable [u64],
         src: u64
     )
-        requires count <= MAX_ORDER_BLOCKS && src <= count
+        requires count <= in_degree.length && count <= jump_target.length && count <= following.length
+        requires count <= preceding.length && count <= chain_head.length && count <= chain_tail.length && src <= count
         terminates by count - src
     {
         transition src < count {
             true -> {
                 let dst: u64 = jump_target[src];
-                match dst < count {
+                match dst < count && dst < in_degree.length {
                     true -> {
                         let eligible: bool = match pass_kind == 0u8 {
                             true -> in_degree[dst] == 1u64,
@@ -546,15 +578,14 @@ public machine derive_block_order(
     machine emit_chain(
         blocks: @[OrderBlock],
         count: u64,
-        following: @[u64; 32],
-        visited: @mutable [bool; 32],
+        following: @[u64],
+        visited: @mutable [bool],
         cur: u64,
         out_order: @mutable [u64],
         written: u64,
         rem: u64
     ) -> |cb|::OptU64
-        requires count <= MAX_ORDER_BLOCKS && count <=
-        blocks.length && count <= out_order.length && cur < count
+        requires count <= blocks.length && count <= following.length && count <= visited.length && count <= out_order.length && cur < count
         terminates by rem
     {
         transition rem > 0u64 {
@@ -580,22 +611,22 @@ public machine derive_block_order(
         blocks: @[OrderBlock],
         count: u64,
         entry: u64,
-        following: @[u64; 32],
-        preceding: @[u64; 32],
-        visited: @mutable [bool; 32],
+        following: @[u64],
+        preceding: @[u64],
+        visited: @mutable [bool],
         out_order: @mutable [u64],
         idx: u64,
         written: u64
     ) -> |cb|::OptU64
-        requires count <= MAX_ORDER_BLOCKS && count <=
-        blocks.length && count <= out_order.length && idx <= count
+        requires count <= blocks.length && count <= following.length && count <= preceding.length
+        requires count <= visited.length && count <= out_order.length && idx <= count
         terminates by count - idx
     {
         transition idx < count {
             true ->
                 match idx != entry && preceding[idx] == POS_NONE {
                     true -> {
-                        let w: |cb|::OptU64 = emit_chain(blocks, count, following, visited, idx, out_order, written, MAX_ORDER_BLOCKS);
+                        let w: |cb|::OptU64 = emit_chain(blocks, count, following, visited, idx, out_order, written, count);
                         match !w.some {
                             true -> w,
                             _ -> emit_remaining_roots(blocks, count, entry, following, preceding, visited, out_order, idx + 1u64, w.value)
@@ -604,6 +635,45 @@ public machine derive_block_order(
                     _ -> emit_remaining_roots(blocks, count, entry, following, preceding, visited, out_order, idx + 1u64, written)
                 },
             _ -> |cb|::OptU64 { some: true, value: written }
+        }
+    }
+}
+
+public machine derive_block_order(
+    blocks: @[OrderBlock],
+    count: u64,
+    entry_block_id: u64,
+    single_entry_policy: bool,
+    out_order: @mutable [u64]
+) -> bool
+    requires count <= blocks.length && count <= out_order.length
+{
+    match count == 0u64 || count > MAX_ORDER_BLOCKS {
+        true -> false,
+        _ -> {
+            mutable positions: [|jt|::BlockIndexEntry; 32];
+            mutable following: [u64; 32];
+            mutable preceding: [u64; 32];
+            mutable in_degree: [u64; 32];
+            mutable jump_target: [u64; 32];
+            mutable chain_head: [u64; 32];
+            mutable chain_tail: [u64; 32];
+            mutable visited: [bool; 32];
+            derive_block_order_with_scratch(
+                blocks,
+                count,
+                entry_block_id,
+                single_entry_policy,
+                @mutable positions[..],
+                @mutable following[..],
+                @mutable preceding[..],
+                @mutable in_degree[..],
+                @mutable jump_target[..],
+                @mutable chain_head[..],
+                @mutable chain_tail[..],
+                @mutable visited[..],
+                out_order
+            )
         }
     }
 }
