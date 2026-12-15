@@ -1,3 +1,5 @@
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
 use native_bindings.omg as native_mod;
 use stage_source_and_completions.omg as stage_mod;
 
@@ -13,8 +15,7 @@ machine require_true(
     ensures condition
 {
     match condition {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -29,8 +30,8 @@ public machine test_stage_source_demand_files_and_authored_completions()
     let selected: [|stage_mod|::SelectedSourceFileDescriptor; 4] = [
         |stage_mod|::SelectedSourceFileDescriptor {
             source_id: 10u64,
-            dependency_scope: |stage_mod|::SCOPE_PRODUCT,
-            origin: |stage_mod|::ORIGIN_USER,
+            dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+            origin: |custody|::SOURCE_ORIGIN_USER,
             has_package_identity: true,
             package_identity_id: 77u64,
             is_build_prelude: false,
@@ -38,8 +39,8 @@ public machine test_stage_source_demand_files_and_authored_completions()
         },
         |stage_mod|::SelectedSourceFileDescriptor {
             source_id: 11u64,
-            dependency_scope: |stage_mod|::SCOPE_PRODUCT,
-            origin: |stage_mod|::ORIGIN_USER,
+            dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+            origin: |custody|::SOURCE_ORIGIN_USER,
             has_package_identity: true,
             package_identity_id: 77u64,
             is_build_prelude: false,
@@ -47,8 +48,8 @@ public machine test_stage_source_demand_files_and_authored_completions()
         },
         |stage_mod|::SelectedSourceFileDescriptor {
             source_id: 20u64,
-            dependency_scope: |stage_mod|::SCOPE_BUILD,
-            origin: |stage_mod|::ORIGIN_TOOLCHAIN,
+            dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
             has_package_identity: false,
             package_identity_id: 0u64,
             is_build_prelude: true,
@@ -56,8 +57,8 @@ public machine test_stage_source_demand_files_and_authored_completions()
         },
         |stage_mod|::SelectedSourceFileDescriptor {
             source_id: 30u64,
-            dependency_scope: |stage_mod|::SCOPE_PRODUCT,
-            origin: |stage_mod|::ORIGIN_TOOLCHAIN,
+            dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
             has_package_identity: false,
             package_identity_id: 0u64,
             is_build_prelude: false,
@@ -134,4 +135,40 @@ public machine test_native_bindings_attachment_and_missing_evaluation_refusal()
     require_true(supplies.rows[0u64].selection_id == 101u64 && supplies.rows[0u64].evaluation_id == 500u64);
     require_true(supplies.rows[1u64].selection_id == 102u64 && supplies.rows[1u64].evaluation_id == 500u64);
     require_true(supplies.rows[2u64].selection_id == 201u64 && supplies.rows[2u64].evaluation_id == 600u64);
+}
+
+public machine test_stage_source_demand_preserves_the_selection_page()
+    satisfies CompilerDriverStageSourceAndNativeBindingsTests::run
+    crashes? Trap
+{
+    let empty: [|stage_mod|::SelectedSourceFileDescriptor; 0] = [];
+    mutable ids: [u64; 65];
+    number(@mutable ids, 0);
+    mutable demand: |stage_mod|::SourceIdSet;
+    |stage_mod|::collect_product_subject_files(@ids[..64], @empty[..], false, 0, @mutable demand);
+    require_true(!demand.overflowed && demand.count == 64 && demand.source_ids[16] == 17 && demand.source_ids[63] == 64);
+    |stage_mod|::collect_product_subject_files(@ids[..], @empty[..], false, 0, @mutable demand);
+    require_true(demand.overflowed && demand.count == 0);
+
+    // An already collected binding can be named again on a full page.
+    |stage_mod|::collect_product_extra_files(true, @ids[..64], @ids[..1], @empty[..], @mutable demand);
+    require_true(!demand.overflowed && demand.count == 64 && demand.source_ids[63] == 64);
+    |stage_mod|::collect_product_extra_files(true, @ids[..64], @ids[64..], @empty[..], @mutable demand);
+    require_true(demand.overflowed && demand.count == 0);
+
+    machine number(
+        ids: @mutable [u64; 65],
+        index: u64
+    )
+        requires index <= 65
+        terminates by 65 - index
+    {
+        transition index == 65 {
+            true -> {},
+            false -> {
+                ids[index] = index + 1;
+                number(ids, index + 1)
+            }
+        }
+    }
 }

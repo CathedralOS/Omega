@@ -32,6 +32,7 @@ public const PROVIDER_POLICY_ERR_ROOT_GRANT: u64 = 10u64;
 public const PROVIDER_POLICY_ERR_POLICY_EXCLUSION: u64 = 11u64;
 public const PROVIDER_POLICY_ERR_RETAINED_APPLICATION: u64 = 12u64;
 public const PROVIDER_POLICY_ERR_USAGE_ADVISORY: u64 = 13u64;
+public const PROVIDER_POLICY_ERR_SOURCE_CAPACITY: u64 = 14u64;
 
 public data ProviderPolicySummary [copy] {
     provider_slot: |provider_form|::SlotDescriptor;
@@ -486,9 +487,12 @@ machine admit_native_bindings_exports_and_policy(
                 summary.completion_entry.input_fingerprint
             );
             let completion_ok: bool = retain_status == |stage_completions|::COMPLETION_OK && completion_lookup.status == |stage_completions|::COMPLETION_OK;
-            match !completion_ok {
-                true -> failure_outcome(PROVIDER_POLICY_ERR_NATIVE_BINDING, 500u64 + (retain_status as u64) + ((completion_lookup.status as u64) * 16u64)),
-                false ->
+            transition {
+                subject_files.overflowed || extra_files.overflowed ->
+                    failure_outcome(PROVIDER_POLICY_ERR_SOURCE_CAPACITY, |stage_completions|::MAX_DEMAND_FILES),
+                !completion_ok ->
+                    failure_outcome(PROVIDER_POLICY_ERR_NATIVE_BINDING, 500u64 + (retain_status as u64) + ((completion_lookup.status as u64) * 16u64)),
+                _ ->
                     validate_exports_grants_and_exclusions(
                         summary,
                         native_export_candidates,
