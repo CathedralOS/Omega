@@ -4266,4 +4266,84 @@ mod tests {
             "expected compiler/facade -> omega_package_manager violation: {violations:?}"
         );
     }
+
+    #[test]
+    fn interpreter_facade_allows_canonical_subpackages_and_forbids_compiler_and_source() {
+        let dir = std::env::temp_dir().join(format!(
+            "omega-boundary-interpreter-facade-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let facade_dir = dir.join("source/subsystems/interpreter/facade");
+        let funding_dir = dir.join("source/subsystems/interpreter/activation-funding");
+        let vm_dir = dir.join("source/subsystems/interpreter/vm-and-processor");
+        let embed_dir = dir.join("source/subsystems/interpreter/embedding/instance-and-program");
+        for directory in [&facade_dir, &funding_dir, &vm_dir, &embed_dir] {
+            fs::create_dir_all(directory).unwrap();
+        }
+        fs::write(
+            funding_dir.join("build.omg"),
+            build_fixture("interpreter_activation_funding", &[]),
+        )
+        .unwrap();
+        fs::write(funding_dir.join("activation_funding.omg"), "").unwrap();
+        fs::write(
+            vm_dir.join("build.omg"),
+            build_fixture("interpreter_vm_and_processor", &[]),
+        )
+        .unwrap();
+        fs::write(vm_dir.join("vm_dispatch.omg"), "").unwrap();
+        fs::write(
+            embed_dir.join("build.omg"),
+            build_fixture("interpreter_embedding_instance_and_program", &[]),
+        )
+        .unwrap();
+        fs::write(embed_dir.join("program_facade.omg"), "").unwrap();
+
+        fs::write(
+            facade_dir.join("build.omg"),
+            build_fixture(
+                "interpreter_facade",
+                &[
+                    "../activation-funding",
+                    "../vm-and-processor",
+                    "../embedding/instance-and-program",
+                ],
+            ),
+        )
+        .unwrap();
+        fs::write(
+            facade_dir.join("interpreter.omg"),
+            "use {interpreter_activation_funding}/activation_funding.omg;\n\
+             use {interpreter_vm_and_processor}/vm_dispatch.omg;\n\
+             use {interpreter_embedding_instance_and_program}/program_facade.omg;\n",
+        )
+        .unwrap();
+        let clean = source_subsystem_violations(&dir);
+        assert!(
+            clean.is_empty(),
+            "expected clean interpreter/facade canonical subpackage imports to pass: {clean:?}"
+        );
+
+        fs::write(
+            facade_dir.join("bad_facade.omg"),
+            "use {omega_source}/lexer.omg;\n\
+             use {compiler_psi_to_native}/psi_to_native_envelope.omg;\n",
+        )
+        .unwrap();
+        let violations = source_subsystem_violations(&dir);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_facade.omg:1") && v.contains("{omega_source}")),
+            "expected interpreter/facade -> omega_source violation: {violations:?}"
+        );
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.contains("bad_facade.omg:2") && v.contains("{compiler_psi_to_native}")),
+            "expected interpreter/facade -> compiler_psi_to_native violation: {violations:?}"
+        );
+    }
 }

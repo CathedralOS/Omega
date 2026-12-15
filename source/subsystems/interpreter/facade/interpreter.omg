@@ -1,6 +1,11 @@
 // Reference interpreter embedding facade: authorized artifact retention,
-// produced-storage borrowing, work-bounded execution sessions, and stepping.
+// produced-storage borrowing, work-bounded execution sessions, stepping,
+// and fail-closed embedded runtime composition across canonical interpreter subpackages.
 // Mirrors `source-rust/subsystems/interpreter/interpreter.rs`.
+
+use admission_and_funding.omg as admit;
+use dispatch_and_frames.omg as disp;
+use memory_and_records.omg as memrec;
 
 public const STATUS_RUNNING: u8 = 0u8;
 public const STATUS_COMPLETED: u8 = 1u8;
@@ -334,5 +339,318 @@ public machine terminal_execution_step_quantum(
                     }
                 }
             }
+    }
+}
+
+public const EMBEDDED_OK: u8 = 0u8;
+public const EMBEDDED_ERR_ARTIFACT_SESSION: u8 = 1u8;
+public const EMBEDDED_ERR_INSTANCE_ADMISSION: u8 = 2u8;
+public const EMBEDDED_ERR_ACTIVATION_FUNDING: u8 = 3u8;
+public const EMBEDDED_ERR_CAPABILITY_OR_BOUNDARY: u8 = 4u8;
+public const EMBEDDED_ERR_VM_OR_FRAME_DISPATCH: u8 = 5u8;
+public const EMBEDDED_ERR_BLOCK_OR_TERMINATOR: u8 = 6u8;
+public const EMBEDDED_ERR_MEMORY_OR_EXTENT: u8 = 7u8;
+public const EMBEDDED_ERR_RECORD_OR_STRUCTURAL: u8 = 8u8;
+public const EMBEDDED_ERR_NOT_RUNNING: u8 = 9u8;
+
+public data EmbeddedRuntimeSession [copy] {
+    base_session: TerminalExecutionSession;
+    runtime_error: u8;
+    detail_status: u8;
+    resolved_machine_id: u64;
+    required_frame_bytes: u64;
+    admitted_rflags: u64;
+    custody_payload_bytes: u64;
+    last_vm_result: u64;
+    active_frame_depth: u64;
+    decoded_record_value: u64;
+    observed_entry_word: u64;
+}
+
+public data EmbeddedRuntimeStepOutcome [copy] {
+    status: u8;
+    runtime_error: u8;
+    detail_status: u8;
+    vm_result: u64;
+    decoded_record_value: u64;
+    steps_executed: u64;
+}
+
+// Admits an artifact, embedded instance entry, activation funding, execution capability,
+// and boundary marshaling before creating a live `EmbeddedRuntimeSession`.
+public machine embedded_runtime_admit_and_start(
+    artifact: @CanonicalTerminalArtifactView,
+    scalar_argument_count: u64,
+    structural_input_count: u64,
+    work_budget: u64,
+    instance_request: @|admit|::InstanceAdmissionRequest,
+    funding_request: @|admit|::ActivationFundingRequest,
+    capability_request: @|admit|::ExecutionCapabilityRequest,
+    boundary_request: @|admit|::BoundaryMarshalingRequest
+) -> EmbeddedRuntimeSession {
+    let base: TerminalExecutionSession = terminal_execution_start_artifact(artifact, scalar_argument_count, structural_input_count, work_budget);
+    match base.status != STATUS_RUNNING {
+        true ->
+            EmbeddedRuntimeSession {
+                base_session: base,
+                runtime_error: EMBEDDED_ERR_ARTIFACT_SESSION,
+                detail_status: base.artifact_error,
+                resolved_machine_id: 0u64,
+                required_frame_bytes: 0u64,
+                admitted_rflags: 0u64,
+                custody_payload_bytes: 0u64,
+                last_vm_result: 0u64,
+                active_frame_depth: 0u64,
+                decoded_record_value: 0u64,
+                observed_entry_word: 0u64
+            },
+        false -> {
+            let inst_outcome: |admit|::InstanceAdmissionOutcome = |admit|::admit_embedded_instance_entry(instance_request);
+            match inst_outcome.status != |admit|::ADMISSION_OK {
+                true -> {
+                    mutable aborted_base: TerminalExecutionSession = base;
+                    aborted_base.status = STATUS_ABORTED;
+                    EmbeddedRuntimeSession {
+                        base_session: aborted_base,
+                        runtime_error: EMBEDDED_ERR_INSTANCE_ADMISSION,
+                        detail_status: inst_outcome.status,
+                        resolved_machine_id: inst_outcome.resolved_machine_id,
+                        required_frame_bytes: 0u64,
+                        admitted_rflags: 0u64,
+                        custody_payload_bytes: 0u64,
+                        last_vm_result: 0u64,
+                        active_frame_depth: 0u64,
+                        decoded_record_value: 0u64,
+                        observed_entry_word: 0u64
+                    }
+                },
+                false -> {
+                    let fund_outcome: |admit|::ActivationFundingOutcome = |admit|::fund_and_admit_activation(funding_request);
+                    match fund_outcome.status != |admit|::ADMISSION_OK {
+                        true -> {
+                            mutable aborted_base: TerminalExecutionSession = base;
+                            aborted_base.status = STATUS_ABORTED;
+                            EmbeddedRuntimeSession {
+                                base_session: aborted_base,
+                                runtime_error: EMBEDDED_ERR_ACTIVATION_FUNDING,
+                                detail_status: fund_outcome.status,
+                                resolved_machine_id: inst_outcome.resolved_machine_id,
+                                required_frame_bytes: fund_outcome.required_frame_bytes,
+                                admitted_rflags: 0u64,
+                                custody_payload_bytes: 0u64,
+                                last_vm_result: 0u64,
+                                active_frame_depth: 0u64,
+                                decoded_record_value: 0u64,
+                                observed_entry_word: 0u64
+                            }
+                        },
+                        false -> {
+                            let cap_outcome: |admit|::ExecutionCapabilityOutcome = |admit|::authorize_execution_operation(capability_request);
+                            let boundary_outcome: |admit|::BoundaryMarshalingOutcome = |admit|::admit_boundary_marshaling_and_effect(boundary_request);
+                            match cap_outcome.status != |admit|::ADMISSION_OK || boundary_outcome.status != |admit|::ADMISSION_OK {
+                                true -> {
+                                    mutable aborted_base: TerminalExecutionSession = base;
+                                    aborted_base.status = STATUS_ABORTED;
+                                    let detail: u8 = match cap_outcome.status != |admit|::ADMISSION_OK {
+                                        true -> cap_outcome.status,
+                                        false -> boundary_outcome.status
+                                    };
+                                    EmbeddedRuntimeSession {
+                                        base_session: aborted_base,
+                                        runtime_error: EMBEDDED_ERR_CAPABILITY_OR_BOUNDARY,
+                                        detail_status: detail,
+                                        resolved_machine_id: inst_outcome.resolved_machine_id,
+                                        required_frame_bytes: fund_outcome.required_frame_bytes,
+                                        admitted_rflags: cap_outcome.admitted_rflags,
+                                        custody_payload_bytes: boundary_outcome.custody_payload_bytes,
+                                        last_vm_result: 0u64,
+                                        active_frame_depth: 0u64,
+                                        decoded_record_value: 0u64,
+                                        observed_entry_word: 0u64
+                                    }
+                                },
+                                false ->
+                                    EmbeddedRuntimeSession {
+                                        base_session: base,
+                                        runtime_error: EMBEDDED_OK,
+                                        detail_status: 0u8,
+                                        resolved_machine_id: inst_outcome.resolved_machine_id,
+                                        required_frame_bytes: fund_outcome.required_frame_bytes,
+                                        admitted_rflags: cap_outcome.admitted_rflags,
+                                        custody_payload_bytes: boundary_outcome.custody_payload_bytes,
+                                        last_vm_result: 0u64,
+                                        active_frame_depth: 0u64,
+                                        decoded_record_value: 0u64,
+                                        observed_entry_word: boundary_outcome.observed_word
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Executes one work-metered VM dispatch, call-frame lifecycle, and block/terminator
+// transition step on a running `EmbeddedRuntimeSession`.
+public machine embedded_runtime_execute_vm_frame_step(
+    session: @mutable EmbeddedRuntimeSession,
+    quantum_steps: u64,
+    vm_request: @|disp|::VmScalarDispatchRequest,
+    frame_request: @|disp|::CallFrameLifecycleRequest,
+    terminator_request: @|disp|::BlockAndTerminatorRequest
+) -> EmbeddedRuntimeStepOutcome {
+    match session.base_session.status != STATUS_RUNNING || session.runtime_error != EMBEDDED_OK {
+        true ->
+            EmbeddedRuntimeStepOutcome {
+                status: session.base_session.status,
+                runtime_error: EMBEDDED_ERR_NOT_RUNNING,
+                detail_status: session.detail_status,
+                vm_result: session.last_vm_result,
+                decoded_record_value: session.decoded_record_value,
+                steps_executed: session.base_session.steps_executed
+            },
+        false -> {
+            let vm_outcome: |disp|::VmScalarDispatchOutcome = |disp|::execute_vm_scalar_step_and_edge(vm_request);
+            let frame_outcome: |disp|::CallFrameLifecycleOutcome = |disp|::push_and_validate_call_frame(frame_request);
+            match vm_outcome.status != |disp|::DISPATCH_OK || frame_outcome.status != |disp|::DISPATCH_OK {
+                true -> {
+                    let detail: u8 = match vm_outcome.status != |disp|::DISPATCH_OK {
+                        true -> vm_outcome.status,
+                        false -> frame_outcome.status
+                    };
+                    session.base_session.status = STATUS_ABORTED;
+                    session.runtime_error = EMBEDDED_ERR_VM_OR_FRAME_DISPATCH;
+                    session.detail_status = detail;
+                    EmbeddedRuntimeStepOutcome {
+                        status: STATUS_ABORTED,
+                        runtime_error: EMBEDDED_ERR_VM_OR_FRAME_DISPATCH,
+                        detail_status: detail,
+                        vm_result: vm_outcome.arithmetic_result,
+                        decoded_record_value: session.decoded_record_value,
+                        steps_executed: session.base_session.steps_executed
+                    }
+                },
+                false -> {
+                    let term_outcome: |disp|::BlockAndTerminatorOutcome = |disp|::transition_block_and_terminate(terminator_request);
+                    match term_outcome.status != |disp|::DISPATCH_OK {
+                        true -> {
+                            session.base_session.status = STATUS_ABORTED;
+                            session.runtime_error = EMBEDDED_ERR_BLOCK_OR_TERMINATOR;
+                            session.detail_status = term_outcome.status;
+                            EmbeddedRuntimeStepOutcome {
+                                status: STATUS_ABORTED,
+                                runtime_error: EMBEDDED_ERR_BLOCK_OR_TERMINATOR,
+                                detail_status: term_outcome.status,
+                                vm_result: vm_outcome.arithmetic_result,
+                                decoded_record_value: session.decoded_record_value,
+                                steps_executed: session.base_session.steps_executed
+                            }
+                        },
+                        false -> {
+                            let step_out: TerminalExecutionStepOutcome = terminal_execution_step_quantum(@mutable session.base_session, quantum_steps);
+                            session.last_vm_result = vm_outcome.edge_rebound_value;
+                            session.active_frame_depth = frame_outcome.frame_depth_after;
+                            EmbeddedRuntimeStepOutcome {
+                                status: step_out.status,
+                                runtime_error: match step_out.error_code == ARTIFACT_ERR_OK {
+                                    true -> EMBEDDED_OK,
+                                    false -> EMBEDDED_ERR_ARTIFACT_SESSION
+                                },
+                                detail_status: step_out.error_code,
+                                vm_result: session.last_vm_result,
+                                decoded_record_value: session.decoded_record_value,
+                                steps_executed: step_out.total_steps_executed
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Executes one work-metered memory extent/home, memory custody/slots, record construction,
+// and structural storage/copy/observe/mutate step on a running `EmbeddedRuntimeSession`.
+public machine embedded_runtime_execute_memory_record_step(
+    session: @mutable EmbeddedRuntimeSession,
+    quantum_steps: u64,
+    extent_request: @|memrec|::MemoryExtentAndHomeRequest,
+    custody_request: @|memrec|::MemoryCustodyAndSlotsRequest,
+    record_request: @|memrec|::RecordConstructionRequest,
+    structural_request: @|memrec|::StructuralStorageAndMutateRequest
+) -> EmbeddedRuntimeStepOutcome {
+    match session.base_session.status != STATUS_RUNNING || session.runtime_error != EMBEDDED_OK {
+        true ->
+            EmbeddedRuntimeStepOutcome {
+                status: session.base_session.status,
+                runtime_error: EMBEDDED_ERR_NOT_RUNNING,
+                detail_status: session.detail_status,
+                vm_result: session.last_vm_result,
+                decoded_record_value: session.decoded_record_value,
+                steps_executed: session.base_session.steps_executed
+            },
+        false -> {
+            let extent_outcome: |memrec|::MemoryExtentAndHomeOutcome = |memrec|::admit_memory_extent_and_home(extent_request);
+            let custody_outcome: |memrec|::MemoryCustodyAndSlotsOutcome = |memrec|::execute_memory_custody_and_slots(custody_request);
+            match extent_outcome.status != |memrec|::MEMORY_OK || custody_outcome.status != |memrec|::MEMORY_OK {
+                true -> {
+                    let detail: u8 = match extent_outcome.status != |memrec|::MEMORY_OK {
+                        true -> extent_outcome.status,
+                        false -> custody_outcome.status
+                    };
+                    session.base_session.status = STATUS_ABORTED;
+                    session.runtime_error = EMBEDDED_ERR_MEMORY_OR_EXTENT;
+                    session.detail_status = detail;
+                    EmbeddedRuntimeStepOutcome {
+                        status: STATUS_ABORTED,
+                        runtime_error: EMBEDDED_ERR_MEMORY_OR_EXTENT,
+                        detail_status: detail,
+                        vm_result: session.last_vm_result,
+                        decoded_record_value: 0u64,
+                        steps_executed: session.base_session.steps_executed
+                    }
+                },
+                false -> {
+                    let record_outcome: |memrec|::RecordConstructionOutcome = |memrec|::construct_and_verify_record(record_request);
+                    let struct_outcome: |memrec|::StructuralStorageAndMutateOutcome = |memrec|::execute_structural_storage_copy_observe_mutate(structural_request);
+                    match record_outcome.status != |memrec|::MEMORY_OK || struct_outcome.status != |memrec|::MEMORY_OK {
+                        true -> {
+                            let detail: u8 = match record_outcome.status != |memrec|::MEMORY_OK {
+                                true -> record_outcome.status,
+                                false -> struct_outcome.status
+                            };
+                            session.base_session.status = STATUS_ABORTED;
+                            session.runtime_error = EMBEDDED_ERR_RECORD_OR_STRUCTURAL;
+                            session.detail_status = detail;
+                            EmbeddedRuntimeStepOutcome {
+                                status: STATUS_ABORTED,
+                                runtime_error: EMBEDDED_ERR_RECORD_OR_STRUCTURAL,
+                                detail_status: detail,
+                                vm_result: session.last_vm_result,
+                                decoded_record_value: struct_outcome.decoded_field_value,
+                                steps_executed: session.base_session.steps_executed
+                            }
+                        },
+                        false -> {
+                            let step_out: TerminalExecutionStepOutcome = terminal_execution_step_quantum(@mutable session.base_session, quantum_steps);
+                            session.decoded_record_value = struct_outcome.decoded_field_value;
+                            EmbeddedRuntimeStepOutcome {
+                                status: step_out.status,
+                                runtime_error: match step_out.error_code == ARTIFACT_ERR_OK {
+                                    true -> EMBEDDED_OK,
+                                    false -> EMBEDDED_ERR_ARTIFACT_SESSION
+                                },
+                                detail_status: step_out.error_code,
+                                vm_result: session.last_vm_result,
+                                decoded_record_value: session.decoded_record_value,
+                                steps_executed: step_out.total_steps_executed
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
