@@ -149,6 +149,11 @@ public machine test_require_image_contract()
     mutable bad_op_plan: |al|::AccessLifecyclePlanRow = plan;
     bad_op_plan.operation_kind = 99;
     require_true(|al|::require_image_contract(@schemas, 4, @bad_op_plan).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
+
+    // Duplicate schema_type_id rows refuse instead of picking the first copy.
+    mutable dup_schemas: [|al|::StructuralSchemaRow; 16] = schemas;
+    dup_schemas[4] = schemas[3];
+    require_true(|al|::require_image_contract(@dup_schemas, 5, @plan).status == |al|::STATUS_ERR_CONTRACT_REFUSED);
 }
 
 public machine test_selected_profile_call()
@@ -279,6 +284,24 @@ public machine test_profile_binding_and_traces()
     mutable mismatch_extent: |al|::ProfileBindingInput = input;
     mismatch_extent.installed_calls[0].supplied_storage_root = 999;
     require_true(|al|::bind_profile(@mismatch_extent) == |al|::STATUS_ERR_EXTENT_MISMATCH);
+
+    // Duplicate move_steps row for the same destination stops consumed-storage tracing.
+    mutable dup_move: |al|::ProfileBindingInput = input;
+    dup_move.move_step_count = 2;
+    dup_move.move_steps[1] = dup_move.move_steps[0];
+    require_true(|al|::bind_profile(@dup_move) == |al|::STATUS_ERR_EXTENT_MISMATCH);
+
+    // Duplicate local_steps row for the same local refuses ambiguous profile producer.
+    mutable dup_local: |al|::ProfileBindingInput = input;
+    dup_local.local_step_count = 3;
+    dup_local.local_steps[2] = dup_local.local_steps[0];
+    require_true(|al|::bind_profile(@dup_local) == |al|::STATUS_ERR_PROFILE_PRODUCER_UNRESOLVED);
+
+    // Zero operands refuses even when profile_requirement_count is also zero.
+    mutable zero_operands: |al|::ProfileBindingInput = input;
+    zero_operands.operand_count = 0;
+    zero_operands.plan.profile_requirement_count = 0;
+    require_true(|al|::bind_profile(@zero_operands) == |al|::STATUS_ERR_INCOMPLETE_SUPPLY_ROSTER);
 }
 
 public machine test_settle_native_lifecycles()
@@ -330,6 +353,12 @@ public machine test_settle_native_lifecycles()
     failing_sites[1].profile_binding_ok = false;
     let partial_fail: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@plans, 1, @schemas, 1, @failing_sites, 2, true);
     require_true(partial_fail.status == |al|::STATUS_ERR_EXTENT_MISMATCH && partial_fail.settlement_count == 0);
+
+    // Unknown plan execution_kind fails closed instead of being silently dropped by compaction.
+    mutable bad_exec_plans: [|al|::AccessLifecyclePlanRow; 16] = plans;
+    bad_exec_plans[0].execution_kind = 9;
+    let bad_exec: |al|::LifecycleSettlementResult = |al|::settle_native_lifecycles(@bad_exec_plans, 1, @schemas, 1, @sites, 2, true);
+    require_true(bad_exec.status == |al|::STATUS_ERR_CONTRACT_REFUSED && bad_exec.error_boundary_id == 40 && bad_exec.settlement_count == 0);
 }
 
 public machine test_settle_empty_releases()
@@ -378,6 +407,12 @@ public machine test_settle_empty_releases()
     bad_exec[2].execution_kind = 99;
     let bad_exec_res: |al|::EmptyReleaseSettlementResult = |al|::settle_empty_releases(@reached, 4, @bad_exec, 3);
     require_true(bad_exec_res.status == |al|::STATUS_ERR_CONTRACT_REFUSED && bad_exec_res.error_boundary_id == 30 && bad_exec_res.settlement_count == 0);
+
+    // Duplicate boundary_id rows refuse instead of accepting the first copy.
+    mutable dup_boundaries: [|al|::EmptyReleaseBoundaryRow; 16] = boundaries;
+    dup_boundaries[3] = boundaries[0];
+    let dup_res: |al|::EmptyReleaseSettlementResult = |al|::settle_empty_releases(@reached, 4, @dup_boundaries, 4);
+    require_true(dup_res.status == |al|::STATUS_ERR_CONTRACT_REFUSED && dup_res.error_boundary_id == 10 && dup_res.settlement_count == 0);
 }
 
 public machine test_settle_native_accessors()
@@ -437,6 +472,12 @@ public machine test_settle_native_accessors()
     both_settled[1] = 200;
     let fast: |al|::AccessorSettlementResult = |al|::settle_native_accessors(@accessors, 2, @both_settled, 2, @reached, 3);
     require_true(fast.status == |al|::STATUS_OK && fast.skipped_empty_plans_fast_path && fast.settlement_count == 0);
+
+    // Duplicate boundary_id rows in accessor_rows refuse even when already settled.
+    mutable dup_accessors: [|al|::GeneratedAccessorRow; 16] = accessors;
+    dup_accessors[2] = accessors[1];
+    let dup_acc_res: |al|::AccessorSettlementResult = |al|::settle_native_accessors(@dup_accessors, 3, @both_settled, 2, @reached, 3);
+    require_true(dup_acc_res.status == |al|::STATUS_ERR_CONTRACT_REFUSED && dup_acc_res.error_boundary_id == 200 && dup_acc_res.settlement_count == 0);
 }
 
 public machine test_dense_place_id_set_inline_and_overflow()
@@ -462,4 +503,32 @@ public machine test_dense_place_id_set_inline_and_overflow()
     require_true(|al|::dense_place_id_set_contains(@visited, 9000u64));
     require_true(!|al|::dense_place_id_set_contains(@visited, 404u64));
     require_true(visited.overflow_count == 2u64);
+    require_true(!|al|::dense_place_id_set_overflowed(@visited));
+
+    // Fill the remaining 14 overflow slots (total 16 distinct high place IDs).
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 301u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 302u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 303u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 304u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 305u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 306u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 307u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 308u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 309u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 310u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 311u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 312u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 313u64));
+    require_true(|al|::dense_place_id_set_insert(@mutable visited, 314u64));
+    require_true(visited.overflow_count == 16u64);
+    require_true(!|al|::dense_place_id_set_overflowed(@visited));
+
+    // Re-inserting an already present high place ID does not trigger overflow.
+    require_true(!|al|::dense_place_id_set_insert(@mutable visited, 314u64));
+    require_true(!|al|::dense_place_id_set_overflowed(@visited));
+
+    // Inserting a 17th distinct high place ID marks overflowed instead of silently dropping it.
+    require_true(!|al|::dense_place_id_set_insert(@mutable visited, 315u64));
+    require_true(|al|::dense_place_id_set_overflowed(@visited));
+    require_true(!|al|::dense_place_id_set_contains(@visited, 315u64));
 }
