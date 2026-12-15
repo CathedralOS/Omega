@@ -20,6 +20,7 @@ use proofs/bounds/branch_bounds.omg;
 use result_fields.omg;
 use call_progress.omg;
 use proofs/bounds/collection_bounds.omg;
+use proofs/bounds/projection_bounds.omg;
 use proofs/bounds/integer_bounds.omg;
 use field_restoration.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
@@ -84,6 +85,7 @@ data MachineCheckWorkspace {
     block_checked: [bool; MAX_MACHINE_BLOCKS];
     normal_entry: [bool; MAX_MACHINE_BLOCKS];
     branches: [|branch_bounds|::Branch; MAX_MACHINE_BLOCKS];
+    history: |projection_bounds|::History;
     normal_path: bool;
     exit_init: [bool; MAX_BLOCK_LOCAL_SLOTS];
     exit_ranges: [|cverdict|::Interval; MAX_BLOCK_LOCAL_SLOTS];
@@ -147,6 +149,7 @@ machine reset_machine_workspace(
 {
     workspace.loan_count = 0u64;
     workspace.loan_segment_count = 0u64;
+    workspace.history.latest = 0;
     clear_blocks(workspace, 0u64, block_count);
     clear_values(workspace, 0u64);
 
@@ -1337,6 +1340,8 @@ machine record_discharged_obligation(
 }
 
 machine check_index_bounds(
+    program: @|lpir|::LoweredProgram,
+    block_local_slot: u64,
     collection_val: u32,
     index_val: u32,
     machine_idx: u32,
@@ -1344,11 +1349,21 @@ machine check_index_bounds(
     inst_id: u32,
     workspace: @MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
-) {
+)
+    requires block_local_slot < MAX_MACHINE_BLOCKS
+{
     match collection_val > 0u32 && ((collection_val - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && index_val > 0u32 && ((index_val - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
         true -> {
             let collection_slot: u64 = (collection_val - 1u32) as u64;
-            let length: |cverdict|::Interval = workspace.collection_lengths[collection_slot];
+            let length: |cverdict|::Interval = |projection_bounds|::length(
+                program,
+                @workspace.history,
+                collection_val,
+                @workspace.branches[..],
+                @workspace.dominators[block_local_slot].positive,
+                @workspace.dominators[block_local_slot].negative,
+                workspace.collection_lengths[collection_slot]
+            );
             match length.known {
                 false -> {},
                 true -> {
@@ -2433,7 +2448,7 @@ machine check_instruction(
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             check_ssa_use(inst.arg_b, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             match |cverdict|::is_ok(verdict) {
-                true -> check_index_bounds(inst.arg_a, inst.arg_b, machine_idx, block_idx, inst_id, workspace, verdict),
+                true -> check_index_bounds(program, block_local_slot, inst.arg_a, inst.arg_b, machine_idx, block_idx, inst_id, workspace, verdict),
                 false -> {}
             };
         },
@@ -2447,7 +2462,7 @@ machine check_instruction(
             check_ssa_use(rhs_val, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             match |cverdict|::is_ok(verdict) {
                 true -> {
-                    check_index_bounds(inst.arg_a, inst.arg_b, machine_idx, block_idx, inst_id, workspace, verdict);
+                    check_index_bounds(program, block_local_slot, inst.arg_a, inst.arg_b, machine_idx, block_idx, inst_id, workspace, verdict);
                     check_projected_write(inst, machine_idx, block_idx, inst_id, workspace, verdict);
                 },
                 false -> {}
@@ -2575,6 +2590,7 @@ machine check_instruction(
                 false -> {}
             };
             workspace.val_def_block[inst_slot] = (block_local_slot + 1u64) as u32;
+            |projection_bounds|::record(@mutable workspace.history, inst_slot, op);
         },
         false -> {}
     };

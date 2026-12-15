@@ -19,6 +19,8 @@ public data Branch [copy] {
     variant: u64;
     left: Operand;
     right: Operand;
+    left_collection: u32;
+    right_collection: u32;
 }
 
 public machine carrier(
@@ -133,6 +135,17 @@ machine against_literal(
     }
 }
 
+machine measured_collection(
+    program: @|ir|::LoweredProgram,
+    value: u32
+) -> u32 {
+    let id: u64 = value as u64;
+    match id > 0 && id <= program.inst_count as u64 && id <= program.insts.length && program.insts[id - 1].op == |ir|::OP_COLLECTION_LENGTH {
+        true -> program.insts[id - 1].arg_a,
+        false -> 0
+    }
+}
+
 machine comparison(
     program: @|ir|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
@@ -182,6 +195,8 @@ machine comparison(
                         op: op,
                         left: operand(program, typed, verdict, test.arg_a),
                         right: operand(program, typed, verdict, test.arg_b),
+                        left_collection: measured_collection(program, test.arg_a),
+                        right_collection: measured_collection(program, test.arg_b),
                         ..
                     },
                 _ -> Branch { .. }
@@ -464,9 +479,21 @@ public machine narrow(
     let left: bool = (branch.left.local as u64) == local;
     let right: bool = (branch.right.local as u64) == local;
     let positive: bool = destination == branch.positive;
+    match positive || destination == branch.negative {
+        true -> narrow_operand(branch, positive, left, right, prior),
+        false -> prior
+    }
+}
+
+public machine narrow_operand(
+    branch: Branch,
+    positive: bool,
+    left: bool,
+    right: bool,
+    prior: |checks|::Interval
+) -> |checks|::Interval {
     transition {
         !branch.left.range.known || !branch.right.range.known || left == right -> prior,
-        !positive && destination != branch.negative -> prior,
         _ -> {
             let value: |checks|::Interval = match left {
                 true -> branch.left.range,

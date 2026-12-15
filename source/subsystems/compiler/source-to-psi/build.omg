@@ -211,6 +211,7 @@ machine build(
     _ = builder.tests.group::<|prepare_source_batch_test|::PrepareSourceBatchTests::run>();
     _ = builder.tests.group::<|build_receiver_test|::BuildReceiverTests::run>();
     _ = builder.tests.group::<|lower_source_batch_test|::LowerSourceBatchTests::run>();
+    _ = builder.tests.group::<|lower_source_batch_test|::ProjectedLengthTests::run>();
     _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();
     _ = builder.tests.group::<|imported_types_test|::ImportedTypesTests::run>();
     _ = builder.tests.group::<|imported_types_test|::InstalledIdentityTests::run>();
