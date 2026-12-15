@@ -1436,8 +1436,20 @@ def verify_word_returns(native: Path, rebuilt: Path) -> None:
             "product-eventual", "product-unrelated", "overflowing-word-product",
             "unbounded-word-factor",
         }),
-        ("unsigned_subtraction", {"ordered-u32", "ordered-u64", "unproved-u32", "unproved-u64"}),
-        ("word_bounds", {"inclusive-maximum", "different-variable", "larger-addend"}),
+        ("unsigned_subtraction", {
+            "ordered-u32", "ordered-u64", "unproved-u32", "unproved-u64",
+            "strict-unsigned-floor", "strict-on-fallback", "strict-only-gives-one",
+            "equal-unsigned-can-be-zero",
+        }),
+        ("word_bounds", {
+            "inclusive-maximum", "different-variable", "larger-addend",
+            "weaker-guard", "same-low-different-high",
+        }),
+        ("guarded_call_contracts", {"direct", "fallback", "swapped-branch", "wrong-operand"}),
+        ("nested_statement_calls", {
+            "nested-private-entry", "unproved-private-entry", "unproved-discarded-call",
+        }),
+        ("sibling_call_bounds", {"immutable-interval", "literal-interval", "unproved-interval"}),
     ):
         seen = set()
         for name, packet, outcome, value in fixture_rows(directory / suite):
@@ -1447,10 +1459,56 @@ def verify_word_returns(native: Path, rebuilt: Path) -> None:
                 seen.add(name)
         assert seen == names, (suite, names - seen)
 
+    # Validate the declared parameter domain even if the body returns a
+    # different type and no caller happens to use this machine.
+    endpoints = [
+        ("x:i32,n:u32", "x<0,n<123", 0),
+        ("x:i32,n:u32", "x<0,n<0", 247),
+        ("a:u32,b:u64", "a<=4294967295,b>0", 0),
+        ("a:u32,b:u64", "a<=4294967295,b>18446744073709551615", 247),
+        ("n:u32", "n < 4294967296", 247),
+        ("n:u32", "n < 4294967296u32", 247),
+        ("n:u64", "n < 4294967296", 0),
+        ("n:u64", "n < 8u32", 247),
+        ("n:u32", "n < 8u64", 247),
+    ]
+    for bits in (32, 64):
+        maximum = (1 << bits) - 1
+        endpoints.extend((f"n:u{bits}", rule, status) for rule, status in (
+            ("n < 0", 247), (f"n > {maximum}", 247),
+            (f"n > {maximum}u{bits}", 247), ("n > 2, n < 0", 247),
+            ("n >= 0", 0), (f"n <= {maximum}", 0), ("n < 1", 0),
+            ("n > 8 && n < 30", 0), ("n > 8 && n < 0", 247),
+        ))
+    for params, rule, status in endpoints:
+        source = f"machine read({params})->u8 requires {rule} {{42}} machine main()->u8 {{42}}"
+        packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+        check_resolution(native, rebuilt, packet, status, 42 if not status else None, source)
+
     # At the exact threshold a product fits. Increasing one operand by
     # one must fail even if the wrapped product would be small.
     for bits in (32, 64):
         limit = (1 << bits) - 1
+        # A width suffix on the ceiling must preserve the call check.
+        for value in (7, 8):
+            source = (f"machine f(n:u{bits})->u8 requires n < 8u{bits} {{42}} "
+                      f"machine main()->u8 {{f(({value}))}}")
+            packet = encode_packet([("app", 0)], [], [(0, "main.omg", source.encode())], 0, "main")
+            bad = value == 8
+            check_resolution(native, rebuilt, packet, 247 if bad else 0, None if bad else 42, source)
+
+        # A literal at the strict ceiling fails even when the declaration
+        # is later in the packet. Also check a valid value in both orders.
+        rule = f"public machine read(n:u{bits})->u8 requires n<{limit} {{42}}"
+        for value in (limit - 1, limit):
+            source = f"use helper.omg; machine main()->u8 {{|helper|::read(({value}))}}"
+            units = [(0, "main.omg", source.encode()), (0, "helper.omg", rule.encode())]
+            for entry in (0, 1):
+                packet = encode_packet([("app", 0)], [], units, entry, "main")
+                bad = value == limit
+                check_resolution(native, rebuilt, packet, 247 if bad else 0, None if bad else 42, source)
+                units.reverse()
+
         for factor in (2, 3, 1 << (bits // 2), limit):
             for excess in (0, 1):
                 bound = limit // factor + excess

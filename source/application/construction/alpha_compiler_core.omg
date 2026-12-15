@@ -314,6 +314,8 @@ public data CompilerState {
     // Reuse the effect queue for the subsequent depth-first walk.
     worklist: [u64; 1024];
     walk_depth: u64;
+    // Before the graph walk, active saves signature spans, and low
+    // records the start of bodies without caller preconditions.
     active: [u64; 1024];
     active_count: u64;
     discovery: [u64; 1024];
@@ -1486,6 +1488,49 @@ public machine check_byte_return(
     };
 }
 
+// Check the complete sequence before refusing. A strict bound at the
+// domain edge is impossible on its own. Do not turn a literal prefix
+// of a sum or a disjunction into an unconditional requirement.
+machine check_word_endpoints(
+    st: @mutable CompilerState,
+    body: u64,
+    impossible: bool,
+    fuel: u64
+)
+    terminates by fuel
+{
+    transition {
+        st.tok_start == body && impossible -> set_err(st, ERR_CHECKING),
+        fuel == 0 || st.tok_start >= body || st.err != 0 -> {},
+        span_is(st, st.tok_start, st.tok_len, "requires") || st.tok_kind == TK_COMMA || st.tok_kind == TK_ANDAND -> {
+            next_tok(st);
+            let slot: u64 = find_var(st, st.tok_start, st.tok_len);
+            next_tok(st);
+            let op: u64 = st.tok_kind;
+            next_tok(st);
+            transition slot < MAX_VARS && st.tok_kind == TK_INT && (op == TK_EQEQ || (op >= TK_LT && op <= TK_GE)) {
+                true -> {
+                    let kind: u64 = st.v_kind[slot];
+                    let bound: u64 = st.tok_val;
+                    let suffix: u64 = integer_suffix(st, SCALAR_U64);
+                    let word: bool = kind == SCALAR_U32 || kind == SCALAR_U64;
+                    let maximum: bool = (kind == SCALAR_U32 && bound == 4294967295) || (kind == SCALAR_U64 && bound == 18446744073709551615);
+                    transition word || suffix == 0 || suffix == kind {
+                        true -> {
+                            let mismatch: bool = (suffix != 0 && suffix != kind) || (kind == SCALAR_U32 && bound > 4294967295);
+                            let empty: bool = (op == TK_LT && word && bound == 0) || (op == TK_GT && maximum);
+                            check_word_endpoints(st, body, impossible || mismatch || empty, fuel - 1)
+                        },
+                        _ -> {}
+                    }
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
 // A single-operation return uses the parameter values at entry. Compare
 // the extreme operands without evaluating an overflowing intermediate.
 // Keep wrapping conversions and expressions under local guards separate.
@@ -1493,6 +1538,24 @@ public machine check_word_return(
     st: @mutable CompilerState,
     clauses: u64
 ) {
+    let body: u64 = st.tok_start;
+    match st.err == 0 && st.tok_kind == TK_LBRACE && clauses < body && st.v_count > 0 {
+        true -> {
+            st.pos = clauses;
+            next_tok(st);
+            check_word_endpoints(st, body, false, MAX_OPS);
+            st.pos = body;
+            next_tok(st);
+        },
+        _ -> {}
+    };
+    let caller: u64 = st.cur_fn;
+    match caller < MAX_MACHINES && clauses == st.tok_start {
+        true -> {
+            st.low[caller] = st.pos;
+        },
+        _ -> {}
+    };
     let kind: u64 = st.cur_result_slot;
     match st.err == 0 && st.tok_kind == TK_LBRACE && st.v_count > 0 && (kind == SCALAR_U32 || kind == SCALAR_U64) {
         true -> {
@@ -1606,7 +1669,9 @@ machine word_extreme(
                 true -> 0,
                 _ -> limit
             };
-            word_bounds(st, slot, lower, initial, limit, MAX_OPS)
+            let s: u64 = st.v_start[slot];
+            let l: u64 = st.v_len[slot];
+            word_bounds(st, s, l, false, lower, initial, limit, MAX_OPS)
         },
         _ -> value
     }
@@ -1615,6 +1680,242 @@ machine word_extreme(
 // Intersect simple entry bounds. A different contract may prove the
 // operation in another way. Give this check a neutral endpoint then.
 machine word_bounds(
+    st: @mutable CompilerState,
+    s: u64,
+    l: u64,
+    callee: bool,
+    lower: bool,
+    prior: u64,
+    limit: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    let neutral: u64 = match lower != callee {
+        true -> limit,
+        _ -> 0
+    };
+    transition {
+        st.tok_kind == TK_LBRACE -> prior,
+        fuel == 0 -> neutral,
+        tok_is10(st, 116, 101, 114, 109, 105, 110, 97, 116, 101, 115) -> {
+            next_tok(st);
+            transition st.tok_kind == TK_QUEST {
+                true -> {
+                    next_tok(st);
+                    word_bounds(st, s, l, callee, lower, prior, limit, fuel - 1)
+                },
+                _ -> neutral
+            }
+        },
+        span_is(st, st.tok_start, st.tok_len, "requires") || st.tok_kind == TK_COMMA || st.tok_kind == TK_ANDAND -> {
+            next_tok(st);
+            let known: bool = st.tok_kind == TK_IDENT && (callee || find_var(st, st.tok_start, st.tok_len) < MAX_VARS);
+            let same: bool = span_eq(st, s, l, st.tok_start, st.tok_len);
+            next_tok(st);
+            let op: u64 = st.tok_kind;
+            next_tok(st);
+            let bound: u64 = st.tok_val;
+            transition known && st.tok_kind == TK_INT && bound <= limit && (op == TK_EQEQ || op == TK_LT || op == TK_LE || op == TK_GT || op == TK_GE) {
+                true -> {
+                    let next: u64 = match same {
+                        true -> tighten_word_bound(lower, prior, op, bound, limit),
+                        _ -> prior
+                    };
+                    // Consume a matching suffix along with the magnitude.
+                    // A different parameter may have a different width.
+                    let suffix: u64 = integer_suffix(st, SCALAR_U64);
+                    transition !same || suffix == 0 || (suffix == SCALAR_U32 && limit == 4294967295) || (suffix == SCALAR_U64 && limit == 18446744073709551615) {
+                        true -> word_bounds(st, s, l, callee, lower, next, limit, fuel - 1),
+                        _ -> neutral
+                    }
+                },
+                _ -> neutral
+            }
+        },
+        _ -> neutral
+    }
+}
+
+// Before the cycle pass, active holds the parameter list and requires
+// clause from the signature scan. A missing or complex header is deferred.
+// Re-read both spans even for a forward or imported call.
+public machine check_word_argument(
+    st: @mutable CompilerState,
+    callee: u64,
+    index: u64,
+    start: u64
+) {
+    match st.err == 0 && callee < MAX_MACHINES && st.active[callee] != 0 && index < MAX_VARS {
+        true -> {
+            let header: u64 = st.active[callee];
+            let end: u64 = st.src_end;
+            let stop: u64 = st.tok_start;
+            st.src_end = st.pkt_len;
+            st.pos = header / PKT_CAP;
+            next_tok(st);
+            word_formal(st, header % PKT_CAP, index, start, stop);
+            st.src_end = end;
+            st.pos = stop;
+            next_tok(st);
+        },
+        _ -> {}
+    };
+}
+
+machine word_formal(
+    st: @mutable CompilerState,
+    clauses: u64,
+    index: u64,
+    start: u64,
+    stop: u64
+)
+    terminates by index
+{
+    let s: u64 = st.tok_start;
+    let l: u64 = st.tok_len;
+    next_tok(st);
+    transition st.tok_kind == TK_COLON {
+        true -> {
+            next_tok(st);
+            let kind: u64 = scalar_type(st);
+            transition {
+                index > 0 && kind != 0 -> {
+                    next_tok(st);
+                    transition st.tok_kind == TK_COMMA {
+                        true -> {
+                            next_tok(st);
+                            word_formal(st, clauses, index - 1, start, stop)
+                        },
+                        _ -> {}
+                    }
+                },
+                index == 0 && (kind == SCALAR_U32 || kind == SCALAR_U64) -> {
+                    let limit: u64 = match kind == SCALAR_U32 {
+                        true -> 4294967295,
+                        _ -> 18446744073709551615
+                    };
+                    st.pos = clauses;
+                    next_tok(st);
+                    let lo: u64 = word_bounds(st, s, l, true, true, 0, limit, MAX_OPS);
+                    st.pos = clauses;
+                    next_tok(st);
+                    let hi: u64 = word_bounds(st, s, l, true, false, limit, limit, MAX_OPS);
+                    match lo > 0 || hi < limit {
+                        true -> check_word_actual(st, kind, limit, start, stop, lo, hi),
+                        _ -> {}
+                    };
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+machine check_word_actual(
+    st: @mutable CompilerState,
+    kind: u64,
+    limit: u64,
+    start: u64,
+    stop: u64,
+    lo: u64,
+    hi: u64
+) {
+    st.pos = start;
+    rank_token(st, stop, MAX_OPS);
+    let slot: u64 = word_operand(st, kind);
+    let value: u64 = st.tok_val;
+    rank_token(st, stop, MAX_OPS);
+    transition {
+        st.tok_start != stop -> {},
+        slot == MAX_VARS && value <= limit && (value < lo || value > hi) -> set_err(st, ERR_CHECKING),
+        slot < MAX_VARS && st.cur_fn < MAX_MACHINES && st.low[st.cur_fn] != 0 -> {
+            let body: u64 = st.low[st.cur_fn];
+            st.pos = body;
+            next_tok(st);
+            transition {
+                span_is(st, st.tok_start, st.tok_len, "transition") || span_is(st, st.tok_start, st.tok_len, "match") -> {
+                    next_tok(st);
+                    let guard: u64 = st.tok_start;
+                    let floor: u64 = arm_extreme(st, slot, true, 0, limit, MAX_OPS);
+                    st.pos = guard;
+                    next_tok(st);
+                    let ceiling: u64 = arm_extreme(st, slot, false, limit, limit, MAX_OPS);
+                    match st.tok_kind == TK_LBRACE && floor <= ceiling && (floor < lo || ceiling > hi) {
+                        true -> {
+                            next_tok(st);
+                            match tok_is4(st, 116, 114, 117, 101) {
+                                true -> {
+                                    next_tok(st);
+                                    match st.tok_kind == TK_ARROW {
+                                        true -> {
+                                            next_tok(st);
+                                            direct_word_call(st, start);
+                                        },
+                                        _ -> {}
+                                    };
+                                },
+                                _ -> {}
+                            };
+                        },
+                        _ -> {}
+                    };
+                },
+                _ -> direct_word_call(st, start)
+            }
+        },
+        _ -> {}
+    }
+}
+
+// Only a direct call at entry or at the start of a true arm. Do not
+// leak the condition through effects, nested calls or a branch join.
+machine direct_word_call(
+    st: @mutable CompilerState,
+    start: u64
+) {
+    match st.tok_kind == TK_IDENT {
+        true -> {
+            next_tok(st);
+            match st.tok_kind == TK_LPAREN {
+                true -> {
+                    next_tok(st);
+                    direct_word_position(st, start, MAX_VARS);
+                },
+                _ -> {}
+            };
+        },
+        _ -> {}
+    };
+}
+
+machine direct_word_position(
+    st: @mutable CompilerState,
+    start: u64,
+    fuel: u64
+)
+    terminates by fuel
+{
+    transition {
+        st.tok_start == start -> set_err(st, ERR_CHECKING),
+        fuel > 0 && (st.tok_kind == TK_IDENT || st.tok_kind == TK_INT) -> {
+            next_tok(st);
+            transition st.tok_kind == TK_COMMA {
+                true -> {
+                    next_tok(st);
+                    direct_word_position(st, start, fuel - 1)
+                },
+                _ -> {}
+            }
+        },
+        _ -> {}
+    }
+}
+
+// A single unsigned ordering can establish a one-step margin even when
+// the other parameter is unconstrained. Defer chains of relative bounds.
+machine arm_extreme(
     st: @mutable CompilerState,
     slot: u64,
     lower: bool,
@@ -1628,34 +1929,38 @@ machine word_bounds(
         true -> limit,
         _ -> 0
     };
-    transition {
-        st.tok_kind == TK_LBRACE -> prior,
-        fuel == 0 -> neutral,
-        tok_is10(st, 116, 101, 114, 109, 105, 110, 97, 116, 101, 115) -> {
-            next_tok(st);
-            transition st.tok_kind == TK_QUEST {
-                true -> {
-                    next_tok(st);
-                    word_bounds(st, slot, lower, prior, limit, fuel - 1)
-                },
-                _ -> neutral
-            }
-        },
-        span_is(st, st.tok_start, st.tok_len, "requires") || st.tok_kind == TK_COMMA || st.tok_kind == TK_ANDAND -> {
-            next_tok(st);
-            let name: u64 = find_var(st, st.tok_start, st.tok_len);
+    transition fuel > 0 && slot < MAX_VARS {
+        true -> {
+            let kind: u64 = st.v_kind[slot];
+            let left: u64 = word_operand(st, kind);
             next_tok(st);
             let op: u64 = st.tok_kind;
             next_tok(st);
+            let right: u64 = word_operand(st, kind);
             let bound: u64 = st.tok_val;
-            transition name < MAX_VARS && st.tok_kind == TK_INT && bound <= limit && (op == TK_EQEQ || op == TK_LT || op == TK_LE || op == TK_GT || op == TK_GE) {
-                true -> {
-                    let next: u64 = match name == slot {
+            next_tok(st);
+            transition {
+                left >= MAX_VARS || op < TK_LT || op > TK_GE -> neutral,
+                right == MAX_VARS && bound <= limit -> {
+                    let next: u64 = match left == slot {
                         true -> tighten_word_bound(lower, prior, op, bound, limit),
                         _ -> prior
                     };
-                    next_tok(st);
-                    word_bounds(st, slot, lower, next, limit, fuel - 1)
+                    transition {
+                        st.tok_kind == TK_LBRACE -> next,
+                        st.tok_kind == TK_ANDAND -> {
+                            next_tok(st);
+                            arm_extreme(st, slot, lower, next, limit, fuel - 1)
+                        },
+                        _ -> neutral
+                    }
+                },
+                right < MAX_VARS && left != right && fuel == MAX_OPS && st.tok_kind == TK_LBRACE -> {
+                    transition {
+                        (left == slot && op == TK_GT) || (right == slot && op == TK_LT) -> tighten_word_bound(lower, prior, TK_GT, 0, limit),
+                        (left == slot && op == TK_LT) || (right == slot && op == TK_GT) -> tighten_word_bound(lower, prior, TK_LT, limit, limit),
+                        _ -> prior
+                    }
                 },
                 _ -> neutral
             }
