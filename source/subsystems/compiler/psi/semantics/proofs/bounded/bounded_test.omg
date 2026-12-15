@@ -63,6 +63,27 @@ public machine test_classicality_and_admission_routes()
     require_true(|bd|::check_non_derivation_route(|bd|::ROUTE_SOURCE_CHECKED, false, authorized, matching_ev) == |bd|::EVIDENCE_ERR_SOURCE_CHECKED_OUTSIDE_OPERATION);
 }
 
+public machine test_compact_literals_can_bound_wide_carriers()
+    satisfies PsiProofAdmissionTests::run
+    crashes? Trap
+{
+    let unsigned: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
+        carrier: |bd|::CARRIER_FIXED,
+        sign: |bd|::SIGN_UNSIGNED,
+        bits: 97u8
+    };
+    let signed: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
+        carrier: |bd|::CARRIER_FIXED,
+        sign: |bd|::SIGN_SIGNED,
+        bits: 65u8
+    };
+    require_true(|bd|::check_integer_carrier_bound(unsigned, true, false, 0u64));
+    require_true(!|bd|::check_integer_carrier_bound(unsigned, false, false, 0xffffffffffffffffu64));
+    require_true(|bd|::check_integer_carrier_bound(signed, false, false, 0xffffffffffffffffu64));
+    require_true(!|bd|::check_integer_carrier_bound(signed, false, false, 0xfffffffffffffffeu64));
+    require_true(!|bd|::check_integer_carrier_bound(signed, true, true, 0xffffffffffffffffu64));
+}
+
 public machine test_carrier_bounds_and_utf8_excerpt()
     satisfies PsiProofAdmissionTests::run
     crashes? Trap

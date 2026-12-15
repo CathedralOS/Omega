@@ -6,15 +6,17 @@ use semantic_vocabulary::{
 
 #[test]
 fn fixed_integer_carrier_bounds_use_exact_declared_sign_width_and_context() {
-    for bits in 1..=128 {
+    for bits in (1..=128).chain([129, 130, 256, 4095, 4096]) {
         for sign in [IntegerSign::Signed, IntegerSign::Unsigned] {
             let integer = IntegerType::new(sign, bits).unwrap();
             let scalar = ScalarType::Integer(integer);
             let identity = ValueId::new(1).unwrap();
             let value = ScalarTerm::value(identity, scalar);
             let context = PropositionContext::from_value_types([(identity, scalar)]).unwrap();
-            let minimum = ScalarTerm::integer(integer, integer.minimum_value().unwrap()).unwrap();
-            let maximum = ScalarTerm::integer(integer, integer.maximum_value().unwrap()).unwrap();
+            let minimum =
+                ScalarTerm::integer_literal(integer, integer.minimum_big().unwrap()).unwrap();
+            let maximum =
+                ScalarTerm::integer_literal(integer, integer.maximum_big().unwrap()).unwrap();
             for goal in [
                 Proposition::LessOrEqual(minimum.clone(), value.clone()),
                 Proposition::LessOrEqual(value.clone(), maximum.clone()),
