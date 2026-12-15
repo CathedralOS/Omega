@@ -50,6 +50,8 @@ machine OmegaParser::reset_syntax(@mutable self) {
     self.unit_first_type_reference = 0;
     self.unit_first_path_member = 0;
     self.unit_first_machine_state = 0;
+    self.unit_first_data_declaration = 0;
+    self.unit_first_data_member = 0;
     self.root_count = 0;
     self.const_count = 0;
     self.parsing_const = 0;
@@ -531,6 +533,13 @@ machine OmegaParser::path_rows_fit(@mutable self, needed: i32) -> i32 {
         (self.member_count <= 32768 - needed);
 }
 
+// A field and a case each consume one shared member row and one row in
+// their own table. Each table therefore covers the entire Build pool.
+machine OmegaParser::data_member_fits(@mutable self) -> i32 {
+    return (self.data_member_count - self.unit_first_data_member < 16384) &&
+        (self.data_member_count < 32768);
+}
+
 machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) {
     self.append_demanded_unit(source, unit_start, OmegaUnitPreflight::Required);
 }
@@ -540,6 +549,8 @@ machine OmegaParser::append_demanded_unit(@mutable self, source: @[u8], unit_sta
     self.unit_first_type_reference = self.build_type_pool_active * self.type_reference_count;
     self.unit_first_path_member = self.build_type_pool_active * self.member_count;
     self.unit_first_machine_state = self.build_type_pool_active * self.machine_state_count;
+    self.unit_first_data_declaration = self.build_type_pool_active * (self.data_count + self.type_alias_count);
+    self.unit_first_data_member = self.build_type_pool_active * self.data_member_count;
     self.cursor = unit_start;
     self.item_start = unit_start;
     self.parsing_const = 0;
@@ -13662,9 +13673,16 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine begin_data(is_public: i32, is_opaque: i32) {
-        transition (self.root_count < 4096) && (self.data_count + self.type_alias_count < 4096) {
-            true -> begin_data_bounded(is_public, is_opaque)
+        let count: i32 = self.data_count + self.type_alias_count;
+        transition (self.root_count < 4096) && (count - self.unit_first_data_declaration < 4096) {
+            true -> pooled_data(is_public, is_opaque, count)
             _ -> roots_full()
+        }
+    }
+    machine pooled_data(is_public: i32, is_opaque: i32, count: i32) {
+        transition count < 8192 {
+            true -> begin_data_bounded(is_public, is_opaque)
+            _ -> resource_failure(OmegaParserResource::Roots, 8192, count + 1)
         }
     }
 
@@ -14763,13 +14781,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine retain_case(member_end: i32, next_cursor: i32) {
-        transition self.data_member_count < 16384 {
+        transition self.data_member_fits() {
             true -> retain_case_bounded(member_end, next_cursor)
-            _ -> resource_failure(
-                OmegaParserResource::DataMembers,
-                16384,
-                self.data_member_count + 1
-            )
+            _ -> data_members_full()
         }
     }
 
@@ -16475,13 +16489,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         member_end: i32,
         next_cursor: i32
     ) {
-        transition self.data_member_count < 16384 {
+        transition self.data_member_fits() {
             true -> retain_type_nodes(member_end, next_cursor)
-            _ -> resource_failure(
-                OmegaParserResource::DataMembers,
-                16384,
-                self.data_member_count + 1
-            )
+            _ -> data_members_full()
         }
     }
 
@@ -17032,6 +17042,13 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition count >= 16384 {
             true -> resource_failure(OmegaParserResource::PathMembers, 16384, count + 1)
             _ -> path_rows_exhausted(needed)
+        }
+    }
+    machine data_members_full() {
+        let local: i32 = self.data_member_count - self.unit_first_data_member;
+        transition local >= 16384 {
+            true -> resource_failure(OmegaParserResource::DataMembers, 16384, local + 1)
+            _ -> resource_failure(OmegaParserResource::DataMembers, 32768, self.data_member_count + 1)
         }
     }
     machine path_rows_exhausted(needed: i32) {

@@ -382,6 +382,13 @@ No result survives into a later request. The
 [preflight test](../../../tests/bootstrap/independent/build_preflight.epsilon)
 reverses import order and changes bytes without changing any file bounds.
 
+Build lookup retains up to 8,192 data declarations and type aliases combined
+across imported files and the appended Build. Record fields and sum cases
+share a pool of 32,768 members. Each file still has 4,096 roots and 16,384
+members. The [data storage controls](../../../tests/bootstrap/independent/build_data_rows.epsilon)
+check both limits and the source spans of declarations across file boundaries.
+Run them like the type-row control below, substituting `build_data_rows.epsilon`.
+
 Build lookup can keep up to 16,384 machine states across its demanded files
 and the appended Build. A deferred body still owns a state for its signature.
 Each append has the usual 4,096-state limit. Free machine rows and the Build
