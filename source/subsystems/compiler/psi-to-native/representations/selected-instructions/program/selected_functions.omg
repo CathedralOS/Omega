@@ -218,7 +218,7 @@ public machine functions_table_replace_shared(
             let p_idx: u64 = index / SF_PAGE_SIZE;
             let e_idx: u64 = index % SF_PAGE_SIZE;
             let cur: FunctionSlotRef = tbl.pages[p_idx].entries[e_idx];
-            match cur.storage_id == new_storage_id {
+            match cur.storage_id == new_storage_id && cur.machine_id == machine_id {
                 true -> true,
                 _ -> {
                     let page_sid: u64 = tbl.next_storage_id;

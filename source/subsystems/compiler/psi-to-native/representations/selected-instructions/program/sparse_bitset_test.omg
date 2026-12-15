@@ -110,4 +110,9 @@ public machine test_bitset_builder_sparse_lookup_rank_and_spans(
     require_true(s1.first == 2u64 && s1.last == 2u64 && !s1.has_interior);
     require_true(s2.first == 2u64 && s2.last == 63u64 && !s2.has_interior);
     require_true(s3.first == 2u64 && s3.last == 64u64 && s3.has_interior);
+
+    // Corrupted dense_len > BITSET_MAX_DENSE_WORDS fails closed on bitset_builder_set.
+    |sb|::bitset_builder_init(@mutable bufs.builder);
+    bufs.builder.dense_len = |sb|::BITSET_MAX_DENSE_WORDS + 1u64;
+    require_true(!|sb|::bitset_builder_set(@mutable bufs.builder, 0u32));
 }
