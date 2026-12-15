@@ -3510,6 +3510,19 @@ machine exec_elem_view_fixed_array(
     }
 }
 
+machine fixed_array_length(
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    source: |st|::PlaceBinding
+) -> u64 {
+    let base_type: u64 = unwrap_ref_type_loop(stypes, source.type_id, 8u64);
+    let extent: u64 = |st|::lookup_array_extent(vm, base_type);
+    match extent > 0u64 {
+        true -> extent,
+        false -> source.len
+    }
+}
+
 machine exec_collection_length(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -3531,14 +3544,7 @@ machine exec_collection_length(
             // A view measures its live window even when the backing array is larger.
             let length: u64 = match fixed_array {
                 false -> source_arg.binding.len,
-                true -> {
-                    let base_type: u64 = unwrap_ref_type_loop(stypes, source_arg.binding.type_id, 8u64);
-                    let mapped_extent: u64 = |st|::lookup_array_extent(vm, base_type);
-                    match mapped_extent > 0u64 {
-                        true -> mapped_extent,
-                        false -> source_arg.binding.len
-                    }
-                }
+                true -> fixed_array_length(stypes, vm, source_arg.binding)
             };
             match |st|::frame_set_scalar(vm, sres_id, |vals|::u64_val(length)) {
                 true -> cont_op(),
@@ -4139,6 +4145,26 @@ machine exec_store_struct_field(
     }
 }
 
+// A projected fixed array gets its extent from its own declaration. An
+// existing descriptor keeps its captured window even when the backing is larger.
+machine whole_collection_view(
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    source: |st|::PlaceBinding,
+    view_kind: u8,
+    element_type: u64
+) -> |st|::PlaceBinding {
+    mutable view: |st|::PlaceBinding = source;
+    view.len = match source.kind == |st|::PLACE_HOME {
+        true -> fixed_array_length(stypes, vm, source),
+        false -> source.len
+    };
+    view.kind = view_kind;
+    view.type_id = element_type;
+    view.cap = view.len;
+    view
+}
+
 machine exec_establish_elem_view(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -4174,27 +4200,8 @@ machine exec_establish_elem_view(
             };
             match rtag.value {
                 0u8 -> {
-                    let view_len: u64 = match base_kind == |st|::PLACE_BYTES_SEMANTIC || base_kind == |st|::PLACE_BYTES_ARENA || base_kind == |st|::PLACE_ELEM_VIEW {
-                        true -> sa.binding.len,
-                        false -> {
-                            let base_ty: u64 = unwrap_ref_type_loop(stypes, sa.binding.type_id, 8u64);
-                            let arr_ext: u64 = |st|::lookup_array_extent(vm, base_ty);
-                            match arr_ext > 0u64 {
-                                true -> arr_ext,
-                                false -> sa.binding.len
-                            }
-                        }
-                    };
-                    let b: |st|::PlaceBinding = |st|::PlaceBinding {
-                        kind: view_kind,
-                        root_id: sa.binding.root_id,
-                        type_id: elem_ty.value,
-                        offset: sa.binding.offset,
-                        len: view_len,
-                        cap: view_len,
-                        path: sa.binding.path
-                    };
-                    match |st|::frame_set_place(vm, bind_id, b) {
+                    let whole: |st|::PlaceBinding = whole_collection_view(stypes, vm, sa.binding, view_kind, elem_ty.value);
+                    match |st|::frame_set_place(vm, bind_id, whole) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 141u8 })
                     }
@@ -4207,22 +4214,15 @@ machine exec_establish_elem_view(
                     };
                     let st_v: |st|::ScalarLookupResult = view_count(vm, st_id.value);
                     let en_v: |st|::ScalarLookupResult = view_count(vm, en_id.value);
-                    transition en_id.status == |codec|::CODEC_OK && st_v.found && en_v.found && st_v.val.lo <= en_v.val.lo {
+                    transition en_id.status == |codec|::CODEC_OK && st_v.found && en_v.found {
                         false -> yield_op(RunEvent::Malformed { code: 142u8 }),
                         true -> {
-                            let len: u64 = en_v.val.lo - st_v.val.lo;
-                            let b: |st|::PlaceBinding = |st|::PlaceBinding {
-                                kind: view_kind,
-                                root_id: sa.binding.root_id,
-                                type_id: elem_ty.value,
-                                offset: |vals|::wadd64(sa.binding.offset, st_v.val.lo),
-                                len: len,
-                                cap: len,
-                                path: sa.binding.path
-                            };
-                            match |st|::frame_set_place(vm, bind_id, b) {
-                                true -> cont_op(),
-                                false -> yield_op(RunEvent::Malformed { code: 143u8 })
+                            let whole: |st|::PlaceBinding = whole_collection_view(stypes, vm, sa.binding, view_kind, elem_ty.value);
+                            let window: |st|::PlaceLookupResult = |st|::subslice_byte_place(whole, st_v.val.lo, en_v.val.lo);
+                            transition {
+                                !window.found -> yield_op(RunEvent::Malformed { code: 142u8 }),
+                                !|st|::frame_set_place(vm, bind_id, window.binding) -> yield_op(RunEvent::Malformed { code: 143u8 }),
+                                _ -> cont_op()
                             }
                         }
                     }
