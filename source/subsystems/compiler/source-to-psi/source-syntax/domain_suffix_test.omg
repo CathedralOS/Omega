@@ -1,3 +1,5 @@
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/machine_declarations.omg as clauses;
 use source-syntax/source_syntax.omg as syntax;
 use {syntax_trees_text}/types.omg;
 
@@ -91,4 +93,49 @@ public machine test_failed_suffixes_leave_no_stale_constraints()
     check(|syntax|::parse_text("data A = () in D;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("data A = T;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.constraint_count == 0);
+}
+
+public machine test_domain_predicates_share_the_file_fact_page()
+    satisfies DomainSuffixTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "domain u8::Small requires self > 0, self < 9; domain u8::Other requires self in Small; machine main() {}";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 3 && file.roots.clauses.fact_count == 3u32);
+    match file.roots.items[0] {
+        |parser|::Root::Domain { declaration } -> {
+            check(declaration.requires_facts.start.arena_index == 1u32 && declaration.requires_facts.count == 2u32);
+            check(declaration.requires_facts.start.generation == declaration.target_type.generation);
+        },
+        _ -> check(false)
+    };
+    match file.roots.items[1] {
+        |parser|::Root::Domain { declaration } -> check(declaration.requires_facts.start.arena_index == 3u32 && declaration.requires_facts.count == 1u32),
+        _ -> check(false)
+    };
+    check(file.roots.clauses.facts[0] in |clauses|::ProofFact::Expression);
+    check(file.roots.clauses.fact_spans[0].span.start == 26 && file.roots.clauses.fact_spans[0].span.end == 34);
+    check(file.roots.clauses.fact_spans[2].span.start == 72 && file.roots.clauses.fact_spans[2].span.end == 85);
+    check(file.roots.items[2] in |parser|::Root::Machine);
+    check(|syntax|::parse_text("domain u8::Bad requires self > 0, ;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.count == 0 && file.roots.clauses.fact_count == 0u32 && file.roots.tables.expressions.count == 0);
+    check(|syntax|::parse_text("domain u8::A;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.clauses.fact_count == 0u32);
+}
+
+public machine test_contextual_domain_after_a_fact_separator()
+    satisfies DomainSuffixTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "domain u8::A requires self > 0; domain(self); domain == 1; domain u8::B requires self >= 1";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 2 && file.roots.clauses.fact_count == 4u32);
+    match file.roots.items[0] {
+        |parser|::Root::Domain { declaration } -> check(declaration.requires_facts.count == 3u32),
+        _ -> check(false)
+    };
+    check(|syntax|::parse_text("domain u8::D requires self > 0; capability A {}", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.count == 2 && file.roots.clauses.fact_count == 1u32);
 }

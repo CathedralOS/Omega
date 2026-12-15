@@ -183,7 +183,7 @@ machine parse_definition(
             }
         },
         word == |items|::ITEM_WORD_DOMAIN -> {
-            transition |domains|::parse_domain_definition(source, stream, cursor, generation, visible, tables) {
+            transition |domains|::parse_domain_definition(source, stream, cursor, generation, visible, clauses, tables) {
                 |domains|::Result::Parsed { declaration, rest } -> DefinitionResult::Parsed { root: Root::Domain { declaration: declaration }, rest: rest },
                 |domains|::Result::Refused { error } -> DefinitionResult::Refused { error: error },
                 |domains|::Result::Incomplete -> DefinitionResult::Incomplete

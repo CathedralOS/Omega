@@ -1,5 +1,7 @@
 // declarations/domains.rs. A named target ends before the first ::.
 // Its own arguments and the domain indices belong to separate spans.
+use {stage01_machines_and_math_bindings}/facts.omg;
+use {syntax_trees_text}/machine_declarations.omg as machine_decls;
 use {omega_source}/source.omg as src;
 use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
@@ -27,6 +29,7 @@ public machine parse_domain_definition(
     cursor: |input|::ParserCursor,
     generation: u32,
     visible: bool,
+    clauses: @mutable |machine_decls|::ClausePage,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Result
     crashes? Trap
@@ -74,7 +77,7 @@ public machine parse_domain_definition(
                                         is_public: visible,
                                         ..
                                     };
-                                    segment(source, stream, |input|::cursor_advance(stream, rest), generation, declaration, tables)
+                                    segment(source, stream, |input|::cursor_advance(stream, rest), generation, declaration, clauses, tables)
                                 }
                             }
                         }
@@ -116,6 +119,7 @@ machine segment(
     cursor: |input|::ParserCursor,
     generation: u32,
     declaration: |decl|::DomainDefinition,
+    clauses: @mutable |machine_decls|::ClausePage,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Result
     crashes? Trap
@@ -132,7 +136,7 @@ machine segment(
                     complete.name = exposed_name(source, declaration.carrier, member, @mutable tables.type_references.generated_names);
                     transition complete.name.kind == |ids|::IDENT_KIND_MISSING {
                         true -> Result::Incomplete,
-                        false -> finish(source, stream, tail, complete)
+                        false -> predicate(source, stream, tail, generation, complete, clauses, tables)
                     }
                 }
             }
@@ -166,6 +170,36 @@ machine exposed_name(
     }
 }
 
+machine predicate(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    declaration: |decl|::DomainDefinition,
+    clauses: @mutable |machine_decls|::ClausePage,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result
+    crashes? Trap
+{
+    transition |facts|::starts_requirement(source, stream, cursor) {
+        false -> finish(source, stream, cursor, declaration),
+        true -> {
+            let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let first: u32 = clauses.fact_count;
+            let result: |facts|::Result = |facts|::parse_domain_facts(source, stream, start, generation, clauses, tables);
+            transition |expected|::fact_result(stream, start, result) {
+                |expected|::FactResult::Refused { error } -> Result::Refused { error: error },
+                |expected|::FactResult::Incomplete -> Result::Incomplete,
+                |expected|::FactResult::Parsed { rest } -> {
+                    mutable complete: |decl|::DomainDefinition = declaration;
+                    complete.requires_facts = |facts|::row_span(first, clauses.fact_count, generation);
+                    finish(source, stream, rest, complete)
+                }
+            }
+        }
+    }
+}
+
 machine finish(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -188,9 +222,11 @@ machine finish(
             Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredEstablished)
             },
-        // Never drop a parent membership, policy, alias or predicate.
+        // Never drop a parent membership, policy or alias.
         code == |input|::PUNCT_COLON_COLON || code == |input|::PUNCT_LEFT_BRACE || code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL || |keywords|::lexeme_equals(word, "satisfies") || |keywords|::lexeme_equals(word, "dropped") || |keywords|::lexeme_equals(word, "requires") || |keywords|::lexeme_equals(word, "access") ->
             Result::Incomplete,
+        // The fact parser can finish at EOF or the first token of a successor.
+        declaration.requires_facts.count > 0u32 -> Result::Parsed { declaration: declaration, rest: cursor },
         _ -> Result::Refused {
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::ExpectedEnd)
             }

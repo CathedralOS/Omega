@@ -54,6 +54,8 @@ public data DomainDefinition [copy] {
     carrier: |ids|::Identifier;
     target_type: |spans|::PageHandle;
     index_arguments: |spans|::PageHandleSpan;
+    // Each written requires clause has at least one entry in the file's ClausePage.
+    requires_facts: |spans|::PageHandleSpan;
     is_public: bool;
 }
 
