@@ -13,7 +13,6 @@
 //   invalid handles, or table capacity overflow.
 
 use spelled_integers.omg;
-use {stage02_declaration_lowering}/auxiliary_declarations.omg as auxiliary;
 use root_bindings.omg;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/builtin_function.omg as functions;
@@ -29,6 +28,7 @@ use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types.omg;
 use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as lookup;
+use {stage02_declaration_lowering}/auxiliary_declarations.omg as auxiliary;
 use {stage02_top_level_declarations}/machine_satisfaction_and_origins.omg as origins;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 
