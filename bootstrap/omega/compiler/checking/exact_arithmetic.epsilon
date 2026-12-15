@@ -125,10 +125,36 @@ machine OmegaScalarCompiler::derived_below_max(
         }
     }
     machine midpoint_local_eval(row: OmegaBinaryExpressionSyntax, lslot: i32) {
-        return (self.midpoint_upper_operand(source, state_index, self.local_befores[lslot],
-            row.left, row.right, self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 1, 1) >= 0) ||
+        transition (self.midpoint_upper_operand(source, state_index, self.local_befores[lslot],
+                row.left, row.right, self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 1, 1) >= 0) ||
             (self.variable_sum_upper_slot(source, state_index, self.local_befores[lslot], row.left, row.right,
-                self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 1, 64) >= 0);
+                self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 1, 64) >= 0) {
+            true -> return 1
+            _ -> succ_neq_start(65536 + lslot, self.state_first_parameter(state_index))
+        }
+    }
+    machine succ_neq_start(root: i32, first: i32) {
+        transition self.cell_types[root] == 64 {
+            true -> succ_neq_param(root, first, first + self.state_parameter_count(state_index))
+            _ -> return 0
+        }
+    }
+    machine succ_neq_param(root: i32, param: i32, end: i32) {
+        transition param < end {
+            true -> succ_neq_check(root, param, end, self.parameter_types[param])
+            _ -> return 0
+        }
+    }
+    machine succ_neq_check(root: i32, param: i32, end: i32, pkind: i32) {
+        transition ((pkind == 64) &&
+                (self.parameter_order(source, state_index, before, root, 0, param, 0,
+                    self.value_guard.condition, self.value_guard.truth, 1) == 1)) ||
+            ((omega_slice_element(pkind) > 0) &&
+                (self.parameter_order(source, state_index, before, root, 0, param, 8,
+                    self.value_guard.condition, self.value_guard.truth, 1) == 1)) {
+            true -> return 1
+            _ -> succ_neq_param(root, param + 1, end)
+        }
     }
 }
 

@@ -614,7 +614,99 @@ machine OmegaScalarCompiler::parameter_order(
         }
     }
     machine entry_operands() {
-        transition (left < 65536) && (right < 65536) { true -> preserved() _ -> return 0 }
+        transition (left < 65536) && (right < 65536) {
+            true -> preserved()
+            _ -> local_succ()
+        }
+    }
+    machine local_succ() {
+        transition (left >= 65536) && (left < 81920) && (left_offset == 0) && (right < 65536) {
+            true -> local_succ_decl(left - 65536, self.parser.local_data_statements[left - 65536])
+            _ -> return 0
+        }
+    }
+    machine local_succ_decl(lslot: i32, decl: OmegaLocalDataStatementSyntax) {
+        transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) &&
+            (omega_unsigned_width(self.cell_types[65536 + lslot]) > 0) {
+            true -> local_succ_kind(lslot, decl.initial_value)
+            _ -> return 0
+        }
+    }
+    machine local_succ_kind(lslot: i32, init: i32) {
+        transition self.value_kinds[init] {
+            OmegaCheckedValueKind::ExactAddition -> local_succ_add(lslot, self.parser.binary_expressions[self.value_payloads[init]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> local_succ_word(lslot, self.parser.binary_expressions[self.parser.expressions[init].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> local_succ_word(lslot, self.parser.binary_expressions[self.parser.expressions[init].payload0])
+            _ -> return 0
+        }
+    }
+    machine local_succ_word(lslot: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> local_succ_add(lslot, row)
+            _ -> return 0
+        }
+    }
+    machine local_succ_add(lslot: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.interval_literal(row.right) == 1 {
+            true -> local_succ_base(lslot, row.left)
+            _ -> local_succ_add_left(lslot, row)
+        }
+    }
+    machine local_succ_add_left(lslot: i32, row: OmegaBinaryExpressionSyntax) {
+        transition self.interval_literal(row.left) == 1 {
+            true -> local_succ_base(lslot, row.right)
+            _ -> return 0
+        }
+    }
+    machine local_succ_base(lslot: i32, base: i32) {
+        transition self.value_kinds[base] {
+            OmegaCheckedValueKind::Place -> local_succ_place(lslot, base)
+            _ -> return 0
+        }
+    }
+    machine local_succ_place(lslot: i32, base: i32) {
+        transition (self.place_roots[base] >= 0) && (self.place_roots[base] < 65536) &&
+            (self.place_fields[base] < 0) && (self.place_indirect[base] == 0) &&
+            (self.preserve_entry_place(state_index, before, self.place_roots[base], self.place_offsets[base]) == 1) {
+            true -> local_succ_direct(lslot, self.place_roots[base], self.place_offsets[base])
+            _ -> return 0
+        }
+    }
+    machine local_succ_direct(lslot: i32, broot: i32, boff: i32) {
+        transition (self.preserve_entry_place(state_index, before, right, offset) == 1) &&
+            ((strict == 0) ||
+             ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, 0, right, offset), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(left, 0, right, offset)) == 1)) &&
+            (self.parameter_order(source, state_index, self.local_befores[lslot], broot, boff, right, offset,
+                self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 1) == 1) {
+            true -> return 1
+            _ -> local_succ_mid_start(lslot, broot, boff)
+        }
+    }
+    machine local_succ_mid_start(lslot: i32, broot: i32, boff: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (strict == 1) && (self.preserve_entry_place(state_index, before, right, offset) == 1) {
+            true -> local_succ_mid(lslot, broot, boff, first, first + self.state_parameter_count(state_index))
+            _ -> return 0
+        }
+    }
+    machine local_succ_mid(lslot: i32, broot: i32, boff: i32, mid: i32, end: i32) {
+        transition mid < end {
+            true -> local_succ_mid_check(lslot, broot, boff, mid, end)
+            _ -> return 0
+        }
+    }
+    machine local_succ_mid_check(lslot: i32, broot: i32, boff: i32, mid: i32, end: i32) {
+        transition (mid != right) && (omega_unsigned_width(self.parameter_types[mid]) > 0) &&
+            (self.preserve_entry_place(state_index, before, mid, 0) == 1) &&
+            (self.entry_order_path(state_index, mid, 0, right, offset, -1, 0) == 1) &&
+            (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::CellsNotEqual(left, 0, mid, 0), guard, truth) == 1)) ||
+             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::CellsNotEqual(left, 0, mid, 0)) == 1)) &&
+            (self.parameter_order(source, state_index, self.local_befores[lslot], broot, boff, mid, 0,
+                self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], 1) == 1) {
+            true -> return 1
+            _ -> local_succ_mid(lslot, broot, boff, mid + 1, end)
+        }
     }
     machine preserved() {
         transition (self.preserve_entry_place(state_index, before, left, left_offset) == 1) &&

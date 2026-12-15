@@ -14687,6 +14687,235 @@ machine main() -> u8 {
     )
 
 
+def subject_match_mul_same_i64min_cmp_succ_neq_diff_floor_and_3hop_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""
+machine dot_or_dotdot(c: @[u8]) -> bool {
+    match c.length {
+        0 -> true,
+        1 -> c[0] == 46u8,
+        2 -> c[0] == 46u8 && c[1] == 46u8,
+        _ -> false
+    }
+}
+
+machine mul_pair_sum(bytes: @[u8], index: u64) -> u8
+    requires index <= 32
+{
+    transition {
+        index == 32 -> 0u8,
+        index * 2 >= bytes.length || index * 2 + 1 >= bytes.length -> 0u8,
+        _ -> {
+            let hi: u8 = bytes[index * 2];
+            let lo: u8 = bytes[index * 2 + 1];
+            match hi < 100u8 && lo < 100u8 {
+                true -> hi + lo,
+                false -> 0u8
+            }
+        }
+    }
+}
+
+machine negate_above_i64_min(value: i64) -> i64 {
+    match value <= -9223372036854775807i64 - 1i64 {
+        true -> 0i64,
+        false -> {
+            let mag: i64 = -value;
+            mag
+        }
+    }
+}
+
+machine seg_dotdot(bytes: @[u8], start: u64, end: u64) -> bool
+    requires start <= end, end <= bytes.length
+{
+    transition start < end {
+        true -> {
+            let s1: u64 = start + 1u64;
+            transition s1 == end {
+                true -> bytes[start] == 46u8,
+                _ -> {
+                    let s2: u64 = s1 + 1u64;
+                    transition s2 == end {
+                        true -> bytes[start] == 46u8 && bytes[s1] == 46u8,
+                        _ -> false
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine seg_tail_valid(pool: @[u8], start: u64, end_pos: u64) -> bool
+    requires start <= end_pos, end_pos <= pool.length
+{
+    let len: u64 = end_pos - start;
+    transition len == 0u64 {
+        true -> false,
+        false -> {
+            transition len == 1u64 {
+                true -> pool[end_pos - 1u64] != 46u8,
+                false -> {
+                    transition len == 2u64 {
+                        true -> !(pool[end_pos - 2u64] == 46u8 && pool[end_pos - 1u64] == 46u8),
+                        false -> true
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine need_eq_len(x: @[u64], y: @[u64]) -> u64
+    requires x.length == y.length
+{
+    x.length
+}
+
+machine three_hop_eq(a: @[u64], b: @[u64], c: @[u64], d: @[u64]) -> u64 {
+    let ok: bool = a.length == b.length && a.length == c.length && d.length == c.length;
+    transition ok {
+        false -> 0u64,
+        true -> need_eq_len(b, d)
+    }
+}
+
+machine main() -> u8 {
+    let dot2: [u8; 2] = [46u8, 46u8];
+    let pair: [u8; 4] = [10u8, 20u8, 3u8, 7u8];
+    let w: [u64; 3] = [1u64, 2u64, 3u64];
+    let d1: bool = dot_or_dotdot(@dot2[..]);
+    let s1: u8 = mul_pair_sum(@pair[..], 1u64);
+    let m1: i64 = negate_above_i64_min(-17i64);
+    let sd: bool = seg_dotdot(@dot2[..], 0u64, 2u64);
+    let tv: bool = seg_tail_valid(@pair[..], 0u64, 2u64);
+    let eq: u64 = three_hop_eq(@w[..], @w[..], @w[..], @w[..]);
+    transition d1 && (s1 == 10u8) && (m1 == 17i64) && sd && tv && (eq == 3u64) {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[len(pkt) - arena_len:]
+        off = arena.index(marker)
+        return (name, pkt, (code, off))
+
+    neg_cases = [
+        neg_case(
+            "subject-match-oob-arm-refused",
+            rb"machine bad(c: @[u8]) -> bool {" + b"\n"
+            + rb"    match c.length { 1 -> c[1] == 46u8, _ -> false }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"c[1] == 46u8",
+        ),
+        neg_case(
+            "mul-same-wrong-factor-refused",
+            rb"machine bad(bytes: @[u8], index: u64) -> u8 requires index <= 32 {" + b"\n"
+            + rb"    transition index * 2 >= bytes.length { true -> 0u8, false -> bytes[index * 3] }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bytes[index * 3]",
+        ),
+        neg_case(
+            "mul-same-wrong-addend-refused",
+            rb"machine bad(bytes: @[u8], index: u64) -> u8 requires index <= 32 {" + b"\n"
+            + rb"    transition index * 2 + 1 >= bytes.length { true -> 0u8, false -> bytes[index * 2 + 2] }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bytes[index * 2 + 2]",
+        ),
+        neg_case(
+            "i64min-cmp-weak-ge-min-refused",
+            rb"machine bad(value: i64) -> i64 {" + b"\n"
+            + rb"    match value < -9223372036854775807i64 - 1i64 { true -> 0i64, false -> -value }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"-value }",
+        ),
+        neg_case(
+            "succ-neq-missing-neq-refused",
+            rb"machine bad(start: u64, end: u64) -> u64 requires start < end {" + b"\n"
+            + rb"    let s1: u64 = start + 1u64;" + b"\n"
+            + rb"    s1 + 1u64" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"+ 1u64\n}",
+        ),
+        neg_case(
+            "succ-neq-mut-local-refused",
+            rb"machine bad(bytes: @[u8], start: u64, end: u64) -> u8 requires start < end, end <= bytes.length {" + b"\n"
+            + rb"    mutable s1: u64 = start + 1u64;" + b"\n"
+            + rb"    transition s1 == end { true -> 0u8, _ -> bytes[s1] }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"bytes[s1]",
+        ),
+        neg_case(
+            "diff-floor-insufficient-k-refused",
+            rb"machine bad(pool: @[u8], start: u64, end_pos: u64) -> u8 requires start <= end_pos, end_pos <= pool.length {" + b"\n"
+            + rb"    let len: u64 = end_pos - start;" + b"\n"
+            + rb"    transition len == 1u64 { true -> pool[end_pos - 2u64], _ -> 0u8 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"- 2u64]",
+        ),
+        neg_case(
+            "diff-floor-mut-len-refused",
+            rb"machine bad(pool: @[u8], start: u64, end_pos: u64) -> u8 requires start <= end_pos, end_pos <= pool.length {" + b"\n"
+            + rb"    mutable len: u64 = end_pos - start;" + b"\n"
+            + rb"    transition len == 1u64 { true -> pool[end_pos - 1u64], _ -> 0u8 }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"- 1u64]",
+        ),
+        neg_case(
+            "three-hop-eq-broken-chain-refused",
+            rb"machine need_eq(x: @[u64], y: @[u64]) -> u64 requires x.length == y.length { x.length }" + b"\n"
+            + rb"machine bad(a: @[u64], b: @[u64], c: @[u64], d: @[u64]) -> u64 {" + b"\n"
+            + rb"    let ok: bool = a.length == b.length && c.length == d.length;" + b"\n"
+            + rb"    transition ok { false -> 0u64, true -> need_eq(b, d) }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_eq(b, d)",
+        ),
+        neg_case(
+            "three-hop-eq-wrong-dir-refused",
+            rb"machine need_eq(x: @[u64], y: @[u64]) -> u64 requires x.length == y.length { x.length }" + b"\n"
+            + rb"machine bad(a: @[u64], b: @[u64], c: @[u64], d: @[u64]) -> u64 {" + b"\n"
+            + rb"    let ok: bool = a.length <= b.length && a.length == c.length && d.length == c.length;" + b"\n"
+            + rb"    transition ok { false -> 0u64, true -> need_eq(b, d) }" + b"\n"
+            + rb"}" + b"\n"
+            + rb"machine main() -> u8 { 42u8 }",
+            2,
+            b"need_eq(b, d)",
+        ),
+    ]
+
+    return (
+        [
+            ("subject-match-mul-same-i64min-cmp-succ-neq-diff-floor-and-3hop",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -14960,6 +15189,9 @@ if __name__ == "__main__":
     gl_pr90_pos, gl_pr90_neg = guarded_local_rank_field_result_upper_trans_word_ceil_slice_len_eq_and_sub_sum_cases()
     programs.extend(gl_pr90_pos)
     refusals.extend(gl_pr90_neg)
+    sm_pr91_pos, sm_pr91_neg = subject_match_mul_same_i64min_cmp_succ_neq_diff_floor_and_3hop_cases()
+    programs.extend(sm_pr91_pos)
+    refusals.extend(sm_pr91_neg)
     run_cases(__doc__, programs, refusals)
 
 
