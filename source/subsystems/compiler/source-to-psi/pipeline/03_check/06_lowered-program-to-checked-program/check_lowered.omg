@@ -1209,6 +1209,51 @@ machine check_index_bounds(
     };
 }
 
+// A projection names an ordinal in the receiver declaration. Generic
+// fields retain the declaration type until the application substitutes it.
+machine valid_record_projection(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    inst: |lpir|::LoweredInst
+) -> bool {
+    let receiver: u64 = inst.arg_a as u64;
+    transition {
+        receiver == 0 || receiver >(program.inst_count as u64) || receiver > program.insts.length -> false,
+        _ -> {
+            let ty: u32 = |tside|::reference_carrier(@typed.pool, program.insts[receiver - 1].type_id);
+            let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+            let owner: u32 = |tside|::type_data_a(@typed.pool, ty);
+            transition kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE {
+                false -> true,
+                true ->
+                    match |lpir|::record_for(program, owner) {
+                        |lpir|::SourceRecord::Absent -> true,
+                        |lpir|::SourceRecord::Fields { first, count } -> {
+                            let position: u64 = match inst.op == |lpir|::OP_FIELD_READ {
+                                true -> inst.arg_b as u64,
+                                false -> inst.imm_u64
+                            };
+                            let slot: u64 = (first as u64) +| position;
+                            transition {
+                                position >= (count as u64) || slot >= program.field_count || slot >= program.fields.length -> false,
+                                _ -> {
+                                    let field: |lpir|::SourceField = program.fields[slot];
+                                    let id: u64 = field.symbol as u64;
+                                    transition {
+                                        id == 0 || id > typed.sym_types.length || field.erased || field.type_id == |tside|::TYPE_NONE -> false,
+                                        typed.sym_types[id - 1] != field.type_id -> false,
+                                        kind == |tside|::TY_KIND_GENERIC_INSTANCE -> true,
+                                        _ -> |tside|::types_compatible(@typed.pool, field.type_id, inst.type_id)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine valid_case_test(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -1663,6 +1708,8 @@ machine check_instruction(
     let carrier: |cverdict|::Interval = |branch_bounds|::carrier(effective_width, is_signed);
 
     match {
+        (op == |lpir|::OP_FIELD_READ || op == |lpir|::OP_FIELD_WRITE) && !valid_record_projection(program, typed, inst) ->
+            |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
         inst.selection != 0 && op != |lpir|::OP_BOUNDARY_CALL ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
         op == |lpir|::OP_CONST_UINT || (op == |lpir|::OP_CONST_INT && is_signed) -> {
