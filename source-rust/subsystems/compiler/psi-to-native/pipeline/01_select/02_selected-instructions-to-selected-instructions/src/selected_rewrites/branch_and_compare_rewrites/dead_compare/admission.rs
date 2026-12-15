@@ -36,10 +36,9 @@ pub(crate) fn compare_operand_arity(kind: SelectedInstructionKind) -> Option<usi
     }
 }
 
-pub(crate) fn canonical_compare_operands(
-    instruction: &SelectedInstruction,
-) -> Option<Vec<VirtualRegisterId>> {
-    if compare_operand_arity(instruction.kind)? != instruction.operands.len()
+pub(crate) fn canonical_compare_arity(instruction: &SelectedInstruction) -> Option<usize> {
+    let arity = compare_operand_arity(instruction.kind)?;
+    if arity != instruction.operands.len()
         || !instruction.implicit_uses.is_empty()
         || instruction
             .implicit_defs
@@ -61,6 +60,13 @@ pub(crate) fn canonical_compare_operands(
     {
         return None;
     }
+    Some(arity)
+}
+
+pub(crate) fn canonical_compare_operands(
+    instruction: &SelectedInstruction,
+) -> Option<Vec<VirtualRegisterId>> {
+    canonical_compare_arity(instruction)?;
     Some(
         instruction
             .operands
@@ -68,6 +74,24 @@ pub(crate) fn canonical_compare_operands(
             .map(|operand| operand.virtual_register)
             .collect(),
     )
+}
+
+fn valid_sorted_unit_sites(function: &SelectedFunction, unit_sites: &[EventSite]) -> bool {
+    if unit_sites.is_empty() {
+        return false;
+    }
+    for (site_index, &(site_block, site_pos)) in unit_sites.iter().enumerate() {
+        let Some(block) = function.blocks.get(site_block) else {
+            return false;
+        };
+        if site_pos > block.instructions.len() {
+            return false;
+        }
+        if site_index > 0 && unit_sites[site_index - 1] >= (site_block, site_pos) {
+            return false;
+        }
+    }
+    true
 }
 
 pub(crate) fn audit_stable_paths<E: Copy>(
@@ -79,13 +103,19 @@ pub(crate) fn audit_stable_paths<E: Copy>(
     registers: &[VirtualRegisterId],
     violation: E,
 ) -> Result<(), E> {
+    let Some(compare_block) = function.blocks.get(block_index) else {
+        return Err(violation);
+    };
+    if compare_index >= compare_block.instructions.len()
+        || !valid_sorted_unit_sites(function, unit_sites)
+    {
+        return Err(violation);
+    }
     if let &[(site_block, site_pos)] = unit_sites
         && site_block == block_index
         && site_pos < compare_index
     {
-        for instruction in
-            &function.blocks[block_index].instructions[(site_pos + 1)..=compare_index]
-        {
+        for instruction in &compare_block.instructions[(site_pos + 1)..=compare_index] {
             if instruction.operands.iter().any(|operand| {
                 registers.contains(&operand.virtual_register)
                     && (operand.access != RegisterOperandAccess::Use || operand.early_clobber)
@@ -187,18 +217,64 @@ type ShadowAgreement<V> = fn(
     &mut Vec<VirtualRegisterId>,
 ) -> bool;
 
-fn compare_units(instruction: &SelectedInstruction) -> Vec<RegisterUnitId> {
-    let mut units: Vec<RegisterUnitId> = instruction
+enum CompareUnits {
+    Inline {
+        units: [RegisterUnitId; 4],
+        length: usize,
+    },
+    Overflow(Vec<RegisterUnitId>),
+}
+
+impl CompareUnits {
+    fn as_slice(&self) -> &[RegisterUnitId] {
+        match self {
+            Self::Inline { units, length } => &units[..*length],
+            Self::Overflow(units) => units.as_slice(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+}
+
+fn compare_units(instruction: &SelectedInstruction) -> CompareUnits {
+    let mut inline_units = [RegisterUnitId(0); 4];
+    let mut inline_len = 0usize;
+    let mut overflow: Option<Vec<RegisterUnitId>> = None;
+    for &unit in instruction
         .implicit_defs
         .iter()
         .chain(instruction.clobbers.iter())
-        .copied()
-        .collect();
-    if units.len() > 1 {
-        units.sort_unstable();
-        units.dedup();
+    {
+        if let Some(units) = overflow.as_mut() {
+            units.push(unit);
+        } else if inline_units[..inline_len].contains(&unit) {
+            continue;
+        } else if inline_len < inline_units.len() {
+            inline_units[inline_len] = unit;
+            inline_len += 1;
+        } else {
+            let mut units = Vec::with_capacity(inline_len + 4);
+            units.extend_from_slice(&inline_units[..inline_len]);
+            units.push(unit);
+            overflow = Some(units);
+        }
     }
-    units
+    match overflow {
+        Some(mut units) => {
+            units.sort_unstable();
+            units.dedup();
+            CompareUnits::Overflow(units)
+        }
+        None => {
+            inline_units[..inline_len].sort_unstable();
+            CompareUnits::Inline {
+                units: inline_units,
+                length: inline_len,
+            }
+        }
+    }
 }
 
 pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
@@ -230,7 +306,7 @@ pub(crate) fn admit_shadowed_compare<'source, E: Copy, V>(
     let entry = entry_index(function).ok_or(refusals.source)?;
     let mut cfg_and_cone: Option<(BlockAdjacency, Vec<bool>)> = None;
     let units = compare_units(compare_instruction);
-    for &unit in &units {
+    for &unit in units.as_slice() {
         let defined = compare_instruction.implicit_defs.contains(&unit);
         let sites = if let Some(site) =
             same_block_reaching_event(function, block_index, compare_index, unit)
@@ -358,24 +434,54 @@ fn audit_dead_unit(
     compare_index: usize,
     unit: RegisterUnitId,
 ) -> Result<(), DeadCompareError> {
-    let mut visited_from_start = vec![false; function.blocks.len()];
-    let mut visited_initial = false;
-    let mut frontier = vec![(block_index, compare_index + 1)];
-    while let Some((current, start)) = frontier.pop() {
-        if start == 0 {
-            if visited_from_start[current] {
+    let Some(initial_block) = function.blocks.get(block_index) else {
+        return Err(DeadCompareError::SourceMismatch);
+    };
+    if compare_index >= initial_block.instructions.len() {
+        return Err(DeadCompareError::SourceMismatch);
+    }
+    for instruction in block_instructions(initial_block).skip(compare_index + 1) {
+        if instruction.implicit_uses.contains(&unit) {
+            return Err(DeadCompareError::UnsupportedUse);
+        }
+        if instruction.implicit_defs.contains(&unit) || instruction.clobbers.contains(&unit) {
+            return Ok(());
+        }
+    }
+    let initial_successors = terminator_successors(&initial_block.terminator);
+    if initial_successors.is_empty() {
+        return Ok(());
+    }
+
+    let mut visited_mask = 0u64;
+    let mut visited_overflow = if function.blocks.len() <= 64 {
+        Vec::new()
+    } else {
+        vec![false; function.blocks.len()]
+    };
+    let mut frontier = Vec::with_capacity(initial_successors.len().max(4));
+    for successor in initial_successors {
+        let target = function
+            .block_index(successor.block)
+            .ok_or(DeadCompareError::UnsupportedUse)?;
+        frontier.push(target);
+    }
+    while let Some(current) = frontier.pop() {
+        if visited_overflow.is_empty() {
+            let bit = 1u64 << current;
+            if (visited_mask & bit) != 0 {
                 continue;
             }
-            visited_from_start[current] = true;
+            visited_mask |= bit;
         } else {
-            if visited_initial {
+            if visited_overflow[current] {
                 continue;
             }
-            visited_initial = true;
+            visited_overflow[current] = true;
         }
         let block = &function.blocks[current];
         let mut killed = false;
-        for instruction in block_instructions(block).skip(start) {
+        for instruction in block_instructions(block) {
             if instruction.implicit_uses.contains(&unit) {
                 return Err(DeadCompareError::UnsupportedUse);
             }
@@ -391,7 +497,7 @@ fn audit_dead_unit(
             let target = function
                 .block_index(successor.block)
                 .ok_or(DeadCompareError::UnsupportedUse)?;
-            frontier.push((target, 0));
+            frontier.push(target);
         }
     }
     Ok(())
@@ -411,9 +517,8 @@ pub(crate) fn admit<'source>(
         member_position(function, compare).ok_or(DeadCompareError::SourceMismatch)?;
     let block = &function.blocks[block_index];
     let compare_instruction = &block.instructions[compare_index];
-    let arity = canonical_compare_operands(compare_instruction)
-        .ok_or(DeadCompareError::UnsupportedInstruction)?
-        .len();
+    let arity = canonical_compare_arity(compare_instruction)
+        .ok_or(DeadCompareError::UnsupportedInstruction)?;
     agree_compare_removal_row(
         function,
         compare,
@@ -424,7 +529,7 @@ pub(crate) fn admit<'source>(
         || DeadCompareError::UnsupportedInstruction,
     )?;
     let units = compare_units(compare_instruction);
-    for &unit in &units {
+    for &unit in units.as_slice() {
         audit_dead_unit(function, block_index, compare_index, unit)?;
     }
     let function_scan = crate::selected_rewrites::rewrites::function_scan(function)
@@ -561,4 +666,83 @@ pub(crate) fn agree_compare_removal_row<E>(
         return Err(unsupported());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_model::{RegisterClassId, RegisterConstraintKey};
+    use selected_instructions::{SelectedInstructionProvenance, SelectedOperand};
+
+    fn sample_compare(
+        implicit_defs: Vec<RegisterUnitId>,
+        clobbers: Vec<RegisterUnitId>,
+    ) -> SelectedInstruction {
+        SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::CompareI64Zero,
+            constraint: RegisterConstraintKey::instruction(1),
+            operands: vec![SelectedOperand {
+                operand: 0,
+                virtual_register: VirtualRegisterId(0),
+                access: RegisterOperandAccess::Use,
+                class: RegisterClassId(0),
+                fixed_view: None,
+                tied_to: None,
+                early_clobber: false,
+            }],
+            implicit_uses: Vec::new(),
+            implicit_defs,
+            clobbers,
+            provenance: SelectedInstructionProvenance::default(),
+        }
+    }
+
+    #[test]
+    fn compare_units_dedups_inline_and_overflow_in_sorted_order() {
+        let inline_inst = sample_compare(
+            vec![RegisterUnitId(5), RegisterUnitId(2), RegisterUnitId(5)],
+            vec![RegisterUnitId(2), RegisterUnitId(3)],
+        );
+        let inline = compare_units(&inline_inst);
+        assert!(matches!(inline, CompareUnits::Inline { .. }));
+        assert_eq!(
+            inline.as_slice(),
+            &[RegisterUnitId(2), RegisterUnitId(3), RegisterUnitId(5)]
+        );
+
+        let overflow_inst = sample_compare(
+            vec![
+                RegisterUnitId(9),
+                RegisterUnitId(1),
+                RegisterUnitId(4),
+                RegisterUnitId(2),
+            ],
+            vec![RegisterUnitId(7), RegisterUnitId(4), RegisterUnitId(3)],
+        );
+        let overflow = compare_units(&overflow_inst);
+        assert!(matches!(overflow, CompareUnits::Overflow(_)));
+        assert_eq!(
+            overflow.as_slice(),
+            &[
+                RegisterUnitId(1),
+                RegisterUnitId(2),
+                RegisterUnitId(3),
+                RegisterUnitId(4),
+                RegisterUnitId(7),
+                RegisterUnitId(9),
+            ]
+        );
+    }
+
+    #[test]
+    fn canonical_compare_arity_checks_flag_effects_and_use_access() {
+        let mut compare = sample_compare(vec![RegisterUnitId(1)], Vec::new());
+        assert_eq!(canonical_compare_arity(&compare), Some(1));
+        compare.operands[0].access = RegisterOperandAccess::Def;
+        assert_eq!(canonical_compare_arity(&compare), None);
+        compare.operands[0].access = RegisterOperandAccess::Use;
+        compare.implicit_defs.clear();
+        assert_eq!(canonical_compare_arity(&compare), None);
+    }
 }
