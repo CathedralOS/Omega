@@ -139,11 +139,15 @@ public machine encode_value_definition_site_identity(
             put_u32_le(@mutable out.bytes, 9u64, site.position_or_node);
             out
         },
-        _ -> {
+        2u8 -> {
             out.len = 13u64;
             out.bytes[0] = 2u8;
             put_u64_le(@mutable out.bytes, 1u64, site.block);
             put_u32_le(@mutable out.bytes, 9u64, site.position_or_node);
+            out
+        },
+        _ -> {
+            out.len = 0u64;
             out
         }
     }

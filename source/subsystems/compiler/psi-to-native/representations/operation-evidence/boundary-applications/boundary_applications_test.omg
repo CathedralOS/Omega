@@ -216,12 +216,22 @@ public machine test_realization_commitments_and_native_binding(
     let nb_bad: |real|::CompanionResult = |real|::companion_native_binding(1u64, ones, z32, threes);
     require_true(nb_bad.status == |real|::REAL_ERR_EMPTY_COMMITMENT);
 
-    // Alignment rejects wrong operation set.
+    // Alignment rejects wrong operation set, duplicate demand_ops, and forged zero-commitment companions.
     let c_ok: |real|::CompanionResult = |real|::companion_new(2u64, ones, r_ng);
     require_true(c_ok.status == |real|::REAL_OK);
     let ops: [u64; 1] = [1u64];
     let comps: [|real|::BoundaryApplicationRealizationCompanion; 1] = [c_ok.companion];
     require_true(|real|::realizations_new(sample_terminal(), @ops[..], @comps[..], @mutable bufs.cov_a.realizations) == |real|::REAL_ERR_DEMAND_MISMATCH);
+
+    let dup_ops: [u64; 2] = [2u64, 2u64];
+    let dup_comps: [|real|::BoundaryApplicationRealizationCompanion; 2] = [c_ok.companion, c_ok.companion];
+    require_true(|real|::realizations_new(sample_terminal(), @dup_ops[..], @dup_comps[..], @mutable bufs.cov_a.realizations) == |real|::REAL_ERR_DEMAND_MISMATCH);
+
+    mutable forged_comp: |real|::BoundaryApplicationRealizationCompanion = c_ok.companion;
+    forged_comp.selected_plan_digest = z32;
+    let ops2: [u64; 1] = [2u64];
+    let forged_comps: [|real|::BoundaryApplicationRealizationCompanion; 1] = [forged_comp];
+    require_true(|real|::realizations_new(sample_terminal(), @ops2[..], @forged_comps[..], @mutable bufs.cov_a.realizations) == |real|::REAL_ERR_EMPTY_COMMITMENT);
 }
 
 // Mirrors `coverage::tests::{coverage_identity_binds_operation_plan_and_role,
@@ -256,13 +266,18 @@ public machine test_coverage_identities_intrinsics_and_replay(
     bufs.cov_a.references[0u64].coverage[0u64] = bufs.cov_a.references[0u64].coverage[0u64] ^ 1u8;
     require_true(|cov|::coverage_validate_for_terminal(@bufs.cov_a, @mutable bufs.enc, term) == |cov|::COV_ERR_REPLAY_MISMATCH);
 
-    // Unknown application kind and out-of-bounds overload span fail closed with COV_ERR_INVALID_DATA.
+    // Unknown application kind, out-of-pool_len overload span, and desynced row/ops fail closed with COV_ERR_INVALID_DATA.
     bufs.cov_b.demands.rows[0u64].application_kind = 99u8;
     require_true(|cov|::coverage_build_references(@mutable bufs.cov_b, @mutable bufs.enc) == |cov|::COV_ERR_INVALID_DATA);
     require_true(|cov|::coverage_validate_for_terminal(@bufs.cov_b, @mutable bufs.enc, term) == |cov|::COV_ERR_INVALID_DATA);
     bufs.cov_b.demands.rows[0u64].application_kind = |cov|::APP_EMPTY;
-    bufs.cov_b.demands.rows[0u64].overload = |oa|::TextSpan { start: 0u32, len: 5000u32 };
+    let saved_overload: |oa|::TextSpan = bufs.cov_b.demands.rows[0u64].overload;
+    bufs.cov_b.demands.rows[0u64].overload = |oa|::TextSpan { start: 100u32, len: 4u32 };
     require_true(|cov|::coverage_build_references(@mutable bufs.cov_b, @mutable bufs.enc) == |cov|::COV_ERR_INVALID_DATA);
+    bufs.cov_b.demands.rows[0u64].overload = saved_overload;
+    bufs.cov_b.demands.rows[0u64].terminal_operation = 99u64;
+    require_true(|cov|::coverage_build_references(@mutable bufs.cov_b, @mutable bufs.enc) == |cov|::COV_ERR_INVALID_DATA);
+    bufs.cov_b.demands.rows[0u64].terminal_operation = 1u64;
 
     // Exhausted text pool refuses further appends rather than returning an empty span.
     bufs.cov_b.demands.pool_len = |cov|::COV_MAX_POOL;
