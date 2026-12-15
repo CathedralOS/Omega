@@ -369,6 +369,23 @@ public machine test_domain_const_indices_in_direct_facts_use_their_own_binder()
     require_ok(workspace.typed.fact_targets[1] > 0 && workspace.typed.fact_targets[1] == workspace.typed.fact_targets[2]);
 }
 
+public machine test_domain_const_indices_use_the_generic_machines_parameter_type()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let valid: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f<const K: u64>(x: u64) -> bool { x in AtMost::<K> }";
+    require_ok(|envelope|::parse_resolve_and_type_text(valid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    let wrong: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f<const K: u8>(x: u64) -> bool { x in AtMost::<K> }";
+    match |envelope|::parse_resolve_and_type_text(wrong, @mutable workspace) {
+        |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> {
+            require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH);
+            require_ok(refusal.expected_type == |envelope|::STAGE03_TYPE_U64 && refusal.found_type != refusal.expected_type);
+        },
+        _ -> require_ok(false)
+    };
+}
+
 public machine test_domain_predicates_bind_the_subject_and_forward_names()
     satisfies ResolvePipelineTests::run
     crashes? Trap

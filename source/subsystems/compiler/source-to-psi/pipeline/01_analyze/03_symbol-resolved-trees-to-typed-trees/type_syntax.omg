@@ -1075,7 +1075,7 @@ public machine type_domain_declaration(
             set_sym_type(typed, symbol, target);
             let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
             set_sym_type(typed, subject, target);
-            bind_constants(tables, resolved, symbol, declaration.generics.type_parameters, 0, typed);
+            bind_const_parameters(tables, resolved, symbol, declaration.generics.type_parameters, 0, typed);
             typed.domain_predicates[(symbol - 1) as u64] = |tside|::DomainPredicate {
                 indices: declaration.index_arguments,
                 subject: subject,
@@ -1083,40 +1083,40 @@ public machine type_domain_declaration(
             };
         }
     }
+}
 
-    machine bind_constants(
-        tables: @|trees|::SyntaxTreeTables,
-        resolved: @|rside|::ResolvedSyntaxSideTable,
-        owner: u32,
-        parameters: |rel|::PageHandleSpan,
-        offset: u32,
-        typed: @mutable |tside|::TypedSyntaxSideTable
-    )
-        requires offset <= parameters.count
-        terminates by parameters.count - offset
-    {
-        transition {
-            offset == parameters.count || !|tside|::is_ok(typed) -> {},
-            parameters.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-            _ -> {
-                let slot: u64 = ((parameters.start.arena_index - 1) as u64) + (offset as u64);
-                transition slot < (tables.generics.type_count as u64) && slot < tables.generics.types.length {
-                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-                    true -> {
-                        let node: |decl|::TypeParameterKind = tables.generics.types[slot].kind;
-                        match node {
-                            |decl|::TypeParameterKind::Const { type_reference } -> {
-                                let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_GENERIC_PARAM);
-                                let value_type: u32 = lower_type_reference(tables, resolved, type_reference, typed);
-                                match binder != 0 && value_type != 0 {
-                                    true -> set_sym_type(typed, binder, value_type),
-                                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, 0, 0)
-                                };
-                            },
-                            _ -> {}
-                        };
-                        bind_constants(tables, resolved, owner, parameters, offset + 1, typed)
-                    }
+machine bind_const_parameters(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    owner: u32,
+    parameters: |rel|::PageHandleSpan,
+    offset: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires offset <= parameters.count
+    terminates by parameters.count - offset
+{
+    transition {
+        offset == parameters.count || !|tside|::is_ok(typed) -> {},
+        parameters.start.arena_index == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            let slot: u64 = ((parameters.start.arena_index - 1) as u64) + (offset as u64);
+            transition slot < (tables.generics.type_count as u64) && slot < tables.generics.types.length {
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+                true -> {
+                    let node: |decl|::TypeParameterKind = tables.generics.types[slot].kind;
+                    match node {
+                        |decl|::TypeParameterKind::Const { type_reference } -> {
+                            let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_GENERIC_PARAM);
+                            let value_type: u32 = lower_type_reference(tables, resolved, type_reference, typed);
+                            match binder != 0 && value_type != 0 {
+                                true -> set_sym_type(typed, binder, value_type),
+                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, 0, 0)
+                            };
+                        },
+                        _ -> {}
+                    };
+                    bind_const_parameters(tables, resolved, owner, parameters, offset + 1, typed)
                 }
             }
         }
@@ -1279,6 +1279,7 @@ public machine type_machine_signature(
         machine_sym: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) {
+        bind_const_parameters(tables, resolved, machine_sym, declaration.generics.type_parameters, 0, typed);
         let span: |rel|::PageHandleSpan = declaration.parameters;
         let first: u64 = span.start.arena_index as u64;
         let count: u64 = span.count as u64;
