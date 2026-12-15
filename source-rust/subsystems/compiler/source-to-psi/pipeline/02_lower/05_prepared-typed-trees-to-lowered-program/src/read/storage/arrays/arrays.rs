@@ -293,6 +293,11 @@ impl Program<'_> {
                     "the explicit array view lends only immutable access; a mutable parameter cannot grant writable access to that backing",
                 ));
             }
+            if typed_element.is_some() {
+                return Err(reject_here(
+                    "typed array view whose written access differs from its destination",
+                ));
+            }
             // Keep the written access and source type; a call destination
             // cannot rewrite the borrow being created here.
             let reference = self
@@ -315,11 +320,6 @@ impl Program<'_> {
                 return Err(foreign(
                     machine,
                     "array view differs from its written source type",
-                ));
-            }
-            if typed_element.is_some() {
-                return Err(reject_here(
-                    "typed array view whose written access differs from its destination",
                 ));
             }
             view = actual;

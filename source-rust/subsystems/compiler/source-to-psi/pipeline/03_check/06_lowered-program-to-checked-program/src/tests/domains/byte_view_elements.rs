@@ -538,6 +538,20 @@ fn a_shared_subslice_keeps_the_lifetime_of_the_view_expression() {
             assert!(refusal.starts_with("rejected"), "{range}: {refusal}");
         }
     }
+    let upgrade = alias.replace("@halves[", "@mutable halves[");
+    let refusal = verdict(&upgrade);
+    assert!(
+        refusal.contains("typed array view whose written access differs from its destination"),
+        "{refusal}"
+    );
+
+    // A descriptor of a local array still cannot leave the machine.
+    let local = alias.replace(
+        "let halves: @[u16] = words as @[u16];",
+        "let local_array: [u16; 4] = [1u16, 2u16, 3u16, 4u16]; let halves: @[u16] = @local_array[..];",
+    );
+    let refusal = verdict(&local);
+    assert!(refusal.contains("does not outlive"), "{refusal}");
 }
 
 #[test]
