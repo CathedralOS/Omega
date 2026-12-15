@@ -14,8 +14,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -109,6 +108,13 @@ machine element_representation_and_intervals_test()
     // Full signed i8 [-128..127] wraps zero with [0..127] + [128..255] which merges to [0..255], equal to unbounded u8!
     let full_i8: [|elem|::RepLeaf; 1] = [|elem|::RepLeaf { offset: 0u64, scalar_kind: |elem|::SCALAR_SIGNED_INT, bits: 8u8, is_address: false, has_bounds: true, low_u64: 0u64, high_u64: 127u64, wraps_zero: true, neg_low_u64: 128u64 }];
     assert_true(|elem|::check_element_representation_relation(1u64, 1u64, @full_i8[..], 1u64, 1u64, @dst_wide[..], |elem|::ACCESS_MUTABLE));
+
+    // Inverted or out-of-width bounds fail closed instead of silently wrapping.
+    let inverted_u8: [|elem|::RepLeaf; 1] = [|elem|::RepLeaf { offset: 0u64, scalar_kind: |elem|::SCALAR_UNSIGNED_INT, bits: 8u8, is_address: false, has_bounds: true, low_u64: 50u64, high_u64: 10u64, wraps_zero: false, neg_low_u64: 0u64 }];
+    assert_true(!|elem|::check_element_representation_relation(1u64, 1u64, @inverted_u8[..], 1u64, 1u64, @dst_wide[..], |elem|::ACCESS_SHARED));
+
+    let oob_u8: [|elem|::RepLeaf; 1] = [|elem|::RepLeaf { offset: 0u64, scalar_kind: |elem|::SCALAR_UNSIGNED_INT, bits: 8u8, is_address: false, has_bounds: true, low_u64: 0u64, high_u64: 300u64, wraps_zero: false, neg_low_u64: 0u64 }];
+    assert_true(!|elem|::check_element_representation_relation(1u64, 1u64, @oob_u8[..], 1u64, 1u64, @dst_wide[..], |elem|::ACCESS_SHARED));
 }
 
 machine owned_sequence_bounds_and_regions_test()
@@ -146,8 +152,9 @@ machine owned_sequence_bounds_and_regions_test()
             element_count: 5u64
         }
     ];
-    mutable has_bound: [bool; 3] = [false, false, false];
-    mutable max_bound: [u64; 3] = [0u64, 0u64, 0u64];
+    // Pre-populate dirty scratch to prove closed_owned_sequence_bounds clears caller scratch.
+    mutable has_bound: [bool; 3] = [true, true, true];
+    mutable max_bound: [u64; 3] = [999u64, 999u64, 999u64];
     let zr: |seq|::SeqBoundRow = |seq|::SeqBoundRow { type_id: 0u64, max_length: 0u64 };
     mutable out: [|seq|::SeqBoundRow; 4] = [zr, zr, zr, zr];
 
@@ -161,6 +168,17 @@ machine owned_sequence_bounds_and_regions_test()
     assert_true(res.error == |seq|::SEQ_OK && res.count == 2u64);
     assert_true(out[0u64].type_id == 10u64 && out[0u64].max_length == 5u64);
     assert_true(out[1u64].type_id == 20u64 && out[1u64].max_length == 9u64);
+
+    // Capacity overflow returns count == 0 without mutating caller out.
+    mutable small_out: [|seq|::SeqBoundRow; 1] = [|seq|::SeqBoundRow { type_id: 777u64, max_length: 77u64 }];
+    let cap_res: |seq|::SeqBoundsResult = |seq|::closed_owned_sequence_bounds(
+        @types[..],
+        @ops[..],
+        @mutable has_bound[..],
+        @mutable max_bound[..],
+        @mutable small_out[..]
+    );
+    assert_true(cap_res.error == |seq|::SEQ_ERR_CAPACITY && cap_res.count == 0u64 && small_out[0u64].type_id == 777u64);
 
     // WholeRepresentation tiling: tightly-tiled 8-byte struct (two u32) -> 2-byte u16 (factor = 4)
     let src_leaves: [|reg|::RepScalarLeaf; 2] = [

@@ -284,6 +284,46 @@ machine sort_bound_rows_heapsort(
     }
 }
 
+machine clear_scratch_loop(
+    has_bound: @mutable [bool],
+    max_bound: @mutable [u64],
+    idx: u64
+)
+    requires has_bound.length == max_bound.length
+    requires idx <= has_bound.length
+    terminates by has_bound.length - idx
+{
+    transition (idx == has_bound.length) {
+        true -> {},
+        false -> {
+            has_bound[idx] = false;
+            max_bound[idx] = 0u64;
+            clear_scratch_loop(has_bound, max_bound, idx + 1u64)
+        }
+    }
+}
+
+machine count_bounds_loop(
+    has_bound: @[bool],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= has_bound.length
+    requires acc <= idx
+    ensures result <= has_bound.length
+    terminates by has_bound.length - idx
+{
+    transition (idx < has_bound.length) {
+        false -> acc,
+        true -> {
+            transition (has_bound[idx]) {
+                true -> count_bounds_loop(has_bound, idx + 1u64, acc + 1u64),
+                false -> count_bounds_loop(has_bound, idx + 1u64, acc)
+            }
+        }
+    }
+}
+
 public machine closed_owned_sequence_bounds(
     types: @[SeqTypeRow],
     ops: @[EstablishArrayOp],
@@ -298,6 +338,7 @@ public machine closed_owned_sequence_bounds(
     transition (has_dup_type_loop(types, 0u64)) {
         true -> SeqBoundsResult { error: SEQ_ERR_DUP_TYPE, count: 0u64 },
         false -> {
+            clear_scratch_loop(has_bound, max_bound, 0u64);
             let scanned: SeqBoundsResult = scan_ops_loop(types, ops, 0u64, has_bound, max_bound, false);
             transition (scanned.error != SEQ_OK) {
                 true -> SeqBoundsResult { error: scanned.error, count: 0u64 },
@@ -306,12 +347,23 @@ public machine closed_owned_sequence_bounds(
                     transition (scanned.count == 0u64) {
                         true -> SeqBoundsResult { error: SEQ_OK, count: 0u64 },
                         false -> {
-                            let collected: SeqBoundsResult = collect_bounds_loop(types, has_bound, max_bound, 0u64, out, 0u64);
-                            transition (collected.error != SEQ_OK || collected.count <= 1u64 || is_sorted_bounds_loop(out, collected.count, 0u64)) {
-                                true -> collected,
+                            let needed: u64 = count_bounds_loop(has_bound, 0u64, 0u64);
+                            transition (needed > out.length) {
+                                true -> SeqBoundsResult { error: SEQ_ERR_CAPACITY, count: 0u64 },
                                 false -> {
-                                    sort_bound_rows_heapsort(out, collected.count);
-                                    collected
+                                    let collected: SeqBoundsResult = collect_bounds_loop(types, has_bound, max_bound, 0u64, out, 0u64);
+                                    transition (collected.error != SEQ_OK) {
+                                        true -> SeqBoundsResult { error: collected.error, count: 0u64 },
+                                        false -> {
+                                            transition (collected.count <= 1u64 || is_sorted_bounds_loop(out, collected.count, 0u64)) {
+                                                true -> collected,
+                                                false -> {
+                                                    sort_bound_rows_heapsort(out, collected.count);
+                                                    collected
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

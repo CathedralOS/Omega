@@ -161,9 +161,9 @@ machine classify_leaf_disposable(
                                             }
                                         },
                                         false -> {
-                                            transition row.shape == SHAPE_BORROWING_OPAQUE || row.shape == SHAPE_RECORD_ACCESS || row.shape == SHAPE_REF_OWNED {
-                                                true -> 0u8,
-                                                false -> 2u8
+                                            transition row.shape == SHAPE_RECORD || row.shape == SHAPE_FIXED_ARRAY || row.shape == SHAPE_SUM || row.shape == SHAPE_MIXED {
+                                                true -> 2u8,
+                                                false -> 0u8
                                             }
                                         }
                                     }
@@ -340,8 +340,7 @@ machine disposable_dfs_step(
                                 true -> {
                                     verified[top.type_pos] = true;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             disposable_dfs_step(types, types_len, fields, descriptor_cleanup, frames, top_idx, verified, rem_edges, rem_unpushed)
                         },
@@ -692,38 +691,43 @@ machine validate_stores_step(
         true -> STORE_OK,
         false -> {
             let st: StoreOpRow = stores[idx];
-            transition st.disposition != DISP_REPLACE_DISCARDABLE {
+            transition st.disposition == DISP_VACANT {
                 true -> validate_stores_step(types, types_len, fields, decls, decls_len, entry_claimed_places, entry_claims_len, stores, idx + 1u64, stores_len),
                 false -> {
-                    let plu: TypeLookup = find_unique_place_step(decls, 0u64, decls_len, st.value_place_id, 0u64, 0u64);
-                    transition plu.unique && plu.index < decls_len {
-                        false -> STORE_ERR_SOURCE_DECLARATION,
-                        true -> {
-                            let pd: PlaceDeclRow = decls[plu.index];
-                            let has_entry_claim: bool = slice_contains_u32_step(entry_claimed_places, 0u64, entry_claims_len, st.value_place_id);
-                            let ok: bool = discardable_store_value(
-                                types,
-                                types_len,
-                                fields,
-                                pd.type_id,
-                                pd.multiplicity,
-                                pd.has_result_claims || has_entry_claim
-                            );
-                            transition !ok {
-                                true -> STORE_ERR_CANNOT_DISCARD,
-                                false ->
-                                    validate_stores_step(
+                    transition st.disposition != DISP_REPLACE_DISCARDABLE {
+                        true -> STORE_ERR_CANNOT_DISCARD,
+                        false -> {
+                            let plu: TypeLookup = find_unique_place_step(decls, 0u64, decls_len, st.value_place_id, 0u64, 0u64);
+                            transition plu.unique && plu.index < decls_len {
+                                false -> STORE_ERR_SOURCE_DECLARATION,
+                                true -> {
+                                    let pd: PlaceDeclRow = decls[plu.index];
+                                    let has_entry_claim: bool = slice_contains_u32_step(entry_claimed_places, 0u64, entry_claims_len, st.value_place_id);
+                                    let ok: bool = discardable_store_value(
                                         types,
                                         types_len,
                                         fields,
-                                        decls,
-                                        decls_len,
-                                        entry_claimed_places,
-                                        entry_claims_len,
-                                        stores,
-                                        idx + 1u64,
-                                        stores_len
-                                    )
+                                        pd.type_id,
+                                        pd.multiplicity,
+                                        pd.has_result_claims || has_entry_claim
+                                    );
+                                    transition !ok {
+                                        true -> STORE_ERR_CANNOT_DISCARD,
+                                        false ->
+                                            validate_stores_step(
+                                                types,
+                                                types_len,
+                                                fields,
+                                                decls,
+                                                decls_len,
+                                                entry_claimed_places,
+                                                entry_claims_len,
+                                                stores,
+                                                idx + 1u64,
+                                                stores_len
+                                            )
+                                    }
+                                }
                             }
                         }
                     }
