@@ -911,6 +911,90 @@ fn exact_rem_is_truncating_and_rejects_undefined_quotients() {
 }
 
 #[test]
+fn wide_shifts_check_exact_results_and_reduce_the_full_count() {
+    use bignum::BigInt;
+
+    let signed = IntegerType::new(IntegerSign::Signed, 130).unwrap();
+    let one = BigInt::from_u64(1);
+    let minimum = one.shl_bits(129).negate();
+    let literal = |value| ScalarTerm::integer_literal(signed, value).unwrap();
+    let small = |value| literal(BigInt::from_i64(value));
+    let exact =
+        ScalarTerm::exact_integer_shift_left(signed, signed, small(-1), small(129)).unwrap();
+    let overflow =
+        ScalarTerm::exact_integer_shift_left(signed, signed, small(1), small(129)).unwrap();
+    let wrapped =
+        ScalarTerm::wrapping_integer_shift_left(signed, signed, small(1), small(-1)).unwrap();
+    let cleared =
+        ScalarTerm::wrapping_integer_shift_left(signed, signed, literal(minimum.clone()), small(1))
+            .unwrap();
+    let rounded = ScalarTerm::exact_integer_shift_right(
+        signed,
+        signed,
+        literal(minimum.add(&one)),
+        small(65),
+    )
+    .unwrap();
+    let aligned =
+        ScalarTerm::exact_integer_shift_right(signed, signed, exact.clone(), small(65)).unwrap();
+    let extended =
+        ScalarTerm::wrapping_integer_shift_right(signed, signed, wrapped.clone(), small(-1))
+            .unwrap();
+    let invalid =
+        ScalarTerm::exact_integer_shift_right(signed, signed, literal(minimum.clone()), small(-1))
+            .unwrap();
+    assert_eq!(exact.integer_big(), Some((signed, minimum.clone())));
+    assert_eq!(overflow.integer_big(), None);
+    assert_eq!(wrapped.integer_big(), Some((signed, minimum)));
+    assert_eq!(cleared.integer_big(), small(0).integer_big());
+    assert_eq!(
+        rounded.integer_big(),
+        Some((signed, one.shl_bits(64).negate()))
+    );
+    assert_eq!(aligned.integer_big(), rounded.integer_big());
+    assert_eq!(extended.integer_big(), small(-1).integer_big());
+    assert_eq!(invalid.integer_big(), None);
+
+    let close_to_power = literal(BigInt::from_u128(u128::MAX).negate());
+    let carried =
+        ScalarTerm::exact_integer_shift_right(signed, signed, close_to_power, small(64)).unwrap();
+    assert_eq!(carried.integer_big(), rounded.integer_big());
+
+    let narrow = IntegerType::new(IntegerSign::Unsigned, 13).unwrap();
+    let value = |bits| ScalarTerm::integer(narrow, IntegerValue::Unsigned(bits)).unwrap();
+    let positive = one.shl_bits(128);
+    let negative = positive.negate();
+    let left = ScalarTerm::wrapping_integer_shift_left(
+        narrow,
+        signed,
+        value(1),
+        literal(positive.clone()),
+    )
+    .unwrap();
+    let right =
+        ScalarTerm::wrapping_integer_shift_right(narrow, signed, left.clone(), literal(negative))
+            .unwrap();
+    let invalid =
+        ScalarTerm::exact_integer_shift_right(narrow, signed, value(512), literal(positive))
+            .unwrap();
+    assert_eq!(left.integer_big(), value(512).integer_big());
+    assert_eq!(right.integer_big(), value(32).integer_big());
+    assert_eq!(invalid.integer_big(), None);
+
+    let wide = IntegerType::new(IntegerSign::Unsigned, 130).unwrap();
+    let pair = ScalarTerm::integer(wide, IntegerValue::Unsigned(0x8000_0000_0000_0001)).unwrap();
+    let shifted =
+        ScalarTerm::exact_integer_shift_left(wide, signed, pair.clone(), small(65)).unwrap();
+    let restored =
+        ScalarTerm::exact_integer_shift_right(wide, signed, shifted.clone(), small(65)).unwrap();
+    assert_eq!(
+        shifted.integer_big(),
+        Some((wide, one.shl_bits(128).add(&one.shl_bits(65))))
+    );
+    assert_eq!(restored.integer_big(), pair.integer_big());
+}
+
+#[test]
 fn wide_bitwise_terms_use_only_the_carrier_bits() {
     use bignum::BigInt;
 

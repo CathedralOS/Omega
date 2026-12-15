@@ -380,7 +380,20 @@ machine push_integer_binary(
 ) -> u16
     crashes? Trap
 {
-    let result: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(@mutable buffers.scalars_a, kind, carrier, carrier, left, right);
+    push_typed_binary(buffers, kind, carrier, carrier, left, right)
+}
+
+machine push_typed_binary(
+    buffers: @mutable PropositionsTestBufs,
+    kind: u8,
+    value_type: |integer_types|::IntegerType,
+    count_type: |integer_types|::IntegerType,
+    value: u16,
+    count: u16
+) -> u16
+    crashes? Trap
+{
+    let result: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(@mutable buffers.scalars_a, kind, value_type, count_type, value, count);
     require_true(result.status == |scalar_terms|::SCALAR_OK);
     result.node_index
 }
@@ -982,6 +995,81 @@ public machine test_wide_bitwise_unsigned_words_ignore_padding_and_require_opera
     let overflow: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_ADD, unsigned, maximum, low);
     let masked: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_BITWISE_AND, unsigned, overflow, zero);
     check_unknown(buffers, unsigned, masked);
+}
+
+public machine test_wide_shifts_preserve_signed_rounding_and_check_overflow(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 130u16).value;
+    let endpoint: [u64; 3] = [0u64, 0u64, 2u64];
+    let limit: [u64; 3] = [0xffffffffffffffffu64, 0xffffffffffffffffu64, 1u64];
+    let minimum: u16 = push_limbs(@mutable buffers.scalars_a, signed, true, @endpoint[..]);
+    let successor: u16 = push_limbs(@mutable buffers.scalars_a, signed, true, @limit[..]);
+    let negative_power: u16 = push_wide(@mutable buffers.scalars_a, signed, true, 1u64, 0u64);
+    let minus_one: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(-1i64));
+    let one: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(1i64));
+    let zero: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(0i64));
+    let sign_index: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(129i64));
+    let offset: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(65i64));
+    let exact: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SHIFT_LEFT, signed, minus_one, sign_index);
+    let overflow: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SHIFT_LEFT, signed, one, sign_index);
+    let wrapped: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_WRAPPING_SHIFT_LEFT, signed, one, minus_one);
+    let cleared: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_WRAPPING_SHIFT_LEFT, signed, minimum, one);
+    let rounded: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT, signed, successor, offset);
+    let aligned: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT, signed, exact, offset);
+    let extended: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT, signed, wrapped, minus_one);
+    let invalid: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT, signed, minimum, minus_one);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, exact, minimum, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, wrapped, minimum, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, cleared, zero, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, rounded, negative_power, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, aligned, negative_power, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, extended, minus_one, true);
+    let close_to_power: u16 = push_wide(@mutable buffers.scalars_a, signed, true, 0xffffffffffffffffu64, 0xffffffffffffffffu64);
+    let word_width: u16 = push_compact(buffers, signed, |integer_types|::int_val_s(64i64));
+    let carried: u16 = push_integer_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT, signed, close_to_power, word_width);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, signed, carried, negative_power, true);
+    check_unknown(buffers, signed, overflow);
+    check_unknown(buffers, signed, invalid);
+}
+
+public machine test_wide_shift_counts_reduce_before_narrowing(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let value_type: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 13u16).value;
+    let count_type: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 130u16).value;
+    let power: [u64; 3] = [0u64, 0u64, 1u64];
+    let positive: u16 = push_limbs(@mutable buffers.scalars_a, count_type, false, @power[..]);
+    let negative: u16 = push_limbs(@mutable buffers.scalars_a, count_type, true, @power[..]);
+    let one: u16 = push_compact(buffers, value_type, |integer_types|::int_val_u(1u64));
+    let high: u16 = push_compact(buffers, value_type, |integer_types|::int_val_u(512u64));
+    let low: u16 = push_compact(buffers, value_type, |integer_types|::int_val_u(32u64));
+    // 2^128 mod 13 is 9 and -2^128 mod 13 is 4.
+    let left: u16 = push_typed_binary(buffers, |scalar_terms|::SCALAR_KIND_WRAPPING_SHIFT_LEFT, value_type, count_type, one, positive);
+    let right: u16 = push_typed_binary(buffers, |scalar_terms|::SCALAR_KIND_WRAPPING_SHIFT_RIGHT, value_type, count_type, left, negative);
+    let invalid: u16 = push_typed_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT, value_type, count_type, high, positive);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, value_type, left, high, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, value_type, right, low, true);
+    check_unknown(buffers, value_type, invalid);
+    // A shift across both a whole word and a partial word keeps the
+    // two nonzero bits distinct in both directions.
+    let wide: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 130u16).value;
+    let offset: u16 = push_compact(buffers, count_type, |integer_types|::int_val_s(65i64));
+    let pair: u16 = push_compact(buffers, wide, |integer_types|::int_val_u(0x8000000000000001u64));
+    let shifted_words: [u64; 3] = [0u64, 2u64, 1u64];
+    let expected: u16 = push_limbs(@mutable buffers.scalars_a, wide, false, @shifted_words[..]);
+    let shifted: u16 = push_typed_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SHIFT_LEFT, wide, count_type, pair, offset);
+    let restored: u16 = push_typed_binary(buffers, |scalar_terms|::SCALAR_KIND_EXACT_SHIFT_RIGHT, wide, count_type, shifted, offset);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, wide, shifted, expected, true);
+    check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, wide, restored, pair, true);
 }
 
 public machine test_wide_scalar_limbs_survive_comparison_and_clone(

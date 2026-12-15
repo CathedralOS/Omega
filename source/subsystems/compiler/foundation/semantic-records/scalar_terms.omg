@@ -2078,8 +2078,8 @@ public machine eval_full_scalar_arena(
                 };
             },
             kind == SCALAR_KIND_INTEGER_WIDEN || kind == SCALAR_KIND_INTEGER_EXACT_CAST -> record_conversion(arena, output, node_index),
-            kind == SCALAR_KIND_INTEGER_BITWISE_AND || kind == SCALAR_KIND_INTEGER_BITWISE_OR || kind == SCALAR_KIND_INTEGER_BITWISE_XOR || kind == SCALAR_KIND_INTEGER_BITWISE_NOT ->
-                eval_wide_bitwise(arena, output, node_index),
+            full_scalar_is_shift_kind(kind) || kind == SCALAR_KIND_INTEGER_BITWISE_AND || kind == SCALAR_KIND_INTEGER_BITWISE_OR || kind == SCALAR_KIND_INTEGER_BITWISE_XOR || kind == SCALAR_KIND_INTEGER_BITWISE_NOT ->
+                eval_wide_word(arena, output, node_index),
             ((kind >= SCALAR_KIND_EXACT_ADD && kind <= SCALAR_KIND_SATURATING_REMAINDER) || (kind >= SCALAR_KIND_WRAPPING_ADD && kind <= SCALAR_KIND_SATURATING_MULTIPLY)) && validate_full_scalar_node(arena, node_index) == SCALAR_OK ->
                 eval_wide_arithmetic(arena, output, node_index),
             _ -> {}
@@ -2136,7 +2136,7 @@ public machine eval_full_scalar_arena(
         };
     }
 
-    machine eval_wide_bitwise(
+    machine eval_wide_word(
         arena: @FullScalarArena,
         output: @mutable FullScalarEvalTable,
         node_index: u64
@@ -2147,7 +2147,7 @@ public machine eval_full_scalar_arena(
             false -> {},
             true -> {
                 mutable limbs: [u64; 128];
-                let result: |integer_types|::MagnitudeResult = bitwise_result(@arena.nodes[node_index], output, node_index, @mutable limbs[..]);
+                let result: |integer_types|::MagnitudeResult = word_result(@arena.nodes[node_index], output, node_index, @mutable limbs[..]);
                 match result.length > 0u64 && result.length <= MAX_FULL_SCALAR_LIMBS {
                     false -> {},
                     true -> record_integer_result(output, node_index, arena.nodes[node_index].primary_int_type, result.negative, @limbs[0u64..result.length])
@@ -2156,7 +2156,7 @@ public machine eval_full_scalar_arena(
         }
     }
 
-    machine bitwise_result(
+    machine word_result(
         node: @FullScalarNode,
         output: @FullScalarEvalTable,
         node_index: u64,
@@ -2177,15 +2177,29 @@ public machine eval_full_scalar_arena(
                     true -> evaluated_limbs(output, right),
                     false -> @output.limbs[0u64..0u64]
                 };
-                |integer_types|::bitwise_signed_magnitudes(
-                    node.primary_int_type,
-                    bitwise_operation(node.kind),
-                    left_negative,
-                    left_limbs,
-                    right_negative,
-                    right_limbs,
-                    limbs
-                )
+                match full_scalar_is_shift_kind(node.kind) {
+                    true ->
+                        |integer_types|::shift_signed_magnitude(
+                            node.primary_int_type,
+                            node.kind == SCALAR_KIND_EXACT_SHIFT_LEFT || node.kind == SCALAR_KIND_WRAPPING_SHIFT_LEFT,
+                            node.kind == SCALAR_KIND_WRAPPING_SHIFT_LEFT || node.kind == SCALAR_KIND_WRAPPING_SHIFT_RIGHT,
+                            left_negative,
+                            left_limbs,
+                            right_negative,
+                            right_limbs,
+                            limbs
+                        ),
+                    false ->
+                        |integer_types|::bitwise_signed_magnitudes(
+                            node.primary_int_type,
+                            bitwise_operation(node.kind),
+                            left_negative,
+                            left_limbs,
+                            right_negative,
+                            right_limbs,
+                            limbs
+                        )
+                }
             }
         }
     }
