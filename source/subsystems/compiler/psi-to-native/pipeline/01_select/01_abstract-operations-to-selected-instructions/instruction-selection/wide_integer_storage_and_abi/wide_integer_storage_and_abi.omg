@@ -48,7 +48,9 @@ public data WideMemoryTransferPlan [copy] {
     full_limbs: u64;
     tail_bytes: u64;
     tail_chunk_count: u64;
-    needs_base_add: bool;
+    // The pointer already includes each scaled index. The field displacement
+    // still applies to every limb and tail chunk of both loads and stores.
+    base_byte_offset: u64;
     needs_canonicalize: bool;
 }
 
@@ -138,16 +140,6 @@ public machine needs_top_limb_canonicalize(
     }
 }
 
-public machine wide_read_base_offset(
-    byte_offset: u64,
-    remaining_indices_len: u64
-) -> u64 {
-    match remaining_indices_len == 0u64 {
-        true -> byte_offset,
-        false -> 0u64
-    }
-}
-
 machine plan_tail_chunks_loop(
     tail_base: u64,
     tail_bytes: u64,
@@ -203,7 +195,7 @@ public machine plan_wide_memory_transfer(
                 full_limbs: 0u64,
                 tail_bytes: 0u64,
                 tail_chunk_count: 0u64,
-                needs_base_add: false,
+                base_byte_offset: 0u64,
                 needs_canonicalize: false
             },
         true -> {
@@ -221,7 +213,7 @@ public machine plan_wide_memory_transfer(
                 full_limbs: full_limbs,
                 tail_bytes: tail_bytes,
                 tail_chunk_count: chunk_count,
-                needs_base_add: base_byte_offset != 0u64,
+                base_byte_offset: base_byte_offset,
                 needs_canonicalize: !is_store && needs_top_limb_canonicalize(bit_width)
             }
         }
