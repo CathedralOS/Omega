@@ -81,16 +81,6 @@ public data OpaqueReturnOutcome [copy] {
     clobbered_loans: u64;
 }
 
-machine min_u64(
-    a: u64,
-    b: u64
-) -> u64 {
-    transition (a <= b) {
-        true -> a,
-        false -> b
-    }
-}
-
 machine select_u64(
     cond: bool,
     when_true: u64,
@@ -146,38 +136,76 @@ public machine plan_establish_aggregate(
     }
 }
 
+machine has_duplicate_case_id_inner(
+    cases: @[CaseEdgeSpec; 8],
+    count: u64,
+    first_idx: u64,
+    idx: u64
+) -> bool
+    requires count <= 8u64 && first_idx < count && idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> false,
+        false -> {
+            transition (cases[first_idx].case_id == cases[idx].case_id) {
+                true -> true,
+                false -> has_duplicate_case_id_inner(cases, count, first_idx, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine has_duplicate_case_id_loop(
+    cases: @[CaseEdgeSpec; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 8u64 && idx <= count
+    terminates by count - idx
+{
+    transition (idx >= count) {
+        true -> false,
+        false -> {
+            transition (has_duplicate_case_id_inner(cases, count, idx, idx + 1u64)) {
+                true -> true,
+                false -> has_duplicate_case_id_loop(cases, count, idx + 1u64)
+            }
+        }
+    }
+}
+
 machine find_case_arm_loop(
     cases: @[CaseEdgeSpec; 8],
     count: u64,
     idx: u64,
-    target_case: u64,
-    rem: u64
+    target_case: u64
 ) -> u64
-    terminates by rem
+    requires count <= 8u64 && idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count) {
         true -> 8u64,
         false -> {
             transition (cases[idx].case_id == target_case) {
                 true -> idx,
-                false -> find_case_arm_loop(cases, count, idx + 1u64, target_case, rem - 1u64)
+                false -> find_case_arm_loop(cases, count, idx + 1u64, target_case)
             }
         }
     }
 }
 
 machine count_admitted_arms_loop(
-    cases: @[CaseEdgeSpec; 8],
     count: u64,
     admitted_mask: u64,
     idx: u64,
     first_arm: u64,
-    admitted_count: u64,
-    rem: u64
+    admitted_count: u64
 ) -> DispatchOutcome
-    terminates by rem
+    requires count <= 8u64 && idx <= count && admitted_count <= idx
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count) {
         true -> {
             transition (admitted_count == 0u64) {
                 true -> DispatchOutcome {
@@ -205,11 +233,14 @@ machine count_admitted_arms_loop(
             }
         },
         false -> {
-            let bit: u64 = 1u64 << (idx & 7u64);
+            let bit: u64 = 1u64 << idx;
             let is_admitted: bool = admitted_mask == 0u64 || (admitted_mask & bit) != 0u64;
             let next_first: u64 = select_u64(is_admitted && admitted_count == 0u64, idx, first_arm);
-            let inc: u64 = select_u64(is_admitted, 1u64, 0u64) & 1u64;
-            count_admitted_arms_loop(cases, count, admitted_mask, idx + 1u64, next_first, (admitted_count & 15u64) + inc, rem - 1u64)
+            let next_count: u64 = match is_admitted {
+                true -> admitted_count + 1u64,
+                false -> admitted_count
+            };
+            count_admitted_arms_loop(count, admitted_mask, idx + 1u64, next_first, next_count)
         }
     }
 }
@@ -262,30 +293,60 @@ public machine dispatch_structural_case(
     admitted_mask: u64,
     has_location: bool
 ) -> DispatchOutcome {
-    let capped: u64 = min_u64(count, 8u64);
-    transition (has_selected_arm) {
-        true -> {
-            transition (selected_arm >= capped) {
+    transition (count == 0u64 || count > 8u64) {
+        true -> DispatchOutcome {
+                kind: DISPATCH_NONE,
+                selected_arm: 0u64,
+                fork_arm_count: 0u64,
+                projected_payload_fields: 0u64
+            },
+        false -> {
+            transition (has_duplicate_case_id_loop(cases, count, 0u64)) {
                 true -> DispatchOutcome {
                         kind: DISPATCH_NONE,
                         selected_arm: 0u64,
                         fork_arm_count: 0u64,
                         projected_payload_fields: 0u64
                     },
-                false -> finalize_selected_arm(cases, selected_arm, has_location)
-            }
-        },
-        false -> {
-            transition (has_known_tag) {
-                true -> {
-                    let arm: u64 = find_case_arm_loop(cases, capped, 0u64, known_tag, capped);
-                    finalize_selected_arm(cases, arm, has_location)
-                },
                 false -> {
-                    let scan: DispatchOutcome = count_admitted_arms_loop(cases, capped, admitted_mask, 0u64, 0u64, 0u64, capped);
-                    transition (scan.kind == DISPATCH_SELECTED) {
-                        true -> finalize_selected_arm(cases, scan.selected_arm, has_location),
-                        false -> scan
+                    transition (has_selected_arm) {
+                        true -> {
+                            transition (selected_arm >= count) {
+                                true -> DispatchOutcome {
+                                        kind: DISPATCH_NONE,
+                                        selected_arm: 0u64,
+                                        fork_arm_count: 0u64,
+                                        projected_payload_fields: 0u64
+                                    },
+                                false -> finalize_selected_arm(cases, selected_arm, has_location)
+                            }
+                        },
+                        false -> {
+                            transition (has_known_tag) {
+                                true -> {
+                                    let arm: u64 = find_case_arm_loop(cases, count, 0u64, known_tag);
+                                    finalize_selected_arm(cases, arm, has_location)
+                                },
+                                false -> {
+                                    transition ((admitted_mask >> count) != 0u64) {
+                                        true ->
+                                            DispatchOutcome {
+                                                kind: DISPATCH_NONE,
+                                                selected_arm: 0u64,
+                                                fork_arm_count: 0u64,
+                                                projected_payload_fields: 0u64
+                                            },
+                                        false -> {
+                                            let scan: DispatchOutcome = count_admitted_arms_loop(count, admitted_mask, 0u64, 0u64, 0u64);
+                                            transition (scan.kind == DISPATCH_SELECTED) {
+                                                true -> finalize_selected_arm(cases, scan.selected_arm, has_location),
+                                                false -> scan
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -307,7 +368,7 @@ public machine returns_without_escaping_loans(
                 true -> {
                     spec.result_plain_or_affine && spec.result_ref_regions_empty && spec.result_no_code_cleanup_and_no_linear && !spec.result_has_borrowed_storage
                 },
-                false -> true
+                false -> spec.result_kind == RESULT_UNIT || spec.result_kind == RESULT_SCALAR
             }
         }
     }
@@ -325,24 +386,27 @@ machine scan_opaque_loans_loop(
     count: u64,
     idx: u64,
     unknown_effects: bool,
-    loans: u64,
-    rem: u64
+    loans: u64
 ) -> u64
-    terminates by rem
+    requires count <= 8u64 && idx <= count && loans <= idx
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count) {
         true -> loans,
         false -> {
             let p: StructuralParamPair = params[idx];
-            transition (p.formal_access != p.actual_access || p.has_borrowed_storage) {
+            transition (p.formal_access > ACCESS_MUTABLE || p.formal_access != p.actual_access || p.has_borrowed_storage) {
                 true -> 255u64,
                 false -> {
                     let is_loan: bool = !unknown_effects && p.formal_access != ACCESS_OWNED;
                     transition (is_loan && !p.located) {
                         true -> 255u64,
                         false -> {
-                            let inc: u64 = select_u64(is_loan, 1u64, 0u64) & 1u64;
-                            scan_opaque_loans_loop(params, count, idx + 1u64, unknown_effects, (loans & 15u64) + inc, rem - 1u64)
+                            let next_loans: u64 = match is_loan {
+                                true -> loans + 1u64,
+                                false -> loans
+                            };
+                            scan_opaque_loans_loop(params, count, idx + 1u64, unknown_effects, next_loans)
                         }
                     }
                 }
@@ -357,12 +421,11 @@ public machine frame_opaque_normal_return(
     params: @[StructuralParamPair; 8],
     param_count: u64
 ) -> OpaqueReturnOutcome {
-    transition (!returns_without_escaping_loans(spec)) {
+    transition (param_count > 8u64 || !returns_without_escaping_loans(spec)) {
         true -> OpaqueReturnOutcome { kind: RETURN_NONE, clobbered_loans: 0u64 },
         false -> {
             let unknown_effects: bool = !spec.pending_provider && (!spec.fixed_service_reach_empty || !spec.published_service_ceiling_empty);
-            let capped: u64 = min_u64(param_count, 8u64);
-            let loans: u64 = scan_opaque_loans_loop(params, capped, 0u64, unknown_effects, 0u64, capped);
+            let loans: u64 = scan_opaque_loans_loop(params, param_count, 0u64, unknown_effects, 0u64);
             transition (loans == 255u64) {
                 true -> OpaqueReturnOutcome { kind: RETURN_NONE, clobbered_loans: 0u64 },
                 false -> {
