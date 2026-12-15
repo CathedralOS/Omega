@@ -1,0 +1,103 @@
+use source_to_psi_envelope.omg as envelope;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve_batch;
+
+public trait ResolveSourceBatchTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+public machine test_build_entry_sees_later_declaration_without_aliasing_slots()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "/*machine build(builder: @mutable BuildPlan) {}public data BuildPlan = u64;";
+    let files: [|custody|::SourceFile; 3] = [file(0, 0, 2), file(1, 2, 45), file(2, 47, 28)];
+    mutable selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 3, .. };
+    selection.flags[1] = true;
+    selection.flags[2] = true;
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @selection, 9u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    let plan: u32 = bindings[1].root_syms[0];
+    let entry: u32 = bindings[0].root_syms[0];
+    check(plan != 0 && entry > 0 && entry != plan && (entry as u64) <= |side|::MAX_SYMBOLS);
+    check(bindings[0].source_id == 1 && bindings[0].generation == 9);
+    check(bindings[1].source_id == 2 && bindings[1].generation == 10);
+    check(symbols.machine_name_spans[(entry - 1) as u64].source_id == 1);
+    check(symbols.machine_name_spans[(entry - 1) as u64].span.start == 8);
+    let scalar: u32 = |side|::lookup_lexical(@symbols, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@symbols.names, "u64"), |side|::NS_TYPE);
+    check(bindings[0].type_syms[0] == plan);
+    check(scalar != 0 && plan != scalar && bindings[1].type_syms[0] == scalar);
+    check(symbols.type_syms[0] == |side|::SYMBOL_NONE);
+    // Resolving only the entry still refuses the missing type.
+    |envelope|::resolve_parsed_file(@bytes[2..47], @pages[0].parsed.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
+    match |resolve_batch|::resolve_module_pages(bytes, @pages[0..1], @mutable bindings[..], @mutable symbols) {
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
+            check(source_id == 1 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_duplicate_roots_and_invalid_module_pages()
+    satisfies ResolveSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "data A = Later;data A = u32;";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 15), file(1, 15, 13)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    // Duplicate declarations are detected during indexing before resolving Later.
+    match |resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) {
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
+            check(source_id == 1 && refusal.kind == |side|::REFUSAL_DUPLICATE_DECLARATION);
+            check(refusal.span_start == 5 && refusal.span_end == 6);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[0..1], @mutable symbols) in |resolve_batch|::ModuleResult::Capacity);
+    check(|resolve_batch|::resolve_module_pages(@bytes[0..27], @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    pages[1].parsed.roots.tables.text.sources[0].generation = 1u32;
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+}
