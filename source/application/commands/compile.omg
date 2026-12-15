@@ -11,7 +11,6 @@ use {omega}/language/core/memory/run.omg;
 use {system}/virtual_memory.omg as vm;
 use commands/staged_entry.omg as staged;
 use commands/build_directory.omg as output;
-use commands/build_lease.omg as lease;
 use {omega_package_manager}/driver/staged_entry.omg as project;
 use {system}/arguments.omg as argv;
 use {system}/console.omg as out;
@@ -197,13 +196,17 @@ machine open_project(
                 true -> {
                     let entry: @[u8] = @argument[..length];
                     mutable directory: [u8; 4096];
-                    let specified: |argv|::ArgumentRead = match request.directory_arg_index == 0 {
+                    let destination: u64 = match request.psi.path_index != 0 {
+                        true -> request.psi.path_index,
+                        false -> request.directory_arg_index
+                    };
+                    let specified: |argv|::ArgumentRead = match destination == 0 {
                         true -> |argv|::ArgumentRead::Ok { length: 0 },
-                        false -> |argv|::ProcessArgumentReader::read_argument(request.directory_arg_index, @mutable directory[..])
+                        false -> |argv|::ProcessArgumentReader::read_argument(destination, @mutable directory[..])
                     };
                     transition specified {
                         |argv|::ArgumentRead::Ok { length as used } -> {
-                            transition used <= directory.length && (used > 0 || request.directory_arg_index == 0) {
+                            transition used <= directory.length && (used > 0 || destination == 0) {
                                 true -> blocks? execute_targets(entry, @directory[..used], targets, request),
                                 false -> {
                                     unavailable();
@@ -249,7 +252,7 @@ machine execute_targets(
             false
         },
         true -> {
-            blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, windows, @mutable dirs);
+            blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.psi.path_index != 0, windows, @mutable dirs);
             transition dirs.count > 0 && dirs.count <= dirs.rows.length {
                 false -> {
                     unavailable();
@@ -362,7 +365,11 @@ machine compile_in_slots(
                 },
                 false -> {}
             };
-            count == 0
+            transition {
+                count > 0 -> false,
+                request.psi.path_index != 0 -> blocks? |build|::save_portable(@slots[0], rows, request.psi),
+                _ -> true
+            }
         }
     }
 }
@@ -428,9 +435,9 @@ machine plan_targets(
                 },
                 false -> {}
             };
-            let selected: |staged|::Preparation = match rows[index].acquisition in |lease|::Acquisition::Held {
-                true -> result,
-                false -> |staged|::Preparation::Unavailable
+            let selected: |staged|::Preparation = match rows[index].destination in |output|::Destination::Refused {
+                true -> |staged|::Preparation::Unavailable,
+                false -> result
             };
             let ok: bool = match selected {
                 |staged|::Preparation::Ready { root_end as _, name_start, end } ->
@@ -469,18 +476,18 @@ machine report_preparation(
 )
     reaches |process|::StandardError
 {
-    match row.acquisition {
-        |lease|::Acquisition::Held { .. } -> {
+    match row.destination {
+        |output|::Destination::Refused { length } -> {
+            match length > 0 && length <= row.storage.length {
+                true -> report_error(@row.storage[..length], verbose),
+                false -> unavailable()
+            };
+        },
+        _ -> {
             mutable message: [u8; 12288];
             let length: u64 = preparation_message(result, entry, path, @mutable message[..]);
             match length > 0 && length <= message.length {
                 true -> report_error(@message[..length], verbose),
-                false -> unavailable()
-            };
-        },
-        |lease|::Acquisition::Refused { length } -> {
-            match length > 0 && length <= row.storage.length {
-                true -> report_error(@row.storage[..length], verbose),
                 false -> unavailable()
             };
         }

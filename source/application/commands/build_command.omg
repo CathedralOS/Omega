@@ -18,6 +18,7 @@ use {omega_source}/source.omg as src;
 use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
 use {system}/filesystem.omg as fs;
 use {system}/stderr.omg as err;
+use {system}/console.omg as out;
 use {system}/virtual_memory.omg as vm;
 
 public data Project {
@@ -25,6 +26,7 @@ public data Project {
     checked: bool;
     workspace: |frontend|::Stage06Workspace;
     emission: |executable|::Workspace;
+    portable: |executable|::SharedPsi;
     image: [u8; 65536];
     manifest: |planner|::ParsedBuildManifest;
 }
@@ -286,17 +288,123 @@ public machine plan_target(
         slot.owner != directory.target -> failure("omega: target entry mismatch"),
         !project.checked -> failure("omega: could not check the selected source"),
         _ -> {
-            transition |executable|::emit_default_application(@project.workspace, slot, @mutable project.emission, @mutable project.image[..]) {
+            transition |executable|::emit_default_application(
+                    @project.workspace,
+                    slot,
+                    request.psi.path_index != 0,
+                    @mutable project.emission,
+                    @mutable project.image[..]
+                ) {
                 |executable|::Outcome::UnsupportedEntry -> failure("omega: unsupported program entry contract"),
+                |executable|::Outcome::MissingEntryContract -> {
+                    |err|::ErrorConsole::write("omega: target `");
+                    |err|::ErrorConsole::write(|targets|::profile_target_name(directory.target));
+                    failure("` has no unique checked entry contract")
+                },
                 |executable|::Outcome::PublicationFailed -> failure("omega: could not publish the selected program entry to checked Psi"),
                 |executable|::Outcome::EmissionFailed -> failure("omega: native emission failed for the selected program"),
                 |executable|::Outcome::IdentityMismatch -> failure("omega: native image does not match the published program"),
+                |executable|::Outcome::Portable { length, manifest } -> {
+                    transition |executable|::retain_portable(@mutable project.portable, @project.emission, length, manifest) {
+                        true -> true,
+                        false -> failure("omega: invalid portable artifact length")
+                    }
+                },
                 |executable|::Outcome::Ready { length } ->
                     match length > 0 && length <= project.image.length {
                         true -> blocks? |output|::publish(directory, @project.image[..length]),
                         false -> failure("omega: invalid native image length")
                     }
             }
+        }
+    }
+}
+
+// Match save_shared_psi_with_quota. A failed target leaves no output,
+// and the first product determines the inclusive quota for the batch.
+public machine save_portable(
+    project: @Project,
+    rows: @[|output|::Directory],
+    psi: |compile|::PsiOutput
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    let length: u64 = project.portable.length;
+    transition {
+        rows.length == 0 || length == 0 || length > project.portable.bytes.length -> failure("omega: invalid portable artifact length"),
+        psi.limited && length > psi.limit -> quota_error(length, psi.limit),
+        project.portable.disagree -> failure("\n  error: the requested targets produce different Psi programs and cannot share one output file"),
+        _ -> {
+            transition blocks? |output|::publish_psi(@rows[0], @project.portable.bytes[..length]) {
+                false -> failure("omega: could not publish portable output"),
+                true -> {
+                    report_manifests(@project.portable.manifest[..], rows.length);
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine report_manifests(
+    digest: @[u8],
+    remaining: u64
+)
+    reaches |process|::StandardOutput
+    terminates by remaining
+{
+    transition remaining > 0 {
+        true -> {
+            |out|::Console::write("Psi manifest ");
+            write_manifest(digest, 0);
+            |out|::Console::write_line("");
+            report_manifests(digest, remaining - 1)
+        },
+        false -> {}
+    }
+}
+
+machine quota_error(
+    length: u64,
+    limit: u64
+) -> bool
+    reaches |process|::StandardError
+{
+    mutable message: [u8; 160];
+    let a: u64 = |src|::append_bytes(@mutable message[..], 0, "  error: Psi artifact requires ");
+    let b: u64 = |src|::append_u64_decimal(@mutable message[..], a, length);
+    let c: u64 = |src|::append_bytes(@mutable message[..], b, " bytes, exceeding the ");
+    let d: u64 = |src|::append_u64_decimal(@mutable message[..], c, limit);
+    let end: u64 = |src|::append_bytes(@mutable message[..], d, "-byte output quota");
+    |err|::ErrorConsole::write_line("");
+    failure(@message[..end])
+}
+
+machine write_manifest(
+    digest: @[u8],
+    index: u64
+)
+    reaches |process|::StandardOutput
+    requires index <= digest.length
+    terminates by digest.length - index
+{
+    transition index < digest.length {
+        false -> {},
+        true -> {
+            let digits: @[u8] = "0123456789abcdef";
+            let byte: u64 = digest[index] as u64;
+            let high: u64 = byte / 16;
+            let low: u64 = byte % 16;
+            match high < digits.length && low < digits.length {
+                true -> {
+                    |out|::Console::write_byte(digits[high] as i32);
+                    |out|::Console::write_byte(digits[low] as i32);
+                },
+                false -> {}
+            };
+            write_manifest(digest, index + 1)
         }
     }
 }

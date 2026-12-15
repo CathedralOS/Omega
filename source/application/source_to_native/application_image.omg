@@ -5,9 +5,21 @@ use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {native_driver_saved_psi_to_native}/saved_psi_to_native.omg as backend;
 use {psi_artifact_codec}/closed_module.omg as closed;
 use {backend_target}/target_profile.omg as targets;
+use {psi_verify}/verify.omg;
+use {psi_verify}/refusals.omg;
+
+// A portable batch owns a single unpublished product. Compare the complete
+// canonical bytes as well as the identity before the CLI touches its path.
+public data SharedPsi {
+    bytes: [u8; 65536];
+    length: u64;
+    manifest: [u8; 32];
+    disagree: bool;
+}
 
 public data Workspace {
     publication: |frontend|::ApplicationPublicationWorkspace;
+    verification: |verify|::PsiVerifyWorkspace;
     artifact: [u8; 65536];
     backend_workspace: |backend|::SavedPsiCompileWorkspace;
 }
@@ -15,14 +27,17 @@ public data Workspace {
 public data Outcome [copy] {
     case UnsupportedEntry;
     case PublicationFailed;
+    case MissingEntryContract;
     case EmissionFailed;
     case IdentityMismatch;
     case Ready(length: u64);
+    case Portable(length: u64, manifest: [u8; 32]);
 }
 
 public machine emit_default_application(
     checked: @|frontend|::Stage06Workspace,
     slot: |targets|::EntrySlotInfo,
+    portable: bool,
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome
@@ -40,9 +55,32 @@ public machine emit_default_application(
                 @mutable workspace.publication,
                 @mutable workspace.artifact[..]
             );
-            transition !published.ok || published.written == 0 || published.written > workspace.artifact.length {
-                true -> Outcome::PublicationFailed,
-                false -> {
+            transition {
+                !published.ok || published.written == 0 || published.written > workspace.artifact.length -> Outcome::PublicationFailed,
+                portable -> {
+                    mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+                    policy.entry = |verify|::target_entry(|targets|::profile_target_name(slot.owner));
+                    transition |verify|::verify_psiart_v4_module(@workspace.artifact[..published.written], @policy, @mutable workspace.verification) {
+                        |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
+                            match reason {
+                                |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Outcome::MissingEntryContract,
+                                _ -> Outcome::PublicationFailed
+                            },
+                        |refusals|::ArtifactVerifyOutcome::Verified { summary } -> {
+                            transition summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(
+                                    @summary.program_fingerprint,
+                                    @published.fingerprint
+                                ) {
+                                true -> Outcome::Portable {
+                                        length: published.written,
+                                        manifest: summary.artifact_identity
+                                    },
+                                false -> Outcome::IdentityMismatch
+                            }
+                        }
+                    }
+                },
+                _ -> {
                     let emitted: |backend|::CompiledNativeImage = |backend|::compile_saved_psi_to_native_executable(
                         @workspace.artifact[..published.written],
                         |closed|::default_load_limits(),
@@ -59,6 +97,30 @@ public machine emit_default_application(
                     }
                 }
             }
+        }
+    }
+}
+
+public machine retain_portable(
+    retained: @mutable SharedPsi,
+    workspace: @Workspace,
+    length: u64,
+    manifest: [u8; 32]
+) -> bool {
+    transition {
+        length == 0 || length > workspace.artifact.length || length > retained.bytes.length -> false,
+        retained.length == 0 -> {
+            retained.length = length;
+            retained.manifest = manifest;
+            retained.bytes = workspace.artifact;
+            true
+        },
+        _ -> {
+            retained.disagree = retained.disagree || retained.length != length || !|closed|::digest32_eq(@retained.manifest, @manifest) || !|targets|::bytes_eq(
+                @retained.bytes[..length],
+                @workspace.artifact[..length]
+            );
+            true
         }
     }
 }

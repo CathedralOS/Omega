@@ -14,6 +14,7 @@ public data SourceToNativeTestBuffers {
     workspace: |pipeline|::SourceToNativeWorkspace;
     canonical_backend: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     application_workspace: |application|::Workspace;
+    retained: |application|::SharedPsi;
     image_output: [u8; 65536];
 }
 
@@ -197,9 +198,29 @@ public machine test_checked_application_batch_and_entry_refusals(
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let windows: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_WINDOWS_X64);
     require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    // A scalar publication alone is not a saved application. It lacks the
+    // toolchain-owned contract that both saved-program consumers require.
     require_ok(|application|::emit_default_application(
         @buffers.workspace.frontend,
         linux,
+        true,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..0]
+    ) in |application|::Outcome::MissingEntryContract);
+    require_ok(buffers.retained.length == 0);
+    mutable manifest: [u8; 32];
+    buffers.application_workspace.artifact[0] = 80;
+    require_ok(!|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 0, manifest));
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 1, manifest));
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 1, manifest));
+    require_ok(!buffers.retained.disagree);
+    buffers.application_workspace.artifact[0] = 0;
+    require_ok(|application|::retain_portable(@mutable buffers.retained, @buffers.application_workspace, 1, manifest));
+    require_ok(buffers.retained.disagree && buffers.retained.bytes[0] == 80);
+    require_ok(|application|::emit_default_application(
+        @buffers.workspace.frontend,
+        linux,
+        false,
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
@@ -207,6 +228,7 @@ public machine test_checked_application_batch_and_entry_refusals(
     require_ok(|application|::emit_default_application(
         @buffers.workspace.frontend,
         windows,
+        false,
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::Ready);
@@ -214,6 +236,7 @@ public machine test_checked_application_batch_and_entry_refusals(
     require_ok(|application|::emit_default_application(
         @buffers.workspace.frontend,
         linux,
+        false,
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..1]
     ) in |application|::Outcome::EmissionFailed);
@@ -222,6 +245,7 @@ public machine test_checked_application_batch_and_entry_refusals(
     require_ok(|application|::emit_default_application(
         @buffers.workspace.frontend,
         linux,
+        false,
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::PublicationFailed);
@@ -229,6 +253,7 @@ public machine test_checked_application_batch_and_entry_refusals(
     require_ok(|application|::emit_default_application(
         @buffers.workspace.frontend,
         linux,
+        false,
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::UnsupportedEntry);
