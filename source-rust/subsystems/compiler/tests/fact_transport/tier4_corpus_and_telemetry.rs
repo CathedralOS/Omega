@@ -320,6 +320,11 @@ fn tier4_native_fact_transport_guarded_argument() {
 }
 
 #[test]
+fn tier4_native_fact_transport_carried_range() {
+    check_private_ranges("carried_range");
+}
+
+#[test]
 fn tier4_native_fact_transport_mixed_argument() {
     check_private_probes(
         "mixed_argument",

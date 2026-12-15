@@ -40,7 +40,7 @@ inputs, native geometry and interrupt geometry have their own modules, and
 */
 
 use optimization_core::{OptimizationUnitIdentity, OptimizationValidatorIdentity};
-use semantic_vocabulary::{MachineId, WorkScheduleIdentity};
+use semantic_vocabulary::{MachineId, ValueId, WorkScheduleIdentity};
 use target::NativeTarget;
 use terminal_psi::TerminalPsiIdentity;
 
@@ -49,6 +49,15 @@ pub use function_abi::LegalizedFunctionAbi;
 pub mod installed_interrupt_geometry;
 pub mod native_geometry;
 pub mod structural_inputs;
+
+/// The single dominating scalar that replaced a block parameter after
+/// legalization checked every reachable input, including back edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvariantScalarParameter {
+    pub machine: MachineId,
+    pub parameter: ValueId,
+    pub root: ValueId,
+}
 
 #[derive(Debug, Clone, Eq)]
 pub struct LegalizedOperationPlan {
@@ -60,6 +69,9 @@ pub struct LegalizedOperationPlan {
     pub profile: Option<target::TargetProfile>,
     pub entry: MachineId,
     pub scalar_functions: Vec<LegalizedScalarFunction>, // Ordinary ordered scalar and Unit graphs with explicit ABI transport.
+    /// Sorted by (machine, parameter). The checked invocation still names
+    /// the original value, while selected calls use the dominating root.
+    pub invariant_scalar_parameters: std::sync::Arc<[InvariantScalarParameter]>,
     /// Interrupt installations that survived lowering, sorted and unique.
     /// These are what the driver must resolve (callback bodies, handler
     /// stacks) and bind before selection; the plan says which, the bound
@@ -98,11 +110,20 @@ impl PartialEq for LegalizedOperationPlan {
             && self.publication == other.publication
             && self.execution == other.execution
             && self.proved_value_ranges == other.proved_value_ranges
+            && self.invariant_scalar_parameters == other.invariant_scalar_parameters
             && self.scalar_functions == other.scalar_functions
     }
 }
 
 impl LegalizedOperationPlan {
+    /// Translate a checked operand once. Legalization never eliminates the
+    /// root of an entry in this table.
+    pub fn legalized_scalar_value(&self, machine: MachineId, value: ValueId) -> ValueId {
+        self.invariant_scalar_parameters
+            .binary_search_by_key(&(machine, value), |row| (row.machine, row.parameter))
+            .map_or(value, |index| self.invariant_scalar_parameters[index].root)
+    }
+
     /// The function selection starts from, with the calling plan its callers
     /// and the entry bridge must follow.
     pub fn entry_function(&self) -> Option<&LegalizedScalarFunction> {
@@ -165,6 +186,11 @@ impl PreparedExecutionPlan {
             || roots.entry != plan.entry
         {
             return Err("callable facts differ from the execution plan's preparation roots");
+        }
+        if plan.invariant_scalar_parameters.windows(2).any(|pair| {
+            (pair[0].machine, pair[0].parameter) >= (pair[1].machine, pair[1].parameter)
+        }) {
+            return Err("invariant scalar parameters are not sorted and unique");
         }
         let receipt = PreparationReceipt {
             validator,

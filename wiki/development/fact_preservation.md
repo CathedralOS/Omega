@@ -17,6 +17,7 @@ This ledger records individual native code experiments. The [transport inventory
 | [9](https://github.com/CathedralOS/Omega/pull/17674) | A byte passes through a chain of private helpers with reordered arguments. Changing 255 to 256 or adding a second caller can set bit eight. | Propagate only through copies of the same typed parameter after accounting for all inputs. | The last helper fell from 5 instructions / 14 bytes to 2 / 4. Both controls stayed at 5 / 14. | `heat_grid` returned 45. |
 | [10](https://github.com/CathedralOS/Omega/pull/17674) | Only the true arm of `word <= 255` passes the word. Widening the guard or switching arms can pass 256. | Read the selected range in each call's own block before joining the inputs. | The bounded helper fell from 5 instructions / 14 bytes to 2 / 4. Both controls stayed at 5 / 14. | `heat_grid` returned 45. |
 | [11](https://github.com/CathedralOS/Omega/pull/17674) | A slice length and a guarded word travel together. Only the wider guard can return 259 at word 256, salt 1 and length 2. | Check the scalar and structural ABI positions before joining the scalar. Test both orders of the two words. | Both bounded helpers fell from 7 instructions / 21 bytes to 3 / 8. Both controls stayed at 7 / 21. | `heat_grid` returned 45. |
+| [12](https://github.com/CathedralOS/Omega/pull/17674) | A countdown carries a bounded word to a helper. The back edge can also replace it with 256. | Match the checked call to its legalized argument and join every incoming transfer for surviving parameters. | The bounded helper fell from 5 instructions / 14 bytes to 2 / 4. The wider and changed cases stayed at 5 / 14. | `heat_grid` returned 45. |
 
 ## Run 1. Guarded masks
 
@@ -262,9 +263,53 @@ Six alternating pairs ran on CPUs 1 and 2 after the suites finished. Each build 
 
 Median elapsed time rose from 14.17 to 15.33 seconds and median process CPU time from 16.72 to 17.93 seconds. The earlier product resolution step also moved from 8.96 to 9.70 seconds. This is a measured build cost on the fixture. The experiment cannot attribute the whole change to argument matching.
 
-### What to check next
+### The question for run 12
 
 Does an unchanged word keep its bound when a loop carries it to another private call? A countdown that passes a byte through three iterations still emitted the shifted AND. Inspect the jump bindings and the original call in `--dump-psi`. Then check what legalization did to the argument ID. Compare a wider entry and a back edge that replaces the word with 256.
+
+## Run 12. Arguments carried by a loop
+
+In [the countdown](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/02_selected-instructions-to-selected-instructions/tests/fixtures/fact_preservation/positive/carried_range/main.omg) the caller supplies words through 255 and a private helper uses `(value & (salt << 8)) ^ salt` when the countdown finishes. One control changes the last initial word to 256. A second starts with bytes and assigns 256 on the back edge. At word 255 and salt 1 the second control returns 1 on zero trips and 257 after one trip.
+
+### Two places the bound stopped
+
+At [`fc831f1f5d4`](https://github.com/CathedralOS/Omega/commit/fc831f1f5d425b312de982e199df34e6224b4f0f) the input of `relay` had range [0, 255]. The helper's entry had the full unsigned 64-bit range. The 79 original audit records still balanced.
+
+1. The checked Psi dump showed a jump from machine 3's entry to block 2. Value 1 supplies loop parameter 5. The back edge passes 5 unchanged. Operation 7 calls the helper with values 5 and 6. [Legalization](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/preparation/legalization/source/invariant_block_parameters.rs) proved the unique dominating sources and replaced those arguments with 1 and 2. Selection compared them to 5 and 6 and refused the join. The [execution plan](../../source-rust/subsystems/compiler/psi-to-native/representations/target-operations/legalized-operations/src/lib.rs) now retains the final substitutions by machine and original value. Its [validator](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/preparation/legalization/legalization.rs) checks the table against a fresh derivation. Selection translates the checked identity once before matching the call and ABI.
+2. This restored the byte and the wide initial input. The changed back edge still produced [0, 18446744073709551615] in place of [0, 256]. Parameter 5 really can change, so it survives legalization. The entry edge carries the word through register 14 and the back edge carries 256 through register 18. Both target register 6. In each case the original jump reaches an intermediate transfer block. [The join](../../source-rust/subsystems/compiler/psi-to-native/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/construction/caller_ranges/block_inputs.rs) reads the last transfer on every incoming edge to the selected block. It checks each slot, type, argument and destination. A missing or repeated edge, unsupported transport or unproved input prevents the inference. The entry and block parameter keys include their definition sites. Cyclic dependencies retain only their independent direct bounds.
+
+To reproduce the identities, add `--dump-psi --dump-psi-opt` to the build command below. Locate the call by its owner and value IDs, then compare the selected call’s scalar sources and its predecessor bindings. The numbers above describe this fixture revision.
+
+### What the executable does
+
+| Target | Bounded helper before | After | Wider input and changed back edge, each | Selected | Optimized, framed and encoded |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux x86-64 | 5 instructions / 14 bytes | 2 / 4 | 5 / 14 | 212 | 179 → 177 |
+| Linux Arm64 | 3 / 12 | 2 / 8 | 3 / 12 | 206 | 173 → 172 |
+
+Only the move of the salt into the return register and the return remain in the bounded helper. Each of the four Linux control bodies retained identical bytes. On x86-64 the next body still starts at file offset `0x1210` because padding grew. On Arm64 it moved from `0x11a4` to `0x11a0`. The Linux images stayed at 4,696 bytes on x86-64 and shrank from 4,604 to 4,600 bytes on Arm64.
+
+Linux, Windows and macOS on both architectures passed all three validators before and after. The optimized instruction counts above also held for Windows and macOS. We executed the Linux programs on native x86-64 and Arm64 under QEMU. The x86-64 result agreed with the Psi interpreter.
+
+For a larger check, call all three routes for every byte word, byte salt and trip count from 0 through 3. Expect the salt from the first. Pass 256 to the second and set bit eight in the expected salt only when it is odd. For the third, start with the byte word and set bit eight only for an odd salt after at least one trip. Both compilers passed all 262,144 combinations on each Linux architecture. The updated compiler also passed the four sweeps from runs 8–11. Together the five sweeps exercised 592,384 combinations per architecture. We count one combination per set of inputs, even when it tests several routes. The four earlier fixtures reproduced their last verified Linux binaries, including the constant salt observed in run 10 when replaying the three-path control.
+
+The [heat grid](../../samples/programs/collections/heat_grid/main.omg) executable was byte-identical on Linux x86-64 and returned 45. The smaller helper demonstrates less work in this example. We have no measured application speedup.
+
+### Compilation cost
+
+We measured six cold pairs on CPUs 1 and 2, alternating which compiler went first. Selection rose from a median 22.27 to 24.51 ms and optimization from 24.39 to 32.72 ms. The median of the combined stages rose from 46.66 to 66.66 ms. Four of six pairs took longer. The paired median increase was 20.62 ms with the baseline first and 3.69 ms with the patch first.
+
+Median wall time went from 14.82 to 14.31 seconds and process CPU time from 17.26 to 16.80 seconds. Wall time improved in three pairs. The paired median change reversed from −0.75 seconds to +0.66 seconds with the patch first. Even the earlier product resolution step moved from 9.01 to 8.34 seconds.
+
+We repeated six pairs pinned to CPU 1, starting with the patch. Median selection moved from 23.62 to 27.00 ms and optimization from 25.28 to 27.63 ms. Combined time went from 49.38 to 54.63 ms and rose in four pairs. The paired median increases were 9.65 ms with the baseline first and 2.33 ms with the patch first. Median wall time fell from 15.39 to 14.30 seconds, process CPU time from 15.02 to 13.99 seconds and product resolution from 8.91 to 8.46 seconds.
+
+Each of the 24 builds used a fresh artifact directory, with a miss and no restore for both the Build and product frontends. Every output exited zero. Both experiments suggest a cost in the native stages. The size of that cost depends on the run order. Variation in earlier stages makes the whole-build difference inconclusive.
+
+### Next case observed on x86-64
+
+In a temporary copy of `carried_range`, add a second word after `value`. Replace the back edge with `relay(other, value, salt, left - 1)`. Pass 9 and 255 initially. Give the control the same arguments except for 256 in place of 255. Use salt 1 for trip counts 0 and 1 and salt 23 for counts 2 and 3. The results were 1, 1, 23, 23 for the first route and 1, 257, 23, 279 for the control. All three validators passed.
+
+The checked back edge swapped values 7 and 6. The exit call read value 6. Both helpers still took five instructions and 14 bytes. The forwarding pass waits for all inputs, so neither of the dependent parameters can supply the other’s bound. Can we show that both words stay in [9, 255] by checking every initial value and every simultaneous assignment? A cycle without an independent input supplies no such proof.
 
 ## Live fact accounting
 
@@ -285,9 +330,10 @@ These counts come from the Linux x86-64 [fact transport tests](../../source-rust
 | `forwarded_range` | 47 | 0 | 31 | 0 | 78 |
 | `guarded_argument` | 41 | 0 | 32 | 0 | 73 |
 | `mixed_argument` | 47 | 0 | 39 | 0 | 86 |
-| **Total** | **752** | **37** | **800** | **0** | **1,589** |
+| `carried_range` | 47 | 0 | 32 | 0 | 79 |
+| **Total** | **799** | **37** | **832** | **0** | **1,668** |
 
-The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These eleven workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
+The combined fixture previously left 31 records unresolved. The duplicate-add fixture left eight. Both now preserve their origins. The packet checksum exercises an increment after the cursor passes to a successor block. These twelve workloads cover the audited ranges, orders and obligations. They cannot establish coverage of every source fact, target, optimizing rewrite or self-hosted compiler. Instruction counts in the preservation matrix measure a separate property.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
@@ -298,7 +344,7 @@ The live native tests require complete accounting even in a normal test run. For
 
 ## Reproduction
 
-From a clean worker, set `case_name=range_sweep` for the first run, `case_name=fact_probes` for runs 2–6, `case_name=returned_range` for run 7, `case_name=private_range` for run 8, `case_name=forwarded_range` for run 9, `case_name=guarded_argument` for run 10 or `case_name=mixed_argument` for run 11. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
+From a clean worker, set `case_name=range_sweep` for the first run, `case_name=fact_probes` for runs 2–6, `case_name=returned_range` for run 7, `case_name=private_range` for run 8, `case_name=forwarded_range` for run 9, `case_name=guarded_argument` for run 10, `case_name=mixed_argument` for run 11 or `case_name=carried_range` for run 12. Use a separate output directory for each compiler and record the revision, target and profile. These measurements used dev compilers with `CARGO_PROFILE_DEV_OPT_LEVEL=0`. The generated native program uses the fixture's normal optimization settings.
 
 ```sh
 export OMEGA_LIBRARY_ROOT=$PWD/source/library
@@ -315,3 +361,60 @@ objdump -D -b binary -m i386:x86-64 --start-address=4096 "$out/image/omega-progr
 ```
 
 Use the call targets in the emitted entry to locate each function. Follow jumps to loop bodies and count work inside the back edge separately. Compare selected, optimized, framed and encoded counts in the timing table. A change in a leaf can disappear into alignment padding. An unchanged application can still be useful as a correctness control.
+
+### Replay the countdown sweep
+
+In a temporary copy of `carried_range`, keep `build.omg` and everything before `public machine main()` in `main.omg`. Replace that entry with the following code. The expected result depends only on parity and trip count. It never computes the shifted mask. The loop also checks index zero.
+
+```omega
+machine raised(
+    salt: u64,
+    left: u64
+) -> u64
+    requires salt <= 255
+{
+    transition left > 0 && (salt & 1) == 1 {
+        true -> salt | 256,
+        false -> salt
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+    transition {
+        _ -> visit(262143)
+    }
+    machine visit(index: u64)
+        crashes? Trap
+        terminates by index
+    {
+        let left: u64 = index >> 16;
+        let word: u64 = (index >> 8) & 255;
+        let salt: u64 = index & 255;
+        let same: bool = relay(word, salt, left) == salt && wide(256, salt, left) == raised(salt, 1) && changed(word, salt, left) == raised(salt, left);
+        transition same && index > 0 {
+            true -> visit(index - 1),
+            false -> finish(same)
+        }
+    }
+    machine finish(ok: bool)
+        crashes? Trap
+    {
+        transition ok {
+            true -> done(),
+            false -> wrong()
+        }
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+```
+
+Build this copy with the same three validators. Run the published application for each target. The registered test alone calls only `check()`. Require exit zero with empty output. Use the unmodified fixture for instruction counts and timing.

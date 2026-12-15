@@ -1428,7 +1428,15 @@ fn eliminates_invariant_scalar_block_parameter_and_renumbers_surviving() {
         ],
     };
 
-    eliminate(&mut function);
+    let eliminated = eliminate(&mut function);
+    assert_eq!(
+        eliminated,
+        [InvariantScalarParameter {
+            machine: function.machine,
+            parameter: v_b_inv,
+            root: v_inv,
+        }]
+    );
 
     assert_eq!(function.blocks[1].parameters.len(), 1);
     assert_eq!(function.blocks[1].parameters[0].value, v_b_ctr);

@@ -2,12 +2,16 @@
 //! Start from the original selection. Forward through canonical copies of
 //! the same parameter after proving every input. Leave the contract unchanged.
 
+mod block_inputs;
 mod forwarding;
 use forwarding::{Argument, Forwarding, Parameter};
 
+use super::BoundExecutionPlan;
 use super::scalar_graph::fact_transport::SelectedFunctionBundle;
 use calling_conventions::ValueLocation;
-use legalized_operations::{LegalizedFunctionAbi, LegalizedScalarArgument, LegalizedScalarCall};
+use legalized_operations::{
+    LegalizedFunctionAbi, LegalizedOperationPlan, LegalizedScalarArgument, LegalizedScalarCall,
+};
 use operation_evidence::value_ranges::ValueRange;
 use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::RegisterOperandAccess;
@@ -19,8 +23,7 @@ use semantic_vocabulary::{CallableInvocationSite, InvocationSite, MachineId, Ope
 use std::sync::Arc;
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin, NativeCallTarget};
 use terminal_psi::execution::callable_reach::{
-    CallableInvocation, CallableInvocationTarget, ReachableCallableInvocations,
-    ReachedCallableTarget,
+    CallableInvocation, CallableInvocationTarget, ReachedCallableTarget,
 };
 
 struct DirectCall<'a> {
@@ -78,30 +81,43 @@ impl DirectCall<'_> {
             .caller
             .function
             .virtual_register(input.virtual_register)?;
+        if source.scalar_type != formal.scalar_type {
+            return None;
+        }
+        Argument::from_register(self.caller, self.block, register, source.value, formal)
+    }
+}
+
+impl Argument {
+    fn from_register(
+        caller: &SelectedFunctionBundle,
+        block: SelectedBlockId,
+        register: &VirtualRegister,
+        value: semantic_vocabulary::ValueId,
+        formal: &VirtualRegister,
+    ) -> Option<Self> {
         let (VirtualRegisterOrigin::EntryParameter { source_value, .. }
         | VirtualRegisterOrigin::InstructionResult { source_value, .. }
         | VirtualRegisterOrigin::BlockParameter { source_value, .. }) = register.origin
         else {
             return None;
         };
-        if source_value != source.value
-            || source.scalar_type != formal.scalar_type
+        if source_value != value
             || register.scalar_type != formal.scalar_type
             || register.class != formal.class
         {
             return None;
         }
-        // A guard applies to the word at this call only. The selected table
+        // A guard applies only at this call or transfer. The selected table
         // omits local refinements when block origin or predecessors changed.
-        let range = self
-            .caller
+        let range = caller
             .transport
             .selected_value_ranges
             .as_ref()?
-            .range_at_block(register.id, self.block)?;
+            .range_at_block(register.id, block)?;
         Some(Argument {
             range,
-            parameter: Parameter::of(self.caller.function.machine, register),
+            parameter: Parameter::of(caller.function.machine, register),
         })
     }
 }
@@ -113,6 +129,8 @@ fn scalar_arguments<'a>(
     call: &'a LegalizedScalarCall,
     invocation: &CallableInvocation,
     abi: &LegalizedFunctionAbi,
+    plan: &LegalizedOperationPlan,
+    caller: MachineId,
 ) -> Option<&'a [LegalizedScalarArgument]> {
     let (scalars, structural) = call
         .arguments
@@ -132,7 +150,9 @@ fn scalar_arguments<'a>(
         let LegalizedScalarArgument::Scalar { source, placement } = argument else {
             return None;
         };
-        if source.value != value
+        // The invocation keeps the checked block parameter. The call may
+        // already name the exact dominating root proved by legalization.
+        if source.value != plan.legalized_scalar_value(caller, value)
             || source.scalar_type != parameter.scalar_type
             || placement != &parameter.placement
         {
@@ -169,13 +189,15 @@ fn direct_call<'a>(
     instruction: &'a SelectedInstruction,
     contract: &'a SelectedCallContract,
     abi: &LegalizedFunctionAbi,
-    reach: &ReachableCallableInvocations,
+    legalized: &BoundExecutionPlan<'_>,
 ) -> Option<DirectCall<'a>> {
     let CallSiteOwner::Operation(operation) = contract.owner else {
         return None;
     };
     let site = CallableInvocationSite::Invocation(InvocationSite::Operation(operation));
-    let reached = reach.site(caller.function.machine, site)?;
+    let reached = legalized
+        .callable_invocations()
+        .site(caller.function.machine, site)?;
     let call = &contract.call;
     let callee = abi.machine;
     if reached.target != ReachedCallableTarget::Declaration(callee)
@@ -192,7 +214,13 @@ fn direct_call<'a>(
         block,
         instruction,
         operation,
-        arguments: scalar_arguments(call, &reached.invocation, abi)?,
+        arguments: scalar_arguments(
+            call,
+            &reached.invocation,
+            abi,
+            legalized.plan(),
+            caller.function.machine,
+        )?,
     })
 }
 
@@ -201,9 +229,9 @@ type Site = (MachineId, OperationId);
 // 'direct_call' has already matched each selected record to a checked
 // site of this callee. Matching the count proves completeness only if
 // those sites are distinct. One missing register proof vetoes the join.
-fn join_inputs(
+fn join_inputs<Key: Ord>(
     expected: usize,
-    mut inputs: impl ExactSizeIterator<Item = Option<(Site, ValueRange)>>,
+    mut inputs: impl ExactSizeIterator<Item = Option<(Key, ValueRange)>>,
 ) -> Option<ValueRange> {
     if expected != inputs.len() {
         return None;
@@ -223,9 +251,10 @@ fn join_inputs(
 pub(super) fn refine(
     bundles: &mut [SelectedFunctionBundle],
     contracts: &SelectedProgramContracts,
-    reach: &ReachableCallableInvocations,
+    legalized: &BoundExecutionPlan<'_>,
     environment: &ValidatedTargetRegisterEnvironment,
 ) {
+    let reach = legalized.callable_invocations();
     if reach.invocations.is_empty()
         || reach
             .invocations
@@ -274,7 +303,7 @@ pub(super) fn refine(
                     })
                     .and_then(|row| {
                         let abi = contracts.function_abi(callee)?;
-                        direct_call(caller, block.id, instruction, row, abi, reach)
+                        direct_call(caller, block.id, instruction, row, abi, legalized)
                     });
                 incoming.push((callee, call));
             }
@@ -323,7 +352,13 @@ pub(super) fn refine(
         }
     }
 
-    // Refine the entry and its canonical, single-definition copies together.
+    for caller in forwarding.block_callers() {
+        if let Ok(index) = bundles.binary_search_by_key(&caller, |bundle| bundle.function.machine) {
+            block_inputs::record(&bundles[index], &mut forwarding);
+        }
+    }
+
+    // Refine a parameter and its canonical, single-definition copies together.
     // Never introduce a new register into the projected range table.
     let updates = forwarding.resolve();
     for changes in updates.chunk_by(|a, b| a.0.machine == b.0.machine) {

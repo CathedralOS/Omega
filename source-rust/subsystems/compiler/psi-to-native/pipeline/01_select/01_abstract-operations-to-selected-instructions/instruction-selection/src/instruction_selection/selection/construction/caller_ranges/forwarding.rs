@@ -1,7 +1,7 @@
 //! Forward an immutable parameter only after all of its inputs have arrived.
 //! An unresolved cycle retains the one-hop joins of the original selection.
 
-use super::{Site, join_inputs};
+use super::join_inputs;
 use operation_evidence::provenance::ValueDefinitionSite;
 use operation_evidence::value_ranges::ValueRange;
 use selected_instructions::{VirtualRegister, VirtualRegisterOrigin};
@@ -10,7 +10,7 @@ use semantic_vocabulary::{MachineId, ScalarType, ValueId};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Parameter {
     pub(super) machine: MachineId,
-    slot: u32,
+    definition: ValueDefinitionSite,
     value: ValueId,
     scalar: ScalarType,
 }
@@ -19,20 +19,33 @@ impl Parameter {
     // Call only for a register already present in SelectedValueRanges. That
     // table establishes canonical representation and a single definition.
     pub(super) fn of(machine: MachineId, register: &VirtualRegister) -> Option<Self> {
-        let ValueDefinitionSite::FunctionParameter(slot) = register.definition_site? else {
-            return None;
-        };
-        let value = match register.origin {
-            VirtualRegisterOrigin::EntryParameter {
-                parameter_index,
-                source_value,
-            } if parameter_index == slot as usize => source_value,
-            VirtualRegisterOrigin::InstructionResult { source_value, .. } => source_value,
+        let definition = register.definition_site?;
+        let value = match (definition, register.origin) {
+            (
+                ValueDefinitionSite::FunctionParameter(slot),
+                VirtualRegisterOrigin::EntryParameter {
+                    parameter_index,
+                    source_value,
+                },
+            )
+            | (
+                ValueDefinitionSite::BlockParameter { position: slot, .. },
+                VirtualRegisterOrigin::BlockParameter {
+                    parameter_index,
+                    source_value,
+                    ..
+                },
+            ) if parameter_index == slot as usize => source_value,
+            (
+                ValueDefinitionSite::FunctionParameter(_)
+                | ValueDefinitionSite::BlockParameter { .. },
+                VirtualRegisterOrigin::InstructionResult { source_value, .. },
+            ) => source_value,
             _ => return None,
         };
         Some(Self {
             machine,
-            slot,
+            definition,
             value,
             scalar: register.scalar_type,
         })
@@ -66,12 +79,30 @@ pub(super) struct Forwarding {
 }
 
 impl Forwarding {
-    pub(super) fn record(
+    // Only collect predecessor lists for callers forwarding a block value.
+    pub(super) fn block_callers(&self) -> Vec<MachineId> {
+        let mut callers: Vec<_> = self
+            .edges
+            .iter()
+            .filter_map(|(parent, _, _)| {
+                matches!(
+                    parent.definition,
+                    ValueDefinitionSite::BlockParameter { .. }
+                )
+                .then_some(parent.machine)
+            })
+            .collect();
+        callers.sort_unstable();
+        callers.dedup();
+        callers
+    }
+
+    pub(super) fn record<Key: Ord>(
         &mut self,
         parameter: Parameter,
         original: ValueRange,
         count: usize,
-        inputs: impl ExactSizeIterator<Item = Option<(Site, Argument)>>,
+        inputs: impl ExactSizeIterator<Item = Option<(Key, Argument)>>,
     ) {
         let before = self.edges.len();
         let mut entry = Entry {
@@ -164,6 +195,7 @@ impl Forwarding {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Site;
     use super::*;
     use semantic_vocabulary::{IntegerSign, IntegerType, OperationId};
 
@@ -177,7 +209,7 @@ mod tests {
         Parameter {
             machine: MachineId::new(machine).unwrap(),
             value: ValueId::new(1).unwrap(),
-            slot: 0,
+            definition: ValueDefinitionSite::FunctionParameter(0),
             scalar: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
         }
     }
@@ -223,6 +255,56 @@ mod tests {
     }
 
     #[test]
+    fn block_inputs_require_distinct_transfers_and_a_matching_definition() {
+        use semantic_vocabulary::{BlockId, EdgeId};
+
+        let source = parameter(1);
+        let block = |id| Parameter {
+            definition: ValueDefinitionSite::BlockParameter {
+                block: BlockId::new(id).unwrap(),
+                position: 0,
+            },
+            ..source
+        };
+        let destination = parameter(2);
+        let edge = |index, parent, range| {
+            Some((
+                EdgeId::new(index).unwrap(),
+                Argument {
+                    parameter: parent,
+                    range,
+                },
+            ))
+        };
+        let entry = edge(1, Some(source), WORD);
+        let literal = ValueRange { min: 256, max: 256 };
+        let resolve = |forwarded, back_edge| {
+            let mut graph = Forwarding::default();
+            graph.record(
+                destination,
+                WORD,
+                1,
+                [arg(1, Some(forwarded), WORD)].into_iter(),
+            );
+            assert_eq!(graph.block_callers(), [source.machine]);
+            graph.record(block(2), WORD, 2, [entry, back_edge].into_iter());
+            graph.record(source, WORD, 1, [arg(1, None, BYTE)].into_iter());
+            graph
+                .resolve()
+                .into_iter()
+                .find(|(key, _)| *key == destination)
+                .map(|(_, range)| range)
+        };
+        assert_eq!(
+            resolve(block(2), edge(2, None, literal)),
+            ValueRange::new(0, 256)
+        );
+        assert_eq!(resolve(block(2), None), None);
+        assert_eq!(resolve(block(2), entry), None);
+        assert_eq!(resolve(block(3), edge(2, None, literal)), None);
+    }
+
+    #[test]
     fn circular_or_missing_proofs_cannot_bound_a_word() {
         let mut graph = Forwarding::default();
         let (a, b, c, d) = (parameter(1), parameter(2), parameter(3), parameter(4));
@@ -243,7 +325,10 @@ mod tests {
         let mut graph = Forwarding::default();
         let (a, b, c) = (parameter(1), parameter(2), parameter(3));
         graph.record(a, WORD, 1, [arg(1, None, BYTE)].into_iter());
-        let other_slot = Parameter { slot: 1, ..a };
+        let other_slot = Parameter {
+            definition: ValueDefinitionSite::FunctionParameter(1),
+            ..a
+        };
         let other_value = Parameter {
             value: ValueId::new(2).unwrap(),
             ..a

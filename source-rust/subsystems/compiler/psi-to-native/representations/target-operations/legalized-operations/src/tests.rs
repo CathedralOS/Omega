@@ -137,6 +137,7 @@ pub(super) fn call_aware_plan() -> LegalizedOperationPlan {
     let call = id::<OperationId>(1);
     let return_edge = id::<EdgeId>(1);
     LegalizedOperationPlan {
+        invariant_scalar_parameters: Default::default(),
         execution: None,
         publication: Default::default(),
         borrowed_storage_layouts: Default::default(),
@@ -1078,4 +1079,23 @@ fn fixed_integer_result_widths_reject_coherent_fragment_corruption() {
             );
         }
     }
+}
+
+#[test]
+fn invariant_scalar_translation_is_scoped_to_the_caller_and_value() {
+    let mut plan = call_aware_plan();
+    let caller = id::<semantic_vocabulary::MachineId>(3);
+    let other = id::<semantic_vocabulary::MachineId>(4);
+    let parameter = id::<ValueId>(5);
+    let root = id::<ValueId>(1);
+    assert_eq!(plan.legalized_scalar_value(caller, parameter), parameter);
+    plan.invariant_scalar_parameters = [crate::InvariantScalarParameter {
+        machine: caller,
+        parameter,
+        root,
+    }]
+    .into();
+    assert_eq!(plan.legalized_scalar_value(caller, parameter), root);
+    assert_eq!(plan.legalized_scalar_value(other, parameter), parameter);
+    assert_eq!(plan.legalized_scalar_value(caller, root), root);
 }

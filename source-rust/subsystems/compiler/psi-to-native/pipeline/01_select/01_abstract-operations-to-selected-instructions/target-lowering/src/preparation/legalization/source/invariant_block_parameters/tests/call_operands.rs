@@ -139,7 +139,13 @@ fn each_reachable_edge_must_supply_the_same_call_operand() {
         let entry = function.block(id(1)).unwrap().clone();
         let header = function.block(id(19)).unwrap().parameters.clone();
         let backedge = function.block(id(5)).unwrap().terminator.clone();
-        eliminate(&mut function);
+        let eliminated = eliminate(&mut function);
+        let mapping = eliminated.iter().find(|row| row.parameter == id(17));
+        assert_eq!(
+            mapping.map(|row| row.root),
+            (left == right).then(|| id(expected))
+        );
+        assert!(eliminated.iter().all(|row| row.machine == function.machine));
         let body = function.block(id(5)).unwrap();
         assert_eq!(function.block(id(1)).unwrap(), &entry);
         assert_eq!(function.block(id(19)).unwrap().parameters, header);

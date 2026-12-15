@@ -5,6 +5,7 @@ for consumption by instruction selection.
 */
 
 use crate::preparation::LegalizationError;
+use legalized_operations::{InvariantScalarParameter, LegalizedScalarFunction};
 use target_operations::TargetOperationPlan;
 
 pub(crate) mod custody;
@@ -12,8 +13,12 @@ mod invariant_block_parameters;
 
 pub(crate) mod scalar_graph;
 
+type ProjectedFunctionWithScalarSubstitutions =
+    (LegalizedScalarFunction, Vec<InvariantScalarParameter>);
+
 pub(crate) struct SourceFunctionRosters {
-    pub scalar_functions: Vec<legalized_operations::LegalizedScalarFunction>,
+    pub scalar_functions: Vec<LegalizedScalarFunction>,
+    pub invariant_scalar_parameters: Vec<InvariantScalarParameter>,
 }
 
 pub(crate) use custody::validate_source_custody;
@@ -39,7 +44,7 @@ pub(crate) fn derive_target_function_rosters(
     let project_function =
         |geometries: &crate::preparation::native_geometry::NativeGeometries<'_>,
          function: &target_operations::TargetFunction|
-         -> Result<legalized_operations::LegalizedScalarFunction, LegalizationError> {
+         -> Result<ProjectedFunctionWithScalarSubstitutions, LegalizationError> {
             let geometry = geometries
                 .get(
                     &function.graph.structural_types,
@@ -123,10 +128,10 @@ pub(crate) fn derive_target_function_rosters(
                 entry_block: function.graph.entry,
                 blocks,
             };
-            invariant_block_parameters::eliminate(&mut legalized);
-            Ok(legalized)
+            let eliminated = invariant_block_parameters::eliminate(&mut legalized);
+            Ok((legalized, eliminated))
         };
-    let scalar_functions = if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
+    let projected = if worker_budget::current_workers() > 1 && target.functions.len() >= 2 {
         // Validate once up front so any custody error surfaces deterministically.
         let _ = build_geometries()?;
         use worker_budget::prelude::*;
@@ -146,5 +151,17 @@ pub(crate) fn derive_target_function_rosters(
             .map(|function| project_function(&geometries, function))
             .collect::<Result<Vec<_>, LegalizationError>>()?
     };
-    Ok(SourceFunctionRosters { scalar_functions })
+    let mut invariant_scalar_parameters = Vec::new();
+    let scalar_functions = projected
+        .into_iter()
+        .map(|(function, eliminated)| {
+            invariant_scalar_parameters.extend(eliminated);
+            function
+        })
+        .collect();
+    invariant_scalar_parameters.sort_unstable_by_key(|row| (row.machine, row.parameter));
+    Ok(SourceFunctionRosters {
+        scalar_functions,
+        invariant_scalar_parameters,
+    })
 }

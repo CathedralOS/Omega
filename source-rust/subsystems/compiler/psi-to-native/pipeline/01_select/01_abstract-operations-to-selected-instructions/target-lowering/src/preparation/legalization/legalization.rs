@@ -218,6 +218,7 @@ pub fn prepare_execution_plan(
         profile: target.profile,
         entry: target.entry,
         scalar_functions: rosters.scalar_functions,
+        invariant_scalar_parameters: rosters.invariant_scalar_parameters.into(),
         installation_operations: surviving_installations(target),
         function_abis: function_abis(target, types)?,
         borrowed_storage_layouts: target.borrowed_storage_layouts.clone(),
@@ -453,6 +454,13 @@ pub fn verify_execution_plan(
         },
         &closed_types,
     )?;
+    if expected.invariant_scalar_parameters.as_slice() != plan.invariant_scalar_parameters.as_ref()
+    {
+        return Err(mismatch(
+            None,
+            "the invariant scalar parameter substitutions",
+        ));
+    }
     if expected.scalar_functions.len() != plan.scalar_functions.len() {
         return Err(mismatch(None, "the plan has a different set of functions"));
     }
