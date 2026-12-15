@@ -1,0 +1,76 @@
+// Machine signatures and their call sites select the same return carrier.
+// The contract owns a result place. Each edge supplies a distinct source.
+use storage_types.omg as storage;
+use field_projection.omg as projection;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {psi_artifact_codec}/canonical_publish.omg as codec;
+use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/callable_and_contract_catalog.omg as contracts;
+
+public data Shape [copy] {
+    source: u32;
+    carrier: |scalar|::ScalarType;
+    storage: u64;
+    kind: u8;
+    multiplicity: u8;
+}
+
+public machine describe(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    ty: u32,
+    map: @mutable |storage|::TypeMap,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> Shape {
+    let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
+    let plain: Shape = Shape { source: ty, carrier: carrier, .. };
+    transition |projection|::nominal(@typed.pool, ty) {
+        false -> plain,
+        true -> {
+            let declared: |storage|::Declaration = |storage|::declare(resolved, typed, program, ty, false, map, input);
+            let storage_id: u64 = match declared {
+                |storage|::Declaration::Ready { id } -> id,
+                _ -> 0
+            };
+            transition {
+                storage_id == 0 || storage_id > input.structural_type_count || storage_id > input.structural_types.length -> plain,
+                _ -> {
+                    let record: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage_id - 1];
+                    let placeholder: |scalar|::ScalarType = |scalar|::unit_result_type();
+                    // ReturnClaimBinding is empty only for claim-free layouts.
+                    transition record.owns_linear_claim || !record.descriptor_cleanup {
+                        true -> plain,
+                        false ->
+                            Shape {
+                                source: ty,
+                                carrier: placeholder,
+                                storage: storage_id,
+                                kind: |contracts|::MACHINE_RESULT_STRUCTURAL,
+                                multiplicity: record.multiplicity
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine return_place(
+    shape: Shape,
+    program: @|ir|::LoweredProgram,
+    value: u32,
+    places: @[|projection|::Place],
+    block_slot_index: u64,
+    edge: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    let id: u64 = value as u64;
+    transition {
+        id == 0 || id > program.insts.length || id >(program.inst_count as u64) || id > places.length -> false,
+        program.insts[id - 1].type_id != shape.source -> false,
+        _ -> |codec|::push_structural_return(input, block_slot_index, edge, |projection|::whole(places[id - 1]))
+    }
+}

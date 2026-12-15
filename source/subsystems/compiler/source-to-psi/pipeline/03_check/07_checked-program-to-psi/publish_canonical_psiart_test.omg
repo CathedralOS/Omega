@@ -476,6 +476,59 @@ public machine test_fixed_array_places_and_constant_projections(
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
+public machine test_structural_return_has_separate_contract_source_and_caller_places(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Counter");
+    let value: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, owner, "value");
+    let ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, owner, 0, 0);
+    let slot: u64 = owner as u64;
+    require_ok(slot > 0 && slot <= program.records.length && value > 0 && (value as u64) <= typed.sym_types.length);
+    typed.sym_types[(value - 1) as u64] = |typed_table|::TYPE_U64;
+    program.records[slot - 1] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 1 };
+    program.fields[0] = |lowered_ir|::SourceField { symbol: value, type_id: |typed_table|::TYPE_U64, .. };
+    program.field_count = 1;
+    program.zeroable_records[slot - 1] = true;
+    let maker: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "make");
+    let call: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CALL, ty, 2, 0, 0);
+    let read: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_FIELD_READ, |typed_table|::TYPE_U64, call, 0, 0);
+    program.blocks[0].term_val_a = read;
+    let body: u32 = |lowered_ir|::append_block(@mutable program);
+    let zero: u32 = |lowered_ir|::append_inst(@mutable program, body, |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, body, |lowered_ir|::TERM_RETURN, zero, 0, 0, 0);
+    program.machines[1] = |lowered_ir|::LoweredMachine {
+        sym_id: maker,
+        spec_id: 2,
+        return_type: ty,
+        entry_block: body,
+        block_start: 1,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 2;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_CALL_STRUCTURAL);
+    require_ok(bufs.workspace.input.struct_op_results[0].place_id == 1 && bufs.workspace.input.struct_ops[1].id_a == 1);
+    require_ok(bufs.workspace.input.machines[1].result_place_id == 2 && bufs.workspace.input.machines[1].result_structural_type == 1);
+    require_ok(bufs.workspace.input.block_ext_count == 1 && bufs.workspace.input.block_exts[0].block_slot == 1 && bufs.workspace.input.block_exts[0].term_source_place == 3);
+    program.blocks[1].term_val_a = read;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.blocks[1].term_val_a = zero;
+    program.machines[1].return_type = |typed_table|::TYPE_UNIT;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_zeroed_record_place(
     bufs: @mutable CanonicalPsiartTestBufs
 )

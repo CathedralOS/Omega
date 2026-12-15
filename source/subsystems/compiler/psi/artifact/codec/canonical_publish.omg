@@ -2709,6 +2709,85 @@ public machine push_parameter_place(
     }
 }
 
+// The result named by the contract is distinct from the source place
+// on each return edge and from the fresh place created in each caller.
+public machine push_result_place(
+    input: @mutable CanonicalPublishInput
+) -> u64 {
+    let place: u64 = input.structural_place_count;
+    transition place < input.structural_places.length {
+        false -> 0,
+        true -> {
+            input.structural_places[place] = PublishedStructuralPlace {
+                place_id: place + 1,
+                kind: |places|::StructuralPlaceWire { tag: |places|::PLACE_RESULT, .. }
+            };
+            input.structural_place_count = place + 1;
+            place + 1
+        }
+    }
+}
+
+public machine push_structural_return(
+    input: @mutable CanonicalPublishInput,
+    block_slot_index: u64,
+    edge: u64,
+    place: u64
+) -> bool {
+    let at: u64 = input.block_ext_count;
+    transition {
+        block_slot_index >= |scalar|::MAX_BLOCKS || place == 0 || edge == 0 || at >= input.block_exts.length -> false,
+        _ -> {
+            input.block_exts[at] = PublishedBlockExt {
+                block_slot: block_slot_index as u32,
+                term_kind: |twire|::TAG_RETURN_STRUCTURAL,
+                term_edge_id: edge,
+                term_source_place: place,
+                ..
+            };
+            input.block_ext_count = at + 1;
+            true
+        }
+    }
+}
+
+public machine push_structural_call(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    storage: u64,
+    callee: u64,
+    first_scalar: u64,
+    first_struct: u64
+) -> u64 {
+    let slot: u64 = storage -| 1;
+    let item: u64 = input.op_count;
+    let count: u64 = input.struct_arg_count -| first_struct;
+    let scalars: u64 = input.arg_count -| first_scalar;
+    transition {
+        storage == 0 || slot >= input.structural_type_count || slot >= input.structural_types.length -> 0,
+        input.structural_types[slot].id != storage -> 0,
+        producer == 0 || callee == 0 || item >= input.ops.length -> 0,
+        input.arg_count < first_scalar || input.arg_count > input.args.length -> 0,
+        input.struct_arg_count < first_struct || first_struct > CANONICAL_MAX_STRUCT_ARGS || count > 16 -> 0,
+        _ -> {
+            let tag: u8 = match scalars == 0 {
+                true -> |sop_enc|::OP_CALL_STRUCTURAL,
+                false -> |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS
+            };
+            let multiplicity: u8 = input.structural_types[slot].multiplicity;
+            let place: u64 = push_structural_home(input, producer, storage, multiplicity, tag, callee, first_struct as u32, count as u32);
+            transition place == 0 {
+                true -> 0,
+                false -> {
+                    input.ops[item].argument_start = first_scalar;
+                    input.ops[item].argument_count = scalars;
+                    place
+                }
+            }
+        }
+    }
+}
+
 // Elements already occupy the ordered struct_ids slice. Return the place
 // separately so a structural result never consumes a scalar value identity.
 public machine push_fixed_scalar_array(

@@ -239,24 +239,30 @@ public machine finish(
     }
 }
 
+public data Emitted [copy] {
+    ok: bool;
+    place: u64;
+}
+
 public machine direct(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     slot: u64,
     op: u64,
     result: |scalar|::ScalarValue,
+    storage_id: u64,
     values: @[u64],
     carriers: @[|scalar|::ScalarType],
     places: @[|projection|::Place],
     input: @mutable |codec|::CanonicalPublishInput
-) -> bool
+) -> Emitted
     requires slot < program.insts.length
 {
     let inst: |ir|::LoweredInst = program.insts[slot];
     let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
     transition {
-        inst.selection != 0 || id == 0 || id >(program.machine_count as u64) || id > program.machines.length -> false,
-        inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> false,
+        inst.selection != 0 || id == 0 || id >(program.machine_count as u64) || id > program.machines.length -> Emitted { .. },
+        inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> Emitted { .. },
         _ -> {
             let callee: |ir|::LoweredMachine = program.machines[id - 1];
             let start: u64 = input.arg_count;
@@ -268,10 +274,19 @@ public machine direct(
                 first_struct: input.struct_arg_count,
                 ..
             };
-            inst.imm_u64 == (callee.param_count as u64) && |scalar|::same_type(
-                result.scalar_type,
-                |storage|::scalar_type_for_type_id(typed, callee.return_type)
-            ) && append(typed, program, values, carriers, places, input, rows, 0) && finish(input, rows, start, op, id, result)
+            let valid: bool = match storage_id != 0 {
+                true -> inst.type_id == callee.return_type,
+                false -> |scalar|::same_type(result.scalar_type, |storage|::scalar_type_for_type_id(typed, callee.return_type))
+            };
+            transition {
+                !valid || inst.imm_u64 != (callee.param_count as u64) -> Emitted { .. },
+                !append(typed, program, values, carriers, places, input, rows, 0) -> Emitted { .. },
+                storage_id == 0 -> Emitted { ok: finish(input, rows, start, op, id, result), .. },
+                _ -> {
+                    let place: u64 = |codec|::push_structural_call(input, op, storage_id, id, start, rows.first_struct);
+                    Emitted { ok: place != 0, place: place }
+                }
+            }
         }
     }
 }
