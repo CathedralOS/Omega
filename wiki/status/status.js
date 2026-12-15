@@ -69,6 +69,12 @@
       ? Object.entries(data.inventory.groups).map(([k, v]) => `${v} ${k}`).join(" · ")
       : "";
 
+    const benchTargets = (data._benchmarksIndex && Array.isArray(data._benchmarksIndex.targets))
+      ? data._benchmarksIndex.targets.filter((t) => Array.isArray(t.machines) && t.machines.length > 0)
+      : [];
+    const benchMachines = benchTargets.reduce((acc, t) => acc + t.machines.length, 0);
+    const hasBenchmarks = Boolean(data.benchmarks) || benchMachines > 0;
+
     document.getElementById("kpiStrip").innerHTML = [
       {
         label: "Samples in repository",
@@ -87,8 +93,10 @@
       },
       {
         label: "Release benchmarks",
-        value: data.benchmarks ? "Published" : "Pending",
-        sub: data.benchmarks ? "Release profile · runtime inputs" : "Gated on release-profile runtime run",
+        value: hasBenchmarks ? "Published" : "Pending",
+        sub: benchMachines > 0
+          ? `${benchMachines} machines across ${benchTargets.length} targets`
+          : (data.benchmarks ? "Release profile · runtime inputs" : "Gated on release-profile runtime run"),
       },
     ]
       .map(
@@ -500,7 +508,20 @@
 
     // Section 4: Benchmarks
     const benchEl = document.getElementById("benchmarksBody");
-    if (!data.benchmarks) {
+    if (benchMachines > 0) {
+      const targetLines = benchTargets
+        .map((t) => {
+          const labels = t.machines.map((m) => esc(m.label || m.id)).join(", ");
+          return `<li><code class="mono">${esc(t.id)}</code> — ${labels}</li>`;
+        })
+        .join("");
+      benchEl.innerHTML = `<p class="subcopy">
+        <strong>Published across ${benchMachines} host machine${benchMachines === 1 ? "" : "s"} (${benchTargets.length} targets).</strong>
+        Full runtime-input workloads with verified checksum parity against <code>clang -O2</code> and <code>rustc -O</code> are published on the
+        <a href="../benchmarks/">Benchmarks dashboard →</a>.
+      </p>
+      <ul class="subcopy" style="margin-top:0.6rem;padding-left:1.2rem;">${targetLines}</ul>`;
+    } else if (!data.benchmarks) {
       benchEl.innerHTML = `<p class="subcopy">
         <strong>Pending release-profile runtime-input run.</strong>
         Performance claims are intentionally withheld until a release-profile compiler runs the runtime-input
@@ -529,9 +550,13 @@
     fetch("orthogonal.json")
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
+    fetch("../benchmarks/data/index.json")
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
   ])
-    .then(([statusData, orthoData]) => {
+    .then(([statusData, orthoData, benchIndex]) => {
       statusData._orthogonal = orthoData;
+      statusData._benchmarksIndex = benchIndex;
       render(statusData);
     })
     .catch((err) => {
