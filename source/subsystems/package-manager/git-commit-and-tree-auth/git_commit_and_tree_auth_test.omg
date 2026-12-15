@@ -409,4 +409,26 @@ public machine test_tree_insertion_fast_paths_and_two_phase_auth()
     let plan_root: |auth|::DirectoryAuthSummary = |auth|::authenticate_directory_plan(2u64, false, false, true, 128u64);
     assert_eq(plan_root.err, |auth|::DIR_ERR_ROOT_DIGEST_MISMATCH);
     assert_eq(plan_root.children_verified_before_parent, 2u64);
+
+    // Oversized raw_payload_len (> 80) fails closed instead of silently clamping to 80.
+    let sha1_lower: [u8; 64] = fill_hex64(97u8, 40u64);
+    let valid_sha1_payload: [u8; 80] = make_commit_payload(true, 98u8, 40u64, true);
+    let oversized_hdr: |auth|::CommitHeaderResult = |auth|::validate_commit_payload_header(
+        @sha1_lower,
+        40u64,
+        false,
+        @sha1_lower,
+        0u64,
+        @valid_sha1_payload,
+        81u64
+    );
+    assert_eq(oversized_hdr.err, |auth|::COMMIT_ERR_INVALID_TREE_OID);
+
+    // Unsorted/corrupt DirectoryTable cannot bypass duplicate detection via fast_append or resolve parents.
+    mutable unsorted_dir: |auth|::DirectoryTable = |auth|::empty_directory_table();
+    unsorted_dir.slots[0u64] = |auth|::DirectorySlot { key: 20u64, is_tree: true };
+    unsorted_dir.slots[1u64] = |auth|::DirectorySlot { key: 10u64, is_tree: true };
+    unsorted_dir.len = 2u64;
+    assert_eq(|auth|::insert_directory_entry(unsorted_dir, 20u64, false).err, |auth|::INSERT_ERR_DUPLICATE_ENTRY);
+    assert_eq(|auth|::resolve_parent_directory(unsorted_dir, 10u64).err, |auth|::INSERT_ERR_MISSING_PARENT_TREE);
 }

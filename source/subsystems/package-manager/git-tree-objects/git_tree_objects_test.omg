@@ -230,6 +230,26 @@ public machine test_member_projection_uses_partition_point_and_prefix_break()
     let two_repo: [|gp|::GitEntryRow; 16] = [e0, e4, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
     let two_z: |pr|::ProjectionResult = |pr|::project_member_subtree(@two_repo, 2u64, prefix_z, 16u64, 4u64);
     assert_true(two_z.err == |gp|::GIT_OK && two_z.projected_count == 1u64 && two_z.entries_scanned == 1u64);
+
+    // Negative twins: count > 16, unsorted/duplicate entries, unknown entry kind, and invalid symlink link length.
+    assert_true(|pr|::project_member_subtree(@repo, 17u64, prefix_m, 16u64, 4u64).err == |gp|::ERR_TOO_MANY_FILES);
+    let unsorted_repo: [|gp|::GitEntryRow; 16] = [e4, e0, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
+    assert_true(|pr|::project_member_subtree(@unsorted_repo, 2u64, prefix_z, 16u64, 4u64).err == |gp|::ERR_DUPLICATE_PATH);
+    mutable bad_kind_row: |gp|::GitEntryRow = e2;
+    bad_kind_row.kind = 99u64;
+    let bad_kind_repo: [|gp|::GitEntryRow; 16] = [bad_kind_row, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
+    assert_true(|pr|::project_member_subtree(@bad_kind_repo, 1u64, prefix_m, 16u64, 4u64).err == |gp|::ERR_UNSUPPORTED_ENTRY);
+
+    assert_true(|gp|::ingest_git_tree_entries(@repo, 17u64, 16u64, 1000u64, 4u64, true).err == |gp|::ERR_TOO_MANY_FILES);
+    assert_true(|gp|::ingest_git_tree_entries(@bad_kind_repo, 1u64, 16u64, 1000u64, 4u64, true).err == |gp|::ERR_UNSUPPORTED_ENTRY);
+    let dup_ingest_rows: [|gp|::GitEntryRow; 16] = [e0, e2, e0, z, z, z, z, z, z, z, z, z, z, z, z, z];
+    assert_true(|gp|::ingest_git_tree_entries(@dup_ingest_rows, 3u64, 16u64, 1000u64, 4u64, true).err == |gp|::ERR_DUPLICATE_PATH);
+
+    let bad_link_empty: |gp|::GitPath32 = gpath(0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u64);
+    let bad_link_over: |gp|::GitPath32 = gpath(97u8, 47u8, 98u8, 0u8, 0u8, 0u8, 0u8, 0u8, 33u64);
+    let ok_target: |gp|::GitPath32 = gpath(97u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u64);
+    assert_true(|gp|::validate_git_symlink_target(bad_link_empty, ok_target) == |gp|::ERR_EMPTY_OR_EDGE_SLASH);
+    assert_true(|gp|::validate_git_symlink_target(bad_link_over, ok_target) == |gp|::ERR_EMPTY_OR_EDGE_SLASH);
 }
 
 machine fill_unique_paths_loop(

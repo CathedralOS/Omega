@@ -338,16 +338,6 @@ machine eq_exact_80_64_loop(
     }
 }
 
-machine cap_u64(
-    value: u64,
-    limit: u64
-) -> u64 {
-    transition (value > limit) {
-        true -> limit,
-        false -> value
-    }
-}
-
 machine check_reported_tree_alg(
     has_reported_tree: bool,
     reported_tree: @[u8; 64],
@@ -397,7 +387,6 @@ public machine validate_commit_payload_header(
     payload: @[u8; 80],
     raw_payload_len: u64
 ) -> CommitHeaderResult {
-    let payload_len: u64 = cap_u64(raw_payload_len, 80u64);
     let alg: u64 = classify_oid64(commit_oid, commit_len);
     transition (alg == ALG_INVALID) {
         true -> CommitHeaderResult {
@@ -407,66 +396,78 @@ public machine validate_commit_payload_header(
                 tree_oid_len: 0u64
             },
         false -> {
-            let reported_check_err: u64 = check_reported_tree_alg(has_reported_tree, reported_tree, reported_tree_len, alg);
-            transition (reported_check_err != AUTH_OK) {
+            transition (raw_payload_len > 80u64) {
                 true -> CommitHeaderResult {
-                        err: reported_check_err,
+                        err: COMMIT_ERR_INVALID_TREE_OID,
                         algorithm: alg,
                         tree_oid_start: 0u64,
                         tree_oid_len: 0u64
                     },
                 false -> {
-                    let first_line_len: u64 = find_newline_loop(payload, payload_len, 0u64);
-                    transition (first_line_len >= 5u64 && has_tree_prefix(payload, first_line_len)) {
-                        false -> CommitHeaderResult {
-                                err: COMMIT_ERR_MISSING_TREE_PREFIX,
+                    let reported_check_err: u64 = check_reported_tree_alg(has_reported_tree, reported_tree, reported_tree_len, alg);
+                    transition (reported_check_err != AUTH_OK) {
+                        true -> CommitHeaderResult {
+                                err: reported_check_err,
                                 algorithm: alg,
                                 tree_oid_start: 0u64,
                                 tree_oid_len: 0u64
                             },
-                        true -> {
-                            let oid_start: u64 = 5u64;
-                            let oid_len: u64 = first_line_len - 5u64;
-                            let tree_alg: u64 = classify_oid80(payload, oid_start, oid_len);
-                            transition (tree_alg == ALG_INVALID) {
-                                true -> CommitHeaderResult {
-                                        err: COMMIT_ERR_INVALID_TREE_OID,
+                        false -> {
+                            let first_line_len: u64 = find_newline_loop(payload, raw_payload_len, 0u64);
+                            transition (first_line_len >= 5u64 && has_tree_prefix(payload, first_line_len)) {
+                                false -> CommitHeaderResult {
+                                        err: COMMIT_ERR_MISSING_TREE_PREFIX,
                                         algorithm: alg,
                                         tree_oid_start: 0u64,
                                         tree_oid_len: 0u64
                                     },
-                                false -> {
-                                    transition (tree_alg != alg) {
+                                true -> {
+                                    let oid_start: u64 = 5u64;
+                                    let oid_len: u64 = first_line_len - 5u64;
+                                    let tree_alg: u64 = classify_oid80(payload, oid_start, oid_len);
+                                    transition (tree_alg == ALG_INVALID) {
                                         true ->
                                             CommitHeaderResult {
-                                                err: COMMIT_ERR_TREE_ALG_MISMATCH,
+                                                err: COMMIT_ERR_INVALID_TREE_OID,
                                                 algorithm: alg,
                                                 tree_oid_start: 0u64,
                                                 tree_oid_len: 0u64
                                             },
                                         false -> {
-                                            let matches_reported: bool = check_matches_reported_tree(
-                                                has_reported_tree,
-                                                payload,
-                                                oid_start,
-                                                oid_len,
-                                                reported_tree,
-                                                reported_tree_len
-                                            );
-                                            transition (matches_reported) {
-                                                true -> CommitHeaderResult {
-                                                        err: AUTH_OK,
-                                                        algorithm: alg,
-                                                        tree_oid_start: oid_start,
-                                                        tree_oid_len: oid_len
-                                                    },
-                                                false ->
+                                            transition (tree_alg != alg) {
+                                                true ->
                                                     CommitHeaderResult {
-                                                        err: COMMIT_ERR_REPORTED_TREE_MISMATCH,
+                                                        err: COMMIT_ERR_TREE_ALG_MISMATCH,
                                                         algorithm: alg,
                                                         tree_oid_start: 0u64,
                                                         tree_oid_len: 0u64
+                                                    },
+                                                false -> {
+                                                    let matches_reported: bool = check_matches_reported_tree(
+                                                        has_reported_tree,
+                                                        payload,
+                                                        oid_start,
+                                                        oid_len,
+                                                        reported_tree,
+                                                        reported_tree_len
+                                                    );
+                                                    transition (matches_reported) {
+                                                        true ->
+                                                            CommitHeaderResult {
+                                                                err: AUTH_OK,
+                                                                algorithm: alg,
+                                                                tree_oid_start: oid_start,
+                                                                tree_oid_len: oid_len
+                                                            },
+                                                        false ->
+                                                            CommitHeaderResult {
+                                                                err: COMMIT_ERR_REPORTED_TREE_MISMATCH,
+                                                                algorithm: alg,
+                                                                tree_oid_start: 0u64,
+                                                                tree_oid_len: 0u64
+                                                            }
                                                     }
+                                                }
                                             }
                                         }
                                     }
@@ -596,6 +597,46 @@ machine shift_right_loop(
     }
 }
 
+machine directory_slots_valid_step(
+    slots: @[DirectorySlot; 8],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= 8u64
+    requires idx >= 1u64
+    requires idx <= 8u64
+    terminates by 8u64 - idx
+{
+    transition idx < len && idx < 8u64 {
+        false -> true,
+        true -> {
+            transition slots[idx - 1u64].key < slots[idx].key {
+                false -> false,
+                true -> directory_slots_valid_step(slots, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine directory_table_valid_sorted(
+    table: @DirectoryTable
+) -> bool {
+    transition table.len > 8u64 {
+        true -> false,
+        false -> {
+            transition table.len == 0u64 {
+                true -> true,
+                false -> {
+                    transition table.slots[0u64].key == 0u64 {
+                        true -> false,
+                        false -> directory_slots_valid_step(@table.slots, table.len, 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine table_can_fast_append(
     table: @DirectoryTable,
     key: u64
@@ -658,50 +699,59 @@ public machine insert_directory_entry(
                         found_index: 0u64
                     },
                 false -> {
-                    let can_fast_append: bool = table_can_fast_append(@table, key);
-                    transition (can_fast_append) {
-                        true -> {
-                            mutable next_slots: [DirectorySlot; 8] = table.slots;
-                            let idx: u64 = table.len & 7u64;
-                            next_slots[idx] = DirectorySlot { key: key, is_tree: is_tree };
-                            let updated: DirectoryTable = DirectoryTable {
-                                slots: next_slots,
-                                len: table.len + 1u64,
-                                fast_append_hits: inc_counter(table.fast_append_hits),
-                                fast_parent_hits: table.fast_parent_hits,
-                                binary_search_hits: table.binary_search_hits
-                            };
-                            InsertOutcome { err: AUTH_OK, table: updated, found_index: idx }
-                        },
+                    transition (!directory_table_valid_sorted(@table)) {
+                        true -> InsertOutcome {
+                                err: INSERT_ERR_DUPLICATE_ENTRY,
+                                table: table,
+                                found_index: 0u64
+                            },
                         false -> {
-                            let pos: u64 = lower_bound_loop(@table.slots, key, 0u64, table.len);
-                            let is_dup: bool = slot_matches_key(@table.slots, table.len, pos, key);
-                            transition (is_dup) {
-                                true ->
-                                    InsertOutcome {
-                                        err: INSERT_ERR_DUPLICATE_ENTRY,
-                                        table: DirectoryTable {
-                                            slots: table.slots,
-                                            len: table.len,
-                                            fast_append_hits: table.fast_append_hits,
-                                            fast_parent_hits: table.fast_parent_hits,
-                                            binary_search_hits: inc_counter(table.binary_search_hits)
-                                        },
-                                        found_index: pos
-                                    },
-                                false -> {
+                            let can_fast_append: bool = table_can_fast_append(@table, key);
+                            transition (can_fast_append) {
+                                true -> {
                                     mutable next_slots: [DirectorySlot; 8] = table.slots;
-                                    shift_right_loop(@mutable next_slots, pos, table.len);
-                                    let clamped_pos: u64 = pos & 7u64;
-                                    next_slots[clamped_pos] = DirectorySlot { key: key, is_tree: is_tree };
+                                    let idx: u64 = table.len & 7u64;
+                                    next_slots[idx] = DirectorySlot { key: key, is_tree: is_tree };
                                     let updated: DirectoryTable = DirectoryTable {
                                         slots: next_slots,
                                         len: table.len + 1u64,
-                                        fast_append_hits: table.fast_append_hits,
+                                        fast_append_hits: inc_counter(table.fast_append_hits),
                                         fast_parent_hits: table.fast_parent_hits,
-                                        binary_search_hits: inc_counter(table.binary_search_hits)
+                                        binary_search_hits: table.binary_search_hits
                                     };
-                                    InsertOutcome { err: AUTH_OK, table: updated, found_index: clamped_pos }
+                                    InsertOutcome { err: AUTH_OK, table: updated, found_index: idx }
+                                },
+                                false -> {
+                                    let pos: u64 = lower_bound_loop(@table.slots, key, 0u64, table.len);
+                                    let is_dup: bool = slot_matches_key(@table.slots, table.len, pos, key);
+                                    transition (is_dup) {
+                                        true ->
+                                            InsertOutcome {
+                                                err: INSERT_ERR_DUPLICATE_ENTRY,
+                                                table: DirectoryTable {
+                                                    slots: table.slots,
+                                                    len: table.len,
+                                                    fast_append_hits: table.fast_append_hits,
+                                                    fast_parent_hits: table.fast_parent_hits,
+                                                    binary_search_hits: inc_counter(table.binary_search_hits)
+                                                },
+                                                found_index: pos
+                                            },
+                                        false -> {
+                                            mutable next_slots: [DirectorySlot; 8] = table.slots;
+                                            shift_right_loop(@mutable next_slots, pos, table.len);
+                                            let clamped_pos: u64 = pos & 7u64;
+                                            next_slots[clamped_pos] = DirectorySlot { key: key, is_tree: is_tree };
+                                            let updated: DirectoryTable = DirectoryTable {
+                                                slots: next_slots,
+                                                len: table.len + 1u64,
+                                                fast_append_hits: table.fast_append_hits,
+                                                fast_parent_hits: table.fast_parent_hits,
+                                                binary_search_hits: inc_counter(table.binary_search_hits)
+                                            };
+                                            InsertOutcome { err: AUTH_OK, table: updated, found_index: clamped_pos }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -726,50 +776,59 @@ public machine resolve_parent_directory(
                 found_index: 0u64
             },
         false -> {
-            let hit_last: bool = table_last_matches(@table, parent_key);
-            transition (hit_last && table.len > 0u64) {
-                true -> {
-                    let last_idx: u64 = table.len - 1u64;
-                    let updated: DirectoryTable = DirectoryTable {
-                        slots: table.slots,
-                        len: table.len,
-                        fast_append_hits: table.fast_append_hits,
-                        fast_parent_hits: inc_counter(table.fast_parent_hits),
-                        binary_search_hits: table.binary_search_hits
-                    };
-                    transition (table.slots[last_idx].is_tree) {
-                        true -> InsertOutcome { err: AUTH_OK, table: updated, found_index: last_idx },
-                        false -> InsertOutcome {
-                                err: INSERT_ERR_TRAVERSES_BLOB,
-                                table: updated,
-                                found_index: last_idx
-                            }
-                    }
-                },
+            transition (!directory_table_valid_sorted(@table)) {
+                true -> InsertOutcome {
+                        err: INSERT_ERR_MISSING_PARENT_TREE,
+                        table: table,
+                        found_index: 0u64
+                    },
                 false -> {
-                    let pos: u64 = lower_bound_loop(@table.slots, parent_key, 0u64, table.len);
-                    let updated: DirectoryTable = DirectoryTable {
-                        slots: table.slots,
-                        len: table.len,
-                        fast_append_hits: table.fast_append_hits,
-                        fast_parent_hits: table.fast_parent_hits,
-                        binary_search_hits: inc_counter(table.binary_search_hits)
-                    };
-                    let found: bool = slot_matches_key(@table.slots, table.len, pos, parent_key);
-                    transition (found && pos < 8u64) {
-                        false -> InsertOutcome {
-                                err: INSERT_ERR_MISSING_PARENT_TREE,
-                                table: updated,
-                                found_index: 0u64
-                            },
+                    let hit_last: bool = table_last_matches(@table, parent_key);
+                    transition (hit_last && table.len > 0u64) {
                         true -> {
-                            transition (table.slots[pos].is_tree) {
-                                true -> InsertOutcome { err: AUTH_OK, table: updated, found_index: pos },
+                            let last_idx: u64 = table.len - 1u64;
+                            let updated: DirectoryTable = DirectoryTable {
+                                slots: table.slots,
+                                len: table.len,
+                                fast_append_hits: table.fast_append_hits,
+                                fast_parent_hits: inc_counter(table.fast_parent_hits),
+                                binary_search_hits: table.binary_search_hits
+                            };
+                            transition (table.slots[last_idx].is_tree) {
+                                true -> InsertOutcome { err: AUTH_OK, table: updated, found_index: last_idx },
                                 false -> InsertOutcome {
                                         err: INSERT_ERR_TRAVERSES_BLOB,
                                         table: updated,
-                                        found_index: pos
+                                        found_index: last_idx
                                     }
+                            }
+                        },
+                        false -> {
+                            let pos: u64 = lower_bound_loop(@table.slots, parent_key, 0u64, table.len);
+                            let updated: DirectoryTable = DirectoryTable {
+                                slots: table.slots,
+                                len: table.len,
+                                fast_append_hits: table.fast_append_hits,
+                                fast_parent_hits: table.fast_parent_hits,
+                                binary_search_hits: inc_counter(table.binary_search_hits)
+                            };
+                            let found: bool = slot_matches_key(@table.slots, table.len, pos, parent_key);
+                            transition (found && pos < 8u64) {
+                                false -> InsertOutcome {
+                                        err: INSERT_ERR_MISSING_PARENT_TREE,
+                                        table: updated,
+                                        found_index: 0u64
+                                    },
+                                true -> {
+                                    transition (table.slots[pos].is_tree) {
+                                        true -> InsertOutcome { err: AUTH_OK, table: updated, found_index: pos },
+                                        false -> InsertOutcome {
+                                                err: INSERT_ERR_TRAVERSES_BLOB,
+                                                table: updated,
+                                                found_index: pos
+                                            }
+                                    }
+                                }
                             }
                         }
                     }
