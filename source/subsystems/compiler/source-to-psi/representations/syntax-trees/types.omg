@@ -38,10 +38,13 @@ public data TypeReferenceNode [copy] {
 // Nodes and path components accumulate across all declarations in a file.
 // A single name may occupy several slots even when it has only one node.
 public const TYPE_REFERENCE_CAPACITY: u64 = 512u64;
+// A slice or borrow adds a node without consuming another name.
+// Keep the identifier and parameter pages at their independent limit.
+public const TYPE_NODE_CAPACITY: u64 = 768u64;
 
 public data TypeReferenceTable {
     generated_names: |ids|::IdentifierTextArena;
-    nodes: [TypeReferenceNode; TYPE_REFERENCE_CAPACITY];
+    nodes: [TypeReferenceNode; TYPE_NODE_CAPACITY];
     count: u64;
     names: [|ids|::Identifier; TYPE_REFERENCE_CAPACITY];
     used: u64;
