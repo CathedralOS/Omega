@@ -70,6 +70,29 @@ machine count_distinct_u64_step(
     }
 }
 
+machine u64_non_decreasing_step(
+    rows: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    transition rows.length <= 1u64 {
+        true -> true,
+        false -> {
+            transition idx >= rows.length - 1u64 {
+                true -> true,
+                false -> {
+                    transition rows[idx] <= rows[idx + 1u64] {
+                        true -> u64_non_decreasing_step(rows, idx + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine scan_sorted_alts_step(
     values: @[AltValueRow],
     idx: u64,
@@ -88,9 +111,14 @@ machine scan_sorted_alts_step(
                     transition idx == 0u64 {
                         true -> scan_sorted_alts_step(values, 1u64, 1u64),
                         false -> {
-                            transition values[idx].value_id == values[idx - 1u64].value_id {
-                                true -> scan_sorted_alts_step(values, idx + 1u64, distinct),
-                                false -> scan_sorted_alts_step(values, idx + 1u64, distinct + 1u64)
+                            transition values[idx].value_id < values[idx - 1u64].value_id {
+                                true -> 0u64,
+                                false -> {
+                                    transition values[idx].value_id == values[idx - 1u64].value_id {
+                                        true -> scan_sorted_alts_step(values, idx + 1u64, distinct),
+                                        false -> scan_sorted_alts_step(values, idx + 1u64, distinct + 1u64)
+                                    }
+                                }
                             }
                         }
                     }
@@ -108,36 +136,36 @@ public machine select_goal_alternative(
     sorted_values: @[AltValueRow],
     selected_idx: u64
 ) -> SelectAltResult {
-    transition has_saved && saved_key == key {
-        true -> {
-            transition selected_idx < sorted_values.length {
-                true -> SelectAltResult {
-                        status: SEL_OK_CACHED,
-                        distinct_count: sorted_values.length,
-                        chosen_value: sorted_values[selected_idx].value_id
-                    },
-                false -> SelectAltResult {
-                        status: SEL_ERR_INVALID_VALUES,
-                        distinct_count: 0u64,
-                        chosen_value: 0u64
-                    }
-            }
-        },
+    transition sorted_values.length == 0u64 {
+        true -> SelectAltResult {
+                status: SEL_ERR_INVALID_VALUES,
+                distinct_count: 0u64,
+                chosen_value: 0u64
+            },
         false -> {
-            transition sorted_values.length == 0u64 {
+            let distinct: u64 = scan_sorted_alts_step(sorted_values, 0u64, 0u64);
+            transition distinct == 0u64 {
                 true -> SelectAltResult {
                         status: SEL_ERR_INVALID_VALUES,
                         distinct_count: 0u64,
                         chosen_value: 0u64
                     },
                 false -> {
-                    let distinct: u64 = scan_sorted_alts_step(sorted_values, 0u64, 0u64);
-                    transition distinct == 0u64 {
-                        true -> SelectAltResult {
-                                status: SEL_ERR_INVALID_VALUES,
-                                distinct_count: 0u64,
-                                chosen_value: 0u64
-                            },
+                    transition has_saved && saved_key == key {
+                        true -> {
+                            transition selected_idx < sorted_values.length {
+                                true -> SelectAltResult {
+                                        status: SEL_OK_CACHED,
+                                        distinct_count: distinct,
+                                        chosen_value: sorted_values[selected_idx].value_id
+                                    },
+                                false -> SelectAltResult {
+                                        status: SEL_ERR_INVALID_VALUES,
+                                        distinct_count: 0u64,
+                                        chosen_value: 0u64
+                                    }
+                            }
+                        },
                         false -> {
                             transition distinct == 1u64 {
                                 true -> SelectAltResult {
@@ -183,16 +211,21 @@ public machine combine_observed_goals(
     approx: u8,
     sorted_goals: @[u64]
 ) -> CombinedGoalResult {
-    transition sorted_goals.length <= 1u64 {
-        true -> CombinedGoalResult { kind: GOAL_SINGLE, distinct_count: sorted_goals.length },
+    transition approx > APPROX_NECESSARY || !u64_non_decreasing_step(sorted_goals, 0u64) {
+        true -> CombinedGoalResult { kind: GOAL_FALSEHOOD, distinct_count: 0u64 },
         false -> {
-            let distinct: u64 = count_distinct_u64_step(sorted_goals, 0u64, 0u64);
-            transition distinct <= 1u64 {
-                true -> CombinedGoalResult { kind: GOAL_SINGLE, distinct_count: distinct },
+            transition sorted_goals.length <= 1u64 {
+                true -> CombinedGoalResult { kind: GOAL_SINGLE, distinct_count: sorted_goals.length },
                 false -> {
-                    transition approx == APPROX_SUFFICIENT {
-                        true -> CombinedGoalResult { kind: GOAL_CONJUNCTION, distinct_count: distinct },
-                        false -> CombinedGoalResult { kind: GOAL_DISJUNCTION, distinct_count: distinct }
+                    let distinct: u64 = count_distinct_u64_step(sorted_goals, 0u64, 0u64);
+                    transition distinct <= 1u64 {
+                        true -> CombinedGoalResult { kind: GOAL_SINGLE, distinct_count: distinct },
+                        false -> {
+                            transition approx == APPROX_SUFFICIENT {
+                                true -> CombinedGoalResult { kind: GOAL_CONJUNCTION, distinct_count: distinct },
+                                false -> CombinedGoalResult { kind: GOAL_DISJUNCTION, distinct_count: distinct }
+                            }
+                        }
                     }
                 }
             }
@@ -224,9 +257,9 @@ machine combine_conjunction_step(
         false -> {
             let p: u8 = parts[idx];
             transition p {
-                1u8 -> CombinedGoalResult { kind: GOAL_FALSEHOOD, distinct_count: 0u64 },
                 0u8 -> combine_conjunction_step(parts, idx + 1u64, atoms),
-                _ -> combine_conjunction_step(parts, idx + 1u64, atoms + 1u64)
+                2u8 -> combine_conjunction_step(parts, idx + 1u64, atoms + 1u64),
+                _ -> CombinedGoalResult { kind: GOAL_FALSEHOOD, distinct_count: 0u64 }
             }
         }
     }

@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -398,6 +397,40 @@ public machine test_invalid_assignment_runs()
     assigned[0u64] = last;
     assigned[0u64].location.len = 5u64;
     assert_true(invalid(|ot|::retain_changed_assignments(@slots[..], @mutable assigned[..1u64])));
+
+    // Unsorted slots must fail closed without mutating assigned.
+    let bad_slots: [|ot|::KeyedUpdateRow; 2] = [last, first];
+    mutable preserved: [|ot|::KeyedUpdateRow; 2] = [first, last];
+    assert_true(invalid(|ot|::retain_changed_assignments(@bad_slots[..], @mutable preserved[..])));
+    assert_true(preserved[0u64].value_tag == 1u64 && preserved[1u64].value_tag == 2u64);
+
+    // Late invalid entry in assigned must fail closed without mutating prefix.
+    mutable late_bad: [|ot|::KeyedUpdateRow; 2] = [first, last];
+    late_bad[1u64].location.root = 0u64;
+    assert_true(invalid(|ot|::retain_changed_assignments(@slots[..], @mutable late_bad[..])));
+    assert_true(late_bad[0u64].value_tag == 1u64 && late_bad[1u64].location.root == 0u64);
+
+    // Unsorted existing tracker entries must fail closed with InvalidLocation.
+    mutable unsorted_entries: [|ot|::WriteDestination; 3];
+    unsorted_entries[0u64] = |ot|::WriteDestination {
+        location: |ot|::loc_whole(2u64),
+        strong: true,
+        parameter: 0u64
+    };
+    unsorted_entries[1u64] = |ot|::WriteDestination {
+        location: |ot|::loc_whole(1u64),
+        strong: true,
+        parameter: 0u64
+    };
+    let out_unsorted: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert(@mutable unsorted_entries[..], 2u64, |ot|::loc_whole(1u64), true, 0u64);
+    assert_true(out_unsorted.status == |ot|::InsertStatus::InvalidLocation && out_unsorted.count == 2u64);
+
+    // Unsorted or invalid locations in compact_sorted_locations_in_place must fail closed to 0 without mutating.
+    mutable unsorted_locs: [|ot|::Location4; 2] = [|ot|::loc_whole(2u64), |ot|::loc_whole(1u64)];
+    assert_true(|ot|::compact_sorted_locations_in_place(@mutable unsorted_locs[..], 2u64) == 0u64);
+    assert_true(unsorted_locs[0u64].root == 2u64 && unsorted_locs[1u64].root == 1u64);
+    mutable invalid_single: [|ot|::Location4; 1] = [|ot|::loc_whole(0u64)];
+    assert_true(|ot|::compact_sorted_locations_in_place(@mutable invalid_single[..], 1u64) == 0u64);
 
     machine invalid(
         batch: |ot|::UpdateBatch
