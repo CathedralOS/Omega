@@ -29,6 +29,19 @@ that has identical bits. Check equality, both directions of order and the
 nonnegative case. Include an unsigned operand above the signed maximum.
 Use actual runtime operands to exercise native comparison instructions.
 
+When Linux Arm64 emulation is available, run the emitted executable with
+`timeout 4 qemu-aarch64 <path> < /dev/null`. Report emulation separately
+from hardware execution. Invert one branch to check that the program
+actually traps. Compare trap outcomes by meaning since exit codes differ.
+
+The generic checked Psi publication error can hide several independent
+filters. Start with a mutable `126i8` and change just the assignment or
+comparison. Check `+| 2i8` and `*| 2i8` against `127i8`, `& 3i8` against
+`2i8`, `^ 1i8` and exact `+ 1i8` against `127i8`, then compare the
+unchanged value with unsuffixed `126`. Check the Rust outcomes together.
+Inspect `supported_integer_operation`, `supported_comparison` and the
+lowered proof of exact bounds independently before changing publication.
+
 ## Scope and evidence
 
 Manifest census at `5fe68380737`. Recount candidates with
