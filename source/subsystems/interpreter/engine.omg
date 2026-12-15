@@ -2346,6 +2346,19 @@ machine exec_op_payload(
     }
 }
 
+// A view count must be a u64 even when another scalar has the same low word.
+machine view_count(
+    vm: @|st|::InterpreterState,
+    operand_id: u64
+) -> |st|::ScalarLookupResult {
+    let operand: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, operand_id);
+    let value: |vals|::ScalarVal = operand.val;
+    match operand.found && value.tag == |vals|::VAL_INT && value.sign == |places|::INT_WIRE_UNSIGNED && value.width_bits == 64u16 && value.hi == 0u64 {
+        true -> operand,
+        false -> |st|::ScalarLookupResult { found: false, val: |vals|::zero_val() }
+    }
+}
+
 machine exec_subslice_op(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -2368,9 +2381,9 @@ machine exec_subslice_op(
         true -> |wire|::read_id(r, semantic),
         false -> |wire|::ReadU64Result { status: en_id.status, value: 0u64 }
     };
-    let st_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, st_id.value);
-    let en_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, en_id.value);
-    let len_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, len_id.value);
+    let st_v: |st|::ScalarLookupResult = view_count(vm, st_id.value);
+    let en_v: |st|::ScalarLookupResult = view_count(vm, en_id.value);
+    let len_v: |st|::ScalarLookupResult = view_count(vm, len_id.value);
     transition len_id.status == |codec|::CODEC_OK && st_v.found && en_v.found && len_v.found && has_pres && len_v.val.lo == sa.binding.len {
         false -> yield_op(RunEvent::Malformed { code: 72u8 }),
         true ->
@@ -3325,8 +3338,8 @@ machine exec_elem_view_read(
                 true -> eval_structural_path(r, semantic, stypes, vm, source_read.binding.type_id)
             }
     };
-    let idx_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, idx_id.value);
-    let len_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, len_id.value);
+    let idx_val: |st|::ScalarLookupResult = view_count(vm, idx_id.value);
+    let len_val: |st|::ScalarLookupResult = view_count(vm, len_id.value);
     transition inner_path.status == |codec|::CODEC_OK && idx_val.found && len_val.found && has_sres && len_val.val.lo == source_read.binding.len
             && source_read.binding.offset <= |elem_views|::U64_MAX_EV - source_read.binding.len {
         false -> yield_op(RunEvent::Malformed { code: 195u8 }),
@@ -3412,9 +3425,9 @@ machine exec_elem_view_write(
         true -> |wire|::read_id(r, semantic),
         false -> |wire|::ReadU64Result { status: val_id.status, value: 0u64 }
     };
-    let idx_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, idx_id.value);
+    let idx_val: |st|::ScalarLookupResult = view_count(vm, idx_id.value);
     let write_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, val_id.value);
-    let len_val: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, len_id.value);
+    let len_val: |st|::ScalarLookupResult = view_count(vm, len_id.value);
     transition len_id.status == |codec|::CODEC_OK && idx_val.found && write_val.found && len_val.found && len_val.val.lo == dest_arg.binding.len
             && dest_arg.binding.offset <= |elem_views|::U64_MAX_EV - dest_arg.binding.len {
         false -> yield_op(RunEvent::Malformed { code: 199u8 }),
@@ -3477,7 +3490,7 @@ machine exec_elem_view_fixed_array(
         true -> |wire|::read_u64(r, semantic),
         false -> |wire|::ReadU64Result { status: len_id.status, value: 0u64 }
     };
-    let len_lookup: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, len_id.value);
+    let len_lookup: |st|::ScalarLookupResult = view_count(vm, len_id.value);
     transition extent_val.status == |codec|::CODEC_OK && len_lookup.found && has_pres && len_lookup.val.lo == source_arg.binding.len && len_lookup.val.lo == extent_val.value {
         false -> yield_op(RunEvent::Malformed { code: 203u8 }),
         true -> {
@@ -4172,8 +4185,8 @@ machine exec_establish_elem_view(
                         true -> |wire|::read_id(r, semantic),
                         false -> |wire|::ReadU64Result { status: st_id.status, value: 0u64 }
                     };
-                    let st_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, st_id.value);
-                    let en_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, en_id.value);
+                    let st_v: |st|::ScalarLookupResult = view_count(vm, st_id.value);
+                    let en_v: |st|::ScalarLookupResult = view_count(vm, en_id.value);
                     transition en_id.status == |codec|::CODEC_OK && st_v.found && en_v.found && st_v.val.lo <= en_v.val.lo {
                         false -> yield_op(RunEvent::Malformed { code: 142u8 }),
                         true -> {
@@ -4196,7 +4209,7 @@ machine exec_establish_elem_view(
                 },
                 2u8 -> {
                     let len_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
-                    let len_v: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, len_id.value);
+                    let len_v: |st|::ScalarLookupResult = view_count(vm, len_id.value);
                     transition len_id.status == |codec|::CODEC_OK && len_v.found {
                         false -> yield_op(RunEvent::Malformed { code: 144u8 }),
                         true -> {
