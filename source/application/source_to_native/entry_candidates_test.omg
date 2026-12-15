@@ -1,3 +1,4 @@
+use entry_methods.omg as methods;
 use entry_policy.omg as receiver;
 use entry_identity.omg as identity;
 use {compiler_source_to_psi}/source-syntax/entry_storage.omg as storage_parent;
@@ -83,6 +84,19 @@ public machine physical_and_cli_slots(
     ) in |vocabulary|::Binding::Bound);
     require_true(surface.import_count == 0 && storage.storage_page.source_id == 40 && storage.storage_page.generation == 6);
     x64_policy(@storage.names.calling);
+    require_true(storage.names.methods.count == 2);
+    method(
+        @storage.names.methods.items[0],
+        "targets::linux_x86_64::LinuxX86_64PhysicalEntry",
+        "4beaf99a6299257bcf77b86d91fffc953619b04d9fd57a78081e4e8f6a99c4e8",
+        "d535beb699e056a57a2ba532386a949201f56f555428547c65ba3133e24ed0f5"
+    );
+    method(
+        @storage.names.methods.items[1],
+        "ProgramStorageEntry",
+        "7251bfde9145a59cda67765383177089b955aba0d577b03b3ac41b0e1022a84e",
+        "f7ae185feaa5d3b1b899ea781d858bf88f19ed81b1dbcb35a65be65dbf4a1f2f"
+    );
     check_names(
         @storage.names,
         37,
@@ -145,6 +159,19 @@ public machine physical_and_cli_slots(
         @mutable storage.names
     ) in |vocabulary|::Binding::Bound);
     x64_policy(@storage.names.calling);
+    require_true(storage.names.methods.count == 2);
+    method(
+        @storage.names.methods.items[0],
+        "targets::linux_x86_64::LinuxX86_64PhysicalEntry",
+        "4beaf99a6299257bcf77b86d91fffc953619b04d9fd57a78081e4e8f6a99c4e8",
+        "d535beb699e056a57a2ba532386a949201f56f555428547c65ba3133e24ed0f5"
+    );
+    method(
+        @storage.names.methods.items[1],
+        "targets::linux_x86_64::LinuxX86_64CliEntry",
+        "b359b0405ec25e77d6104ed9aa83dd2a28357a123655574be2a0439bb533667c",
+        "5da8fe8155b668145b0cbfe89568442fb0d1e4457b18d6574739768532514237"
+    );
     check_names(
         @storage.names,
         37,
@@ -240,6 +267,19 @@ public machine typed_parent_requirements(
         @mutable storage.names
     );
     arm_policy(@storage.names.calling);
+    require_true(storage.names.methods.count == 2);
+    method(
+        @storage.names.methods.items[0],
+        "targets::linux_arm64::LinuxArm64PhysicalEntry",
+        "b42750de18bfdf3393ef539365083d61f736c3fbab8160e3236af9fb1c307c22",
+        "ebebdfe3e8ebc7b520ca6e1ad6eb337b0dd99b43e6cfc50d38b118a99af18d02"
+    );
+    method(
+        @storage.names.methods.items[1],
+        "ProgramStorageEntry",
+        "7251bfde9145a59cda67765383177089b955aba0d577b03b3ac41b0e1022a84e",
+        "f7ae185feaa5d3b1b899ea781d858bf88f19ed81b1dbcb35a65be65dbf4a1f2f"
+    );
     check_names(
         @storage.names,
         81,
@@ -268,6 +308,19 @@ public machine typed_parent_requirements(
         @mutable storage.names
     );
     arm_policy(@storage.names.calling);
+    require_true(storage.names.methods.count == 2);
+    method(
+        @storage.names.methods.items[0],
+        "targets::linux_arm64::LinuxArm64PhysicalEntry",
+        "b42750de18bfdf3393ef539365083d61f736c3fbab8160e3236af9fb1c307c22",
+        "ebebdfe3e8ebc7b520ca6e1ad6eb337b0dd99b43e6cfc50d38b118a99af18d02"
+    );
+    method(
+        @storage.names.methods.items[1],
+        "targets::linux_arm64::LinuxArm64CliEntry",
+        "30ee38eeb4f41c8eae301c9ad4e1b8ea1e45692befb9acfb089b1cbe1bc0e78a",
+        "5da8fe8155b668145b0cbfe89568442fb0d1e4457b18d6574739768532514237"
+    );
     check_names(
         @storage.names,
         81,
@@ -289,6 +342,22 @@ public machine typed_parent_requirements(
     let outer: u32 = parameter(@surface.types.pool, arguments.machine_type, |typed|::TYPE_UNIT);
     let inner: u32 = shared_slice_element(@surface.types.pool, outer);
     require_true(shared_slice_element(@surface.types.pool, inner) == |typed|::TYPE_U8);
+
+    // The authored CLI parameter must agree with the Stage 03 type.
+    surface.requirements[1].machine_type = physical.machine_type;
+    |methods|::collect(
+        |embedded|::installed_source(|selection|::CONTRACT_LINUX_ARM64 as u64),
+        |targets|::entry_slot_boundary_schema(cli),
+        3,
+        @storage.workspace.page.roots,
+        @storage.workspace.symbols,
+        @surface,
+        "",
+        @storage.storage_page,
+        @mutable storage.names.methods
+    );
+    require_true(storage.names.methods.count == 0);
+    surface.requirements[1] = arguments;
 
     // The independent satisfies clause does not select a policy.
     // Two identical named declarations must also refuse.
@@ -345,6 +414,7 @@ machine refused(
         @mutable storage.names
     ) in |vocabulary|::Binding::Refused);
     require_true(|receiver|::text(@storage.names.calling.argument).length == 0 && |receiver|::text(@storage.names.calling.application).length == 0);
+    require_true(storage.names.methods.count == 0);
     require_true(storage.names.generation == 0 && storage.names.exact.length == 0 && storage.names.declaration.length == 0 && storage.names.application.length == 0);
     require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
     require_true(surface.policy in |calling|::Policy::Absent);
@@ -512,4 +582,24 @@ machine digest_matches(
     let hash: |blake3|::Hash = |blake3|::hash(payload);
     let hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@hash);
     require_true(|targets|::bytes_eq(@hex.bytes[..], expected))
+}
+
+// Each pair comes from a Rust --emit-psi service method. Hash the
+// complete callable text separately from the stored declaration digest.
+machine method(
+    value: @|methods|::Method,
+    owner: @[u8],
+    requirement: @[u8],
+    declaration: @[u8]
+)
+    crashes? Trap
+{
+    require_true(|targets|::bytes_eq(|receiver|::text(@value.owner), owner));
+    require_true(|targets|::bytes_eq(|receiver|::text(@value.name), "enter"));
+    let hash: |blake3|::Hash = |blake3|::hash(|receiver|::text(@value.requirement));
+    let hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@hash);
+    require_true(|targets|::bytes_eq(@hex.bytes[..], requirement));
+    let declared: |blake3|::Hash = |blake3|::Hash { bytes: value.declared_type_signature };
+    let signature: |blake3|::HexDigest = |blake3|::hash_to_hex(@declared);
+    require_true(|targets|::bytes_eq(@signature.bytes[..], declaration))
 }

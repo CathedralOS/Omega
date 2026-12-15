@@ -123,23 +123,23 @@ machine project_named(
             }
         }
     }
+}
 
-    machine module_end(
-        path: @[u8],
-        end: u64
-    ) -> u64
-        requires end <= path.length
-        terminates by end
-    {
-        transition {
-            end < 2 -> 0,
-            path[end - 1] == 58 && path[end - 2] == 58 -> end,
-            _ -> module_end(path, end - 1)
-        }
+public machine module_end(
+    path: @[u8],
+    end: u64
+) -> u64
+    requires end <= path.length
+    terminates by end
+{
+    transition {
+        end < 2 -> 0,
+        path[end - 1] == 58 && path[end - 2] == 58 -> end,
+        _ -> module_end(path, end - 1)
     }
 }
 
-machine start(
+public machine start(
     value: @mutable Text,
     prefix: @[u8]
 ) {
@@ -147,14 +147,14 @@ machine start(
     append(value, prefix)
 }
 
-machine append(
+public machine append(
     value: @mutable Text,
     bytes: @[u8]
 ) {
     |enc|::append(@mutable value.bytes[..], @mutable value.writer, bytes)
 }
 
-machine atom(
+public machine atom(
     value: @mutable Text,
     tag: @[u8],
     bytes: @[u8]
@@ -162,7 +162,7 @@ machine atom(
     |enc|::atom(@mutable value.bytes[..], @mutable value.writer, tag, bytes)
 }
 
-machine nominal(
+public machine nominal(
     value: @mutable Text,
     path: @[u8]
 ) {
