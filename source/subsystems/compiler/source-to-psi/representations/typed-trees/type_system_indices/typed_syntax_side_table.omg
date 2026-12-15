@@ -185,6 +185,9 @@ public data TypedSyntaxSideTable {
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
     numeric_policy_modules: [bool; MAX_TYPED_SYMBOLS];
+    // Indexed by the exact requirement symbol, including overloaded names.
+    // Only ordinary, normally returning boundary signatures can use this lane.
+    boundary_owner: [u32; MAX_TYPED_SYMBOLS];
     // A nonzero owner identifies a variant. Its payload symbols immediately
     // follow it in declaration order, including when labels repeat across cases.
     variant_owner: [u32; MAX_TYPED_SYMBOLS];
@@ -398,6 +401,25 @@ public machine is_numeric_type(
     type_id: u32
 ) -> bool {
     is_int_type(pool, type_id) || is_float_type(pool, type_id)
+}
+
+public machine boundary_signature(
+    typed: @TypedSyntaxSideTable,
+    symbol: u32
+) -> u32 {
+    let id: u64 = symbol as u64;
+    transition {
+        id == 0 || id > MAX_TYPED_SYMBOLS -> TYPE_NONE,
+        typed.boundary_owner[id - 1] == 0 || (typed.boundary_owner[id - 1] as u64) > MAX_TYPED_SYMBOLS -> TYPE_NONE,
+        _ -> {
+            let signature: u32 = typed.sym_types[id - 1];
+            let output: u32 = type_data_c(@typed.pool, signature);
+            transition type_kind(@typed.pool, signature) == TY_KIND_MACHINE && output != TYPE_NONE && output != TYPE_NEVER {
+                true -> signature,
+                false -> TYPE_NONE
+            }
+        }
+    }
 }
 
 public machine types_compatible(
@@ -682,6 +704,7 @@ public machine init_typed_side_table(
     // Each page uses zero for absent IDs, unset flags and empty predicates.
     // Domain indices and fact operands are written only for the current spans.
     typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.domain_predicates = zero_value::<[DomainPredicate; MAX_TYPED_SYMBOLS]>();
