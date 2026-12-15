@@ -3244,11 +3244,6 @@ fn constructed_type_arguments_keep_their_supplying_binders_open() {
     }
 }
 
-/// `Index<Count + 1>` copied into `indexed` specialized at a value of
-/// `Count`, whose literal carries the parameter's type. At `3u8` the argument
-/// settles to `4`; at `255u8` it has no `u8` value, so the application is
-/// refused rather than settled at `256`. A `u128` value past every host
-/// `i128` stays exact, and an unbound `Count` leaves the argument as written.
 #[test]
 fn static_parameter_lookup_preserves_binding_order_and_generation() {
     use super::substitution::{ParameterBindings, substitute_values};
@@ -3303,6 +3298,103 @@ fn static_parameter_lookup_preserves_binding_order_and_generation() {
     ));
 }
 
+#[test]
+fn aggregate_substitution_preserves_the_original_until_every_element_resolves() {
+    use super::substitution::substituted_const_aggregate;
+    use crate::source_state::expression::{TableStructLiteral, TableStructLiteralField};
+    use typed_trees::static_operand_binding::{Operand, Value};
+
+    let mut program = TypedTrees::default();
+    let binding = |slot, spelling, flag: bool| {
+        let parameter = SymbolHandle::from_parts(slot, 1);
+        Operand {
+            parameter,
+            argument: argument(parameter, spelling),
+            identity: super::Identity::Scalar(flag.to_string()),
+            value: StaticMachineBindingValue::Const(TypeReferenceHandle::invalid()),
+            closed_value: Some(Value::Boolean(flag)),
+        }
+    };
+    let operands = [binding(10, "Enabled", true), binding(20, "Visible", false)];
+    let enabled = name(&mut program, operands[0].parameter, "Enabled");
+    let visible = name(&mut program, operands[1].parameter, "Visible");
+    let fields = program.expression_table.insert_struct_fields([
+        TableStructLiteralField {
+            name: Identifier::generated("enabled"),
+            value: enabled,
+            ..Default::default()
+        },
+        TableStructLiteralField {
+            name: Identifier::generated("visible"),
+            value: visible,
+            ..Default::default()
+        },
+    ]);
+    let record = program
+        .expression_table
+        .insert(ExpressionNode::StructLiteral(TableStructLiteral {
+            fields,
+            ..Default::default()
+        }));
+    let elements = program
+        .expression_table
+        .insert_expression_handles([enabled, visible]);
+    let array = program
+        .expression_table
+        .insert(ExpressionNode::ArrayLiteral(elements));
+
+    for aggregate in [record, array] {
+        assert!(
+            substituted_const_aggregate(&mut program, aggregate, &operands[..1])
+                .unwrap()
+                .is_none()
+        );
+        let folded = substituted_const_aggregate(&mut program, aggregate, &operands)
+            .unwrap()
+            .unwrap();
+        let table = &program.expression_table;
+        let values = match table.expression(folded) {
+            ExpressionNode::StructLiteral(literal) if aggregate == record => {
+                let fields = table.struct_fields(literal.fields);
+                assert_eq!(fields[0].name.as_str(), "enabled");
+                assert_eq!(fields[1].name.as_str(), "visible");
+                [fields[0].value, fields[1].value]
+            }
+            ExpressionNode::ArrayLiteral(span) if aggregate == array => {
+                table.expression_handles(*span).try_into().unwrap()
+            }
+            _ => panic!("folding changed the aggregate kind"),
+        };
+        assert!(matches!(
+            table.expression(values[0]),
+            ExpressionNode::Boolean(true)
+        ));
+        assert!(matches!(
+            table.expression(values[1]),
+            ExpressionNode::Boolean(false)
+        ));
+        assert!(
+            substituted_const_aggregate(&mut program, folded, &operands)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(
+        program.expression_table.struct_fields(fields)[0].value,
+        enabled
+    );
+    assert_eq!(
+        program.expression_table.struct_fields(fields)[1].value,
+        visible
+    );
+    assert_eq!(
+        program.expression_table.expression_handles(elements),
+        [enabled, visible]
+    );
+}
+
+/// `Index<Count + 1>` settles to `4` at `3u8` and overflows at `255u8`.
+/// A wide `u128` stays exact and an unbound `Count` leaves the argument open.
 #[test]
 fn a_substituted_const_expression_is_exact_in_its_parameter_type() {
     use crate::source_state::expression::{BinaryOperator, TableBinaryExpression};

@@ -550,6 +550,14 @@ impl ExpressionTable {
         *self.expression_handles.get(expressions.handle_at(offset))
     }
 
+    pub fn struct_field_at_offset(
+        &self,
+        fields: HandleSpan<TableStructLiteralField>,
+        offset: u32,
+    ) -> &TableStructLiteralField {
+        self.struct_fields.get(fields.handle_at(offset))
+    }
+
     pub fn expression_mut(&mut self, handle: ExpressionHandle) -> &mut ExpressionNode {
         &mut self
             .expressions

@@ -596,7 +596,7 @@ fn substituted_const_element(
     program: &mut TypedTrees,
     expression: ExpressionHandle,
     operands: &[Operand],
-) -> Served<Option<(ExpressionHandle, bool)>> {
+) -> Served<Option<ExpressionHandle>> {
     if !program.expression_table.expression_is_valid(expression) {
         return Ok(None);
     }
@@ -606,27 +606,27 @@ fn substituted_const_element(
             ExpressionNode::Integer(existing) if existing == &integer
         );
         if already_same {
-            return Ok(Some((expression, false)));
+            return Ok(Some(expression));
         }
         let inserted = program
             .expression_table
             .insert(ExpressionNode::Integer(integer));
-        return Ok(Some((inserted, true)));
+        return Ok(Some(inserted));
     }
     if let Some(flag) = substituted_const_bool(program, expression, operands) {
         if matches!(
             program.expression_table.expression(expression),
             ExpressionNode::Boolean(_)
         ) {
-            return Ok(Some((expression, false)));
+            return Ok(Some(expression));
         }
         let inserted = program
             .expression_table
             .insert(ExpressionNode::Boolean(flag));
-        return Ok(Some((inserted, true)));
+        return Ok(Some(inserted));
     }
     if let Some(nested) = substituted_const_aggregate(program, expression, operands)? {
-        return Ok(Some((nested, true)));
+        return Ok(Some(nested));
     }
     if let ExpressionNode::Name(path) = program.expression_table.expression(expression)
         && path.symbol.is_valid()
@@ -638,11 +638,10 @@ fn substituted_const_element(
             .find(|operand| operand.parameter == path.symbol)
             .and_then(|operand| operand.closed_value.as_ref())
         {
-            let inserted = value.materialize_inserted(program)?;
-            return Ok(Some((inserted, true)));
+            return value.materialize_inserted(program).map(Some);
         }
         if program.const_declaration_by_symbol(path.symbol).is_some() {
-            return Ok(Some((expression, false)));
+            return Ok(Some(expression));
         }
     }
     Ok(None)
@@ -669,25 +668,29 @@ pub(super) fn substituted_const_aggregate(
         ExpressionNode::ArrayLiteral(elements) => AggregateKind::Array(*elements),
         _ => return Ok(None),
     };
+    // Substitution can append nested literals to the same arenas. Keep only
+    // handles across calls and copy the source span on the first change.
     match kind {
         AggregateKind::Struct(fields_span) => {
-            if fields_span.is_empty() {
-                return Ok(None);
-            }
-            let mut fields = program.expression_table.struct_fields(fields_span).to_vec();
-            let mut changed = false;
-            for field in &mut fields {
-                let Some((value, field_changed)) =
-                    substituted_const_element(program, field.value, operands)?
-                else {
+            let mut fields = None;
+            for offset in 0..fields_span.count() {
+                let original = program
+                    .expression_table
+                    .struct_field_at_offset(fields_span, offset)
+                    .value;
+                let Some(value) = substituted_const_element(program, original, operands)? else {
                     return Ok(None);
                 };
-                changed |= field_changed;
-                field.value = value;
+                if value != original {
+                    let updated = fields.get_or_insert_with(|| {
+                        program.expression_table.struct_fields(fields_span).to_vec()
+                    });
+                    updated[offset as usize].value = value;
+                }
             }
-            if !changed {
+            let Some(fields) = fields else {
                 return Ok(None);
-            }
+            };
             let ExpressionNode::StructLiteral(literal) =
                 program.expression_table.expression(expression)
             else {
@@ -702,26 +705,27 @@ pub(super) fn substituted_const_aggregate(
             ))
         }
         AggregateKind::Array(elements) => {
-            if elements.is_empty() {
-                return Ok(None);
-            }
-            let mut folded_elements = program
-                .expression_table
-                .expression_handles(elements)
-                .to_vec();
-            let mut changed = false;
-            for element in &mut folded_elements {
-                let Some((value, element_changed)) =
-                    substituted_const_element(program, *element, operands)?
-                else {
+            let mut folded_elements = None;
+            for offset in 0..elements.count() {
+                let original = program
+                    .expression_table
+                    .expression_handle_at_offset(elements, offset);
+                let Some(value) = substituted_const_element(program, original, operands)? else {
                     return Ok(None);
                 };
-                changed |= element_changed;
-                *element = value;
+                if value != original {
+                    let updated = folded_elements.get_or_insert_with(|| {
+                        program
+                            .expression_table
+                            .expression_handles(elements)
+                            .to_vec()
+                    });
+                    updated[offset as usize] = value;
+                }
             }
-            if !changed {
+            let Some(folded_elements) = folded_elements else {
                 return Ok(None);
-            }
+            };
             let span = program
                 .expression_table
                 .insert_expression_handles(folded_elements);
