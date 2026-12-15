@@ -27,6 +27,7 @@ public data Workspace {
 public data Outcome [copy] {
     case UnsupportedEntry;
     case PublicationFailed;
+    case MissingEntryContract;
     case EmissionFailed;
     case IdentityMismatch;
     case Ready(length: u64);
@@ -57,9 +58,14 @@ public machine emit_default_application(
             transition {
                 !published.ok || published.written == 0 || published.written > workspace.artifact.length -> Outcome::PublicationFailed,
                 portable -> {
-                    let policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+                    mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+                    policy.entry = |verify|::target_entry(|targets|::profile_target_name(slot.owner));
                     transition |verify|::verify_psiart_v4_module(@workspace.artifact[..published.written], @policy, @mutable workspace.verification) {
-                        |refusals|::ArtifactVerifyOutcome::Refused { .. } -> Outcome::PublicationFailed,
+                        |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
+                            match reason {
+                                |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot -> Outcome::MissingEntryContract,
+                                _ -> Outcome::PublicationFailed
+                            },
                         |refusals|::ArtifactVerifyOutcome::Verified { summary } -> {
                             transition summary.entry_machine_id == published.entry_machine_id && |closed|::digest32_eq(
                                     @summary.program_fingerprint,

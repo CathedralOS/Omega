@@ -463,6 +463,15 @@ public machine test_positive_psiart_v4_modules(
         }
     );
 
+    // The same verified bytes have a callable root but no target contract.
+    host_policy.entry = |verify|::target_entry("linux_x86_64");
+    let missing_contract: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
+        @buffers.artifact_bytes[..arith_len],
+        @host_policy,
+        @mutable buffers.workspace
+    );
+    require_true(outcome_refusal_code(missing_contract) == |refusals|::REFUSAL_ENTRY_ROOT);
+
     mutable contained_policy: |verify|::PsiVerifyPolicy = |verify|::default_contained_verify_policy();
     contained_policy.verify_expected_manifest = true;
     contained_policy.expected_manifest = arith_manifest;

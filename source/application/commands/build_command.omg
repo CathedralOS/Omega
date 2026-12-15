@@ -296,6 +296,11 @@ public machine plan_target(
                     @mutable project.image[..]
                 ) {
                 |executable|::Outcome::UnsupportedEntry -> failure("omega: unsupported program entry contract"),
+                |executable|::Outcome::MissingEntryContract -> {
+                    |err|::ErrorConsole::write("omega: target `");
+                    |err|::ErrorConsole::write(|targets|::profile_target_name(directory.target));
+                    failure("` has no unique checked entry contract")
+                },
                 |executable|::Outcome::PublicationFailed -> failure("omega: could not publish the selected program entry to checked Psi"),
                 |executable|::Outcome::EmissionFailed -> failure("omega: native emission failed for the selected program"),
                 |executable|::Outcome::IdentityMismatch -> failure("omega: native image does not match the published program"),

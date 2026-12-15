@@ -6,6 +6,8 @@
 // saved Psi artifact crossing a trust or foreign-package boundary.
 
 use {wire}/digest_encoder.omg;
+use {wire}/codec_bytes.omg;
+use {psi_artifact_wire}/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_codec}/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
 use {psi_artifact_codec}/inspection_records.omg;
@@ -31,11 +33,31 @@ public data PsiVerifyWorkspace {
     scalar_arguments: [u64; 1024];
 }
 
+// A callable root can be inspected without a target. Publishing an
+// application additionally requires its checked contract for that target.
+public data EntryRequirement [copy] {
+    case Optional;
+    case Machine;
+    case Target(name: [u8; 64], length: u64);
+}
+
+public machine target_entry(
+    target: @[u8]
+) -> EntryRequirement {
+    mutable name: [u8; 64];
+    let written: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(@mutable name[..], 0, target);
+    let length: u64 = match written.ok {
+        true -> written.next_pos,
+        false -> 0
+    };
+    EntryRequirement::Target { name: name, length: length }
+}
+
 public data PsiVerifyPolicy [copy] {
     limits: |closed_module|::PsiLoadLimits;
     require_published_v4: bool;
     require_portable_scope: bool;
-    require_entry_machine: bool;
+    entry: EntryRequirement;
     require_scalar_closure: bool;
     admission_mode: |refusals|::VerifyAdmissionMode;
     invocation_scope: |closed_module|::InvocationCodeScope;
@@ -50,7 +72,7 @@ public machine default_host_verify_policy(
         limits: |closed_module|::default_load_limits(),
         require_published_v4: true,
         require_portable_scope: true,
-        require_entry_machine: true,
+        entry: EntryRequirement::Machine,
         require_scalar_closure: true,
         admission_mode: |refusals|::VerifyAdmissionMode::Host,
         invocation_scope: |closed_module|::InvocationCodeScope { has_scope: false, owner_token: 0u64 },
@@ -66,7 +88,7 @@ public machine default_contained_verify_policy(
         limits: |closed_module|::default_load_limits(),
         require_published_v4: true,
         require_portable_scope: true,
-        require_entry_machine: true,
+        entry: EntryRequirement::Machine,
         require_scalar_closure: true,
         admission_mode: |refusals|::VerifyAdmissionMode::Contained,
         invocation_scope: |closed_module|::InvocationCodeScope { has_scope: false, owner_token: 0u64 },
@@ -334,7 +356,25 @@ machine verify_entry_and_bodies(
         |semantic_prefix|::CallableEntry::Machine { id } -> id,
         _ -> 0u64
     };
-    transition policy.require_entry_machine && entry_machine_id == 0u64 {
+    let valid_entry: bool = match policy.entry {
+        EntryRequirement::Optional -> true,
+        EntryRequirement::Machine -> entry_machine_id != 0,
+        EntryRequirement::Target { name, length } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let size: u64 = summary.sections.semantic_len;
+            match entry_machine_id != 0 && length > 0 && length <= name.length && start <= artifact_bytes.length && size <= artifact_bytes.length - start {
+                false -> false,
+                true ->
+                    |contracts|::entry_for_target(
+                        @artifact_bytes[start..start + size],
+                        @workspace.catalog_tables.program_entry_contracts[..],
+                        summary.counts.program_entry_contract_count,
+                        @name[..length]
+                    ) == entry_machine_id
+            }
+        }
+    };
+    transition !valid_entry {
         true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
         false -> {
             transition !policy.require_scalar_closure {
