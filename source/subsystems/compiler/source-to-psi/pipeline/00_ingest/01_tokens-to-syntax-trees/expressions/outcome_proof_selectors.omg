@@ -154,10 +154,13 @@ public machine bind(
     let selectors: |spans|::PageHandleSpan = frame.decomposition.proof_selectors;
     let first: u64 = selectors.start.arena_index as u64;
     let end: u64 = page.used.outcome_proof_selectors as u64;
+    // check_prior already proved the aliases distinct. Keep the field
+    // range fixed while new aliases hide bindings in the enclosing arm.
+    let field_end: u64 = pending.bound;
     transition {
         selectors.count == 0 -> true,
         first > 0 && first - 1 <= end && end <= page.outcome_proof_selectors.length && end - (first - 1) == selectors.count as u64 ->
-            bind_names(source, @page.outcome_proof_selectors[first - 1..end], pending, frame),
+            bind_names(source, @page.outcome_proof_selectors[first - 1..end], pending, frame, field_end),
         _ -> false
     }
 }
@@ -166,7 +169,8 @@ machine bind_names(
     source: @[u8],
     selectors: @[|flow|::TableOutcomeProofSelector],
     pending: @mutable |arms|::Pending,
-    frame: @mutable |arms|::Frame
+    frame: @mutable |arms|::Frame,
+    field_end: u64
 ) -> bool
     terminates by
     selectors.length
@@ -175,9 +179,9 @@ machine bind_names(
         true -> true,
         false -> {
             let name: |tokens|::TokenSpan = spelling_span(selectors[0].binding.source_span.span);
-            transition |fields|::bind_name(source, pending, frame, |spans|::PageHandle { .. }, 0, name) {
+            transition |fields|::bind_name(source, pending, frame, field_end, |spans|::PageHandle { .. }, 0, name) {
                 false -> false,
-                true -> bind_names(source, @selectors[1..], pending, frame)
+                true -> bind_names(source, @selectors[1..], pending, frame, field_end)
             }
         }
     }

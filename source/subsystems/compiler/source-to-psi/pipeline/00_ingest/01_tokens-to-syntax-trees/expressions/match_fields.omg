@@ -248,10 +248,12 @@ machine bind_field(
     transition action {
         |values|::MatchFieldAction::Bind { binding } -> {
             let span: |rel|::SyntaxSpan = binding.source_span.span;
+            let field_end: u64 = bindings.bound;
             span.end <= 4294967295 && span.start <= span.end && bind_name(
                 source,
                 bindings,
                 frame,
+                field_end,
                 saved,
                 member_id,
                 |tokens|::TokenSpan { start: span.start as u32, end: span.end as u32 }
@@ -334,10 +336,12 @@ public machine bind_component(
             bind_row_fields(source, pending, frame, saved, @table.match_fields[..], pattern.fields.start.arena_index as u64, pattern.fields.count as u64),
         binding <= table.spans.length -> {
             let name: |rel|::SyntaxSpan = table.spans[binding - 1].span;
+            let field_end: u64 = pending.bound;
             name.start <= name.end && name.end <= 4294967295 && bind_name(
                 source,
                 pending,
                 frame,
+                field_end,
                 saved,
                 0,
                 |tokens|::TokenSpan { start: name.start as u32, end: name.end as u32 }
@@ -353,19 +357,19 @@ public machine bind_name(
     source: @[u8],
     pending: @mutable |arms|::Pending,
     frame: @mutable |arms|::Frame,
+    field_end: u64,
     saved: |rel|::PageHandle,
     member_id: u32,
     name: |tokens|::TokenSpan
 ) -> bool {
-    let count: u64 = pending.bound;
     let base: u64 = frame.binding_base;
     let evidence: bool = saved.arena_index == 0 && member_id == 0;
     transition {
-        base > count || count > pending.bindings.length -> false,
+        base > field_end || field_end > pending.bound || pending.bound > pending.bindings.length -> false,
         // An enclosing binding may be shadowed. Only this arm can conflict.
-        base == count -> (evidence && base == 0) || |arms|::introduce(pending, name, saved, member_id),
+        base == field_end -> (evidence && base == 0) || |arms|::introduce(pending, name, saved, member_id),
         _ -> {
-            let start: u64 = pending.bindings.length - count;
+            let start: u64 = pending.bindings.length - field_end;
             let end: u64 = pending.bindings.length - base;
             transition start <= end && end <= pending.bindings.length {
                 false -> false,
