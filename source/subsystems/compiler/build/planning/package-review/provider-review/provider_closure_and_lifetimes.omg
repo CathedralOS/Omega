@@ -323,7 +323,30 @@ public machine verify_boundary_output_dependencies(
 ) -> bool
     requires output_dependencies.length <= structural_accesses_out.length
 {
-    verify_step(admitted_input_regions, output_dependencies, structural_accesses_out, 0u64)
+    match precheck_step(admitted_input_regions, output_dependencies, 0u64) {
+        false -> false,
+        true -> verify_step(admitted_input_regions, output_dependencies, structural_accesses_out, 0u64)
+    }
+
+    machine precheck_step(
+        admitted: @[u64],
+        dependencies: @[OutputDependencyRow],
+        dependency_index: u64
+    ) -> bool
+        requires dependency_index <= dependencies.length
+        terminates by dependencies.length - dependency_index
+    {
+        match dependency_index < dependencies.length {
+            false -> true,
+            true -> {
+                let row: OutputDependencyRow = dependencies[dependency_index];
+                match !contains_region_id(admitted, row.source_region_id, 0u64) || |ref_out|::structural_access_from_reference_access(row.reference_access) == |ref_out|::STRUCTURAL_ACCESS_INVALID {
+                    true -> false,
+                    false -> precheck_step(admitted, dependencies, dependency_index + 1u64)
+                }
+            }
+        }
+    }
 
     machine verify_step(
         admitted: @[u64],
@@ -413,7 +436,27 @@ public machine verify_all_local_arguments_retained(
     local_arguments: @[u64],
     sorted_retained_arguments: @[u64]
 ) -> bool {
-    check_argument(local_arguments, sorted_retained_arguments, 0u64)
+    match is_non_decreasing(sorted_retained_arguments, 0u64) {
+        false -> false,
+        true -> check_argument(local_arguments, sorted_retained_arguments, 0u64)
+    }
+
+    machine is_non_decreasing(
+        values: @[u64],
+        idx: u64
+    ) -> bool
+        requires idx <= values.length
+        terminates by values.length - idx
+    {
+        match values.length <= 1u64 || idx >= values.length - 1u64 {
+            true -> true,
+            false ->
+                match values[idx] <= values[idx + 1u64] {
+                    false -> false,
+                    true -> is_non_decreasing(values, idx + 1u64)
+                }
+        }
+    }
 
     machine binary_contains(
         sorted_table: @[u64],
@@ -482,38 +525,47 @@ public machine resolve_indexed_installation_reach(
     requirement_id: u64,
     target_context_id: u64
 ) -> IndexedReachLookupResult {
-    let exact_pos: u64 = find_exact(sorted_index, requirement_id, target_context_id, 0u64, sorted_index.length);
-    match exact_pos < sorted_index.length {
-        true ->
-            IndexedReachLookupResult {
-                found: true,
+    match is_strictly_sorted(sorted_index, 0u64) {
+        false -> IndexedReachLookupResult {
+                found: false,
                 used_target_independent_fallback: false,
-                upper_bound_reach_id: sorted_index[exact_pos].upper_bound_reach_id
+                upper_bound_reach_id: 0u64
             },
-        false ->
-            match target_context_id != 0u64 {
-                true -> {
-                    let fallback_pos: u64 = find_exact(sorted_index, requirement_id, 0u64, 0u64, sorted_index.length);
-                    match fallback_pos < sorted_index.length {
-                        true ->
-                            IndexedReachLookupResult {
-                                found: true,
-                                used_target_independent_fallback: true,
-                                upper_bound_reach_id: sorted_index[fallback_pos].upper_bound_reach_id
-                            },
+        true -> {
+            let exact_pos: u64 = find_exact(sorted_index, requirement_id, target_context_id, 0u64, sorted_index.length);
+            match exact_pos < sorted_index.length {
+                true ->
+                    IndexedReachLookupResult {
+                        found: true,
+                        used_target_independent_fallback: false,
+                        upper_bound_reach_id: sorted_index[exact_pos].upper_bound_reach_id
+                    },
+                false ->
+                    match target_context_id != 0u64 {
+                        true -> {
+                            let fallback_pos: u64 = find_exact(sorted_index, requirement_id, 0u64, 0u64, sorted_index.length);
+                            match fallback_pos < sorted_index.length {
+                                true ->
+                                    IndexedReachLookupResult {
+                                        found: true,
+                                        used_target_independent_fallback: true,
+                                        upper_bound_reach_id: sorted_index[fallback_pos].upper_bound_reach_id
+                                    },
+                                false -> IndexedReachLookupResult {
+                                        found: false,
+                                        used_target_independent_fallback: false,
+                                        upper_bound_reach_id: 0u64
+                                    }
+                            }
+                        },
                         false -> IndexedReachLookupResult {
                                 found: false,
                                 used_target_independent_fallback: false,
                                 upper_bound_reach_id: 0u64
                             }
                     }
-                },
-                false -> IndexedReachLookupResult {
-                        found: false,
-                        used_target_independent_fallback: false,
-                        upper_bound_reach_id: 0u64
-                    }
             }
+        }
     }
 
     machine row_less_than_key(
@@ -522,6 +574,25 @@ public machine resolve_indexed_installation_reach(
         ctx_id: u64
     ) -> bool {
         row.requirement_id < req_id || (row.requirement_id == req_id && row.target_context_id < ctx_id)
+    }
+
+    machine is_strictly_sorted(
+        rows: @[InstallationReachIndexRow],
+        idx: u64
+    ) -> bool
+        requires idx <= rows.length
+        terminates by rows.length - idx
+    {
+        match rows.length <= 1u64 || idx >= rows.length - 1u64 {
+            true -> true,
+            false -> {
+                let next_row: InstallationReachIndexRow = rows[idx + 1u64];
+                match row_less_than_key(rows[idx], next_row.requirement_id, next_row.target_context_id) {
+                    false -> false,
+                    true -> is_strictly_sorted(rows, idx + 1u64)
+                }
+            }
+        }
     }
 
     machine find_exact(

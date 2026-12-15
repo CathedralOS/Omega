@@ -90,7 +90,7 @@ machine required_allows_predicate_entry(
         true -> {
             let entry: CrashRouteEntry = required_routes[route_index];
             let matched: bool = entry.cause == supplied_entry.cause && (entry.guard_kind == CRASH_GUARD_TRUTH || (entry.guard_kind == CRASH_GUARD_PREDICATE
-                && entry.first_formal_position == supplied_entry.first_formal_position && entry.second_formal_position == supplied_entry.second_formal_position));
+                && entry.formal_positions_valid && entry.first_formal_position == supplied_entry.first_formal_position && entry.second_formal_position == supplied_entry.second_formal_position));
             match matched {
                 true -> true,
                 false -> required_allows_predicate_entry(required_routes, required_count, supplied_entry, route_index + 1u64)
