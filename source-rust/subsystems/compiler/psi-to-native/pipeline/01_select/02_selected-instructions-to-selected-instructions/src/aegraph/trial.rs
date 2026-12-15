@@ -63,6 +63,13 @@ impl GraphComparison {
         self.scope.publish();
     }
 
+    /// End this comparison before reusing discovery snapshots in another
+    /// private probe. No observations or intervention state carry over.
+    pub fn into_reuse(self) -> Option<GraphReuse> {
+        drop(self.scope);
+        Arc::into_inner(self.trial)?.reuse
+    }
+
     pub fn matches_plan(&self) -> bool {
         if let Some(cache) = &self.trial.reuse {
             cache.report();

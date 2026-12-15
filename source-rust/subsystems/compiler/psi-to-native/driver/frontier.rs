@@ -142,13 +142,25 @@ impl Probes {
     }
 }
 
+// Discovery ranks the widest site first, then copy reductions. Masks
+// instead use sorted keys. Equal totals can hide offsetting changes.
+// Stop on a joint win and never repeat mask zero.
+fn copy_fallback(sites: &[&str], widest: &str, rows: &[Measurement]) -> Option<usize> {
+    let [_, joint] = rows else { return None };
+    if sites.len() < 2 || occupied_winner(rows).mask != 0 {
+        return None;
+    }
+    let index = sites.binary_search(&widest).ok()?;
+    Some(joint.mask & !(1 << index))
+}
+
 pub(super) fn compare(
     keys: &str,
     probe: impl Fn() -> ResearchResult<(Compilation, u64)>,
 ) -> ResearchResult<(Option<GraphComparison>, Measurement)> {
     let tie = keys.strip_prefix("tie:");
     let probes = match keys {
-        "joint" | "local" | "homes" => Probes::Joint,
+        "joint" | "local" | "homes" | "adaptive" => Probes::Joint,
         "singles" | "occupied" => Probes::Singles,
         _ if tie.is_some() => Probes::Singles,
         _ => Probes::Exhaustive,
@@ -159,17 +171,19 @@ pub(super) fn compare(
     let mut discovered = Vec::new();
     let mut reference = None;
     let mut reuse = None;
-    let mut capture =
-        (keys == "homes").then(|| std::sync::Arc::new(allocation::HomeCapture::default()));
+    let capture = matches!(keys, "homes" | "adaptive")
+        .then(|| std::sync::Arc::new(allocation::HomeCapture::default()));
     let unavailable = || vec![Diagnostic::error("register placement probe unavailable")];
     if reuse_ordinary || keys == "screen" {
-        let screen =
-            selected_rewrites::GraphScreen::begin_with_capture(matches!(keys, "local" | "homes"))
-                .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "graph screen requires an available worker pool",
-                )]
-            })?;
+        let screen = selected_rewrites::GraphScreen::begin_with_capture(matches!(
+            keys,
+            "local" | "homes" | "adaptive"
+        ))
+        .ok_or_else(|| {
+            vec![Diagnostic::error(
+                "graph screen requires an available worker pool",
+            )]
+        })?;
         if let Some(state) = &capture {
             screen.attach(state.clone()).ok_or_else(unavailable)?;
         }
@@ -217,20 +231,23 @@ pub(super) fn compare(
         })
     };
     eprintln!("frontier sites {sites:?}");
-    for mask in probes.masks(sites.len()) {
-        let scope = begin(mask, reuse.take())?;
-        let homes = if let Some(state) = capture.take() {
-            let rows = std::sync::Arc::into_inner(state)
+    let homes = capture
+        .map(|state| {
+            std::sync::Arc::into_inner(state)
                 .and_then(allocation::HomeCapture::finish)
-                .ok_or_else(unavailable)?;
-            let homes = std::sync::Arc::new(rows);
-            scope.attach(homes.clone()).ok_or_else(unavailable)?;
-            Some(homes)
-        } else {
-            None
-        };
+                .map(std::sync::Arc::new)
+                .ok_or_else(unavailable)
+        })
+        .transpose()?;
+    let mut masks = probes.masks(sites.len());
+    let mut fallback = None;
+    while let Some(mask) = masks.next().or_else(|| fallback.take()) {
+        let scope = begin(mask, reuse.take())?;
+        if let Some(state) = &homes {
+            scope.attach(state.clone()).ok_or_else(unavailable)?;
+        }
         let ((image, _), occupied) = probe()?;
-        if let Some(homes) = homes {
+        if let Some(homes) = &homes {
             homes.report();
         }
         if !scope.matches_plan() {
@@ -246,6 +263,16 @@ pub(super) fn compare(
         }
         eprintln!("frontier measured {row:?}");
         rows.push(row);
+        if keys == "adaptive"
+            && let Some(next) = copy_fallback(&sites, &discovered[0], &rows)
+        {
+            fallback = Some(next);
+            reuse = Some(
+                scope
+                    .into_reuse()
+                    .ok_or_else(|| vec![Diagnostic::error("graph discovery cache unavailable")])?,
+            );
+        }
     }
     for row in &rows {
         if !rows.iter().any(|other| other.dominates(row)) {
@@ -254,7 +281,9 @@ pub(super) fn compare(
     }
     let selected = match tie {
         Some(request) => tied_image(&rows, request)?,
-        None if matches!(keys, "occupied" | "joint" | "local" | "homes") => occupied_winner(&rows),
+        None if matches!(keys, "occupied" | "joint" | "local" | "homes" | "adaptive") => {
+            occupied_winner(&rows)
+        }
         None => winner(&rows),
     };
     let scope = if reuse_ordinary && selected.mask == 0 {
@@ -268,6 +297,29 @@ pub(super) fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_excludes_the_widest_key_once_on_loss_or_tie() {
+        let sites = ["a", "b", "c"];
+        let mut rows = vec![measurement(0, 80, 100), measurement(7, 96, 100)];
+        for (widest, expected) in [("a", 6), ("b", 5), ("c", 3)] {
+            assert_eq!(copy_fallback(&sites, widest, &rows), Some(expected));
+        }
+        assert_eq!(copy_fallback(&["a"], "a", &rows), None);
+        rows[1] = measurement(7, 80, 100);
+        assert_eq!(copy_fallback(&sites, "b", &rows), Some(5));
+        let mut tied = rows.clone();
+        tied.push(measurement(5, 80, 100));
+        tied[2].occupied -= 8;
+        assert_eq!(occupied_winner(&tied).mask, 5);
+        rows[1].occupied -= 1;
+        assert_eq!(copy_fallback(&sites, "a", &rows), None);
+        rows[1].occupied += 2;
+        assert_eq!(copy_fallback(&sites, "c", &rows), Some(3));
+        rows.push(measurement(3, 79, 100));
+        assert_eq!(occupied_winner(&rows).mask, 3);
+        assert_eq!(copy_fallback(&sites, "c", &rows), None);
+    }
 
     #[test]
     fn joint_measures_only_the_complete_nonempty_veto() {

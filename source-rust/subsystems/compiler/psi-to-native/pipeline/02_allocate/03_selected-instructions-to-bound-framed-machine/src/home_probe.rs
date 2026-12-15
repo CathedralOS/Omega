@@ -1,4 +1,4 @@
-//! One private probe can reuse exact register placement attempts, including
+//! Private probes can reuse exact register placement attempts, including
 //! the ordered pressure report consumed by spill recovery. No allocation
 //! receipt or recovery decision crosses the boundary between passes.
 use crate::allocation::RegisterHomeError;
@@ -53,9 +53,9 @@ impl HomeProbe {
         eprintln!(
             "frontier homes retained={} assigned_hits={} pressure_hits={} recomputed={}",
             self.rows.len(),
-            self.assigned.load(Ordering::Relaxed),
-            self.pressure.load(Ordering::Relaxed),
-            self.computed.load(Ordering::Relaxed)
+            self.assigned.swap(0, Ordering::Relaxed),
+            self.pressure.swap(0, Ordering::Relaxed),
+            self.computed.swap(0, Ordering::Relaxed)
         );
     }
 }

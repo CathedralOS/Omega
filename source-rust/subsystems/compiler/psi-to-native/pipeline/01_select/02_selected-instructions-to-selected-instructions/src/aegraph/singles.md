@@ -236,9 +236,28 @@ recomputed candidate calls. These are graph invocations. One machine
 may have multiple calls. A reused invocation produces no new decision
 trace. All named vetoes still require exactly one observed outcome each.
 
-The cache is consumed by one probe. Allocation, encoding and image
+The local mode uses the cache for one probe. Allocation, encoding and image
 layout run normally, and publication recomputes all graph results
 without the cache. Compare local with joint in fresh output directories.
 Require equal site lists, both measured rows, the verified row and
 byte-identical published files. Counting avoided calls does not measure
 the cost of capturing, comparing and copying functions.
+
+## Retrying without the widest nomination
+
+`OMEGA_GRAPH_FRONTIER=adaptive` first measures the same combined veto as
+`homes`. If ordinary wins, including on a size tie, the
+probe drops the widest nomination and tries keeping the other inputs.
+Discovery identifies the widest site by rank. Its bit comes from the
+sorted keys, so it can occur anywhere in the mask. With one site there
+is no second candidate. A combined improvement also stops
+the search.
+
+At most two private candidates share the discovery graph and placement
+snapshots. Each has fresh intervention observations and counters. Both
+must observe every named outcome exactly once. The winner is rebuilt
+without snapshots. This heuristic can miss better subsets after a win or
+when a losing site belongs to the remaining copy nominations. Compare
+with `screen` in a fresh build directory by matching the measured rows
+for each mask, including digests. Apply the occupied-byte tiebreak to
+those rows separately because screen only ranks text and file sizes.

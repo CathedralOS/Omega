@@ -28,7 +28,7 @@ struct Snapshot {
     changed: bool,
 }
 
-/// One discovery pass, consumed by a single probe.
+/// One discovery pass shared by sequential private probes.
 #[derive(Debug, Default)]
 pub struct GraphReuse {
     rows: Vec<Snapshot>,
@@ -55,8 +55,8 @@ impl GraphReuse {
         eprintln!(
             "frontier local eligible={} reused={} recomputed={}",
             self.rows.len(),
-            self.reused.load(Ordering::Relaxed),
-            self.recomputed.load(Ordering::Relaxed)
+            self.reused.swap(0, Ordering::Relaxed),
+            self.recomputed.swap(0, Ordering::Relaxed)
         );
     }
 
@@ -208,7 +208,21 @@ mod tests {
                         |_| false
                     ));
                     assert!(!comparison.matches_plan());
-                    drop(comparison);
+                    let next = comparison.into_reuse().unwrap();
+                    let second = GraphComparison::begin_with_reuse(&[site], 0, Some(next)).unwrap();
+                    assert_eq!(
+                        optimize(
+                            &mut input.clone(),
+                            &environment,
+                            &keys,
+                            class,
+                            ranges,
+                            &model,
+                            |_| false
+                        ),
+                        eligible
+                    );
+                    drop(second);
                     assert!(!optimize(
                         &mut input.clone(),
                         &environment,
