@@ -1,0 +1,58 @@
+data Action<'rows> {
+    case Idle;
+    case Read(rows: @'rows[u8]);
+}
+
+data Command<'rows> {
+    case Execute(action: Action<'rows>);
+    case Exit;
+}
+data Parse<'rows> {
+    case Refused;
+    case Parsed(command: Command<'rows>);
+}
+
+machine parse<'rows>(
+    line: @[u8]
+) -> Parse<'rows> {
+    transition line.length {
+        0 -> Parse::Refused,
+        1 -> Parse::Parsed { command: Command::Exit },
+        _ -> Parse::Parsed { command: Command::Execute { action: Action::Idle } }
+    }
+}
+
+machine describe<'rows>(
+    result: Parse<'rows>
+) -> u64 {
+    transition result {
+        Parse::Refused -> 0,
+        Parse::Parsed { command } -> describe_command(command)
+    }
+    machine describe_command(
+        command: Command<'rows>
+    ) -> u64 {
+        transition command {
+            Command::Exit -> 1,
+            Command::Execute { action } ->
+                match action {
+                    Action::Idle -> 2,
+                    Action::Read { rows } -> rows.length
+                }
+        }
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    let refused: Parse = parse("");
+    let exit: Parse = parse("x");
+    let execution: Parse = parse("xyz");
+    transition describe(refused) == 0 && describe(exit) == 1 && describe(execution) == 2 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
