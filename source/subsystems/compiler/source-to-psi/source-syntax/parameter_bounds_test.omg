@@ -1,6 +1,7 @@
 use source_to_psi_envelope.omg as pipeline;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/relocation.omg as rel;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
@@ -115,7 +116,18 @@ machine identity(
             let id: u64 = carrier.arena_index as u64;
             check(id > 0 && id <= workspace.typed.static_types.length);
             workspace.typed.static_types[id - 1] = |types|::TYPE_U64;
+            let name: |rel|::PageHandle = |exprs|::insert(
+                @mutable workspace.parsed.roots.tables.expressions,
+                term.generation,
+                |rel|::SyntaxSourceSpan { .. },
+                |exprs|::ExpressionNode::Name { .. }
+            );
+            let head: u64 = name.arena_index as u64;
+            check(head > 0 && head <= workspace.resolved.expr_syms.length);
             let call: |exprs|::TableCallExpression = |exprs|::TableCallExpression {
+                callee: name,
+                target_is_static: true,
+                operational_acknowledgement: |semantics|::ack_default(),
                 arguments: arguments,
                 machine_arguments: |rel|::PageHandleSpan { start: carrier, count: 1 },
                 ..
@@ -124,7 +136,8 @@ machine identity(
             let core: u32 = workspace.resolved.first_fixed_core;
             let symbol: u32 = core +| (|builtin|::CORE_IDENTITY as u32);
             workspace.resolved.expr_syms[slot] = symbol;
-            workspace.typed.call_targets[slot] = match authenticated {
+            workspace.typed.call_targets[slot] = symbol;
+            workspace.resolved.expr_syms[head - 1] = match authenticated {
                 true -> symbol,
                 false -> core
             };

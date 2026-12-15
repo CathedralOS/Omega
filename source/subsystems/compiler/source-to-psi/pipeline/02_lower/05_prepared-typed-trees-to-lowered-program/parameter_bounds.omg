@@ -2,6 +2,7 @@
 // A fact outside this fragment stays an obligation at each call. In particular,
 // neither branch of a disjunction is an assumption about the parameter.
 use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/semantic-records/bit_ranges.omg as bits;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/machine_declarations.omg as machines;
@@ -81,7 +82,7 @@ public machine lower(
     }
 }
 
-// A fixed Identity is a proposition, not a boolean value to fold. Keep the
+// A fixed Identity yields a proposition. Preserve the
 // two callee locals for substitution at every call. Other proof terms remain
 // residual, including ordinary functions with the same spelling.
 machine retain_identity(
@@ -111,7 +112,7 @@ machine retain_identity(
                     false,
                 _ ->
                     match tables.expressions.nodes[slot] {
-                        |exprs|::ExpressionNode::Call { value } -> retain_pair(tables, resolved, typed, target, owner, generation, value, program),
+                        |exprs|::ExpressionNode::Call { value } -> retain_pair(tables, resolved, typed, target, owner, generation, symbol, value, program),
                         _ -> false
                     }
             }
@@ -126,12 +127,17 @@ machine retain_pair(
     target: |ir|::LoweredMachine,
     owner: u64,
     generation: u32,
+    symbol: u64,
     call: |exprs|::TableCallExpression,
     program: @mutable |ir|::LoweredProgram
 ) -> bool {
+    let head: u64 = call.callee.arena_index as u64;
     let argument: u64 = call.machine_arguments.start.arena_index as u64;
     let first: u64 = call.arguments.start.arena_index as u64;
     transition {
+        !call.target_is_static || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) -> false,
+        call.callee.generation != generation || head == 0 || head > tables.expressions.count || head > tables.expressions.nodes.length || head > resolved.expr_syms.length || (resolved.expr_syms[head - 1] as u64) != symbol || !(tables.expressions.nodes[head - 1] in |exprs|::ExpressionNode::Name) ->
+            false,
         call.machine_arguments.count != 1 || call.arguments.count != 2 || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
             false,
         argument == 0 || argument >(tables.expressions.static_count as u64) || argument > typed.static_types.length || call.machine_arguments.start.generation != generation ->
