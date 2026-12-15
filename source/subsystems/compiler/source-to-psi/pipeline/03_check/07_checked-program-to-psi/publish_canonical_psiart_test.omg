@@ -236,6 +236,35 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
     );
     bufs.out_bytes[24u64] = saved_byte;
     require_ok(!tampered_check.ok && tampered_check.machine_count == 0u64);
+
+    // Check the emitted operation, not just rejection/acceptance.
+    program.insts[2].imm_u64 = 2;
+    let sat: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(sat.ok && sat.written > 0 && sat.written <= bufs.out_bytes.length);
+    let decoded: |canonical_stage07|::CanonicalPsiClosedVerification = |canonical_stage07|::verify_canonical_psiart_closed_module(
+        @bufs.out_bytes[..sat.written],
+        load_limits,
+        @mutable bufs.decoded_params[..],
+        @mutable bufs.decoded_ops[..]
+    );
+    require_ok(decoded.ok && bufs.decoded_ops[2].kind == |scalar_body|::SATURATING_INTEGER_ADD);
+    program.insts[2].imm_u64 = 3;
+    let trapping: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!trapping.ok && trapping.written == 0 && trapping.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
 }
 
 public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_calls(

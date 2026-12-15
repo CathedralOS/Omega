@@ -510,14 +510,33 @@ machine matches_entry(
 
 machine map_scalar_op_kind(
     opcode: u8,
+    immediate: u64,
     operand_is_boolean: bool
 ) -> u8 {
     match {
         opcode == |lowered_ir|::OP_CONST_UINT || opcode == |lowered_ir|::OP_CONST_INT -> |scalar_body|::INTEGER_CONSTANT,
         opcode == |lowered_ir|::OP_CONST_BOOL -> |scalar_body|::BOOLEAN_CONSTANT,
-        opcode == |lowered_ir|::OP_ADD -> |scalar_body|::WRAPPING_INTEGER_ADD,
-        opcode == |lowered_ir|::OP_SUB -> |scalar_body|::WRAPPING_INTEGER_SUBTRACT,
-        opcode == |lowered_ir|::OP_MUL -> |scalar_body|::WRAPPING_INTEGER_MULTIPLY,
+        // For these three operations Stage 05 stores the policy suffix in
+        // the immediate. A trapping operation requires a distinct crash path.
+        opcode == |lowered_ir|::OP_ADD || opcode == |lowered_ir|::OP_SUB || opcode == |lowered_ir|::OP_MUL ->
+            match {
+                immediate > 2 -> 0u8,
+                opcode == |lowered_ir|::OP_ADD ->
+                    match immediate == 2 {
+                        true -> |scalar_body|::SATURATING_INTEGER_ADD,
+                        false -> |scalar_body|::WRAPPING_INTEGER_ADD
+                    },
+                opcode == |lowered_ir|::OP_SUB ->
+                    match immediate == 2 {
+                        true -> |scalar_body|::SATURATING_INTEGER_SUBTRACT,
+                        false -> |scalar_body|::WRAPPING_INTEGER_SUBTRACT
+                    },
+                _ ->
+                    match immediate == 2 {
+                        true -> |scalar_body|::SATURATING_INTEGER_MULTIPLY,
+                        false -> |scalar_body|::WRAPPING_INTEGER_MULTIPLY
+                    }
+            },
         opcode == |lowered_ir|::OP_BIT_AND -> |scalar_body|::INTEGER_BITWISE_AND,
         opcode == |lowered_ir|::OP_BIT_OR -> |scalar_body|::INTEGER_BITWISE_OR,
         opcode == |lowered_ir|::OP_BIT_XOR -> |scalar_body|::INTEGER_BITWISE_XOR,
@@ -1577,7 +1596,7 @@ public machine publish_for_entry(
                                 let raw_right_value: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_b);
                                 let raw_left_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_a);
                                 let raw_right_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_b);
-                                let scalar_kind: u8 = map_scalar_op_kind(opcode, |scalar_body|::is_boolean(raw_left_type));
+                                let scalar_kind: u8 = map_scalar_op_kind(opcode, instruction.imm_u64, |scalar_body|::is_boolean(raw_left_type));
                                 transition scalar_kind == 0u8 {
                                     true -> block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
                                     false -> {
