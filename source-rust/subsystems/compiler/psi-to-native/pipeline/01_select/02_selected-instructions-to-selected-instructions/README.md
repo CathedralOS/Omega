@@ -39,6 +39,47 @@ scratch; completed inter-stage facts belong to the representation.
 [Choosing when to share an intermediate value](src/aegraph/README.md) explains
 how instruction selection compares plans and what the measurements support.
 
+## Loop-carried XOR under reduction reassociation
+
+An XOR chain that reads the preceding iteration’s result first makes
+every subsequent XOR wait. With `SelectedReductionReassociation` enabled,
+the compiler can put that input last. For example, it can evaluate
+`((shifted ^ previous) ^ other) ^ cursor` as
+`((shifted ^ cursor) ^ other) ^ previous`. Both expressions produce
+the same unsigned 64-bit word, including when inputs alias.
+
+The [loop pass](src/pressure_order/feedback.rs) follows a direct scalar
+call’s result through copies and the loop edge back to a header parameter.
+It checks which argument carries the XOR result using the fixed argument
+register. A small single-block callee must have at least two dependent
+operations from that argument to the return. Copies cost zero. The model
+recognizes immediate masks, logical right shifts and OR. An argument
+used only by the final OR does not qualify.
+
+Only the two input register references change. Both must be parameters
+of the same header, unchanged throughout the chain. Each intermediate
+must be a private scratch definition used only by the next XOR, counting
+terminators and edge transports. The pass leaves the final destination,
+instruction order, constraints, calls and work records intact. It uses
+the budget left after single-block call reductions and changes at most
+one chain per function. The extra live time of the previous result may
+increase pressure. This experimental choice is off by default.
+
+Compare the [fixture](tests/fixtures/pressure_order/positive/xor_feedback/build.omg)
+on Linux x86-64 with the option enabled and disabled. From the repository
+root, point `fixture` at the directory containing that build file.
+
+```sh
+timeout 240 omega build --target linux_x86_64 --compare-tests --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir /tmp/xor-on "$fixture/build.omg" </dev/null
+timeout 240 omega build --target linux_x86_64 --disable-optimization SelectedReductionReassociation --compare-tests --validator TargetOperationCorrespondence --validator FixedFrameCorrespondence --build-dir /tmp/xor-off "$fixture/build.omg" </dev/null
+timeout 10 /tmp/xor-on/omega-program </dev/null
+timeout 10 /tmp/xor-off/omega-program </dev/null
+```
+
+The short test checks the recurrence after 8,193 iterations. The native
+entry checks 33,554,433 iterations. The optimization report marks an
+accepted chain with `reduce xor_feedback`.
+
 ## Arm64 unsigned fields
 
 When a right shift feeds a low mask or a zero extension, the graph can extract

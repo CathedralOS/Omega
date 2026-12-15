@@ -10,6 +10,8 @@ use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
 
 #[path = "pressure_order/certificate.rs"]
 mod certificate;
+#[path = "pressure_order/feedback.rs"]
+mod feedback;
 #[cfg(test)]
 #[path = "pressure_order/interactions.rs"]
 mod interactions;
@@ -53,7 +55,7 @@ pub(crate) fn apply(
     let mut visits = budget.rule_evaluations().min(65_536);
     let mut candidates = budget.candidates().min(256);
     let mut checks = budget.validation_steps().min(65_536);
-    for original in functions {
+    for original in functions.iter_mut() {
         let record = |reason: &str| {
             worker_budget::record_event(
                 original.machine.get(),
@@ -102,6 +104,35 @@ pub(crate) fn apply(
         *original = candidate;
         remaining -= 1;
         accepted += 1;
+    }
+    // Keep the existing call reductions first. Loop candidates spend only
+    // the remaining budget and never change a single-block leaf.
+    if mode.reassociate {
+        for index in 0..functions.len() {
+            if remaining == 0 || candidates == 0 || visits == 0 || checks == 0 {
+                break;
+            }
+            visits -= 1;
+            let original = &functions[index];
+            let Some(extent) = feedback::extent(original) else {
+                continue;
+            };
+            if extent > visits || extent > checks {
+                continue;
+            }
+            visits -= extent;
+            candidates -= 1;
+            checks -= extent;
+            if let Some(candidate) = feedback::plan(original, functions) {
+                worker_budget::record_event(
+                    original.machine.get(),
+                    format_args!("reduce xor_feedback"),
+                );
+                functions[index] = candidate;
+                remaining -= 1;
+                accepted += 1;
+            }
+        }
     }
     accepted
 }

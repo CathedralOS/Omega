@@ -1,0 +1,86 @@
+machine fold_flags(
+    word: u64,
+    salt: u64
+) -> u64 {
+    transition {
+        _ -> (word & 131088) | salt
+    }
+}
+
+public trait FeedbackTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies FeedbackTests::run
+    crashes? Trap
+{
+    run_case(8193, 4112);
+}
+
+public machine main()
+    crashes? Trap
+{
+    run_case(33554433, 16777232);
+}
+
+machine run_case(
+    count: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition {
+        _ -> iterate(0, count, 0, expected)
+    }
+    machine iterate(
+        cursor: u64,
+        limit: u64,
+        previous: u64,
+        target: u64
+    )
+        crashes? Trap
+        requires cursor <= limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance
+    {
+        transition cursor < limit {
+            true -> step(cursor, limit, previous, target),
+            false -> finish(previous, target)
+        }
+    }
+    machine step(
+        cursor: u64,
+        limit: u64,
+        previous: u64,
+        target: u64
+    )
+        crashes? Trap
+        requires cursor < limit
+        terminates by (cursor, limit) -> Nat::BoundedDistance
+    {
+        let next_value: u64 = fold_flags(((cursor >> 4) ^ previous) ^ (cursor >> 8) ^ cursor, cursor >> 1);
+
+        transition {
+            _ -> iterate(cursor + 1, limit, next_value, target)
+        }
+    }
+    machine finish(
+        previous: u64,
+        target: u64
+    )
+        crashes? Trap
+    {
+        transition previous == target {
+            true -> done(),
+            false -> wrong()
+        }
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
