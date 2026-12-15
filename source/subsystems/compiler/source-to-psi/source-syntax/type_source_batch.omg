@@ -1,0 +1,388 @@
+// Shared Stage 03 declaration and body passes for one resolved module.
+// See lowerer/lowerer.rs in symbol-resolved-trees-to-typed-trees.
+use source-syntax/parse_source_batch.omg as batch;
+use {syntax_trees_text}/relocation.omg as rel;
+use source-syntax/resolve_source_batch.omg as resolve_batch;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
+use {syntax_trees_text}/machine_declarations.omg as machine_decl;
+use {syntax_trees_text}/expressions/values.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as rside;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
+use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
+
+public machine type_resolved_file(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    |stage03_type|::init_typed_side_table(resolved, typed);
+    let item_count: u64 = roots.count;
+    transition item_count <= roots.items.length {
+        false -> {},
+        true -> {
+            let empty: [u32; 1] = [0u32];
+            type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
+            type_signatures(roots, resolved, @empty[..0], 0u64, item_count, typed);
+            type_bodies(source, roots, resolved, @empty[..0], 0u64, item_count, typed);
+        }
+    }
+}
+
+machine type_aliases(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    root_index: u64,
+    limit: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires root_index <= limit && limit <= roots.items.length
+    terminates by limit - root_index
+{
+    transition root_index < limit && |stage03_type|::is_ok(typed) {
+        true -> {
+            let root_entry: |parser|::Root = roots.items[root_index];
+            match root_entry {
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Alias { definition } -> {
+                            let alias_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TYPE_ALIAS, typed);
+                            |stage03_type|::type_type_alias(@roots.tables, resolved, @roots.signatures, @roots.parameters, definition, alias_sym, typed);
+                        },
+                        _ -> {}
+                    },
+                _ -> {}
+            };
+            type_aliases(roots, resolved, root_syms, root_index + 1u64, limit, typed)
+        },
+        false -> {}
+    }
+}
+
+machine type_signatures(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    root_index: u64,
+    limit: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires root_index <= limit && limit <= roots.items.length
+    terminates by limit - root_index
+{
+    transition root_index < limit && |stage03_type|::is_ok(typed) {
+        true -> {
+            let root_entry: |parser|::Root = roots.items[root_index];
+            match root_entry {
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } -> {
+                            let data_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DATA, typed);
+                            |stage03_type|::type_data_definition(@roots.tables, resolved, definition, data_sym, typed);
+                        },
+                        _ -> {}
+                    },
+                |parser|::Root::Domain { declaration } -> {
+                    let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_DOMAIN, typed);
+                    |stage03_type|::type_domain_declaration(@roots.tables, resolved, declaration, sym, typed);
+                },
+                |parser|::Root::Constant { declaration } -> {
+                    let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
+                    _ = |stage03_type|::type_const_signature(@roots.tables, resolved, declaration, sym, typed);
+                },
+                |parser|::Root::Machine { declaration } -> {
+                    let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
+                    |stage03_type|::type_machine_signature(@roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed);
+                },
+                _ -> {}
+            };
+            type_signatures(roots, resolved, root_syms, root_index + 1u64, limit, typed)
+        },
+        false -> {}
+    }
+}
+
+machine type_bodies(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    root_index: u64,
+    limit: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+)
+    requires root_index <= limit && limit <= roots.items.length
+    terminates by limit - root_index
+{
+    transition root_index < limit && |stage03_type|::is_ok(typed) {
+        true -> {
+            let root_entry: |parser|::Root = roots.items[root_index];
+            match root_entry {
+                |parser|::Root::Constant { declaration } -> {
+                    let const_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
+                    |stage03_type|::type_const_declaration(source, @roots.tables, resolved, declaration, const_sym, typed);
+                },
+                |parser|::Root::Domain { declaration } ->
+                    |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
+                |parser|::Root::Machine { declaration } -> {
+                    let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
+                    |stage03_type|::type_machine_body(source, @roots.tables, resolved, @roots.parameters, declaration, machine_sym, typed);
+                },
+                _ -> {}
+            };
+            type_bodies(source, roots, resolved, root_syms, root_index + 1u64, limit, typed)
+        },
+        false -> {}
+    }
+}
+
+// A root index is local to the file. Only the original single-file
+// caller can recover a symbol by (kind, declaration index) alone.
+machine root_symbol(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
+    index: u64,
+    kind: u8,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires index < |parser|::ROOT_ITEM_CAPACITY
+{
+    transition {
+        root_syms.length == 0 -> |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index as u32, kind),
+        index < root_syms.length -> {
+            let sym: u32 = root_syms[index];
+            transition sym > 0 && sym <= resolved.symbol_count {
+                true -> {
+                    let slot: u64 = (sym - 1) as u64;
+                    transition slot < |rside|::MAX_SYMBOLS && resolved.symbol_parent[slot] == |rside|::ROOT_SYMBOL && resolved.symbol_kind[slot] == kind
+                            && (resolved.symbol_decl_index[slot] as u64) == index {
+                        true -> sym,
+                        false -> invalid(typed)
+                    }
+                },
+                false -> invalid(typed)
+            }
+        },
+        _ -> invalid(typed)
+    }
+    machine invalid(
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) -> u32 {
+        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
+        |rside|::SYMBOL_NONE
+    }
+}
+
+// The type pool and symbol-indexed information belong to the module.
+// These slots instead belong to the syntax tree of one source.
+public data TypedPage {
+    source_id: u64;
+    generation: u32;
+    static_types: [u32; |values|::STATIC_ARGUMENT_CAPACITY];
+    type_ref_types: [u32; |tside|::MAX_TYPE_REF_TYPES];
+    expr_types: [u32; |tside|::MAX_EXPR_TYPES];
+    membership_domains: [u32; |tside|::MAX_EXPR_TYPES];
+    fact_values: [|rel|::PageHandle; |machine_decl|::CONTRACT_ROW_CAPACITY];
+    fact_targets: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY];
+    expr_meaning_kinds: [u8; |tside|::MAX_EXPR_TYPES];
+    expr_result_routes: [u8; |tside|::MAX_EXPR_TYPES];
+}
+
+public data ModuleResult [copy] {
+    case Complete;
+    case ResolutionFailed;
+    case Capacity;
+    case InvalidPage(source_id: u64);
+    case Refused(source_id: u64, refusal: |tside|::TypeRefusal);
+}
+
+data Pass [copy] {
+    case Aliases;
+    case Signatures;
+    case Bodies;
+}
+
+machine load_page(
+    page: @TypedPage,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    typed.static_types = page.static_types;
+    typed.type_ref_types = page.type_ref_types;
+    typed.expr_types = page.expr_types;
+    typed.membership_domains = page.membership_domains;
+    typed.fact_values = page.fact_values;
+    typed.fact_targets = page.fact_targets;
+    typed.expr_meaning_kinds = page.expr_meaning_kinds;
+    typed.expr_result_routes = page.expr_result_routes;
+}
+
+machine visit(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolve_batch|::ResolvedPage,
+    phase: Pass,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    page: @mutable TypedPage
+) -> ModuleResult {
+    let id: u64 = binding.source_id;
+    let count: u64 = roots.count;
+    transition {
+        count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0u32 || roots.tables.text.sources[0].generation != binding.generation || (roots.tables.text.sources[0].text_len as u64) != source.length ->
+            ModuleResult::InvalidPage { source_id: id },
+        _ -> {
+            resolved.static_syms = binding.static_syms;
+            resolved.type_syms = binding.type_syms;
+            resolved.expr_syms = binding.expr_syms;
+            resolved.fact_syms = binding.fact_syms;
+            match phase {
+                Pass::Aliases -> {
+                    page.source_id = id;
+                    page.generation = binding.generation;
+                    let empty: TypedPage = TypedPage { .. };
+                    load_page(@empty, typed);
+                    type_aliases(roots, resolved, @binding.root_syms[..], 0, count, typed);
+                },
+                Pass::Signatures -> {
+                    load_page(page, typed);
+                    type_signatures(roots, resolved, @binding.root_syms[..], 0, count, typed);
+                },
+                Pass::Bodies -> {
+                    load_page(page, typed);
+                    type_bodies(source, roots, resolved, @binding.root_syms[..], 0, count, typed);
+                }
+            };
+            page.static_types = typed.static_types;
+            page.type_ref_types = typed.type_ref_types;
+            page.expr_types = typed.expr_types;
+            page.membership_domains = typed.membership_domains;
+            page.fact_values = typed.fact_values;
+            page.fact_targets = typed.fact_targets;
+            page.expr_meaning_kinds = typed.expr_meaning_kinds;
+            page.expr_result_routes = typed.expr_result_routes;
+            transition |stage03_type|::is_ok(typed) {
+                true -> ModuleResult::Complete,
+                false -> ModuleResult::Refused { source_id: id, refusal: typed.refusal }
+            }
+        }
+    }
+}
+
+// Use the entry already retained by the command and the other resolved
+// pages of its module. Output starts with the entry, followed by those
+// pages in capture order. Only Complete publishes the typed module.
+public machine type_with_entry(
+    entry: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    entry_binding: @|resolve_batch|::ResolvedPage,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    bindings: @[|resolve_batch|::ResolvedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    output: @mutable [TypedPage]
+) -> ModuleResult {
+    transition {
+        !|rside|::is_ok(resolved) -> ModuleResult::ResolutionFailed,
+        additional.length != bindings.length || output.length <= additional.length -> ModuleResult::Capacity,
+        _ -> {
+            |stage03_type|::init_typed_side_table(resolved, typed);
+            let saved_static: [u32; |values|::STATIC_ARGUMENT_CAPACITY] = resolved.static_syms;
+            let saved_types: [u32; |rside|::MAX_TYPE_SYMS] = resolved.type_syms;
+            let saved_exprs: [u32; |rside|::MAX_EXPR_SYMS] = resolved.expr_syms;
+            let saved_facts: [u32; |machine_decl|::CONTRACT_ROW_CAPACITY] = resolved.fact_syms;
+            let phases: [Pass; 3] = [Pass::Aliases, Pass::Signatures, Pass::Bodies];
+            let result: ModuleResult = run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, @phases, 0);
+            resolved.static_syms = saved_static;
+            resolved.type_syms = saved_types;
+            resolved.expr_syms = saved_exprs;
+            resolved.fact_syms = saved_facts;
+            let empty: TypedPage = TypedPage { .. };
+            load_page(@empty, typed);
+            result
+        }
+    }
+
+    machine run(
+        entry: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        entry_binding: @|resolve_batch|::ResolvedPage,
+        bytes: @[u8],
+        additional: @[|batch|::ParsedSource],
+        bindings: @[|resolve_batch|::ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        output: @mutable [TypedPage],
+        phases: @[Pass; 3],
+        phase: u64
+    ) -> ModuleResult
+        requires phase <= 3 && additional.length == bindings.length && additional.length < output.length
+        terminates by 3 - phase
+    {
+        transition phase < 3 {
+            false -> ModuleResult::Complete,
+            true -> {
+                let first: ModuleResult = visit(entry, roots, entry_binding, phases[phase], resolved, typed, @mutable output[0]);
+                transition first in ModuleResult::Complete {
+                    false -> first,
+                    true -> {
+                        let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, phases[phase], 0);
+                        transition rest in ModuleResult::Complete {
+                            false -> rest,
+                            true -> run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, phases, phase + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        bytes: @[u8],
+        additional: @[|batch|::ParsedSource],
+        bindings: @[|resolve_batch|::ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        output: @mutable [TypedPage],
+        phase: Pass,
+        index: u64
+    ) -> ModuleResult
+        requires index <= additional.length && additional.length == bindings.length && additional.length < output.length
+        terminates by additional.length - index
+    {
+        transition index < additional.length {
+            false -> ModuleResult::Complete,
+            true -> {
+                let id: u64 = additional[index].file.source_id.index;
+                let start: u64 = additional[index].file.source.start;
+                let len: u64 = additional[index].file.source.len;
+                transition start <= bytes.length && id == bindings[index].source_id && id > output[index].source_id && bindings[index].generation > output[index].generation {
+                    false -> ModuleResult::InvalidPage { source_id: id },
+                    true -> {
+                        let tail: @[u8] = @bytes[start..bytes.length];
+                        transition len <= tail.length {
+                            false -> ModuleResult::InvalidPage { source_id: id },
+                            true -> {
+                                let result: ModuleResult = visit(
+                                    @tail[..len],
+                                    @additional[index].parsed.roots,
+                                    @bindings[index],
+                                    phase,
+                                    resolved,
+                                    typed,
+                                    @mutable output[index + 1]
+                                );
+                                transition result in ModuleResult::Complete {
+                                    true -> walk(bytes, additional, bindings, resolved, typed, output, phase, index + 1),
+                                    false -> result
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

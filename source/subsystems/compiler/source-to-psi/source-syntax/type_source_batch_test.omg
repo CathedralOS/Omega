@@ -1,0 +1,172 @@
+use source-syntax/type_source_batch.omg as type_batch;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use source_to_psi_envelope.omg as envelope;
+use {omega_source_text}/source_text.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as side;
+use source-syntax/parse_source_batch.omg as batch;
+use source-syntax/resolve_source_batch.omg as resolve_batch;
+
+public trait TypeSourceBatchTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    id: u64,
+    start: u64,
+    len: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(id),
+        source: |custody|::TextSpan { start: start, len: len },
+        ..
+    }
+}
+
+public machine test_type_shared_aliases_and_independent_roots()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "data First = u32; machine f() -> Second { 1u64 }data Second = u64; machine g() -> First { 2u32 }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 48), file(1, 48, 48)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..48],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    let first: u32 = bindings[0].root_syms[0];
+    let second: u32 = bindings[1].root_syms[0];
+    check(first > 0 && (first as u64) <= |types|::MAX_TYPED_SYMBOLS && second > 0 && (second as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    check(typed.sym_types[(first - 1) as u64] == |types|::TYPE_U32);
+    check(typed.sym_types[(second - 1) as u64] == |types|::TYPE_U64);
+    let f: u32 = bindings[0].root_syms[1];
+    let g: u32 = bindings[1].root_syms[1];
+    check(f > 0 && (f as u64) <= |types|::MAX_TYPED_SYMBOLS && g > 0 && (g as u64) <= |types|::MAX_TYPED_SYMBOLS);
+    check(|types|::type_kind(@typed.pool, typed.sym_types[(f - 1) as u64]) == |types|::TY_KIND_MACHINE);
+    check(|types|::type_kind(@typed.pool, typed.sym_types[(g - 1) as u64]) == |types|::TY_KIND_MACHINE);
+    check(symbols.machine_name_spans[(f - 1) as u64].source_id == 0 && symbols.machine_name_spans[(g - 1) as u64].source_id == 1);
+    check(output[0].source_id == 0 && output[0].generation == 5 && output[0].expr_types[0] == |types|::TYPE_U64);
+    check(output[1].source_id == 1 && output[1].generation == 6 && output[1].expr_types[0] == |types|::TYPE_U32);
+    check(symbols.type_syms[0] == |side|::SYMBOL_NONE && typed.expr_types[0] == |types|::TYPE_NONE);
+}
+
+public machine test_second_page_type_refusal_and_single_file_compatibility()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "machine f() -> u64 { 1u64 }machine g() -> u32 { true }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 27), file(1, 27, 27)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    match |type_batch|::type_with_entry(
+            @bytes[..27],
+            @pages[0].parsed.roots,
+            @bindings[0],
+            bytes,
+            @pages[1..],
+            @bindings[1..],
+            @mutable symbols,
+            @mutable typed,
+            @mutable output[..]
+        ) {
+        |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
+            check(source_id == 1 && refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(symbols.type_syms[0] == |side|::SYMBOL_NONE);
+    check(|type_batch|::type_with_entry(
+        @bytes[..27],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[0..1]
+    ) in |type_batch|::ModuleResult::Capacity);
+    bindings[1].generation = 1u32;
+    check(|type_batch|::type_with_entry(
+        @bytes[..27],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::InvalidPage);
+    |envelope|::resolve_parsed_file(@bytes[..27], @pages[0].parsed.roots, @mutable symbols);
+    |envelope|::type_resolved_file(@bytes[..27], @pages[0].parsed.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed) && typed.expr_types[0] == |types|::TYPE_U64);
+}
+
+public machine test_type_applied_constructor_slots_per_file()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "data Item<T> { case Flag(n: T); } machine f() -> Item<u32> { Item::<u32>::Flag { n: 3u32 } }data Next<T> { case Flag(n: T); } machine g() -> Next<u64> { Next::<u64>::Flag { n: 3u64 } }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 92), file(1, 92, 92)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 5u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    check(|type_batch|::type_with_entry(
+        @bytes[..92],
+        @pages[0].parsed.roots,
+        @bindings[0],
+        bytes,
+        @pages[1..],
+        @bindings[1..],
+        @mutable symbols,
+        @mutable typed,
+        @mutable output[..]
+    ) in |type_batch|::ModuleResult::Complete);
+    check(bindings[0].static_syms[0] != |side|::SYMBOL_NONE && bindings[0].static_syms[0] != bindings[1].static_syms[0]);
+    check(output[0].static_types[0] == |types|::TYPE_U32 && output[1].static_types[0] == |types|::TYPE_U64);
+    check(symbols.static_syms[0] == |side|::SYMBOL_NONE && typed.static_types[0] == |types|::TYPE_NONE);
+}
