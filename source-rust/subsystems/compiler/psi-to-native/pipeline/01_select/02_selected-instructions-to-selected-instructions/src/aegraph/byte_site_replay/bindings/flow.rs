@@ -2,6 +2,7 @@
 //! The independent inventory supplies the entire successor graph. An
 //! interval associated with a parameter is never a premise of this proof.
 mod edges;
+mod sums;
 use super::{Register, Site, numbers};
 
 pub(super) enum Definition {
@@ -35,10 +36,13 @@ pub(super) struct Flow {
     tests: Vec<Option<Test>>,
 }
 
-fn comparison(compare: &Site, branch: &Site, effects: &[&str]) -> Option<Test> {
-    let [source] = compare.reads.as_slice() else {
-        return None;
-    };
+fn comparison(
+    compare: &Site,
+    branch: &Site,
+    effects: &[&str],
+    body: &[Site],
+    registers: &[Register],
+) -> Option<Test> {
     if !compare.writes.is_empty() || !branch.reads.is_empty() || !branch.writes.is_empty() {
         return None;
     }
@@ -65,6 +69,31 @@ fn comparison(compare: &Site, branch: &Site, effects: &[&str]) -> Option<Test> {
         "ConditionalBranchU64LessThan" => (true, true),
         "ConditionalBranchU64GreaterOrEqual" => (false, true),
         _ => return None,
+    };
+    // Unsigned limit >= word is the same edge as word < limit + 1.
+    // Use a mathematical limit so MAX + 1 cannot wrap to zero.
+    if compare.kind == "CompareI64" && unsigned {
+        let [literal, source] = compare.reads.as_slice() else {
+            return None;
+        };
+        let register = &registers[*literal];
+        if !register.unsigned_word || register.class != 0 || register.definitions != 1 {
+            return None;
+        }
+        let writer = body.iter().find(|row| row.writes == [*literal])?;
+        if !writer.reads.is_empty() {
+            return None;
+        }
+        return Some(Test {
+            source: *source,
+            limit: i128::from(super::bits(&writer.kind)?) + 1,
+            flags,
+            taken_less: !taken_less,
+            unsigned,
+        });
+    }
+    let [source] = compare.reads.as_slice() else {
+        return None;
     };
     let limit = match compare.kind.as_str() {
         "CompareI64Zero" => 0,
@@ -96,7 +125,12 @@ impl Flow {
         assert!(!self.successors.is_empty(), "missing incoming control flow");
         self.entry
     }
-    pub(super) fn parse(payload: &str, blocks: &[usize], rows: &[Site]) -> Self {
+    pub(super) fn parse(
+        payload: &str,
+        blocks: &[usize],
+        rows: &[Site],
+        registers: &[Register],
+    ) -> Self {
         let count = blocks.len() - 1;
         let mut records = payload.split_terminator(';');
         let entry = records
@@ -182,7 +216,7 @@ impl Flow {
             }
             let test = if let Some(compare) = body.last() {
                 assert_eq!(compare.id.to_string(), *prior);
-                comparison(compare, branch, effects)
+                comparison(compare, branch, effects, body, registers)
             } else {
                 assert!(prior.is_empty());
                 None

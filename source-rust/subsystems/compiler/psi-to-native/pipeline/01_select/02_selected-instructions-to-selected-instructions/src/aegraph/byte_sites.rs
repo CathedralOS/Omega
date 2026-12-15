@@ -145,7 +145,8 @@ fn bindings(
                         })
                     || matches!(
                         instruction.kind,
-                        super::SelectedInstructionKind::CompareI64Zero
+                        super::SelectedInstructionKind::CompareI64
+                            | super::SelectedInstructionKind::CompareI64Zero
                             | super::SelectedInstructionKind::CompareI64Immediate { .. }
                             | super::SelectedInstructionKind::ConditionalBranchI64LessThan
                             | super::SelectedInstructionKind::ConditionalBranchI64GreaterOrEqual

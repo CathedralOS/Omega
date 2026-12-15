@@ -71,6 +71,7 @@ pub(super) struct Input {
     rows: Vec<Site>,
     fresh: Vec<(usize, u32)>,
     flow: flow::Flow,
+    kept_decrements: Vec<(usize, u64)>,
     largest_input_id: u32,
 }
 
@@ -294,7 +295,7 @@ impl Input {
         }
         let flow = parts
             .next()
-            .map(|payload| flow::Flow::parse(payload, &blocks, &rows))
+            .map(|payload| flow::Flow::parse(payload, &blocks, &rows, &registers))
             .unwrap_or_default();
         if let Some(edges) = parts.next() {
             flow.check_edges(edges, flat, declarations, &mut registers, &blocks, &rows);
@@ -316,6 +317,7 @@ impl Input {
             rows,
             fresh: Vec::new(),
             flow,
+            kept_decrements: Vec::new(),
         }
     }
 
@@ -662,6 +664,11 @@ impl Input {
             || self.registers[site.writes[0]].definitions != 1
         {
             return ExactCarrier::Unknown;
+        }
+        if self.registers[site.writes[0]].unsigned_word
+            && let Some(bounds) = self.sum_bounds(site, flags)
+        {
+            return bounds;
         }
         if let [source] = site.reads.as_slice()
             && site

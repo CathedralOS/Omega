@@ -475,6 +475,8 @@ pub(crate) enum ExactCarrier {
     Unknown,
     Fixed,
     UnsignedWord { floor: u64 },
+    UnsignedSum { left: u64, right: u64 },
+    UnsignedIncrement { headroom: u64 },
 }
 
 #[derive(Default)]
