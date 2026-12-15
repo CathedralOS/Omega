@@ -10,6 +10,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "symbol_table" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../syntax-trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../declarations" }));
     _ = builder.tests.group::<|sttest|::SymbolTableTests::run, |sttest|::with_symbol_table_bufs>();
     _ = builder.tests.group::<|hstest|::HierarchySelectionTests::run, |hstest|::with_hierarchy_selection_bufs>();
     _ = builder.tests.group::<|imtest|::IndicesModulesTests::run, |imtest|::with_indices_modules_bufs>();

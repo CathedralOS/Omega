@@ -4,6 +4,7 @@
 // `symbol_table` representation package so numbered pipeline stages never
 // import each other (`check-boundary`).
 
+use {source_declarations}/machine_contracts.omg as contracts;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/types.omg;
@@ -23,6 +24,7 @@ public const MAX_EXPR_SYMS: u64 = |values|::EXPRESSION_CAPACITY;
 public const MAX_WALK_DEPTH: u64 = 64u64;
 
 public const SYMBOL_NONE: u32 = 0u32;
+public const CHECKED_TERMINATES: u8 = |contracts|::TERM_TERMINATES;
 public const ROOT_SYMBOL: u32 = 1u32;
 
 // Symbol kind tags matching `lexical_lookup::KIND_*` (0..8) plus Stage 02 extensions.
@@ -192,6 +194,8 @@ public data ResolvedSyntaxSideTable {
     // Attached data is distinct from the physical module containing the machine.
     machine_attached_data: [u32; MAX_SYMBOLS];
     machine_overloads: [MachineOverload; MAX_SYMBOLS];
+    // Preparation needs only the tag. Premises belong to the checked body.
+    checked_termination_kind: [u8; MAX_SYMBOLS];
     ranking_views: [RankingViewSelection; MAX_SYMBOLS];
     // Authored domains only. Constraint seeds are not membership targets.
     domain_count: u64;
@@ -722,6 +726,9 @@ public machine insert_symbol_raw(
             resolved.type_parameters[slot] = |rel|::PageHandleSpan { .. };
             resolved.machine_attached_data[slot] = SYMBOL_NONE;
             resolved.machine_overloads[slot] = MachineOverload { .. };
+            // The published interface and ranking witness stay on the
+            // declaration. A new machine has no checked summary yet.
+            resolved.checked_termination_kind[slot] = |contracts|::TERM_NO_GUARANTEE;
             resolved.ranking_views[slot] = RankingViewSelection::Unresolved;
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
             resolved.alias_target_name[slot] = 0u32;
@@ -817,4 +824,16 @@ public machine init_side_table(
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Wrapping");
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Saturating");
     seed_builtin_symbol(resolved, KIND_DOMAIN, "Trapping");
+}
+
+public machine without_checked_termination(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= (resolved.symbol_count as u64) && id <= MAX_SYMBOLS {
+        true ->
+            (resolved.symbol_kind[id - 1] == KIND_MACHINE || resolved.symbol_kind[id - 1] == KIND_STATE) && resolved.checked_termination_kind[id - 1] == |contracts|::TERM_NO_GUARANTEE,
+        false -> false
+    }
 }
