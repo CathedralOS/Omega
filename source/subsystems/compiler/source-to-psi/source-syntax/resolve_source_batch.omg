@@ -3,7 +3,6 @@
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use source-syntax/foundation_import.omg as foundation;
 use source-syntax/parse_source_batch.omg as batch;
 use {symbol_resolved_trees_source_inputs}/source_inputs.omg as file_inputs;
