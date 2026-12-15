@@ -216,6 +216,47 @@ def deployments():
                                   build_entries=[(i, i) for i in range(len(PACKAGES))])
         return wire, ROOTS, rows
 
+    # A supplier may register a test from its own Product even if the
+    # consumer never imports that file. Check the entire selected trait.
+    for name, declaration, operation, failure in [
+        ('plain', checked_trait, register_group, None),
+        ('trap', checked_trait.replace(b'();', b'() crashes? Trap;'), register_group, None),
+        ('additional-member', checked_trait.replace(b'}', b'machine other(); }'), register_group, b'trait'),
+        ('parameter', checked_trait.replace(b'()', b'(value:u8)'), register_group, b'trait'),
+        ('result', checked_trait.replace(b'()', b'()->u8'), register_group, b'trait'),
+        ('empty-reach', checked_trait.replace(b'();', b'() reaches none;'), register_group, None),
+        ('trap-empty-reach', checked_trait.replace(b'();', b'() crashes? Trap reaches none;'), register_group, None),
+        ('repeated-reach', checked_trait.replace(b'();', b'() reaches none reaches none;'), register_group, b'trait'),
+        ('mixed-reach', checked_trait.replace(b'();', b'() reaches none + Clock;'), register_group, b'trait'),
+        ('unsupported-effect', checked_trait.replace(b'();', b'() reaches Clock;'), register_group, b'trait'),
+        ('missing', checked_trait, register_group.replace(b'exercise', b'missing'), b'|checks|'),
+        ('duplicate', checked_trait, register_group * 2, b'builder.tests.group'),
+        ('adapter', checked_trait + b' public machine setup(){}',
+         register_group.replace(b'exercise>', b'exercise, |checks|::setup>'), b'trait'),
+    ]:
+        wire, roots, _ = with_extra([(1, declaration)], ['checks.omg'],
+                                    left_build_uses=b'use checks.omg;', left_build_body=operation)
+        arena = wire[-int.from_bytes(wire[32:36], 'little'):]
+        expected = 42
+        if failure is not None:
+            expected = b'\0' + struct.pack('<II', 2 if failure == b'trait' else 1, arena.rindex(failure))
+        yield 'test-group-supplier-' + name, wire, roots, expected
+
+    # Importing a supplier file does not demand every declaration. Calling
+    # its satisfying machine does, and must still check the reach ceiling.
+    limited = checked_trait.replace(b'();', b'() reaches none;')
+    implementation = (b'use checks.omg; machine test() satisfies |checks|::Checks::exercise {} '
+                      b'public machine one()->u8 {test(); 42}')
+    for name, declaration, caller, supported in [
+        ('unused', limited, b'use checks.omg; public machine one()->u8 {42}', True),
+        ('plain', checked_trait, implementation, True),
+        ('ceiling', limited, implementation, False),
+    ]:
+        wire, roots, rows = with_extra([(1, declaration)], ['checks.omg'], left_source=caller,
+                                      left_build_uses=b'use checks.omg;', left_build_body=register_group)
+        expected = 42 if supported else b'\0' + struct.pack('<II', 2, rows[3][1] + declaration.index(b'trait'))
+        yield 'test-group-supplier-product-' + name, wire, roots, expected
+
     unsupported_dep = b'public proposition unused_fact(port: u16, byte: u8);'
     broken_unit = b'public machine wrong()->u8{true}'
     wire, roots, _ = with_extra([(1, unsupported_dep)], ['extra.omg'])
