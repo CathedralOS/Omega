@@ -123,6 +123,7 @@ impl Site {
                     target: &mut call.target_symbol,
                     parameter: &mut call.static_machine_parameter,
                     arguments: &mut call.machine_arguments,
+                    runtime_arguments: &mut call.arguments,
                 })
             }
             Self::Statement(handle) => {
@@ -131,6 +132,7 @@ impl Site {
                     target: &mut call.target_symbol,
                     parameter: &mut call.static_machine_parameter,
                     arguments: &mut call.machine_arguments,
+                    runtime_arguments: &mut call.arguments,
                 })
             }
             Self::MachineValue(_) => None,
@@ -162,92 +164,103 @@ impl Site {
         target: SymbolHandle,
         application: StaticMachineApplicationHandle,
     ) {
+        let (existing, is_statement) = match self.call(program) {
+            Some(StaticArgumentCall::Expression(_, call)) => (call.arguments, false),
+            Some(StaticArgumentCall::Statement(call)) => (call.arguments, true),
+            None => {
+                self.enter(program, target);
+                return;
+            }
+        };
+
+        // Synthesizing a name can grow the expression table. Keep only spans
+        // across insertions and append directly to the owning handle column.
         let bindings = program
             .expression_table
-            .static_machine_application_bindings(application);
-        if !bindings.iter().any(|binding| {
-            matches!(
-                binding.value,
-                StaticMachineBindingValue::RuntimeValue { .. }
-            )
-        }) {
+            .static_machine_application(application)
+            .bindings;
+        let binding_count = program
+            .expression_table
+            .static_machine_binding_snapshot(bindings)
+            .len();
+        let mut arguments = arena::HandleSpan::empty();
+        for position in 0..binding_count {
+            let StaticMachineBindingValue::RuntimeValue {
+                subject,
+                expression,
+                ..
+            } = program
+                .expression_table
+                .static_machine_binding_snapshot(bindings)[position]
+                .value
+            else {
+                continue;
+            };
+            let argument = if expression.is_valid() {
+                expression
+            } else {
+                runtime_subject_expression(program, subject)
+            };
+            if is_statement {
+                program
+                    .statement_table
+                    .push_expression_handle(&mut arguments, argument);
+            } else {
+                program
+                    .expression_table
+                    .push_expression_handle(&mut arguments, argument);
+            }
+        }
+        if arguments.is_empty() {
             self.enter(program, target);
             return;
         }
-        let runtime_arguments = bindings
-            .iter()
-            .filter_map(|binding| match binding.value {
-                StaticMachineBindingValue::RuntimeValue {
-                    subject,
-                    expression,
-                    ..
-                } => Some((subject, expression)),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        let mut prefix = Vec::with_capacity(runtime_arguments.len());
-        for (subject, expression) in runtime_arguments {
-            if expression.is_valid() {
-                prefix.push(expression);
-                continue;
+        for position in 0..existing.len() {
+            if is_statement {
+                let argument = program.statement_table.expression_handles(existing)[position];
+                program
+                    .statement_table
+                    .push_expression_handle(&mut arguments, argument);
+            } else {
+                let argument = program.expression_table.expression_handles(existing)[position];
+                program
+                    .expression_table
+                    .push_expression_handle(&mut arguments, argument);
             }
-            let name =
-                crate::source_state::name::Identifier::generated(program.symbols.name(subject));
-            let mut members = arena::HandleSpan::empty();
-            program
-                .expression_table
-                .push_name_path_member(&mut members, name);
-            let mut member_symbols = arena::HandleSpan::empty();
-            program
-                .expression_table
-                .push_name_path_member_symbol(&mut member_symbols, subject);
-            let expression = program.expression_table.insert(ExpressionNode::Name(
-                crate::source_state::expression::TableNamePath::new(
-                    members,
-                    member_symbols,
-                    subject,
-                    subject,
-                ),
-            ));
-            prefix.push(expression);
         }
-        match self {
-            Self::Expression(handle) => {
-                let ExpressionNode::Call(call) = program.expression_table.expression(handle) else {
-                    return;
-                };
-                prefix
-                    .extend_from_slice(program.expression_table.expression_handles(call.arguments));
-                let arguments = program.expression_table.insert_expression_handles(prefix);
-                if let ExpressionNode::Call(call) = program.expression_table.expression_mut(handle)
-                {
-                    call.target_symbol = target;
-                    call.machine_arguments = Box::new([]);
-                    call.arguments = arguments;
-                }
-            }
-            Self::Statement(handle) => {
-                let StatementNode::Call(call) = program.statement_table.statement(handle) else {
-                    return;
-                };
-                prefix
-                    .extend_from_slice(program.statement_table.expression_handles(call.arguments));
-                let arguments = program.statement_table.insert_expression_handles(prefix);
-                if let Some(call) = program.statement_table.call_mut(handle) {
-                    call.target_symbol = target;
-                    call.machine_arguments = Box::new([]);
-                    call.arguments = arguments;
-                }
-            }
-            Self::MachineValue(_) => self.enter(program, target),
+        if let Some(call) = self.static_fields_mut(program) {
+            *call.target = target;
+            *call.arguments = Box::new([]);
+            *call.runtime_arguments = arguments;
         }
     }
+}
+
+fn runtime_subject_expression(program: &mut TypedTrees, subject: SymbolHandle) -> ExpressionHandle {
+    let name = crate::source_state::name::Identifier::generated(program.symbols.name(subject));
+    let mut members = arena::HandleSpan::empty();
+    program
+        .expression_table
+        .push_name_path_member(&mut members, name);
+    let mut member_symbols = arena::HandleSpan::empty();
+    program
+        .expression_table
+        .push_name_path_member_symbol(&mut member_symbols, subject);
+    program.expression_table.insert(ExpressionNode::Name(
+        crate::source_state::expression::TableNamePath::new(
+            members,
+            member_symbols,
+            subject,
+            subject,
+        ),
+    ))
 }
 
 pub(super) struct StaticCallFields<'a> {
     pub(super) target: &'a mut SymbolHandle,
     pub(super) parameter: &'a mut SymbolHandle,
     pub(super) arguments: &'a mut Box<[StaticMachineArgument]>,
+    runtime_arguments: &'a mut arena::HandleSpan<ExpressionHandle>,
 }
 
 /// Collect finite-family `MachineValue`s in constant declarations' initializers
@@ -504,6 +517,118 @@ mod tests {
     use crate::source_state::types::TypeReferenceNode;
     use crate::source_symbols::SymbolTableBuilder;
     use symbols::SymbolNameRef;
+
+    #[test]
+    fn runtime_arguments_precede_existing_arguments_only_on_calls() {
+        use crate::source_state::expression::TableCallExpression;
+        use crate::source_state::statement::TableCall;
+        use crate::source_state::static_applications::StaticMachineBinding;
+
+        let mut builder = SymbolTableBuilder::new();
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let target = builder
+            .insert_children(
+                root,
+                [(SymbolKind::Machine, SymbolNameRef::Static("consume"))],
+            )
+            .handle_at(0);
+        let subject = builder
+            .insert_children(
+                target,
+                [(SymbolKind::Parameter, SymbolNameRef::Static("width"))],
+            )
+            .handle_at(0);
+        let mut program = TypedTrees {
+            symbols: builder.finish(),
+            ..Default::default()
+        };
+        let expressions = &mut program.expression_table;
+        let promoted = expressions.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::from_value(7),
+        ));
+        let ordinary = expressions.insert(ExpressionNode::Integer(
+            numeric_literals::IntegerLiteral::from_value(11),
+        ));
+        let application = expressions.retain_static_machine_application(
+            target,
+            crate::source_state::name::Identifier::generated("consume"),
+            &[],
+        );
+        let runtime_binding = |expression| StaticMachineBinding {
+            parameter: subject,
+            value: StaticMachineBindingValue::RuntimeValue {
+                type_reference: Default::default(),
+                subject,
+                expression,
+            },
+        };
+        expressions.set_static_machine_application_bindings(
+            application,
+            &[
+                runtime_binding(promoted),
+                StaticMachineBinding {
+                    parameter: subject,
+                    value: StaticMachineBindingValue::Type(Default::default()),
+                },
+                runtime_binding(ExpressionHandle::invalid()),
+            ],
+        );
+        let arguments = expressions.insert_expression_handles([ordinary, promoted]);
+        let expression = Site::Expression(expressions.insert(ExpressionNode::Call(Box::new(
+            TableCallExpression {
+                arguments,
+                machine_arguments: Box::new([StaticMachineArgument::default()]),
+                ..Default::default()
+            },
+        ))));
+        let value =
+            Site::MachineValue(expressions.insert(ExpressionNode::MachineValue(Box::default())));
+        let expression_count = expressions.expression_count();
+        let arguments = program
+            .statement_table
+            .insert_expression_handles([ordinary, promoted]);
+        let statement = Site::Statement(program.statement_table.insert(StatementNode::Call(
+            Box::new(TableCall {
+                arguments,
+                machine_arguments: Box::new([StaticMachineArgument::default()]),
+                ..Default::default()
+            }),
+        )));
+        value.enter_with_runtime_arguments(&mut program, target, application);
+        assert_eq!(value.applied(&program).unwrap().target, target);
+        assert_eq!(
+            program.expression_table.expression_count(),
+            expression_count
+        );
+
+        for site in [expression, statement] {
+            site.enter_with_runtime_arguments(&mut program, target, application);
+            let arguments = match site.call(&program).unwrap() {
+                StaticArgumentCall::Expression(_, call) => {
+                    assert_eq!(call.target_symbol, target);
+                    assert!(call.machine_arguments.is_empty());
+                    program.expression_table.expression_handles(call.arguments)
+                }
+                StaticArgumentCall::Statement(call) => {
+                    assert_eq!(call.target_symbol, target);
+                    assert!(call.machine_arguments.is_empty());
+                    program.statement_table.expression_handles(call.arguments)
+                }
+            };
+            assert_eq!(arguments.len(), 4);
+            assert_eq!(arguments[0], promoted);
+            assert_eq!(
+                program
+                    .expression_table
+                    .single_name_member(arguments[1])
+                    .unwrap()
+                    .1
+                    .as_str(),
+                "width"
+            );
+            assert_eq!(&arguments[2..], &[ordinary, promoted]);
+        }
+    }
 
     #[test]
     fn entered_machine_distinguishes_machines_states_and_invalid_symbols() {

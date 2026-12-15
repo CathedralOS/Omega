@@ -915,45 +915,72 @@ public machine collect_machine_call_sites(
 }
 
 public data RuntimeArgPlan [copy] {
-    has_runtime_args: bool;
+    required_count: u64;
     promoted_count: u64;
 }
 
-// Fast-path scan for `sites::enter_with_runtime_arguments`: avoids building a
-// prefix buffer when no binding is `BINDING_RUNTIME_VALUE`.
+// Only preflight a buffer that could be too short. Leave it untouched on refusal.
 public machine plan_runtime_argument_prefix(
     binding_kinds: @[u8],
-    binding_exprs: @[u32],
-    prefix_out: @mutable [u32]
+    binding_expressions: @[u32],
+    prefix: @mutable [u32]
 ) -> RuntimeArgPlan
-    requires binding_kinds.length == binding_exprs.length
-    ensures result.promoted_count <= prefix_out.length
+    requires binding_kinds.length == binding_expressions.length
+    ensures result.promoted_count <= prefix.length
 {
-    scan(binding_kinds, binding_exprs, 0u64, prefix_out, 0u64)
+    let required_count: u64 = match prefix.length < binding_kinds.length {
+        true -> count_runtime_bindings(binding_kinds, 0u64, 0u64),
+        false -> 0u64
+    };
+    match required_count > prefix.length {
+        true -> RuntimeArgPlan { required_count: required_count, .. },
+        false -> write_prefix(binding_kinds, binding_expressions, 0u64, prefix, 0u64)
+    }
 
-    machine scan(
+    machine count_runtime_bindings(
         binding_kinds: @[u8],
-        binding_exprs: @[u32],
-        idx: u64,
-        prefix_out: @mutable [u32],
+        position: u64,
+        count: u64
+    ) -> u64
+        requires position <= binding_kinds.length, count <= position
+        ensures result <= binding_kinds.length
+        terminates by binding_kinds.length - position
+    {
+        transition position < binding_kinds.length {
+            false -> count,
+            true -> {
+                let next_count: u64 = match binding_kinds[position] == BINDING_RUNTIME_VALUE {
+                    true -> count + 1u64,
+                    false -> count
+                };
+                count_runtime_bindings(binding_kinds, position + 1u64, next_count)
+            }
+        }
+    }
+
+    machine write_prefix(
+        binding_kinds: @[u8],
+        binding_expressions: @[u32],
+        position: u64,
+        prefix: @mutable [u32],
         count: u64
     ) -> RuntimeArgPlan
-        requires binding_kinds.length == binding_exprs.length && idx <= binding_kinds.length && count <= prefix_out.length
-        ensures result.promoted_count <= prefix_out.length
-        terminates by binding_kinds.length - idx
+        requires binding_kinds.length == binding_expressions.length && position <= binding_kinds.length && count <= prefix.length
+        ensures result.promoted_count <= prefix.length
+        terminates by binding_kinds.length - position
     {
-        transition idx < binding_kinds.length {
+        transition position < binding_kinds.length {
             true -> {
-                let next_count: u64 = match binding_kinds[idx] == BINDING_RUNTIME_VALUE && count < prefix_out.length {
+                let next_count: u64 = match binding_kinds[position] == BINDING_RUNTIME_VALUE && count < prefix.length {
                     true -> {
-                        prefix_out[count] = binding_exprs[idx];
+                        prefix[count] = binding_expressions[position];
                         count + 1u64
                     },
-                    _ -> count
+                    false -> count
                 };
-                scan(binding_kinds, binding_exprs, idx + 1u64, prefix_out, next_count)
+                write_prefix(binding_kinds, binding_expressions, position + 1u64, prefix, next_count)
             },
-            _ -> RuntimeArgPlan { has_runtime_args: count > 0u64, promoted_count: count }
+            false -> RuntimeArgPlan { required_count: count, promoted_count: count }
         }
     }
 }

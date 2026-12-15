@@ -95,6 +95,7 @@ public data ApplicationBindingRow [copy] {
 
 public data EnterRuntimeOutcome [copy] {
     rewritten: bool;
+    insufficient_capacity: bool;
     new_argument_count: u64;
     synthesized_name_count: u64;
 }
@@ -447,7 +448,7 @@ machine write_runtime_prefix_loop(
     write_count: u64,
     synthesized_count: u64
 ) -> EnterRuntimeOutcome
-    requires binding_index <= binding_count, binding_count <= bindings.length, write_count <= merged_arguments.length
+    requires binding_index <= binding_count, binding_count <= bindings.length, synthesized_count <= write_count, write_count <= merged_arguments.length
     ensures result.new_argument_count <= merged_arguments.length
     terminates by binding_count - binding_index
 {
@@ -455,22 +456,23 @@ machine write_runtime_prefix_loop(
         false -> EnterRuntimeOutcome {
                 rewritten: true,
                 new_argument_count: write_count,
-                synthesized_name_count: synthesized_count
+                synthesized_name_count: synthesized_count,
+                ..
             },
         true -> {
             let binding: ApplicationBindingRow = bindings[binding_index];
             match binding.kind == BINDING_KIND_RUNTIME_VALUE && write_count < merged_arguments.length {
                 false -> write_runtime_prefix_loop(bindings, binding_count, binding_index + 1u64, merged_arguments, write_count, synthesized_count),
                 true -> {
-                    let arg_handle: u64 = match binding.expression_valid {
+                    let argument_handle: u64 = match binding.expression_valid {
                         true -> binding.expression_handle,
                         false -> binding.subject_symbol
                     };
-                    let next_synthesized: u64 = match !binding.expression_valid && synthesized_count < 1000000000u64 {
+                    let next_synthesized: u64 = match !binding.expression_valid {
                         true -> synthesized_count + 1u64,
                         false -> synthesized_count
                     };
-                    merged_arguments[write_count] = arg_handle;
+                    merged_arguments[write_count] = argument_handle;
                     write_runtime_prefix_loop(bindings, binding_count, binding_index + 1u64, merged_arguments, write_count + 1u64, next_synthesized)
                 }
             }
@@ -518,20 +520,32 @@ public machine build_runtime_entered_arguments(
     requires binding_count <= bindings.length, existing_count <= existing_arguments.length
     ensures result.new_argument_count <= merged_arguments.length
 {
-    let runtime_count: u64 = count_runtime_bindings_loop(bindings, binding_count, 0u64, 0u64);
-    match runtime_count == 0u64 || site_kind == SITE_KIND_MACHINE_VALUE {
-        true -> EnterRuntimeOutcome {
-                rewritten: false,
-                new_argument_count: 0u64,
-                synthesized_name_count: 0u64
-            },
+    match site_kind == SITE_KIND_MACHINE_VALUE {
+        true -> EnterRuntimeOutcome { .. },
         false -> {
-            let prefix_outcome: EnterRuntimeOutcome = write_runtime_prefix_loop(bindings, binding_count, 0u64, merged_arguments, 0u64, 0u64);
-            let total_count: u64 = append_existing_arguments_loop(existing_arguments, existing_count, 0u64, merged_arguments, prefix_outcome.new_argument_count);
-            EnterRuntimeOutcome {
-                rewritten: true,
-                new_argument_count: total_count,
-                synthesized_name_count: prefix_outcome.synthesized_name_count
+            let runtime_count: u64 = count_runtime_bindings_loop(bindings, binding_count, 0u64, 0u64);
+            match runtime_count == 0u64 {
+                true -> EnterRuntimeOutcome { .. },
+                false ->
+                    match runtime_count > merged_arguments.length || existing_count > merged_arguments.length - runtime_count {
+                        true -> EnterRuntimeOutcome { insufficient_capacity: true, .. },
+                        false -> {
+                            let prefix: EnterRuntimeOutcome = write_runtime_prefix_loop(bindings, binding_count, 0u64, merged_arguments, 0u64, 0u64);
+                            let total_count: u64 = append_existing_arguments_loop(
+                                existing_arguments,
+                                existing_count,
+                                0u64,
+                                merged_arguments,
+                                prefix.new_argument_count
+                            );
+                            EnterRuntimeOutcome {
+                                rewritten: true,
+                                new_argument_count: total_count,
+                                synthesized_name_count: prefix.synthesized_name_count,
+                                ..
+                            }
+                        }
+                    }
             }
         }
     }
