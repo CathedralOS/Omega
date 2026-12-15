@@ -1,3 +1,4 @@
+use driver/staged_entry.omg as staged;
 // Positive and negative twin tests for the canonical package-manager driver.
 
 use driver/driver.omg as pm_driver;
@@ -425,4 +426,34 @@ public machine test_source_audit_and_review_decisions()
         _ -> false
     };
     require_condition(was_wrong_comp);
+}
+
+public machine test_staged_entry_retains_the_invocation_parent()
+    satisfies PackageManagerDriverTests::run
+    crashes? Trap
+{
+    check("build.omg", false, 0, 0, 9);
+    check("./build.omg", false, 0, 2, 11);
+    check("a//b/./build.omg/.", false, 4, 7, 16);
+    check("a/../entry", false, 4, 5, 10);
+    check("/entry", false, 1, 1, 6);
+    check("/", false, 0, 0, 0);
+    check(".", false, 0, 0, 0);
+    check("a/..", false, 1, 0, 0);
+    check("a\\b", false, 0, 0, 3);
+    check("a\\b", true, 1, 2, 3);
+    check("C:\\entry", true, 3, 3, 8);
+
+    machine check(
+        path: @[u8],
+        windows: bool,
+        parent: u64,
+        start: u64,
+        end: u64
+    )
+        crashes? Trap
+    {
+        let row: |staged|::StagedEntry = |staged|::staged_entry(path, windows);
+        require_condition(row.parent_end == parent && row.name_start == start && row.name_end == end);
+    }
 }
