@@ -205,10 +205,10 @@ machine access_comes_before(
 }
 
 machine sort_accesses(
-    accesses: @mutable [LocalAccess; 32],
+    accesses: @mutable [LocalAccess],
     count: u64
 )
-    requires count <= MAX_LIFETIME_ACCESSES
+    requires count <= accesses.length
 {
     match count > 1u64 {
         true -> {
@@ -219,28 +219,28 @@ machine sort_accesses(
     }
 
     machine sift_down(
-        accesses: @mutable [LocalAccess; 32],
+        accesses: @mutable [LocalAccess],
         heap_len: u64,
         root_index: u64,
         steps_remaining: u64
     )
-        requires heap_len <= MAX_LIFETIME_ACCESSES && root_index < heap_len
+        requires heap_len <= accesses.length && root_index < heap_len
         terminates by steps_remaining
     {
         transition steps_remaining > 0u64 && root_index < 1073741824u64 {
             true -> {
                 let left_child: u64 = (root_index * 2u64) + 1u64;
-                match left_child < heap_len && left_child < MAX_LIFETIME_ACCESSES {
+                match left_child < heap_len && left_child < accesses.length {
                     true -> {
                         let right_child: u64 = left_child + 1u64;
-                        let largest_child: u64 = match right_child < heap_len && right_child < MAX_LIFETIME_ACCESSES && access_comes_before(
+                        let largest_child: u64 = match right_child < heap_len && right_child < accesses.length && access_comes_before(
                                 accesses[left_child],
                                 accesses[right_child]
                             ) {
                             true -> right_child,
                             false -> left_child
                         };
-                        match largest_child < heap_len && largest_child < MAX_LIFETIME_ACCESSES && access_comes_before(
+                        match largest_child < heap_len && largest_child < accesses.length && access_comes_before(
                                 accesses[root_index],
                                 accesses[largest_child]
                             ) {
@@ -261,11 +261,11 @@ machine sort_accesses(
     }
 
     machine build_heap(
-        accesses: @mutable [LocalAccess; 32],
+        accesses: @mutable [LocalAccess],
         count: u64,
         remaining: u64
     )
-        requires count <= MAX_LIFETIME_ACCESSES && remaining <= count
+        requires count <= accesses.length && remaining <= count
         terminates by remaining
     {
         transition remaining > 0u64 {
@@ -279,10 +279,10 @@ machine sort_accesses(
     }
 
     machine extract_heap(
-        accesses: @mutable [LocalAccess; 32],
+        accesses: @mutable [LocalAccess],
         heap_len: u64
     )
-        requires heap_len <= MAX_LIFETIME_ACCESSES
+        requires heap_len <= accesses.length
         terminates by heap_len
     {
         transition heap_len > 1u64 {
@@ -300,10 +300,10 @@ machine sort_accesses(
 }
 
 machine sort_boundaries_u32(
-    values: @mutable [u32; 64],
+    values: @mutable [u32],
     count: u64
 )
-    requires count <= MAX_LIFETIME_BOUNDARIES
+    requires count <= values.length
 {
     match count > 1u64 {
         true -> {
@@ -314,25 +314,25 @@ machine sort_boundaries_u32(
     }
 
     machine sift_down(
-        values: @mutable [u32; 64],
+        values: @mutable [u32],
         heap_len: u64,
         root_index: u64,
         steps_remaining: u64
     )
-        requires heap_len <= MAX_LIFETIME_BOUNDARIES && root_index < heap_len
+        requires heap_len <= values.length && root_index < heap_len
         terminates by steps_remaining
     {
         transition steps_remaining > 0u64 && root_index < 1073741824u64 {
             true -> {
                 let left_child: u64 = (root_index * 2u64) + 1u64;
-                match left_child < heap_len && left_child < MAX_LIFETIME_BOUNDARIES {
+                match left_child < heap_len && left_child < values.length {
                     true -> {
                         let right_child: u64 = left_child + 1u64;
-                        let largest_child: u64 = match right_child < heap_len && right_child < MAX_LIFETIME_BOUNDARIES && values[right_child] > values[left_child] {
+                        let largest_child: u64 = match right_child < heap_len && right_child < values.length && values[right_child] > values[left_child] {
                             true -> right_child,
                             false -> left_child
                         };
-                        match largest_child < heap_len && largest_child < MAX_LIFETIME_BOUNDARIES && values[largest_child] > values[root_index] {
+                        match largest_child < heap_len && largest_child < values.length && values[largest_child] > values[root_index] {
                             true -> {
                                 let tmp: u32 = values[root_index];
                                 values[root_index] = values[largest_child];
@@ -350,11 +350,11 @@ machine sort_boundaries_u32(
     }
 
     machine build_heap(
-        values: @mutable [u32; 64],
+        values: @mutable [u32],
         count: u64,
         remaining: u64
     )
-        requires count <= MAX_LIFETIME_BOUNDARIES && remaining <= count
+        requires count <= values.length && remaining <= count
         terminates by remaining
     {
         transition remaining > 0u64 {
@@ -368,10 +368,10 @@ machine sort_boundaries_u32(
     }
 
     machine extract_heap(
-        values: @mutable [u32; 64],
+        values: @mutable [u32],
         heap_len: u64
     )
-        requires heap_len <= MAX_LIFETIME_BOUNDARIES
+        requires heap_len <= values.length
         terminates by heap_len
     {
         transition heap_len > 1u64 {
@@ -389,10 +389,10 @@ machine sort_boundaries_u32(
 }
 
 machine dedup_boundaries_u32(
-    values: @mutable [u32; 64],
+    values: @mutable [u32],
     count: u64
 ) -> u64
-    requires count <= MAX_LIFETIME_BOUNDARIES
+    requires count <= values.length
     ensures result <= count
 {
     transition count <= 1u64 {
@@ -401,12 +401,12 @@ machine dedup_boundaries_u32(
     }
 
     machine step(
-        values: @mutable [u32; 64],
+        values: @mutable [u32],
         count: u64,
         read_index: u64,
         write_index: u64
     ) -> u64
-        requires read_index <= count && write_index <= read_index && write_index >= 1u64 && count <= MAX_LIFETIME_BOUNDARIES
+        requires read_index <= count && write_index <= read_index && write_index >= 1u64 && count <= values.length
         ensures result <= count
         terminates by count - read_index
     {
@@ -440,10 +440,10 @@ machine range_comes_before(
 }
 
 machine sort_occupied_ranges(
-    ranges: @mutable [OccupiedRange; 64],
+    ranges: @mutable [OccupiedRange],
     count: u64
 )
-    requires count <= MAX_LIFETIME_RANGES
+    requires count <= ranges.length
 {
     match count > 1u64 {
         true -> {
@@ -454,28 +454,28 @@ machine sort_occupied_ranges(
     }
 
     machine sift_down(
-        ranges: @mutable [OccupiedRange; 64],
+        ranges: @mutable [OccupiedRange],
         heap_len: u64,
         root_index: u64,
         steps_remaining: u64
     )
-        requires heap_len <= MAX_LIFETIME_RANGES && root_index < heap_len
+        requires heap_len <= ranges.length && root_index < heap_len
         terminates by steps_remaining
     {
         transition steps_remaining > 0u64 && root_index < 1073741824u64 {
             true -> {
                 let left_child: u64 = (root_index * 2u64) + 1u64;
-                match left_child < heap_len && left_child < MAX_LIFETIME_RANGES {
+                match left_child < heap_len && left_child < ranges.length {
                     true -> {
                         let right_child: u64 = left_child + 1u64;
-                        let largest_child: u64 = match right_child < heap_len && right_child < MAX_LIFETIME_RANGES && range_comes_before(
+                        let largest_child: u64 = match right_child < heap_len && right_child < ranges.length && range_comes_before(
                                 ranges[left_child],
                                 ranges[right_child]
                             ) {
                             true -> right_child,
                             false -> left_child
                         };
-                        match largest_child < heap_len && largest_child < MAX_LIFETIME_RANGES && range_comes_before(ranges[root_index], ranges[largest_child]) {
+                        match largest_child < heap_len && largest_child < ranges.length && range_comes_before(ranges[root_index], ranges[largest_child]) {
                             true -> {
                                 let tmp: OccupiedRange = ranges[root_index];
                                 ranges[root_index] = ranges[largest_child];
@@ -493,11 +493,11 @@ machine sort_occupied_ranges(
     }
 
     machine build_heap(
-        ranges: @mutable [OccupiedRange; 64],
+        ranges: @mutable [OccupiedRange],
         count: u64,
         remaining: u64
     )
-        requires count <= MAX_LIFETIME_RANGES && remaining <= count
+        requires count <= ranges.length && remaining <= count
         terminates by remaining
     {
         transition remaining > 0u64 {
@@ -511,10 +511,10 @@ machine sort_occupied_ranges(
     }
 
     machine extract_heap(
-        ranges: @mutable [OccupiedRange; 64],
+        ranges: @mutable [OccupiedRange],
         heap_len: u64
     )
-        requires heap_len <= MAX_LIFETIME_RANGES
+        requires heap_len <= ranges.length
         terminates by heap_len
     {
         transition heap_len > 1u64 {
@@ -558,7 +558,7 @@ public machine solve_local_lifetime(
                                     lifetime.pinned = true;
                                 },
                                 false -> {
-                                    sort_accesses(@mutable lifetime.accesses, access_count);
+                                    sort_accesses(@mutable lifetime.accesses[..], access_count);
                                     let first_access: LocalAccess = lifetime.accesses[0u64];
                                     let boundary_count: u64 = match has_uniform_byte_span(
                                             lifetime,
@@ -582,8 +582,8 @@ public machine solve_local_lifetime(
                                         false -> {
                                             collect_boundaries(lifetime, access_count, scratch, 0u64);
                                             let raw_boundaries: u64 = access_count * 2u64;
-                                            sort_boundaries_u32(@mutable scratch.boundaries, raw_boundaries);
-                                            dedup_boundaries_u32(@mutable scratch.boundaries, raw_boundaries)
+                                            sort_boundaries_u32(@mutable scratch.boundaries[..], raw_boundaries);
+                                            dedup_boundaries_u32(@mutable scratch.boundaries[..], raw_boundaries)
                                         }
                                     };
                                     scratch.boundary_count = boundary_count;
@@ -617,7 +617,7 @@ public machine solve_local_lifetime(
                                                                     lifetime.occupied_count = occupied_count;
                                                                 },
                                                                 false -> {
-                                                                    sort_occupied_ranges(@mutable lifetime.occupied, occupied_count);
+                                                                    sort_occupied_ranges(@mutable lifetime.occupied[..], occupied_count);
                                                                     let merged_count: u64 = merge_occupied(lifetime, occupied_count, scratch, 0u64, 0u64);
                                                                     copy_merged_back(lifetime, scratch, 0u64, merged_count);
                                                                     lifetime.occupied_count = merged_count;
@@ -1099,11 +1099,11 @@ public machine solve_local_lifetime(
 }
 
 machine candidate_comes_before(
-    slots: @[OverlaySlotGeometry; 16],
+    slots: @[OverlaySlotGeometry],
     left_slot: u64,
     right_slot: u64
 ) -> bool
-    requires left_slot < MAX_OVERLAY_SLOTS && right_slot < MAX_OVERLAY_SLOTS
+    requires left_slot < slots.length && right_slot < slots.length
 {
     let left_geo: OverlaySlotGeometry = slots[left_slot];
     let right_geo: OverlaySlotGeometry = slots[right_slot];
@@ -1115,25 +1115,35 @@ machine candidate_comes_before(
 // `(byte_size DESC, alignment DESC, slot_index ASC)` and greedily groups
 // pairwise-disjoint slots under the first backing home with >= size and alignment.
 public machine color_local_storage_overlays(
-    slots: @[OverlaySlotGeometry; 16],
-    lifetimes: @[LocalLifetime; 16],
+    slots: @[OverlaySlotGeometry],
+    lifetimes: @[LocalLifetime],
     slot_count: u64,
     result: @mutable OverlayColoringResult
 )
-    requires slot_count <= MAX_OVERLAY_SLOTS
+    requires slot_count <= MAX_OVERLAY_SLOTS && slot_count <= slots.length && slot_count <= lifetimes.length
 {
     mutable candidates: [u64; 16];
     mutable group_counts: [u64; 16];
     mutable group_members: [u64; 256]; // flat `[group_index * 16 + member_offset]`
 
     clear_result(result, 0u64, MAX_OVERLAY_SLOTS);
-    let candidate_count: u64 = collect_candidates(lifetimes, slot_count, @mutable candidates, 0u64, 0u64);
+    let candidate_count: u64 = collect_candidates(lifetimes, slot_count, @mutable candidates[..], 0u64, 0u64);
     match candidate_count > 1u64 {
-        true -> sort_candidates(slots, @mutable candidates, candidate_count, 1u64),
+        true -> sort_candidates(slots, @mutable candidates[..], candidate_count, 1u64),
         false -> {}
     };
-    let group_count: u64 = assign_groups(slots, lifetimes, @candidates, candidate_count, 0u64, 0u64, @mutable group_counts, @mutable group_members, result);
-    result.has_any_sharing = any_group_shared(@group_counts, group_count, 0u64);
+    let group_count: u64 = assign_groups(
+        slots,
+        lifetimes,
+        @candidates[..],
+        candidate_count,
+        0u64,
+        0u64,
+        @mutable group_counts[..],
+        @mutable group_members[..],
+        result
+    );
+    result.has_any_sharing = any_group_shared(@group_counts[..], group_count, 0u64);
     transition !result.has_any_sharing {
         true -> clear_result(result, 0u64, MAX_OVERLAY_SLOTS),
         false -> {}
@@ -1160,13 +1170,14 @@ public machine color_local_storage_overlays(
     }
 
     machine collect_candidates(
-        lifetimes: @[LocalLifetime; 16],
+        lifetimes: @[LocalLifetime],
         slot_count: u64,
-        candidates: @mutable [u64; 16],
+        candidates: @mutable [u64],
         slot_index: u64,
         candidate_count: u64
     ) -> u64
-        requires slot_index <= slot_count && slot_count <= MAX_OVERLAY_SLOTS && candidate_count <= slot_index
+        requires slot_index <= slot_count && slot_count <= MAX_OVERLAY_SLOTS
+        requires slot_count <= lifetimes.length && slot_count <= candidates.length && candidate_count <= slot_index
         ensures result <= slot_count
         terminates by slot_count - slot_index
     {
@@ -1186,19 +1197,19 @@ public machine color_local_storage_overlays(
     }
 
     machine sort_candidates(
-        slots: @[OverlaySlotGeometry; 16],
-        candidates: @mutable [u64; 16],
+        slots: @[OverlaySlotGeometry],
+        candidates: @mutable [u64],
         candidate_count: u64,
         outer_index: u64
     )
-        requires outer_index <= candidate_count && candidate_count <= MAX_OVERLAY_SLOTS
+        requires outer_index <= candidate_count && candidate_count <= candidates.length
         terminates by candidate_count - outer_index
     {
         transition outer_index < candidate_count {
             false -> {},
             true -> {
                 let key_slot: u64 = candidates[outer_index];
-                match key_slot < MAX_OVERLAY_SLOTS {
+                match key_slot < slots.length {
                     true -> insert_candidate(slots, candidates, outer_index, key_slot),
                     false -> {}
                 };
@@ -1208,12 +1219,12 @@ public machine color_local_storage_overlays(
     }
 
     machine insert_candidate(
-        slots: @[OverlaySlotGeometry; 16],
-        candidates: @mutable [u64; 16],
+        slots: @[OverlaySlotGeometry],
+        candidates: @mutable [u64],
         hole_index: u64,
         key_slot: u64
     )
-        requires hole_index < MAX_OVERLAY_SLOTS && key_slot < MAX_OVERLAY_SLOTS
+        requires hole_index < candidates.length && key_slot < slots.length
         terminates by hole_index
     {
         transition hole_index > 0u64 {
@@ -1223,7 +1234,7 @@ public machine color_local_storage_overlays(
             true -> {
                 let prev_index: u64 = hole_index - 1u64;
                 let prev_slot: u64 = candidates[prev_index];
-                transition prev_slot < MAX_OVERLAY_SLOTS && candidate_comes_before(slots, key_slot, prev_slot) {
+                transition prev_slot < slots.length && candidate_comes_before(slots, key_slot, prev_slot) {
                     false -> {
                         candidates[hole_index] = key_slot;
                     },
@@ -1237,14 +1248,15 @@ public machine color_local_storage_overlays(
     }
 
     machine group_all_disjoint(
-        lifetimes: @[LocalLifetime; 16],
+        lifetimes: @[LocalLifetime],
         candidate_slot: u64,
         group_index: u64,
         member_count: u64,
-        group_members: @[u64; 256],
+        group_members: @[u64],
         member_offset: u64
     ) -> bool
-        requires candidate_slot < MAX_OVERLAY_SLOTS && group_index < MAX_OVERLAY_SLOTS
+        requires candidate_slot < lifetimes.length && group_index < MAX_OVERLAY_SLOTS
+        requires group_members.length >= MAX_OVERLAY_SLOTS * MAX_OVERLAY_SLOTS
         requires member_offset <= member_count && member_count <= MAX_OVERLAY_SLOTS
         terminates by member_count - member_offset
     {
@@ -1252,7 +1264,7 @@ public machine color_local_storage_overlays(
             false -> true,
             true -> {
                 let member_slot: u64 = group_members[group_index * MAX_OVERLAY_SLOTS + member_offset];
-                transition member_slot < MAX_OVERLAY_SLOTS && lifetimes_disjoint(@lifetimes[candidate_slot], @lifetimes[member_slot]) {
+                transition member_slot < lifetimes.length && lifetimes_disjoint(@lifetimes[candidate_slot], @lifetimes[member_slot]) {
                     false -> false,
                     true -> group_all_disjoint(lifetimes, candidate_slot, group_index, member_count, group_members, member_offset + 1u64)
                 }
@@ -1261,15 +1273,17 @@ public machine color_local_storage_overlays(
     }
 
     machine find_compatible_group(
-        slots: @[OverlaySlotGeometry; 16],
-        lifetimes: @[LocalLifetime; 16],
+        slots: @[OverlaySlotGeometry],
+        lifetimes: @[LocalLifetime],
         candidate_slot: u64,
         group_count: u64,
-        group_counts: @[u64; 16],
-        group_members: @[u64; 256],
+        group_counts: @[u64],
+        group_members: @[u64],
         group_index: u64
     ) -> u64
-        requires candidate_slot < MAX_OVERLAY_SLOTS && group_index <= group_count && group_count <= MAX_OVERLAY_SLOTS
+        requires candidate_slot < slots.length && candidate_slot < lifetimes.length
+        requires group_index <= group_count && group_count <= MAX_OVERLAY_SLOTS
+        requires group_count <= group_counts.length && group_members.length >= MAX_OVERLAY_SLOTS * MAX_OVERLAY_SLOTS
         ensures result <= group_count
         terminates by group_count - group_index
     {
@@ -1278,7 +1292,8 @@ public machine color_local_storage_overlays(
             true -> {
                 let member_count: u64 = group_counts[group_index];
                 let home_slot: u64 = group_members[group_index * MAX_OVERLAY_SLOTS];
-                let fits_home: bool = member_count > 0u64 && member_count < MAX_OVERLAY_SLOTS && home_slot < MAX_OVERLAY_SLOTS && slots[home_slot].byte_size >= slots[candidate_slot].byte_size
+                let fits_home: bool = member_count > 0u64 && member_count < MAX_OVERLAY_SLOTS && home_slot < slots.length
+                    && slots[home_slot].byte_size >= slots[candidate_slot].byte_size
                     && slots[home_slot].alignment >= slots[candidate_slot].alignment;
                 transition fits_home {
                     false -> find_compatible_group(slots, lifetimes, candidate_slot, group_count, group_counts, group_members, group_index + 1u64),
@@ -1294,18 +1309,19 @@ public machine color_local_storage_overlays(
     }
 
     machine assign_groups(
-        slots: @[OverlaySlotGeometry; 16],
-        lifetimes: @[LocalLifetime; 16],
-        candidates: @[u64; 16],
+        slots: @[OverlaySlotGeometry],
+        lifetimes: @[LocalLifetime],
+        candidates: @[u64],
         candidate_count: u64,
         candidate_index: u64,
         group_count: u64,
-        group_counts: @mutable [u64; 16],
-        group_members: @mutable [u64; 256],
+        group_counts: @mutable [u64],
+        group_members: @mutable [u64],
         coloring: @mutable OverlayColoringResult
     ) -> u64
-        requires candidate_index <= candidate_count && candidate_count <= MAX_OVERLAY_SLOTS
+        requires candidate_index <= candidate_count && candidate_count <= MAX_OVERLAY_SLOTS && candidate_count <= candidates.length
         requires group_count <= candidate_index && group_count <= MAX_OVERLAY_SLOTS
+        requires MAX_OVERLAY_SLOTS <= group_counts.length && group_members.length >= MAX_OVERLAY_SLOTS * MAX_OVERLAY_SLOTS
         ensures result <= candidate_count
         terminates by candidate_count - candidate_index
     {
@@ -1313,11 +1329,19 @@ public machine color_local_storage_overlays(
             false -> group_count,
             true -> {
                 let candidate_slot: u64 = candidates[candidate_index];
-                transition candidate_slot < MAX_OVERLAY_SLOTS {
+                transition candidate_slot < MAX_OVERLAY_SLOTS && candidate_slot < slots.length && candidate_slot < lifetimes.length {
                     false ->
                         assign_groups(slots, lifetimes, candidates, candidate_count, candidate_index + 1u64, group_count, group_counts, group_members, coloring),
                     true -> {
-                        let matched_group: u64 = find_compatible_group(slots, lifetimes, candidate_slot, group_count, group_counts, group_members, 0u64);
+                        let matched_group: u64 = find_compatible_group(
+                            slots,
+                            lifetimes,
+                            candidate_slot,
+                            group_count,
+                            @group_counts[..],
+                            @group_members[..],
+                            0u64
+                        );
                         transition matched_group < group_count {
                             true -> {
                                 let member_count: u64 = group_counts[matched_group];
@@ -1366,11 +1390,11 @@ public machine color_local_storage_overlays(
     }
 
     machine any_group_shared(
-        group_counts: @[u64; 16],
+        group_counts: @[u64],
         group_count: u64,
         group_index: u64
     ) -> bool
-        requires group_index <= group_count && group_count <= MAX_OVERLAY_SLOTS
+        requires group_index <= group_count && group_count <= group_counts.length
         terminates by group_count - group_index
     {
         transition group_index < group_count {
