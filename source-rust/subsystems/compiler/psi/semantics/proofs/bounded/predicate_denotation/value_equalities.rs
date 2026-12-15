@@ -912,11 +912,12 @@ fn scalar_cow<'a>(
             return Err(PredicateDenotationError::CyclicValueEquality);
         }
         active.push(position);
-        let mut replacement = definition.clone();
-        let result = scalar_in_place(equalities, &mut replacement, budget, depth + 1, active);
+        // Definitions need the same rebuilding rules as goal terms. In
+        // particular, substituting a float literal under a bits projection
+        // yields its integer representation even through a chain of reads.
+        let result = scalar_cow(equalities, definition, budget, depth + 1, active);
         active.pop();
-        result?;
-        return Ok(Cow::Owned(replacement));
+        return Ok(Cow::Owned(result?.into_owned()));
     }
     match original {
         ScalarTerm::StructuralRead {
@@ -1199,51 +1200,4 @@ fn replace_binary_operands(
         }
         _ => unreachable!("binary scalar term expected"),
     }
-}
-
-fn scalar_in_place(
-    equalities: &impl EqualityLookup,
-    transported: &mut ScalarTerm,
-    budget: &mut Budget,
-    depth: usize,
-    active: &mut Vec<usize>,
-) -> Result<bool, PredicateDenotationError> {
-    budget.scalar(transported, depth)?;
-    if let Some((position, definition)) = equalities.lookup(transported) {
-        if active.contains(&position) {
-            return Err(PredicateDenotationError::CyclicValueEquality);
-        }
-        active.push(position);
-        let mut replacement = definition.clone();
-        let result = scalar_in_place(equalities, &mut replacement, budget, depth + 1, active);
-        active.pop();
-        result?;
-        *transported = replacement;
-        return Ok(true);
-    }
-    let mut changed = false;
-    match transported {
-        ScalarTerm::StructuralRead { .. } => {
-            for operand in transported.operands_mut() {
-                changed |= scalar_in_place(equalities, operand, budget, depth + 1, active)?;
-            }
-        }
-        super::scalar_term_unary_operand!(operand) => {
-            changed |= scalar_in_place(equalities, operand, budget, depth + 1, active)?;
-        }
-        super::scalar_term_binary_operands!(left, right) => {
-            changed |= scalar_in_place(equalities, left, budget, depth + 1, active)?;
-            changed |= scalar_in_place(equalities, right, budget, depth + 1, active)?;
-        }
-        ScalarTerm::DeclarationApplication { .. } => {
-            return Err("a declaration application requires its mathematical signature".into());
-        }
-        ScalarTerm::Application { .. }
-        | ScalarTerm::Value { .. }
-        | semantic_vocabulary::scalar_term_predicate_quint_pattern!(..)
-        | ScalarTerm::Boolean(_)
-        | semantic_vocabulary::scalar_integer_literal!()
-        | ScalarTerm::IeeeFloatLiteral(_) => {}
-    }
-    Ok(changed)
 }

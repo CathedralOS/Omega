@@ -1716,13 +1716,27 @@ public machine clone_or_substitute_scalar_arena(
         requires node_index < |scalar_terms|::MAX_FULL_SCALAR_NODES
     {
         let original: |scalar_terms|::FullScalarNode = source.nodes[node_index];
-        match enable_substitute && original.kind == |scalar_terms|::SCALAR_KIND_VALUE && original.identifier == replace_value_id {
-            true -> {
+        transition {
+            enable_substitute && original.kind == |scalar_terms|::SCALAR_KIND_VALUE && original.identifier == replace_value_id -> {
                 scratch.remap_nodes[node_index] = replacement_dest_node;
                 scratch.mapped_flags[node_index] = true;
                 |scalar_terms|::SCALAR_OK
             },
-            false -> emit_remapped(source, destination, scratch, original, node_index)
+            // Rebuild projections through the typed constructor so a newly
+            // literal operand supplies its exact bits before normalization.
+            enable_substitute && original.kind == |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_BITS -> {
+                let operand: u16 = remap_child(scratch, original.left_node, node_index);
+                let rebuilt: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_ieee_float_bits(destination, original.float_format, operand);
+                match rebuilt.status == |scalar_terms|::SCALAR_OK {
+                    true -> {
+                        scratch.remap_nodes[node_index] = rebuilt.node_index;
+                        scratch.mapped_flags[node_index] = true;
+                    },
+                    false -> {}
+                };
+                rebuilt.status
+            },
+            _ -> emit_remapped(source, destination, scratch, original, node_index)
         }
     }
 
