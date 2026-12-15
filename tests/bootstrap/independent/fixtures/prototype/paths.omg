@@ -1,0 +1,68 @@
+machine same_path(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        true -> scan(left, right, 0),
+        _ -> false
+    }
+
+    machine scan(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        requires index <= left.length, left.length == right.length
+        terminates by left.length - index
+    {
+        transition index < left.length {
+            true -> {
+                transition left[index] == right[index] {
+                    true -> scan(left, right, index + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine relative_path_valid(
+    path: @[u8]
+) -> bool {
+    transition {
+        _ -> scan(path, 0, 0)
+    }
+
+    machine scan(
+        path: @[u8],
+        start: u64,
+        index: u64
+    ) -> bool
+        requires start <= index && index <= path.length
+        terminates by path.length - index
+    {
+        transition index < path.length {
+            true -> {
+                transition path[index] {
+                    0 -> false, // NUL
+                    92 -> false, // Backslash
+                    47 -> {
+                        transition component(@path[start..index]) {
+                            true -> scan(path, index + 1, index + 1),
+                            _ -> false
+                        }
+                    }, // Forward slash
+                    _ -> scan(path, start, index + 1)
+                }
+            },
+            _ -> component(@path[start..index])
+        }
+    }
+
+    machine component(
+        part: @[u8]
+    ) -> bool {
+        part.length > 0 && !same_path(part, ".") && !same_path(part, "..")
+    }
+}

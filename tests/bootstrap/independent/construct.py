@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Invoke the Omega compiler constructor on its actual closed source set.
+"""Capture the hosted Omega compiler and optionally run the Epsilon bootstrap compiler.
 
 This adapter orders exact files and explicit package edges. It performs no
 Omega parsing, import rewriting, interpretation or code generation. Build
@@ -2997,26 +2997,6 @@ CLI_DEPENDENCIES = {
     'text_placement_validation': (),
     'typed_trees_const_eval_and_canonical': (),
 }
-CONSTRUCTION_PACKAGES = (
-    ('omega_construction', 'bootstrap/omega/construction', 0),
-    ('wire', 'source/foundation/wire', 0),
-    ('system', 'source/library/system', 2),
-    ('omega_language_core', 'source/library/core', 1),
-)
-CONSTRUCTION_DEPENDENCIES = 'tests/bootstrap/independent/construction.dependencies'
-
-
-def construction_aliases(snapshot, revision):
-    # Read the explicit adapter inputs from the same revision as the sources.
-    # Deployments before this list existed registered wire and system.
-    contents = deployment_origins.snapshot_file(snapshot, revision, CONSTRUCTION_DEPENDENCIES)
-    if contents is None:
-        return ('wire', 'system')
-    aliases = tuple(contents.decode('ascii').splitlines())
-    allowed = {name for name, _, _ in CONSTRUCTION_PACKAGES[1:-1]}
-    if len(set(aliases)) != len(aliases) or not set(aliases) <= allowed:
-        raise ValueError('unknown or duplicate construction dependency')
-    return aliases
 
 
 def hosted_graph(snapshot, revision):
@@ -3043,19 +3023,8 @@ def hosted_graph(snapshot, revision):
     return graph['CLI_PACKAGES'], graph['CLI_DEPENDENCIES']
 
 
-def package_graph(product_cli, *, snapshot=ROOT, revision=None):
-    if product_cli:
-        packages, dependencies = hosted_graph(snapshot, revision)
-    else:
-        aliases = construction_aliases(snapshot, revision)
-        packages = [row for row in CONSTRUCTION_PACKAGES
-                    if row[0] in ('omega_construction', 'omega_language_core', *aliases)]
-        # Frozen deployments must use the constructor from their own Git tree.
-        if revision is not None:
-            name, root, role = packages[0]
-            if deployment_origins.snapshot_file(snapshot, revision, root + '/build.omg') is None:
-                packages[0] = (name, 'source/application/construction', role)
-        dependencies = {'omega_construction': aliases}
+def package_graph(*, snapshot=ROOT, revision=None):
+    packages, dependencies = hosted_graph(snapshot, revision)
     ordinals = {name: i for i, (name, _, _) in enumerate(packages)}
     edges = [(ordinals[owner], ordinals[alias], alias)
              for owner, aliases in dependencies.items() for alias in aliases]
@@ -3165,11 +3134,11 @@ def committed_sources(snapshot, revision, package, imports=()):
             yield path, read(oid)
 
 
-def compiler_input(with_build_sources=False, *, product_cli=False, revision=None, snapshot=ROOT):
+def compiler_input(with_build_sources=False, *, revision=None, snapshot=ROOT):
     if revision is not None:
         deployment_origins.check_revision(snapshot, revision)
-    package_specs, dependency_edges = package_graph(product_cli, snapshot=snapshot, revision=revision)
-    imports = deployment_origins.hosted_imports(snapshot, revision) if product_cli else {}
+    package_specs, dependency_edges = package_graph(snapshot=snapshot, revision=revision)
+    imports = deployment_origins.hosted_imports(snapshot, revision)
     if not imports.keys() <= {root.encode('ascii') for _, root, _ in package_specs}:
         raise ValueError('explicit hosted import belongs to an absent package')
     entry = package_specs[0][1] + '/main.omg'
@@ -3182,7 +3151,7 @@ def compiler_input(with_build_sources=False, *, product_cli=False, revision=None
         files = (working_sources(snapshot, root, extra) if revision is None else
                  committed_sources(snapshot, revision, root, extra))
         build_inputs = {PurePosixPath('build.omg')}
-        if product_cli and package == 0:
+        if package == 0:
             # The outer Build selects this authored interpreted Build entry.
             build_inputs.add(PurePosixPath('product.omg'))
         if role == 1:
@@ -3282,37 +3251,22 @@ def construction_observation(observation, wire, manifest):
     return tape, outcome
 
 
-def stamp_constructor(tape, executable):
-    # The bootstrap helper verifies the seed for this host before stamping.
-    subprocess.run(['sh', '-eu', '-c', '''
-        OMEGA_REPO_ROOT=$1
-        . "$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh"
-        . "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/seed_env.sh"
-        stamp_seed "$2" "$OMEGA_PATH_ALPHA/$ALPHA_SEED" "$3"
-    ''', 'stamp-constructor', str(ROOT), str(tape), str(executable)], check=True)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', type=Path, default=ROOT / 'build/omega-construction/input.bin')
     parser.add_argument('--with-build-sources', action='store_true',
                         help='include package-owned Build sources and entry selections in a closed-set v2 input')
-    parser.add_argument('--product-cli', action='store_true',
-                        help='capture the hosted CLI instead of the Alpha construction entry')
-    producers = parser.add_mutually_exclusive_group()
-    producers.add_argument('--compiler', type=Path, help='executable Omega constructor that writes raw tape')
-    producers.add_argument('--epsilon-compiler', type=Path,
-                           help='compiled Epsilon constructor that writes a framed guest outcome')
-    producers.add_argument('--compiler-tape', type=Path, help='Omega constructor tape to run on the Alpha seed')
+    parser.add_argument('--epsilon-compiler', type=Path,
+                        help='compiled Epsilon bootstrap compiler that writes a framed guest outcome')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/omega-construction/omega.tape')
     args = parser.parse_args()
-    producer = args.compiler or args.epsilon_compiler or args.compiler_tape
+    producer = args.epsilon_compiler
     if producer is not None:
         paths = [args.input, args.input.with_suffix('.json'), args.input.with_suffix('.result.json'),
                  producer, args.output]
         if len({path.resolve() for path in paths}) != len(paths):
             parser.error('the constructor, input, manifests and output need distinct paths')
-    wire, manifest = compiler_input(with_build_sources=args.with_build_sources, product_cli=args.product_cli)
+    wire, manifest = compiler_input(with_build_sources=args.with_build_sources)
     args.input.parent.mkdir(parents=True, exist_ok=True)
     args.input.write_bytes(wire)
     manifest_path = args.input.with_suffix('.json')
@@ -3325,25 +3279,14 @@ def main():
     compiler_sha = digest(compiler.read_bytes())
     args.output.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    with tempfile.TemporaryDirectory() as temp:
-        runner = compiler
-        if args.compiler_tape:
-            runner = Path(temp) / 'constructor'
-            stamp_constructor(compiler, runner)
-        runner_sha = digest(runner.read_bytes()) if args.compiler_tape else compiler_sha
-        result = subprocess.run([str(runner)], input=wire, capture_output=True, check=False)
-    if args.epsilon_compiler:
-        producer_kind = 'epsilon-executable'
-        tape, outcome = construction_observation(result.stdout, wire, manifest)
-    else:
-        producer_kind = 'alpha-tape' if args.compiler_tape else 'executable'
-        tape, outcome = result.stdout, {}
-    current, _ = compiler_input(with_build_sources=args.with_build_sources, product_cli=args.product_cli)
+    result = subprocess.run([str(compiler)], input=wire, capture_output=True, check=False)
+    tape, outcome = construction_observation(result.stdout, wire, manifest)
+    current, _ = compiler_input(with_build_sources=args.with_build_sources)
     unchanged = current == wire and digest(compiler.read_bytes()) == compiler_sha
     accepted = result.returncode == 0 and bool(tape) and unchanged
-    receipt = {'compiler': str(compiler), 'compiler_kind': producer_kind, 'compiler_sha256': compiler_sha,
+    receipt = {'compiler': str(compiler), 'compiler_kind': 'epsilon-executable', 'compiler_sha256': compiler_sha,
                'input_sha256': manifest['input_sha256'], 'elapsed_seconds': time.monotonic() - started,
-               'runner_sha256': runner_sha, 'exit': result.returncode, 'stdout_bytes': len(result.stdout),
+               'runner_sha256': compiler_sha, 'exit': result.returncode, 'stdout_bytes': len(result.stdout),
                'stdout_sha256': digest(result.stdout), 'stderr': result.stderr.decode(errors='replace'),
                'inputs_unchanged': unchanged, 'published': accepted, **outcome}
     if accepted:

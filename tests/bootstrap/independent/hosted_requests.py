@@ -36,7 +36,7 @@ def source_arena(packet):
 
 def project(replay):
     report = json.loads((replay / 'result.json').read_text())
-    packet, manifest = construct.compiler_input(True, product_cli=True, revision=report['revision'])
+    packet, manifest = construct.compiler_input(True, revision=report['revision'])
     plan = (replay / 'frozen.tsv').read_bytes()
     groups = (replay / 'frozen-test-groups.tsv').read_bytes()
     for frozen, original, digest in [(plan, 'reference.tsv', 'plan_sha256'),

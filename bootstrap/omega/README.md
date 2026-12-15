@@ -1,13 +1,25 @@
 # Building Omega
 
-The Epsilon bootstrap compiler emits Alpha tape for a checked Omega subset. Its construction entry receives frozen source bytes, Build entries and requester-local package edges. [Compiler](compiler/README.md) · [Subset](SUBSET.md) · [Construction application](construction/README.md)
+[Bootstrap stages](../README.md) · [Previous stage — Epsilon](../epsilon/README.md) · [Next — the Omega application](../../source/application/README.md)
 
-On macOS ARM64 the compiled Epsilon bootstrap compiler built the 368-unit Omega construction application from its frozen sources and three authored Build files. The first Omega generation rebuilt the application on Alpha. The next generation reproduced the 319,074-byte tape byte for byte. Both generations passed the authored Build and provider tests. [Run and hashes](../../wiki/development/bootstrap/macos-arm64.md#368-unit-construction-fixed-point)
+Start at [construct_omega.epsilon](construct_omega.epsilon). It reads the
+source bundle and calls the [Epsilon-written bootstrap compiler](compiler/README.md).
+That compiler can emit Alpha bytecode for a [subset of Omega](SUBSET.md).
 
-The Alpha- and Linux-hosted Epsilon evaluators compiled the production wire decoder and `Request.clear` into identical runnable tapes. On Linux, a Rust-built construction compiler started three reproducible 373,975-byte generations from a 357-unit deployment. The seed-origin Linux constructor reached source checking on that same deployment. [Shared product checks](../../wiki/development/bootstrap/gamma-hosts.md) · [Inputs, hashes and cold runs](../../tests/bootstrap/independent/WHOLE_REQUEST.md)
+## What must build
 
-The ordinary hosted CLI starts at `source/application/build.omg`, which selects `product.omg`. At revision `094f0e9697e7`, the Rust compiler built the Linux CLI and all 259 registered tests passed. The resulting CLI reached a core-relative termination measure while indexing its own source. [Ordinary CLI self-build](../../tests/bootstrap/independent/WHOLE_REQUEST.md#rebuild-the-ordinary-cli-with-its-published-linux-executable)
+1. The bootstrap compiler builds [source/application/build.omg](../../source/application/build.omg).
+   Its [product.omg](../../source/application/product.omg) selects the real CLI and compiler packages.
+2. Run this compiler on the [Alpha VM](../alpha/README.md) and build the same product for `alpha_bootstrap`.
+   The [product compiler](../../source/subsystems/compiler/README.md) must use its shared frontend and Psi lowering.
+3. Repeat the build with the same inputs and optimization rules, compare the emitted bytes and run the same programs with both generations.
 
-The compiled Epsilon route also replayed the full hosted CLI Build graph on macOS ARM64. It resolved the entry and preserved the root optimization profile across 35 packages. [This run](../../wiki/development/bootstrap/macos-arm64.md#hosted-cli-build-planning) stops before Product compilation.
+## Where the chain stops
 
-The final optimized rebuild requires the seed-origin CLI to execute with its platform providers, rebuild the same Product using a pinned optimization profile, and reproduce its output and behavior. [Hosted Build replay](../../tests/bootstrap/independent/WHOLE_REQUEST.md#replay-the-selected-hosted-build)
+The [hosted Build replay](../../tests/bootstrap/independent/WHOLE_REQUEST.md#replay-the-selected-hosted-build)
+resolved the Build graph on macOS ARM64. Compiling the full product from the
+seed remains open. The product recognizes `alpha_bootstrap` but still needs
+Alpha emission. Earlier self-rebuilds used a separate application and only
+established reproducibility for that application.
+
+[Open work](../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting) · [Acceptance criteria](../CONTRACT.md)

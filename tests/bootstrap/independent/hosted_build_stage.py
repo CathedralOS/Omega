@@ -133,7 +133,7 @@ def main():
     work = args.output.resolve()
     work.mkdir(parents=True)
     reference = json.loads((args.replay / 'result.json').read_text())
-    packet, manifest = construct.compiler_input(True, product_cli=True, revision=reference['revision'])
+    packet, manifest = construct.compiler_input(True, revision=reference['revision'])
     plan = (args.replay / 'frozen.tsv').read_bytes()
     if (packet != (args.replay / 'product.bin').read_bytes() or
             construct.digest(plan) != reference['plan_sha256'] or

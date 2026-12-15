@@ -579,16 +579,6 @@ def rooted_application_cases():
     yield trial('build-duplicate-wasm-selection', config[:-1] + selections + selection.replace(b'alpha_bootstrap', wasm_targets[0]) + b'}')
     yield trial('build-entry-without-selection', config.replace(selection, b''), outcome=42)
     yield trial('build-selection-grants-no-domain', entry=effect, outcome='service')
-    input_driver = (ROOT / 'tests/fixtures/bootstrap/construction_input/pass/last_row/main.omg').read_bytes()
-    packet_storage = (ROOT / 'bootstrap/omega/construction/input.omg').read_bytes()
-    input_build = b'use native_exit.omg;' + config.replace(b'|main_file|::NativeProcessExit', b'|native_exit|::NativeProcessExit')
-    yield trial('construction-input-reader', input_build, input_driver, 'service', entry_prefix=b'',
-                application_files=[('input.omg', packet_storage), ('native_exit.omg', wrapper)])
-    table_driver = (ROOT / 'tests/fixtures/bootstrap/construction_input/pass/source_tables/main.omg').read_bytes()
-    table_checker = (ROOT / 'bootstrap/omega/construction/build_sources.omg').read_bytes()
-    yield trial('construction-source-tables', input_build, table_driver, 'service', entry_prefix=b'',
-                application_files=[('input.omg', packet_storage), ('build_sources.omg', table_checker),
-                                   ('native_exit.omg', wrapper)])
     yield trial('build-missing-provider-no-domain', config.replace(selection, b''), effect, 'service')
     yield trial('build-unknown-provider', config.replace(b'NativeProcessExit>', b'NoSuchProvider>'))
     yield trial('build-handle-shadows-file-alias', config.replace(b'builder', b'main_file'))

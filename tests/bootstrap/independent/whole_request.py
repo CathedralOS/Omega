@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the interpreted and compiled routes to the Omega construction application."""
+"""Prepare the interpreted and compiled routes to the hosted Omega compiler."""
 import argparse
 from hashlib import sha256
 import json
@@ -128,8 +128,6 @@ def main():
                         help="also frame the original package graph with just its entry source unit")
     parser.add_argument("--frame-result", type=Path, metavar="OBSERVATION",
                         help="use the prepared directory and frame the Epsilon compiler output for Delta")
-    parser.add_argument("--product-cli", action="store_true",
-                        help="capture source/application/build.omg and its packages instead of the construction application")
     parser.add_argument("--deployment-revision", metavar="COMMIT",
                         help="prepare a v2 process deployment from the exact Git commit and package roots")
     parser.add_argument("--pack-spaces", action="store_true",
@@ -148,7 +146,7 @@ def main():
         parser.error("--probe-target requires --deployment-revision")
     work = args.output.resolve()
     if args.frame_result:
-        if args.receipt or args.entry_control or args.product_cli or args.deployment_revision:
+        if args.receipt or args.entry_control or args.deployment_revision:
             parser.error("--frame-result uses an already prepared directory")
         try:
             program = linked_program(args.frame_result.read_bytes())
@@ -164,8 +162,7 @@ def main():
     product = work / "product.bin"
     if args.deployment_revision:
         try:
-            packet, manifest = construct.compiler_input(True, product_cli=args.product_cli,
-                                                       revision=args.deployment_revision)
+            packet, manifest = construct.compiler_input(True, revision=args.deployment_revision)
         except (ValueError, subprocess.CalledProcessError) as error:
             parser.exit(1, f"{parser.prog}: {error}\n")
         write(work, "product.bin", packet)
@@ -178,8 +175,6 @@ def main():
                                        probe_target=args.probe_target, pack_spaces=args.pack_spaces)
     else:
         command = [sys.executable, Path(construct.__file__), "--input", product]
-        if args.product_cli:
-            command.append("--product-cli")
         subprocess.run(command, check=True)
         guest = constructor_source(work)
     evaluator = pack("bootstrap/epsilon/interpreter/epsilon_compiler.delta.sources",
@@ -197,7 +192,7 @@ def main():
         source = (ROOT / entry["path"]).read_bytes()
         if sha256(source).hexdigest() != entry["sha256"]:
             raise SystemExit("entry source changed after the constructor captured it")
-        package_specs, edges = construct.package_graph(args.product_cli)
+        package_specs, edges = construct.package_graph()
         packages = [(name, role) for name, _, role in package_specs]
         package_root = package_specs[entry["package"]][1]
         logical_path = Path(entry["path"]).relative_to(package_root).as_posix()

@@ -11,8 +11,7 @@ and measured backporting of proven improvements to `source-rust/`.
 This tree also ships the language libraries that Omega programs import.
 
 The compiler foundations, source, compiler, interpreter and package manager
-subsystems and the [Omega-to-Alpha constructor](../bootstrap/omega/construction/)
-stay within the
+subsystems stay within the
 [self-host Omega subset](../bootstrap/omega/SUBSET.md), enforced by
 `mbx xtask check-rules`. Bundled libraries under `library/` belong to full
 Omega and are not restricted to that subset.
