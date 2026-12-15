@@ -478,3 +478,79 @@ public machine test_virtual_interferences_large_reverse_and_interleaved_heapsort
         |intf|::InterferencePair { lower: 9u32, higher: 105u32 }
     ));
 }
+
+public machine test_virtual_interferences_fail_closed_guards(
+    _bufs: @mutable LiveRangesTestBufs
+)
+    satisfies LiveRangesTests::run
+    crashes? Trap
+{
+    mutable lower_ids: [u32; 2] = [0u32, 0u32];
+    mutable run_ends: [u64; 2] = [0u64, 0u64];
+    mutable higher_ids: [u32; 6] = [999u32, 999u32, 999u32, 999u32, 999u32, 999u32];
+    let h0: |vi|::VirtualInterferencesHeader = |vi|::VirtualInterferencesHeader { run_count: 0u64, edge_count: 0u64 };
+
+    // 1. vi_push rejects self-interference (lower == higher) and inverted pairs (lower > higher) without mutation.
+    let self_res: |vi|::PushResult = |vi|::vi_push(
+        @mutable lower_ids[..],
+        @mutable run_ends[..],
+        @mutable higher_ids[..],
+        h0,
+        |intf|::InterferencePair { lower: 4u32, higher: 4u32 }
+    );
+    require_true(!self_res.ok && self_res.header.edge_count == 0u64 && higher_ids[0u64] == 999u32);
+
+    let inv_res: |vi|::PushResult = |vi|::vi_push(
+        @mutable lower_ids[..],
+        @mutable run_ends[..],
+        @mutable higher_ids[..],
+        h0,
+        |intf|::InterferencePair { lower: 7u32, higher: 2u32 }
+    );
+    require_true(!inv_res.ok && inv_res.header.edge_count == 0u64 && higher_ids[0u64] == 999u32);
+
+    // 2. vi_push checks run capacity before mutating higher_ids.
+    let p1: |vi|::PushResult = |vi|::vi_push(
+        @mutable lower_ids[..],
+        @mutable run_ends[..],
+        @mutable higher_ids[..],
+        h0,
+        |intf|::InterferencePair { lower: 5u32, higher: 9u32 }
+    );
+    let p2: |vi|::PushResult = |vi|::vi_push(
+        @mutable lower_ids[..],
+        @mutable run_ends[..],
+        @mutable higher_ids[..],
+        p1.header,
+        |intf|::InterferencePair { lower: 5u32, higher: 6u32 }
+    );
+    let p3: |vi|::PushResult = |vi|::vi_push(
+        @mutable lower_ids[..],
+        @mutable run_ends[..],
+        @mutable higher_ids[..],
+        p2.header,
+        |intf|::InterferencePair { lower: 1u32, higher: 8u32 }
+    );
+    require_true(p3.ok && p3.header.run_count == 2u64 && p3.header.edge_count == 3u64);
+
+    // Next distinct lower overflows run_ids[2] — higher_ids[3] must remain untouched (999u32).
+    let overflow_res: |vi|::PushResult = |vi|::vi_push(
+        @mutable lower_ids[..],
+        @mutable run_ends[..],
+        @mutable higher_ids[..],
+        p3.header,
+        |intf|::InterferencePair { lower: 2u32, higher: 10u32 }
+    );
+    require_true(!overflow_res.ok && overflow_res.header.run_count == 2u64 && overflow_res.header.edge_count == 3u64);
+    require_true(higher_ids[3u64] == 999u32);
+
+    // 3. vi_contains_sorted falls back to linear scan on unsorted lowers/highers instead of failing open to false.
+    require_true(!|vi|::vi_is_strictly_sorted(@lower_ids[..], @run_ends[..], @higher_ids[..], p3.header));
+    require_true(|vi|::vi_contains_sorted(@lower_ids[..], @run_ends[..], @higher_ids[..], p3.header, |intf|::InterferencePair { lower: 5u32, higher: 6u32 }));
+    require_true(|vi|::vi_contains_sorted(@lower_ids[..], @run_ends[..], @higher_ids[..], p3.header, |intf|::InterferencePair { lower: 1u32, higher: 8u32 }));
+    require_true(!|vi|::vi_contains_sorted(@lower_ids[..], @run_ends[..], @higher_ids[..], p3.header, |intf|::InterferencePair { lower: 1u32, higher: 7u32 }));
+
+    // 4. vi_get rejects corrupted non-monotonic run_ends.
+    mutable bad_ends: [u64; 2] = [3u64, 2u64];
+    require_true(!|vi|::vi_get(@lower_ids[..], @bad_ends[..], @higher_ids[..], p3.header, 0u64).found);
+}

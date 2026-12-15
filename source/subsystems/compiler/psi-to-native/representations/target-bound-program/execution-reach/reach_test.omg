@@ -78,3 +78,38 @@ public machine test_execution_reach_sorts_and_queries(
     require_true(!|er|::reach_contains_machine(@bufs.reach, 10u64));
     require_true(!|er|::reach_contains_boundary(@bufs.reach, 3u64));
 }
+
+public machine test_execution_reach_overflow_and_unsorted_queries(
+    bufs: @mutable ReachTestBufs
+)
+    satisfies ExecutionReachTests::run
+    crashes? Trap
+{
+    let initial_machines: [u64; 2] = [10u64, 20u64];
+    let initial_boundaries: [u64; 2] = [3u64, 6u64];
+    let empty_cb: [|er|::ReachedCallback; 0] = [];
+    require_true(|er|::reach_build(@mutable bufs.reach, @initial_machines[..], @initial_boundaries[..], @empty_cb[..]));
+
+    // Overflowing callbacks (> 64) must fail closed without wiping existing ExecutionReach state.
+    mutable too_many_cbs: [|er|::ReachedCallback; 65];
+    require_true(!|er|::reach_build(@mutable bufs.reach, @initial_machines[..], @initial_boundaries[..], @too_many_cbs[..]));
+    require_true(bufs.reach.machine_count == 2u64 && bufs.reach.boundary_count == 2u64);
+    require_true(|er|::reach_contains_machine(@bufs.reach, 10u64) && |er|::reach_contains_machine(@bufs.reach, 20u64));
+    require_true(|er|::reach_contains_boundary(@bufs.reach, 3u64) && |er|::reach_contains_boundary(@bufs.reach, 6u64));
+
+    // Manually unsorted buffers still find members via linear fallback instead of failing open to false.
+    bufs.reach.machines[0u64] = 50u64;
+    bufs.reach.machines[1u64] = 10u64;
+    bufs.reach.machines[2u64] = 30u64;
+    bufs.reach.machine_count = 3u64;
+    require_true(|er|::reach_contains_machine(@bufs.reach, 10u64));
+    require_true(|er|::reach_contains_machine(@bufs.reach, 50u64));
+    require_true(!|er|::reach_contains_machine(@bufs.reach, 20u64));
+
+    bufs.reach.boundaries[0u64] = 90u64;
+    bufs.reach.boundaries[1u64] = 12u64;
+    bufs.reach.boundary_count = 2u64;
+    require_true(|er|::reach_contains_boundary(@bufs.reach, 12u64));
+    require_true(|er|::reach_contains_boundary(@bufs.reach, 90u64));
+    require_true(!|er|::reach_contains_boundary(@bufs.reach, 50u64));
+}

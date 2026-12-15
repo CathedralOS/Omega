@@ -26,15 +26,15 @@ public machine vi_push(
     header: VirtualInterferencesHeader,
     pair: |intf|::InterferencePair
 ) -> PushResult {
-    transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count < higher_ids.length {
+    transition pair.lower < pair.higher && header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count < higher_ids.length {
         true -> {
-            higher_ids[header.edge_count] = pair.higher;
             let new_end: u64 = header.edge_count + 1u64;
             transition header.run_count > 0u64 {
                 true -> {
                     let last_run: u64 = header.run_count - 1u64;
                     match lower_ids[last_run] == pair.lower {
                         true -> {
+                            higher_ids[header.edge_count] = pair.higher;
                             run_ends[last_run] = new_end;
                             PushResult {
                                 ok: true,
@@ -44,6 +44,7 @@ public machine vi_push(
                         _ -> {
                             transition header.run_count < lower_ids.length && header.run_count < run_ends.length {
                                 true -> {
+                                    higher_ids[header.edge_count] = pair.higher;
                                     lower_ids[header.run_count] = pair.lower;
                                     run_ends[header.run_count] = new_end;
                                     PushResult {
@@ -59,6 +60,7 @@ public machine vi_push(
                 _ -> {
                     transition header.run_count < lower_ids.length && header.run_count < run_ends.length {
                         true -> {
+                            higher_ids[header.edge_count] = pair.higher;
                             lower_ids[0u64] = pair.lower;
                             run_ends[0u64] = new_end;
                             PushResult {
@@ -146,6 +148,28 @@ machine bsearch_u32_index(
     }
 }
 
+machine run_ends_strictly_valid(
+    run_ends: @[u64],
+    run_count: u64,
+    edge_count: u64,
+    run: u64,
+    prev_end: u64
+) -> bool
+    requires run_count <= run_ends.length && run <= run_count
+    terminates by run_count - run
+{
+    transition run < run_count {
+        false -> prev_end == edge_count,
+        true -> {
+            let end: u64 = run_ends[run];
+            match prev_end < end && end <= edge_count {
+                true -> run_ends_strictly_valid(run_ends, run_count, edge_count, run + 1u64, end),
+                _ -> false
+            }
+        }
+    }
+}
+
 // Mirrors `VirtualInterferences::get`.
 public machine vi_get(
     lower_ids: @[u32],
@@ -154,7 +178,8 @@ public machine vi_get(
     header: VirtualInterferencesHeader,
     index: u64
 ) -> PairLookupResult {
-    transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length && index < header.edge_count {
+    transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length && index < header.edge_count
+            && run_ends_strictly_valid(run_ends, header.run_count, header.edge_count, 0u64, 0u64) {
         true -> {
             let ends_slice: @[u64] = @run_ends[0u64..header.run_count];
             let run: u64 = partition_point_u64_le(ends_slice, index, 0u64, header.run_count);
@@ -200,8 +225,62 @@ machine find_lower_run(
     }
 }
 
+machine linear_contains_u32(
+    arr: @[u32],
+    target: u32,
+    idx: u64
+) -> bool
+    requires idx <= arr.length
+    terminates by arr.length - idx
+{
+    transition idx < arr.length {
+        false -> false,
+        true ->
+            match arr[idx] == target {
+                true -> true,
+                _ -> linear_contains_u32(arr, target, idx + 1u64)
+            }
+    }
+}
+
+machine vi_contains_linear_runs(
+    lower_ids: @[u32],
+    run_ends: @[u64],
+    higher_ids: @[u32],
+    run_count: u64,
+    edge_count: u64,
+    pair: |intf|::InterferencePair,
+    run: u64
+) -> bool
+    requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length && run <= run_count
+    terminates by run_count - run
+{
+    transition run < run_count {
+        false -> false,
+        true -> {
+            let start: u64 = match run == 0u64 {
+                true -> 0u64,
+                _ -> run_ends[run - 1u64]
+            };
+            let end: u64 = run_ends[run];
+            let matched_here: bool = match lower_ids[run] == pair.lower && start <= end && end <= edge_count && end <= higher_ids.length {
+                true -> {
+                    let run_highers: @[u32] = @higher_ids[start..end];
+                    linear_contains_u32(run_highers, pair.higher, 0u64)
+                },
+                _ -> false
+            };
+            match matched_here {
+                true -> true,
+                _ -> vi_contains_linear_runs(lower_ids, run_ends, higher_ids, run_count, edge_count, pair, run + 1u64)
+            }
+        }
+    }
+}
+
 // Mirrors `VirtualInterferences::contains_sorted`: O(1) dense lower probe +
-// O(log R) fallback, followed by O(log K) binary search within the run.
+// O(log R) fallback, followed by O(log K) binary search within the run when strictly sorted,
+// falling back to linear scan when runs or highers are unsorted so interference checks never fail open.
 public machine vi_contains_sorted(
     lower_ids: @[u32],
     run_ends: @[u64],
@@ -210,27 +289,31 @@ public machine vi_contains_sorted(
     pair: |intf|::InterferencePair
 ) -> bool {
     transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length {
-        true -> {
-            let run: u64 = find_lower_run(lower_ids, header.run_count, pair.lower);
-            transition run < header.run_count {
+        true ->
+            match vi_is_strictly_sorted(lower_ids, run_ends, higher_ids, header) {
                 true -> {
-                    let start: u64 = match run == 0u64 {
-                        true -> 0u64,
-                        _ -> run_ends[run - 1u64]
-                    };
-                    let end: u64 = run_ends[run];
-                    transition start <= end && end <= header.edge_count && end <= higher_ids.length {
+                    let run: u64 = find_lower_run(lower_ids, header.run_count, pair.lower);
+                    transition run < header.run_count {
                         true -> {
-                            let run_highers: @[u32] = @higher_ids[start..end];
-                            let hit: u64 = bsearch_u32_index(run_highers, pair.higher, 0u64, run_highers.length);
-                            hit < run_highers.length
+                            let start: u64 = match run == 0u64 {
+                                true -> 0u64,
+                                _ -> run_ends[run - 1u64]
+                            };
+                            let end: u64 = run_ends[run];
+                            transition start <= end && end <= header.edge_count && end <= higher_ids.length {
+                                true -> {
+                                    let run_highers: @[u32] = @higher_ids[start..end];
+                                    let hit: u64 = bsearch_u32_index(run_highers, pair.higher, 0u64, run_highers.length);
+                                    hit < run_highers.length
+                                },
+                                _ -> false
+                            }
                         },
                         _ -> false
                     }
                 },
-                _ -> false
-            }
-        },
+                _ -> vi_contains_linear_runs(lower_ids, run_ends, higher_ids, header.run_count, header.edge_count, pair, 0u64)
+            },
         _ -> false
     }
 }
