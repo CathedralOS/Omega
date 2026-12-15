@@ -2436,6 +2436,61 @@ machine quoted_byte_view(
     view
 }
 
+// construction_destinations.rs and typing_queries/literals.rs land the
+// receiving carrier on this occurrence only. An existing byte view never
+// implicitly becomes an array. The frozen page keeps the decoded byte range.
+machine destination_type(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    expected: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let actual: u32 = case_destination_type(tables, resolved, handle, expected, typed);
+    let index: u64 = handle.arena_index as u64;
+    transition |tside|::type_kind(@typed.pool, expected) == |tside|::TY_KIND_ARRAY && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length
+            && index <= typed.expr_types.length {
+        false -> actual,
+        true -> {
+            let slot: u64 = index - 1;
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::String { byte_start, byte_end } -> {
+                    let start: u64 = expr_span_start(tables, handle);
+                    let end: u64 = expr_span_end(tables, handle);
+                    match byte_start <= byte_end {
+                        false -> {
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
+                            |tside|::TYPE_NONE
+                        },
+                        true -> {
+                            let length: |tside|::FixedArrayLength = |tside|::array_length(@typed.pool, expected);
+                            let query: |dom_queries|::ByteLiteralQuery = |dom_queries|::ByteLiteralQuery {
+                                is_string_literal: true,
+                                dest_is_fixed_array: true,
+                                elem_is_u8: |tside|::type_data_a(@typed.pool, expected) == |tside|::TYPE_U8,
+                                has_closed_width: length in |tside|::FixedArrayLength::Literal,
+                                expected_width: match length {
+                                    |tside|::FixedArrayLength::Literal { value } -> value,
+                                    _ -> 0
+                                },
+                                actual_bytes: (byte_end - byte_start) as u64
+                            };
+                            match |dom_pat|::validate_byte_literal_landing(query, start, end, typed) {
+                                true -> {
+                                    typed.expr_types[slot] = expected;
+                                    expected
+                                },
+                                false -> |tside|::TYPE_NONE
+                            }
+                        }
+                    }
+                },
+                _ -> actual
+            }
+        }
+    }
+}
+
 machine integer_literal_type(
     literal: |numbers|::IntegerLiteral,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -4413,7 +4468,7 @@ machine drain_expr_worklist(
                             };
                         },
                         work.kind == WORK_CHECK_LOCAL -> {
-                            let init_ty: u32 = case_destination_type(tables, resolved, work.handle, work.expected_type, typed);
+                            let init_ty: u32 = destination_type(tables, resolved, work.handle, work.expected_type, typed);
                             let ann_ty: u32 = work.expected_type;
                             let final_ty: u32 = match ann_ty != |tside|::TYPE_NONE {
                                 true -> {
@@ -4448,7 +4503,7 @@ machine drain_expr_worklist(
                                             match stmt {
                                                 |flow|::StatementNode::Assignment { value } -> {
                                                     let target_ty: u32 = get_expr_type(typed, value.target);
-                                                    let rhs_ty: u32 = case_destination_type(tables, resolved, value.value, target_ty, typed);
+                                                    let rhs_ty: u32 = destination_type(tables, resolved, value.value, target_ty, typed);
                                                     match |tside|::types_compatible(@typed.pool, target_ty, rhs_ty) {
                                                         true -> {},
                                                         false ->
@@ -4472,7 +4527,7 @@ machine drain_expr_worklist(
                             };
                         },
                         work.kind == WORK_CHECK_RETURN -> {
-                            let actual_ty: u32 = case_destination_type(tables, resolved, work.handle, work.expected_type, typed);
+                            let actual_ty: u32 = destination_type(tables, resolved, work.handle, work.expected_type, typed);
                             match |tside|::types_compatible(@typed.pool, work.expected_type, actual_ty) {
                                 true -> {},
                                 false ->
