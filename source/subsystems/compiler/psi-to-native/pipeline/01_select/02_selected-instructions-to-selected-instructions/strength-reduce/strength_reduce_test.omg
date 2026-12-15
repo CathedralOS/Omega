@@ -1362,3 +1362,302 @@ machine test_strength_reduce_word_flags_and_range_fail_closed(
         3u8
     ).changed);
 }
+
+machine test_strength_reduce_soundness_and_commuted_fallback(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+{
+    // 1. Oversized entries scratch slice must not leak stale bits from entries[blocks.length]
+    //    when a pass-through block names an out-of-range successor.
+    let blocks_oob_succ: [|swf|::FlagBlockSummary; 1] = [|swf|::FlagBlockSummary { block_id: 0u32, local_readers: |swf|::FLAG_READ_NONE, passes_through: true, successor_count: 1u8, successor_0: 1u32, successor_1: 0u32 }];
+    mutable oversized_entries: [u8; 2] = [0u8, |swf|::FLAG_READ_SIGNED];
+    |swf|::compute_flag_users(@blocks_oob_succ[..], @mutable oversized_entries[..]);
+    require_true(oversized_entries[0u64] == |swf|::FLAG_READ_UNKNOWN);
+
+    // 2. shifted_word_and_flags rejects self-operand compare/ALU folds and deleted/undersized end_index.
+    let self_cmp: [|swf|::WordInstruction; 3] = [
+        |swf|::WordInstruction {
+            kind: |swf|::INST_SHL_IMM,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 2u8,
+            extract_width: 0u8,
+            operand_count: 2u8,
+            operand_0: 1u32,
+            operand_1: 2u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_ZERO_EXTEND_U32,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 0u8,
+            extract_width: 0u8,
+            operand_count: 2u8,
+            operand_0: 2u32,
+            operand_1: 3u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_COMPARE_I64,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 0u8,
+            extract_width: 0u8,
+            operand_count: 2u8,
+            operand_0: 3u32,
+            operand_1: 3u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        }
+    ];
+    let del3_false: [bool; 3] = [false, false, false];
+    let del2_short: [bool; 2] = [false, false];
+    let del3_end_true: [bool; 3] = [false, false, true];
+    let defs6: [u32; 6] = [0u32, 0u32, 1u32, 1u32, 1u32, 1u32];
+    let stale_uses6: [u32; 6] = [0u32, 1u32, 1u32, 1u32, 1u32, 1u32];
+    let pin6: [bool; 6] = [false, false, false, false, false, false];
+    require_true(!|swf|::match_word_compare_fold(@self_cmp[..], @del3_false[..], @defs6[..], @stale_uses6[..], @pin6[..], 2u64).matched);
+    require_true(!|swf|::match_word_compare_fold(@self_cmp[..], @del2_short[..], @defs6[..], @stale_uses6[..], @pin6[..], 2u64).matched);
+    require_true(!|swf|::match_word_compare_fold(@self_cmp[..], @del3_end_true[..], @defs6[..], @stale_uses6[..], @pin6[..], 2u64).matched);
+
+    let self_alu: [|swf|::WordInstruction; 3] = [
+        |swf|::WordInstruction {
+            kind: |swf|::INST_SHL_IMM,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 2u8,
+            extract_width: 0u8,
+            operand_count: 2u8,
+            operand_0: 1u32,
+            operand_1: 2u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_ADD_I64,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 0u8,
+            extract_width: 0u8,
+            operand_count: 3u8,
+            operand_0: 2u32,
+            operand_1: 2u32,
+            operand_2: 3u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        },
+        |swf|::WordInstruction {
+            kind: |swf|::INST_ZERO_EXTEND_U32,
+            alu_op: 0u8,
+            shift_direction: 0u8,
+            shift_amount: 0u8,
+            extract_width: 0u8,
+            operand_count: 2u8,
+            operand_0: 3u32,
+            operand_1: 4u32,
+            operand_2: 0u32,
+            is_clean_row: true,
+            has_work_or_obligation: false,
+            is_call_barrier_or_crash: false
+        }
+    ];
+    require_true(!|swf|::match_word_alu_fold(@self_alu[..], @del3_false[..], @defs6[..], @stale_uses6[..], @pin6[..], 2u64).matched);
+
+    // 3. range_and_shift rejects self-operand shifted ALU fusion even with stale uses == 1.
+    mutable self_fuse: [|rs|::FuseInst; 2] = [
+        |rs|::FuseInst {
+            kind: |rs|::IK_SHL_IMM,
+            op0: 1u32,
+            op1: 2u32,
+            op2: 0u32,
+            op_count: 2u8,
+            shift: 2u8,
+            width: 0u8,
+            alu_op: 0u8,
+            shift_dir: 0u8,
+            imm_mask: 0u64,
+            has_work_or_obl: false,
+            is_pinned_or_mem: false,
+            flag_observations: 0u8
+        },
+        |rs|::FuseInst {
+            kind: |rs|::IK_ADD,
+            op0: 2u32,
+            op1: 2u32,
+            op2: 3u32,
+            op_count: 3u8,
+            shift: 0u8,
+            width: 0u8,
+            alu_op: 0u8,
+            shift_dir: 0u8,
+            imm_mask: 0u64,
+            has_work_or_obl: false,
+            is_pinned_or_mem: false,
+            flag_observations: 0u8
+        }
+    ];
+    mutable del_u8_2: [u8; 2] = [0u8, 0u8];
+    mutable uses_stale_6: [u32; 6] = [0u32, 1u32, 1u32, 1u32, 1u32, 1u32];
+    let settles1: [u64; 1] = [0u64];
+    mutable prefix3: [u64; 3] = [0u64, 0u64, 0u64];
+    require_true(!|rs|::fuse_block_shifted_alu_and_ubfx(
+        @mutable self_fuse[..],
+        2u64,
+        @mutable del_u8_2[..],
+        @defs6[..],
+        @mutable uses_stale_6[..],
+        @settles1[..],
+        0u64,
+        @mutable prefix3[..],
+        true,
+        3u8
+    ).changed);
+
+    // 4. Narrow ALU fold falls back to the commuted (left) shifted operand when the
+    //    right-hand shifted operand's raw source (v2) is redefined before the final zext_u32:
+    //    0: v3 = shl v1, 2        1: v4 = zext_u32 v3  (normalized left shift, v1 stable)
+    //    2: v5 = shl v2, 3        3: v6 = zext_u32 v5  (normalized right shift, v2 redefined at 5)
+    //    4: v7 = add v4, v6       5: v2 = zext_u32 v0
+    //    6: v8 = zext_u32 v7      (must fold v4's shift on v1 with base v6)
+    mutable comm_insts: [|rs|::FuseInst; 7] = [
+        |rs|::FuseInst {
+            kind: |rs|::IK_SHL_IMM,
+            op0: 1u32,
+            op1: 3u32,
+            op2: 0u32,
+            op_count: 2u8,
+            shift: 2u8,
+            width: 0u8,
+            alu_op: 0u8,
+            shift_dir: 0u8,
+            imm_mask: 0u64,
+            has_work_or_obl: false,
+            is_pinned_or_mem: false,
+            flag_observations: 0u8
+        },
+        |rs|::FuseInst {
+            kind: |rs|::IK_ZEXT_U32,
+            op0: 3u32,
+            op1: 4u32,
+            op2: 0u32,
+            op_count: 2u8,
+            shift: 0u8,
+            width: 0u8,
+            alu_op: 0u8,
+            shift_dir: 0u8,
+            imm_mask: 0u64,
+            has_work_or_obl: false,
+            is_pinned_or_mem: false,
+            flag_observations: 0u8
+        },
+        |rs|::FuseInst {
+            kind: |rs|::IK_SHL_IMM,
+            op0: 2u32,
+            op1: 5u32,
+            op2: 0u32,
+            op_count: 2u8,
+            shift: 3u8,
+            width: 0u8,
+            alu_op: 0u8,
+            shift_dir: 0u8,
+            imm_mask: 0u64,
+            has_work_or_obl: false,
+            is_pinned_or_mem: false,
+            flag_observations: 0u8
+        },
+        |rs|::FuseInst {
+            kind: |rs|::IK_ZEXT_U32,
+            op0: 5u32,
+            op1: 6u32,
+            op2: 0u32,
+            op_count: 2u8,
+            shift: 0u8,
+            width: 0u8,
+            alu_op: 0u8,
+            shift_dir: 0u8,
+            imm_mask: 0u64,
+            has_work_or_obl: false,
+            is_pinned_or_mem: false,
+            flag_observations: 0u8
+        },
+        |rs|::FuseInst {
+            kind: |rs|::IK_ADD,
+            op0: 4u32,
+            op1: 6u32,
+            op2: 7u32,
+            op_count: 3u8,
+            shift: 0u8,
+            width: 0u8,
+            alu_op: 0u8,
+            shift_dir: 0u8,
+            imm_mask: 0u64,
+            has_work_or_obl: false,
+            is_pinned_or_mem: false,
+            flag_observations: 0u8
+        },
+        |rs|::FuseInst {
+            kind: |rs|::IK_ZEXT_U32,
+            op0: 0u32,
+            op1: 2u32,
+            op2: 0u32,
+            op_count: 2u8,
+            shift: 0u8,
+            width: 0u8,
+            alu_op: 0u8,
+            shift_dir: 0u8,
+            imm_mask: 0u64,
+            has_work_or_obl: false,
+            is_pinned_or_mem: false,
+            flag_observations: 0u8
+        },
+        |rs|::FuseInst {
+            kind: |rs|::IK_ZEXT_U32,
+            op0: 7u32,
+            op1: 8u32,
+            op2: 0u32,
+            op_count: 2u8,
+            shift: 0u8,
+            width: 0u8,
+            alu_op: 0u8,
+            shift_dir: 0u8,
+            imm_mask: 0u64,
+            has_work_or_obl: false,
+            is_pinned_or_mem: false,
+            flag_observations: 0u8
+        }
+    ];
+    mutable del_u8_7: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let defs_comm: [u32; 9] = [0u32, 0u32, 2u32, 1u32, 1u32, 1u32, 1u32, 1u32, 1u32];
+    mutable uses_comm: [u32; 9] = [1u32, 1u32, 1u32, 1u32, 1u32, 1u32, 1u32, 1u32, 0u32];
+    mutable prefix8: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let comm_res: |rs|::FuseResult = |rs|::fuse_block_shifted_alu_and_ubfx(
+        @mutable comm_insts[..],
+        7u64,
+        @mutable del_u8_7[..],
+        @defs_comm[..],
+        @mutable uses_comm[..],
+        @settles1[..],
+        0u64,
+        @mutable prefix8[..],
+        true,
+        3u8
+    );
+    require_true(comm_res.changed && comm_res.new_len == 4u64);
+    let folded: |rs|::FuseInst = comm_insts[3u64];
+    require_true(folded.kind == |rs|::IK_SHIFTED_WORD && folded.alu_op == |rs|::ALU_ADD);
+    require_true(folded.op0 == 6u32 && folded.op1 == 1u32 && folded.op2 == 8u32 && folded.shift == 2u8);
+}
