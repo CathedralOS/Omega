@@ -924,97 +924,37 @@ fn wide_arithmetic_policies_respect_carrier_bounds() {
     let minimum = one.shl_bits(128).negate();
     let maximum = BigInt::from_u128(u128::MAX);
     let successor = maximum.negate();
-    let check = |carrier, cases: &[(Operation, &BigInt, &BigInt, &BigInt)]| {
-        for &(operation, left, right, expected) in cases {
+    let add: [Operation; 2] = [
+        ScalarTerm::wrapping_integer_add,
+        ScalarTerm::saturating_integer_add,
+    ];
+    let subtract: [Operation; 2] = [
+        ScalarTerm::wrapping_integer_subtract,
+        ScalarTerm::saturating_integer_subtract,
+    ];
+    let multiply: [Operation; 2] = [
+        ScalarTerm::wrapping_integer_multiply,
+        ScalarTerm::saturating_integer_multiply,
+    ];
+    for (carrier, [wrap, saturate], left, right, wrapped, saturated) in [
+        (signed, add, &maximum, &one, &minimum, &maximum),
+        (signed, subtract, &minimum, &one, &maximum, &minimum),
+        (signed, multiply, &minimum, &minus_one, &minimum, &maximum),
+        (signed, multiply, &maximum, &maximum, &one, &maximum),
+        (signed, multiply, &minimum, &maximum, &minimum, &minimum),
+        (signed, add, &minimum, &one, &successor, &successor),
+        (unsigned, add, &maximum, &one, &zero, &maximum),
+        (unsigned, subtract, &zero, &one, &maximum, &zero),
+        (unsigned, multiply, &maximum, &maximum, &one, &maximum),
+    ] {
+        for (operation, expected) in [(wrap, wrapped), (saturate, saturated)] {
             let left = ScalarTerm::integer_literal(carrier, left.clone()).unwrap();
             let right = ScalarTerm::integer_literal(carrier, right.clone()).unwrap();
             let result = operation(carrier, left, right).unwrap();
             assert_eq!(result.integer_big(), Some((carrier, expected.clone())));
         }
-    };
-    check(
-        signed,
-        &[
-            (ScalarTerm::wrapping_integer_add, &maximum, &one, &minimum),
-            (ScalarTerm::saturating_integer_add, &maximum, &one, &maximum),
-            (
-                ScalarTerm::wrapping_integer_subtract,
-                &minimum,
-                &one,
-                &maximum,
-            ),
-            (
-                ScalarTerm::saturating_integer_subtract,
-                &minimum,
-                &one,
-                &minimum,
-            ),
-            (
-                ScalarTerm::wrapping_integer_multiply,
-                &minimum,
-                &minus_one,
-                &minimum,
-            ),
-            (
-                ScalarTerm::saturating_integer_multiply,
-                &minimum,
-                &minus_one,
-                &maximum,
-            ),
-            (
-                ScalarTerm::wrapping_integer_multiply,
-                &maximum,
-                &maximum,
-                &one,
-            ),
-            (
-                ScalarTerm::saturating_integer_multiply,
-                &maximum,
-                &maximum,
-                &maximum,
-            ),
-            (
-                ScalarTerm::wrapping_integer_multiply,
-                &minimum,
-                &maximum,
-                &minimum,
-            ),
-            (
-                ScalarTerm::saturating_integer_multiply,
-                &minimum,
-                &maximum,
-                &minimum,
-            ),
-            (ScalarTerm::wrapping_integer_add, &minimum, &one, &successor),
-            (
-                ScalarTerm::saturating_integer_add,
-                &minimum,
-                &one,
-                &successor,
-            ),
-        ],
-    );
-    check(
-        unsigned,
-        &[
-            (ScalarTerm::wrapping_integer_add, &maximum, &one, &zero),
-            (ScalarTerm::saturating_integer_add, &maximum, &one, &maximum),
-            (ScalarTerm::wrapping_integer_subtract, &zero, &one, &maximum),
-            (ScalarTerm::saturating_integer_subtract, &zero, &one, &zero),
-            (
-                ScalarTerm::wrapping_integer_multiply,
-                &maximum,
-                &maximum,
-                &one,
-            ),
-            (
-                ScalarTerm::saturating_integer_multiply,
-                &maximum,
-                &maximum,
-                &maximum,
-            ),
-        ],
-    );
+    }
+
     let literal = |value| ScalarTerm::integer_literal(unsigned, value).unwrap();
     let overflow = ScalarTerm::exact_integer_add(unsigned, literal(maximum), literal(one)).unwrap();
     let invalid = ScalarTerm::wrapping_integer_multiply(unsigned, overflow, literal(zero)).unwrap();
