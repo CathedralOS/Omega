@@ -12,6 +12,10 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/declarations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/typed-trees/type_system_indices" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../representations/typed-trees/primitive_operators_and_visibility" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "access_borrow_factory" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "applied_callable_signatures" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "constructor_applications" }));

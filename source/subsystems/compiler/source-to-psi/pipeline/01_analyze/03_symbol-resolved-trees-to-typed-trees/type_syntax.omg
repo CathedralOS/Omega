@@ -26,6 +26,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {source_declarations}/declaration_selection.omg as selection;
+use {typed_trees_primitive_operators_and_visibility}/primitive_operators.omg as primitive;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {stage03_access_borrow_factory}/access_borrow_factory.omg as borrow_fac;
 use {stage03_constructor_applications}/constructor_inference.omg as ctor_inf;
@@ -187,7 +188,9 @@ machine plain_integer_operand(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     parameters: @[|machines|::StateParameterNode],
-    operand: |rel|::PageHandle
+    operand: |rel|::PageHandle,
+    typed: @|tside|::TypedSyntaxSideTable,
+    address_operation: bool
 ) -> bool {
     let index: u64 = operand.arena_index as u64;
     transition index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && index <= resolved.expr_syms.length {
@@ -195,7 +198,8 @@ machine plain_integer_operand(
         true ->
             match tables.expressions.nodes[index - 1] {
                 |exprs|::ExpressionNode::Integer { value,.. } -> value.has_landing,
-                |exprs|::ExpressionNode::Name { .. } -> plain_binding(tables, resolved, parameters, resolved.expr_syms[index - 1]),
+                |exprs|::ExpressionNode::Name { .. } -> plain_binding(tables, resolved, parameters, resolved.expr_syms[index - 1], typed, address_operation),
+                |exprs|::ExpressionNode::Member { .. } -> address_operation && plain_field(tables, resolved, operand, typed),
                 _ -> false
             }
     }
@@ -204,7 +208,9 @@ machine plain_integer_operand(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         parameters: @[|machines|::StateParameterNode],
-        sym: u32
+        sym: u32,
+        typed: @|tside|::TypedSyntaxSideTable,
+        address_operation: bool
     ) -> bool {
         transition sym > 0 && sym <= resolved.symbol_count {
             false -> false,
@@ -219,13 +225,71 @@ machine plain_integer_operand(
                             kind == |rside|::KIND_PARAMETER && slot < parameters.length -> plain_type(tables, resolved, parameters[slot].type_reference),
                             kind == |rside|::KIND_LOCAL && slot < (tables.statements.count as u64) && slot < tables.statements.statements.length ->
                                 match tables.statements.statements[slot] {
-                                    |flow|::StatementNode::LocalData { value } -> plain_type(tables, resolved, value.type_reference),
+                                    |flow|::StatementNode::LocalData { value } ->
+                                        match address_operation && value.type_reference.arena_index == 0 {
+                                            true -> plain_field(tables, resolved, value.initial_value, typed),
+                                            false -> plain_type(tables, resolved, value.type_reference)
+                                        },
                                     _ -> false
                                 },
                             _ -> false
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // A record-pattern let introduces a local initialized by a field read.
+    // Its field slot is meaningful only on the page declaring that record.
+    machine plain_field(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        read: |rel|::PageHandle,
+        typed: @|tside|::TypedSyntaxSideTable
+    ) -> bool {
+        let id: u64 = read.arena_index as u64;
+        transition id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && id <= typed.member_fields.length {
+            false -> false,
+            true -> {
+                tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Member && plain_field_declaration(tables, resolved, typed.member_fields[id - 1])
+            }
+        }
+    }
+
+    machine plain_field_declaration(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        field: u32
+    ) -> bool {
+        transition field > 0 && (field as u64) <= |rside|::MAX_SYMBOLS {
+            false -> false,
+            true -> {
+                let row: u64 = (field - 1) as u64;
+                let owner: u32 = resolved.symbol_parent[row];
+                let slot: u64 = resolved.symbol_decl_index[row] as u64;
+                match {
+                    resolved.symbol_kind[row] != |rside|::KIND_FIELD || !local_record(resolved, owner) -> false,
+                    slot >= tables.data_member_count || slot >= tables.data_members.length -> false,
+                    _ ->
+                        match tables.data_members[slot] {
+                            |decl|::DataMember::Field { value } -> plain_type(tables, resolved, value.type_reference),
+                            _ -> false
+                        }
+                }
+            }
+        }
+    }
+
+    machine local_record(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32
+    ) -> bool {
+        transition owner > 0 && (owner as u64) <= |rside|::MAX_SYMBOLS {
+            false -> false,
+            true -> {
+                let slot: u64 = (owner - 1) as u64;
+                resolved.symbol_kind[slot] == |rside|::KIND_DATA && resolved.symbol_parent[slot] == resolved.active_module
             }
         }
     }
@@ -241,6 +305,95 @@ machine plain_integer_operand(
             resolved,
             resolved.type_syms[index - 1]
         ) == |rside|::KIND_BUILTIN_TYPE
+    }
+}
+
+// read/bodies/expressions/binary.rs uses the address/count signature,
+// including a distinct peer carrier for anonymous literals on either side.
+machine address_arithmetic(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    parameters: @[|machines|::StateParameterNode],
+    expression: |exprs|::TableBinaryExpression,
+    scoped: bool,
+    left: u32,
+    right: u32,
+    start: u64,
+    end: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let op: u8 = match expression.operator {
+        |exprs|::BinaryOperator::Add -> |primitive|::OP_ADD,
+        |exprs|::BinaryOperator::Subtract -> |primitive|::OP_SUB,
+        _ -> 0
+    };
+    let lhs: u8 = primitive_tag(op, left, false);
+    let rhs: u8 = primitive_tag(op, right, true);
+    let result: u8 = |primitive|::builtin_integer_result_carrier(op, lhs, rhs);
+    transition {
+        scoped || expression.policy != |numeric|::ARITH_EXACT || result == |primitive|::PRIM_NONE || !admitted(tables, resolved, parameters, expression.left, left, typed) || !admitted(tables, resolved, parameters, expression.right, right, typed) -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, left, right);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            land(expression.left, left, lhs, typed);
+            land(expression.right, right, rhs, typed);
+            match result == |primitive|::PRIM_ADDR {
+                true -> |tside|::TYPE_ADDRESS,
+                false -> |tside|::TYPE_U64
+            }
+        }
+    }
+
+    machine primitive_tag(
+        op: u8,
+        ty: u32,
+        right: bool
+    ) -> u8 {
+        match {
+            ty == |tside|::TYPE_ADDRESS -> |primitive|::PRIM_ADDR,
+            ty == |tside|::TYPE_U64 -> |primitive|::PRIM_U64,
+            ty == |tside|::TYPE_UNTYPED_INT -> |primitive|::integer_peer_operand_carrier(op, |primitive|::PRIM_ADDR, right),
+            _ -> |primitive|::PRIM_NONE
+        }
+    }
+
+    machine admitted(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        parameters: @[|machines|::StateParameterNode],
+        operand: |rel|::PageHandle,
+        ty: u32,
+        typed: @|tside|::TypedSyntaxSideTable
+    ) -> bool {
+        let id: u64 = operand.arena_index as u64;
+        transition {
+            ty != |tside|::TYPE_UNTYPED_INT -> plain_integer_operand(tables, resolved, parameters, operand, typed, true),
+            id == 0 || id > tables.expressions.nodes.length || id > tables.expressions.count || id > typed.expr_types.length -> false,
+            _ ->
+                match tables.expressions.nodes[id - 1] {
+                    |exprs|::ExpressionNode::Integer { value,.. } -> !value.has_landing && !value.negative && !value.is_large,
+                    _ -> false
+                }
+        }
+    }
+
+    machine land(
+        operand: |rel|::PageHandle,
+        ty: u32,
+        selected: u8,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        let id: u64 = operand.arena_index as u64;
+        match ty == |tside|::TYPE_UNTYPED_INT && id > 0 && id <= typed.expr_types.length {
+            true -> {
+                typed.expr_types[id - 1] = match selected == |primitive|::PRIM_ADDR {
+                    true -> |tside|::TYPE_ADDRESS,
+                    false -> |tside|::TYPE_U64
+                };
+            },
+            false -> {}
+        };
     }
 }
 
@@ -273,11 +426,13 @@ machine comparison_result(
                 has_scoped_operator: has_scoped_operator,
                 both_int_or_anon: true,
                 at_least_one_typed_int: true,
-                both_exact_policy: plain_integer_operand(tables, resolved, parameters, expression.left) && plain_integer_operand(
+                both_exact_policy: plain_integer_operand(tables, resolved, parameters, expression.left, typed, false) && plain_integer_operand(
                     tables,
                     resolved,
                     parameters,
-                    expression.right
+                    expression.right,
+                    typed,
+                    false
                 ),
                 is_comparison: true,
                 ..
@@ -2788,6 +2943,8 @@ machine finish_expression_type(
                                     comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::GreaterOrEqual ->
                                     comparison_result(tables, resolved, parameters, left_ty, right_ty, expression, scoped, span_start, span_end, typed),
+                                _ if left_ty == |tside|::TYPE_ADDRESS || right_ty == |tside|::TYPE_ADDRESS ->
+                                    address_arithmetic(tables, resolved, parameters, expression, scoped, left_ty, right_ty, span_start, span_end, typed),
                                 |exprs|::BinaryOperator::ShiftLeft ->
                                     match |tside|::is_int_type(@typed.pool, left_ty) && |tside|::is_int_type(@typed.pool, right_ty) {
                                         true -> left_ty,
