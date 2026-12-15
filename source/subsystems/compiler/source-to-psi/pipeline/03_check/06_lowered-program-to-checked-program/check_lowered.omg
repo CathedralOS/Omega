@@ -2021,7 +2021,7 @@ machine check_instruction(
             workspace.array_bounds[inst_slot] = ArrayBound::Known { value: inst.arg_b as u64 };
         },
         op == |lpir|::OP_BOUNDARY_CALL -> {
-            match valid_boundary_call(program, typed, inst) {
+            match inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS && valid_boundary_call(program, typed, inst) {
                 true -> check_arg_list(program, inst.arg_b, inst.imm_u64 as u32, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict),
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a)
             };
