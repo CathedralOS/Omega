@@ -204,7 +204,20 @@ public machine physical_slot_and_storage_parent(
             crash Trap;
         },
         true -> {
-            require_true(corrupt_address(@mutable duplicate[..copied.next_pos], 14));
+            require_true(corrupt_address(@mutable duplicate[..copied.next_pos], 14, "Zddress"));
+            require_true(!|storage_parent|::project_parent(
+                |targets|::entry_slot_semantic_arrival_requirement(primary),
+                "memory/extent.omg",
+                @duplicate[..copied.next_pos],
+                40,
+                6,
+                parent,
+                2,
+                @mutable storage.storage_page
+            ));
+            require_true(storage.storage_page.generation == 0 && storage.storage_page.surface.requirement_count == 0);
+            // A valid integer type of equal width must also be refused.
+            require_true(corrupt_address(@mutable duplicate[..copied.next_pos], 14, "u64    "));
             require_true(!|storage_parent|::project_parent(
                 |targets|::entry_slot_semantic_arrival_requirement(primary),
                 "memory/extent.omg",
@@ -662,18 +675,19 @@ machine check_binding(
 
 machine corrupt_address(
     source: @mutable [u8],
-    end: u64
+    end: u64,
+    replacement: @[u8]
 ) -> bool
     requires end <= source.length
     terminates by source.length - end
 {
     transition {
         end < 14 -> false,
-        |targets|::bytes_eq(@source[end - 14..end], "base: address;") -> {
-            source[end - 8] = 90u8;
-            true
+        |targets|::bytes_eq(@source[end - 14..end], "base: address;") || |targets|::bytes_eq(@source[end - 14..end], "base: Zddress;") -> {
+            let written: |bytes|::WriteResult = |bytes|::write_bytes(source, end - 8, replacement);
+            written.ok && written.next_pos == end - 1
         },
-        end < source.length -> corrupt_address(source, end + 1),
+        end < source.length -> corrupt_address(source, end + 1, replacement),
         _ -> false
     }
 }
