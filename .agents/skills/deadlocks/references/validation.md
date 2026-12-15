@@ -30,6 +30,26 @@ timeout 60 lean -DwarningAsError=true --run PsiCompatibilitySources.lean "$manif
 
 The restricted prelude accepts the atomic store and classifies Dijkstra at its first import. Expect `certified-v6` and `first-import` in that order for this grammar. Replace the second path with the workload under review. Keep the known witness. Investigate a changed witness or missing result before attempting an expensive publication run. The diagnostic tokenizer groups refusals and cannot issue a certificate.
 
+## Check two workers with the same name
+
+Use this drill for changes to import resolution or ordered calls. Use a proof revision with `PsiCallAdmission.lean` and its matching compiled imports on `LEAN_PATH`. The control here is synthetic. Both files define a valid `worker`. Switch only the first call's owner. The total number of calls, available machines and neutral synchronization rows stay fixed.
+
+```bash
+cd "$PROOFS/soundness/synchronization"
+trial=$(mktemp -d)
+mkdir "$trial/pkg"
+cp "$OMEGA/samples/programs/basics/standalone/build.omg" "$trial/pkg/"
+printf '%s\n' 'use a.omg; use b.omg; machine main() { |a|::worker(); |b|::worker(); }' >"$trial/pkg/main.omg"
+printf '%s\n' 'machine worker() {}' >"$trial/pkg/a.omg"
+cp "$trial/pkg/a.omg" "$trial/pkg/b.omg"
+printf '%s\n' 'psi control-v1 1:1:0/1,c:2,c:3,u;2:1:0/1,u;3:1:0/1,u' >"$trial/control"
+timeout 60 lean -DwarningAsError=true --run PsiCompatibilityCheck.lean --call-translation "$trial/pkg" 1 "$trial/control" </dev/null
+printf '%s\n' 'use a.omg; use b.omg; machine main() { |b|::worker(); |b|::worker(); }' >"$trial/pkg/main.omg"
+timeout 60 lean -DwarningAsError=true --run PsiCompatibilityCheck.lean --call-translation "$trial/pkg" 1 "$trial/control" </dev/null
+```
+
+Expect `call-translation machines=3 calls=2` followed by exit 1 with `Source and publication disagree`. A missing import, timeout or syntax error fails this drill. The next check is `--psi-mandatory` with a compiler. It compiles a real package with repeated calls and a nested alias, then checks direct and saved installations.
+
 ## Commands for the affected boundary
 
 Run from the Omega worker. These examples assume Bash and an existing matching compiler at `OMEGA_BIN`. Set `PROOFS` to the omega-proofs checkout. Use the repository's current `mbx` build instructions if a rebuild is needed.
@@ -63,6 +83,8 @@ timeout 3600 python3 verify_soundness.py --psi-mandatory "$OMEGA" "$OMEGA_BIN" <
 timeout 3600 python3 verify_soundness.py --psi-source-measure "$OMEGA" </dev/null
 timeout 7200 python3 verify_soundness.py --psi-workload "$OMEGA" "$OMEGA_BIN" samples/programs/algorithms/dijkstra_binary_heap/main.omg </dev/null
 ```
+
+For a survey of local call packages, run `--psi-workload "$OMEGA" "$OMEGA_BIN"` without a main path on a proof revision supporting the survey. The verifier classifies every program and application root and checks each candidate. Look for `call-source=checked` on the paired result. A candidate or a successful translation alone earns no launch credit. Keep results separate from the v6 source inventory.
 
 A successful run of the source measurement means its inventory matches the expected list. Read the accepted numerator for each corpus. A workload check can cover an installed image while its source is outside the restricted grammar. A timeout is inconclusive. Inspect the last completed stage, available disk, memory and competing builds before choosing a retry.
 

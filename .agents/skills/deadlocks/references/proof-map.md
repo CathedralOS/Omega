@@ -7,6 +7,7 @@ Use matching revisions of `CathedralOS/Omega` and `CathedralOS/omega-proofs`. Tr
 | Question | Read first | Check for this gap |
 | --- | --- | --- |
 | What does the source theorem accept? | `PsiCompilerSource.lean`, `PsiCompilerGate.lean`, `PsiCompilerSafety.lean` | Compare the definition of `CompilesSuccessfully` with the actual compiler entry. Check the accepted grammar and the source-to-artifact link. |
+| Does the ordinary image match the package's calls? | `PsiCallSource.lean`, `PsiCallPackage.lean`, `PsiCallIsolation.lean`, `PsiCallAdmission.lean` | Read `checkBuild`, `extract`, `translation` and `all_runs`. Check the entry and ordered targets with file-local aliases. Match the active PC and every saved return against the source graph. |
 | Can a subset of workers deadlock? | `PsiCore.lean`, `PsiNestedSafety.lean`, `PsiClosure.lean` | Inspect `Blocked`, `InternalDeadlock`, suspended ownership and the step relation. A guarantee that some worker can advance can miss a closed subgroup. |
 | Does a launch require fresh evidence? | `PsiMandatory.lean`, `PsiCertified.lean`, `PsiProviderIdentity.lean`, `PsiRebind.lean` | Identify the exact request, capture, slot map and live installation. Check whether a replacement or a resumed call can change what runs. |
 | Does every VM fetch refine the checked code? | `PsiCursor.lean`, `PsiVm.lean`, `PsiControl.lean` | Compare the entry, ordered successors, direct calls, cleanup, continuations, fast dispatch and stop states. Read `all_runs` and `paired_runs` with their hypotheses. |
@@ -28,6 +29,12 @@ Start with the current matrix in `PSISYNC-MANDATORY.md` and the source pins in `
 | Self-host Psi | `source/subsystems/interpreter/engine.omg` and `storage.omg`. Follow `execute_compilation` and `execute_artifact` through the shared gate. Compare with `source/subsystems/compiler/psi/artifact/codec/module_psi_report.omg` and `source/subsystems/compiler/psi/artifact/wire/machine_body_catalog.omg`. |
 | Self-host native | `source/subsystems/compiler/psi-to-native/driver/`. Follow source and saved inputs through the direct, canonical and full drivers. |
 | Self-host Wasm | `source/subsystems/compiler/psi-to-native/targets/wasm/`. Check freestanding, core and component outputs separately. |
+
+## Separate package calls from installed code
+
+A single empty entry can ship alongside many runtime machines. Counting all installed calls as source calls overstates source coverage. Discarding those runtime machines before admission misses unsupported dormant code. Screen the entire image, then prove that every reachable instruction and return address stays inside the independently derived graph. If a call leaves the graph, resolve its supplier or refuse the stronger claim.
+
+A package can qualify under the local call grammar and remain outside the v6 atomic grammar. The workload verifier checks a publication and both installations. To claim ordinary enforcement, identify where the compiler itself requires the same decision on every path.
 
 ## Worked example — the wrong local callee
 
