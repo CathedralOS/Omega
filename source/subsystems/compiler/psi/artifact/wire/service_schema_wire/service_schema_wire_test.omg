@@ -1,4 +1,5 @@
 use entry_contract.omg as contract;
+use receiver.omg;
 use service_schema_wire.omg as ssw;
 
 public trait ServiceSchemaWireTests {
@@ -173,19 +174,74 @@ public machine program_entry_contract()
     assert_true(|contract|::decode(@buf[..], 0).code == |ssw|::ERR_INVALID_UTF8);
     let short: |ssw|::WireCursor = |contract|::encode(@mutable buf[0..63], 0, @fixture[..], @read.value);
     assert_true(short.code == |ssw|::ERR_BUFFER_TOO_SMALL && buf[4] == 255);
+}
 
-    machine same_bytes(
-        a: @[u8],
-        b: @[u8],
-        i: u64
-    ) -> bool
-        requires i <= a.length
-        terminates by a.length - i
-    {
-        transition {
-            i == a.length -> (i == b.length),
-            i < a.length && i < b.length && a[i] == b[i] -> same_bytes(a, b, i + 1),
-            _ -> false
-        }
+machine same_bytes(
+    a: @[u8],
+    b: @[u8],
+    i: u64
+) -> bool
+    requires i <= a.length
+    terminates by a.length - i
+{
+    transition {
+        i == a.length -> (i == b.length),
+        i < a.length && i < b.length && a[i] == b[i] -> same_bytes(a, b, i + 1),
+        _ -> false
     }
+}
+
+public machine receiver_applications()
+    satisfies ServiceSchemaWireTests::run
+    crashes? Trap
+{
+    // Receiver rows captured from Rust --emit-psi for floor and codegen_heavy.
+    let toolchain: [u8; 29] = "\x06\0\0\0\x07\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x04\0\0\0\x01\0\0\0";
+    let packaged: [u8; 73] = "\x0D\0\0\0\x0E\0\0\0\x01\xB2\x1E\x75\x13\x50\xBC\x3C\x3B\x0A\xB0\xF1\x4E\xB1\x51\x7C\x33\xDF\x60\xEE\x7B\xE0\x44\x3A\x7E\x88\x62\x4E\x9A\x8A\x3C\x28\x7E\0\0\0\0\0\0\0\0\x05\0\0\0\x05\0\0\0\x01\0\0\0\x04\0\0\0\x07\0\0\0\x0B\0\0\0";
+    let a: |receiver|::Decoded = |receiver|::decode(@toolchain[..], 0);
+    assert_true(a.code == |ssw|::OK && a.offset == 29 && !a.value.has_trait_package);
+    assert_true(a.value.application == 6 && a.value.trait_name == 7 && a.arguments.count == 0 && a.lifetimes.count == 0);
+    assert_true(a.requirements.count == 2 && a.requirements.start == 21);
+    let first: |ssw|::ReadU32 = |ssw|::read_u32_le(@toolchain[..], a.requirements.start);
+    let last: |ssw|::ReadU32 = |ssw|::read_u32_le(@toolchain[..], first.offset);
+    assert_true(first.value == 4 && last.value == 1);
+    let ids: [u32; 2] = [first.value, last.value];
+    let empty: [u32; 0] = [];
+    mutable buf: [u8; 78];
+    let plain: |ssw|::WireCursor = |receiver|::encode(@mutable buf[..], 5, @a.value, @empty[..], @empty[..], @ids[..]);
+    assert_true(plain.code == |ssw|::OK && plain.offset == 34 && same_bytes(@buf[5..34], @toolchain[..], 0));
+    // Exercise all three distinct lists and a hostile count without touching
+    // bytes outside the row.
+    let mixed: |ssw|::WireCursor = |receiver|::encode(@mutable buf[..], 5, @a.value, @ids[..], @ids[0..1], @ids[1..2]);
+    assert_true(mixed.code == |ssw|::OK && mixed.offset == 42);
+    let lists: |receiver|::Decoded = |receiver|::decode(@buf[..42], 5);
+    assert_true(lists.code == |ssw|::OK && lists.offset == 42);
+    assert_true(lists.arguments.count == 2 && lists.lifetimes.count == 1 && lists.requirements.count == 1);
+    assert_true(|ssw|::read_u32_le(@buf[..], lists.lifetimes.start).value == first.value);
+    assert_true(|ssw|::read_u32_le(@buf[..], lists.requirements.start).value == last.value);
+    _ = |ssw|::write_u32_le(@mutable buf[..], 14, 4294967295);
+    let oversized: |receiver|::Decoded = |receiver|::decode(@buf[..42], 5);
+    assert_true(oversized.code == |ssw|::ERR_UNEXPECTED_END && oversized.offset == 5);
+    let b: |receiver|::Decoded = |receiver|::decode(@packaged[..], 0);
+    assert_true(b.code == |ssw|::OK && b.offset == 73 && b.value.has_trait_package);
+    assert_true(b.value.application == 13 && b.value.trait_name == 14 && b.value.trait_package[0] == 178 && b.value.trait_package[31] == 126);
+    assert_true(b.arguments.count == 0 && b.lifetimes.count == 0 && b.requirements.count == 5 && b.requirements.start == 53);
+    let requirements: [u32; 5] = [5, 1, 4, 7, 11];
+    let written: |ssw|::WireCursor = |receiver|::encode(@mutable buf[..], 5, @b.value, @empty[..], @empty[..], @requirements[..]);
+    assert_true(written.code == |ssw|::OK && written.offset == 78 && same_bytes(@buf[5..78], @packaged[..], 0));
+    let reread: |receiver|::Decoded = |receiver|::decode(@buf[..], 5);
+    assert_true(reread.code == |ssw|::OK && reread.offset == 78 && reread.requirements.start == 58);
+    assert_true(|receiver|::decode(@buf[..77], 5).code == |ssw|::ERR_UNEXPECTED_END);
+    assert_true(|receiver|::decode(@buf[..45], 5).code == |ssw|::ERR_UNEXPECTED_END);
+    assert_true(|receiver|::decode(@buf[..], 18446744073709551615u64).code == |ssw|::ERR_UNEXPECTED_END);
+    buf[5] = 255;
+    let short: |ssw|::WireCursor = |receiver|::encode(@mutable buf[..77], 5, @b.value, @empty[..], @empty[..], @requirements[..]);
+    assert_true(short.code == |ssw|::ERR_BUFFER_TOO_SMALL && short.offset == 5 && buf[5] == 255);
+    buf[13] = 2;
+    assert_true(|receiver|::decode(@buf[..], 5).code == |ssw|::ERR_INVALID_BOOLEAN);
+    mutable invalid: |receiver|::Receiver = a.value;
+    invalid.has_trait_package = true;
+    assert_true(|receiver|::encode(@mutable buf[..], 5, @invalid, @empty[..], @empty[..], @ids[..]).code == |ssw|::ERR_ZERO_IDENTITY);
+    let zero: [u8; 41] = "\x06\0\0\0\x07\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+    assert_true(|receiver|::decode(@zero[..], 0).code == |ssw|::ERR_ZERO_IDENTITY);
 }

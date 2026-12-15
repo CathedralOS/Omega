@@ -21,6 +21,7 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/places.omg;
 use {psi_declaration_encoding}/invocations.omg;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as schema_wire;
+use {psi_wire_service_schema_wire}/receiver.omg;
 use {psi_wire_external_provider_wire}/external_provider_wire.omg as external_wire;
 
 const ORDER_LESS: u8 = 0u8;
@@ -859,37 +860,16 @@ machine decode_receiver_applications(
     match remaining_receivers == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
-            let application: |wire|::ReadU32Result = |wire|::read_u32(wire_reader, bytes);
-            let trait_name: |wire|::ReadU32Result = match application.status == |codec|::CODEC_OK {
-                true -> |wire|::read_u32(wire_reader, bytes),
-                false -> fail_u32(application.status)
-            };
-            let trait_package: OptionalPackageResult = match trait_name.status == |codec|::CODEC_OK {
-                true -> read_optional_package(wire_reader, bytes),
-                false -> OptionalPackageResult {
-                        status: trait_name.status,
-                        present: false,
-                        digest_offset: 0u64
-                    }
-            };
-            let arguments: ReadCountResult = match trait_package.status == |codec|::CODEC_OK {
-                true -> skip_u32_list(wire_reader, bytes),
-                false -> ReadCountResult { status: trait_package.status, count: 0u64 }
-            };
-            let lifetimes: ReadCountResult = match arguments.status == |codec|::CODEC_OK {
-                true -> skip_u32_list(wire_reader, bytes),
-                false -> arguments
-            };
-            let requirements: ReadCountResult = match lifetimes.status == |codec|::CODEC_OK {
-                true -> skip_u32_list(wire_reader, bytes),
-                false -> lifetimes
-            };
-            match requirements.status == |codec|::CODEC_OK {
-                false -> requirements.status,
-                true -> {
+            let row: |receiver|::Decoded = |receiver|::decode(bytes, wire_reader.offset);
+            transition {
+                row.code == |schema_wire|::ERR_INVALID_BOOLEAN -> |codec|::CODEC_ERR_INVALID_BOOLEAN,
+                row.code == |schema_wire|::ERR_ZERO_IDENTITY -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                row.code != |schema_wire|::OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    wire_reader.offset = row.offset;
                     // Service identities are one-based and local to this schema.
                     // Keep the first receiver's text before the scratch table is reused.
-                    let id: u64 = application.value as u64;
+                    let id: u64 = row.value.application as u64;
                     match first && id > 0 && id <= identity_count && id <= identities.length {
                         true -> {
                             root.start = identities[id - 1].start;
