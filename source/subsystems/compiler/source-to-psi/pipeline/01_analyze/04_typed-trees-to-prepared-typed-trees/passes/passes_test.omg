@@ -1,3 +1,4 @@
+use {typed_trees_native_locators_and_expression_spans}/expression_span_storage.omg as spans;
 use integer_families.omg as ifam;
 use domain_applications.omg as dom;
 use quotients_and_propositions.omg as qp;
@@ -180,7 +181,7 @@ public machine test_domain_applications_isolation_and_idempotence()
 {
     // Mirrors Rust test `a_refused_domain_coordinate_does_not_block_a_later_application_or_change_on_retry`:
     // TypeRefs: 0 = Unit, 1 = Named(param 10), 2 = Named(param 11).
-    let type_refs: [|ifam|::TypeRefNode; 3] = [
+    let type_references: [|ifam|::TypeRefNode; 3] = [
         |ifam|::type_ref_unit(),
         |ifam|::TypeRefNode {
             tag: |ifam|::TY_NAMED,
@@ -203,13 +204,24 @@ public machine test_domain_applications_isolation_and_idempotence()
             inner_ref: 0u32
         }
     ];
-    let param_symbols: [u32; 2] = [10u32, 11u32];
-    let arg_pool: [u32; 2] = [0u32, 2u32];
+    let parameter_symbols: [u32; 2] = [10u32, 11u32];
+    let argument_pool: [u32; 2] = [0u32, 2u32];
 
     // Decl 0 (`MissingIndex`): has_direct_index_telescope = false -> refused.
     // Decl 1 (`GenericCarrier`): param 10, target_type = Named(10) -> substitutes to Unit (ref 0), fresh subject generated.
     // Decl 2 (`OwnBinders`): param 11, target_type = Named(11), applied to own binder Named(11) -> preserves original subject 55!
-    let decls: [|dom|::DomainDecl; 3] = [
+    let cleanup: |dom|::CleanupSelection = |dom|::CleanupSelection {
+        source_application: 9,
+        lexical_owner: 7,
+        binding_declaration: 23,
+        lifetime_binding_declaration: 24,
+        subject: 1,
+        arguments: |spans|::SpanSlice { start: 0, len: 1 },
+        lifetime_bindings: |spans|::SpanSlice { start: 0, len: 2 }
+    };
+    mutable cleanup_arguments: [u32; 2] = [1, 0];
+    mutable lifetime_bindings: [u64; 4] = [31, 32, 0, 0];
+    let declarations: [|dom|::DomainDecl; 3] = [
         |dom|::DomainDecl {
             symbol: 1u32,
             target_type: 0u32,
@@ -221,7 +233,8 @@ public machine test_domain_applications_isolation_and_idempotence()
             semantic_id: 100u32,
             has_arithmetic_policy: false,
             arithmetic_policy: 0u32,
-            facts_signature: 0u32
+            facts_signature: 0u32,
+            cleanup_selection: cleanup
         },
         |dom|::DomainDecl {
             symbol: 2u32,
@@ -234,7 +247,8 @@ public machine test_domain_applications_isolation_and_idempotence()
             semantic_id: 101u32,
             has_arithmetic_policy: true,
             arithmetic_policy: 101u32,
-            facts_signature: 0u32
+            facts_signature: 0u32,
+            cleanup_selection: cleanup
         },
         |dom|::DomainDecl {
             symbol: 3u32,
@@ -247,13 +261,14 @@ public machine test_domain_applications_isolation_and_idempotence()
             semantic_id: 102u32,
             has_arithmetic_policy: false,
             arithmetic_policy: 0u32,
-            facts_signature: 0u32
+            facts_signature: 0u32,
+            cleanup_selection: cleanup
         }
     ];
 
-    require_true(!|dom|::domain_needs_self_schema(decls[0], 0u64, false));
-    require_true(|dom|::domain_needs_self_schema(decls[1], 1u64 << 2u64, true));
-    require_true(!|dom|::domain_needs_self_schema(decls[2], 1u64 << 2u64, true));
+    require_true(!|dom|::domain_needs_self_schema(declarations[0], 0u64, false));
+    require_true(|dom|::domain_needs_self_schema(declarations[1], 1u64 << 2u64, true));
+    require_true(!|dom|::domain_needs_self_schema(declarations[2], 1u64 << 2u64, true));
 
     mutable rows: [|dom|::AppliedDomainRow; 3] = [
         |dom|::AppliedDomainRow {
@@ -261,71 +276,124 @@ public machine test_domain_applications_isolation_and_idempotence()
             identity: 200u32,
             arg_start: 0u32,
             arg_len: 1u32,
-            state: |dom|::DOMAIN_STATE_PENDING,
-            err_kind: 0u8,
-            theory_target_type: 0u32,
-            theory_subject_symbol: 0u32,
-            theory_semantic_id: 0u32,
-            theory_arithmetic_policy: 0u32,
-            theory_param_len: 1u32,
-            preserved_own_binders: false
+            ..
         },
         |dom|::AppliedDomainRow {
             declaration: 2u32,
             identity: 201u32,
             arg_start: 0u32,
             arg_len: 1u32,
-            state: |dom|::DOMAIN_STATE_PENDING,
-            err_kind: 0u8,
-            theory_target_type: 0u32,
-            theory_subject_symbol: 0u32,
-            theory_semantic_id: 0u32,
-            theory_arithmetic_policy: 0u32,
-            theory_param_len: 1u32,
-            preserved_own_binders: false
+            ..
         },
         |dom|::AppliedDomainRow {
             declaration: 3u32,
             identity: 202u32,
             arg_start: 1u32,
             arg_len: 1u32,
-            state: |dom|::DOMAIN_STATE_PENDING,
-            err_kind: 0u8,
-            theory_target_type: 0u32,
-            theory_subject_symbol: 0u32,
-            theory_semantic_id: 0u32,
-            theory_arithmetic_policy: 0u32,
-            theory_param_len: 1u32,
-            preserved_own_binders: false
+            ..
         }
     ];
 
-    let r1: |dom|::DomainPrepResult = |dom|::prepare_pending_domains(
-        @decls[..],
-        @type_refs[..],
-        @param_symbols[..],
-        @arg_pool[..],
+    let prepared: |dom|::DomainPrepResult = |dom|::prepare_pending_domains(
+        @declarations[..],
+        @type_references[..],
+        @parameter_symbols[..],
+        @argument_pool[..],
         @mutable rows[..],
-        3u64,
-        500u32
+        @mutable cleanup_arguments[..],
+        @mutable lifetime_bindings[..],
+        |dom|::DomainPrepResult {
+            next_generated_symbol: 500,
+            cleanup_argument_count: 1,
+            lifetime_binding_count: 2,
+            ..
+        }
     );
-    require_true(r1.prepared_count == 2u32 && r1.refused_count == 1u32 && r1.next_generated_symbol == 501u32);
+    require_true(prepared.prepared_count == 2u32 && prepared.refused_count == 1u32 && prepared.next_generated_symbol == 501u32);
     require_true(rows[0].state == |dom|::DOMAIN_STATE_REFUSED && rows[0].err_kind == |dom|::DOMAIN_ERR_NOT_DIRECT_TELESCOPE);
     require_true(rows[1].state == |dom|::DOMAIN_STATE_READY && rows[1].theory_target_type == 0u32 && rows[1].theory_subject_symbol == 500u32 && rows[1].theory_semantic_id == 201u32
         && rows[1].theory_arithmetic_policy == 201u32 && !rows[1].preserved_own_binders);
     require_true(rows[2].state == |dom|::DOMAIN_STATE_READY && rows[2].theory_target_type == 2u32 && rows[2].theory_subject_symbol == 55u32 && rows[2].preserved_own_binders);
 
+    let copied: |dom|::CleanupSelection = rows[1].cleanup_selection;
+    require_true(copied.subject == 0 && copied.lexical_owner == 2 && copied.source_application == 9);
+    require_true(copied.binding_declaration == 23 && copied.lifetime_binding_declaration == 24);
+    require_true(copied.arguments.start == 1 && cleanup_arguments[0] == 1 && cleanup_arguments[1] == 0);
+    require_true(copied.lifetime_bindings.start == 2 && lifetime_bindings[2] == 31 && lifetime_bindings[3] == 32);
+    require_true(rows[2].cleanup_selection.lifetime_bindings.start == 0 && rows[2].cleanup_selection.arguments.start == 0);
+    require_true(rows[0].cleanup_selection.source_application == 0);
+    lifetime_bindings[2] = 99;
+    require_true(lifetime_bindings[0] == 31);
+
     // Retry is idempotent: 0 newly prepared, 0 newly refused, generated symbol unchanged.
-    let r2: |dom|::DomainPrepResult = |dom|::prepare_pending_domains(
-        @decls[..],
-        @type_refs[..],
-        @param_symbols[..],
-        @arg_pool[..],
+    let retried: |dom|::DomainPrepResult = |dom|::prepare_pending_domains(
+        @declarations[..],
+        @type_references[..],
+        @parameter_symbols[..],
+        @argument_pool[..],
         @mutable rows[..],
-        3u64,
-        r1.next_generated_symbol
+        @mutable cleanup_arguments[..],
+        @mutable lifetime_bindings[..],
+        prepared
     );
-    require_true(r2.prepared_count == 0u32 && r2.refused_count == 0u32 && r2.next_generated_symbol == 501u32);
+    require_true(retried.prepared_count == 0u32 && retried.refused_count == 0u32 && retried.next_generated_symbol == 501u32);
+    require_true(retried.cleanup_argument_count == 2 && retried.lifetime_binding_count == 4 && lifetime_bindings[2] == 99);
+}
+
+public machine test_cleanup_capacity_refusal_preserves_both_arenas_and_the_next_row()
+    satisfies Stage04PreparationPassesTests::run
+    crashes? Trap
+{
+    let type_references: [|ifam|::TypeRefNode; 1] = [|ifam|::type_ref_unit()];
+    let parameters: [u32; 1] = [10];
+    let arguments: [u32; 1] = [0];
+    let declarations: [|dom|::DomainDecl; 2] = [
+        |dom|::DomainDecl {
+            symbol: 1,
+            param_len: 1,
+            has_direct_index_telescope: true,
+            cleanup_selection: |dom|::CleanupSelection {
+                source_application: 1,
+                arguments: |spans|::SpanSlice { start: 0, len: 1 },
+                lifetime_bindings: |spans|::SpanSlice { start: 0, len: 1 },
+                ..
+            },
+            ..
+        },
+        |dom|::DomainDecl {
+            symbol: 2,
+            param_len: 1,
+            has_direct_index_telescope: true,
+            cleanup_selection: |dom|::CleanupSelection { source_application: 2, lifetime_binding_declaration: 17, .. },
+            ..
+        }
+    ];
+    mutable rows: [|dom|::AppliedDomainRow; 2] = [
+        |dom|::AppliedDomainRow { declaration: 1, arg_len: 1, .. },
+        |dom|::AppliedDomainRow { declaration: 2, arg_len: 1, .. }
+    ];
+    mutable cleanup_arguments: [u32; 2] = [0, 99];
+    mutable lifetime_bindings: [u64; 1] = [33];
+    let result: |dom|::DomainPrepResult = |dom|::prepare_pending_domains(
+        @declarations[..],
+        @type_references[..],
+        @parameters[..],
+        @arguments[..],
+        @mutable rows[..],
+        @mutable cleanup_arguments[..],
+        @mutable lifetime_bindings[..],
+        |dom|::DomainPrepResult {
+            cleanup_argument_count: 1,
+            lifetime_binding_count: 1,
+            next_generated_symbol: 100,
+            ..
+        }
+    );
+    require_true(result.refused_count == 1 && result.prepared_count == 1);
+    require_true(result.cleanup_argument_count == 1 && result.lifetime_binding_count == 1);
+    require_true(rows[0].err_kind == |dom|::DOMAIN_ERR_CLEANUP_STORAGE && rows[0].cleanup_selection.source_application == 0);
+    require_true(cleanup_arguments[1] == 99 && lifetime_bindings[0] == 33);
+    require_true(rows[1].state == |dom|::DOMAIN_STATE_READY && rows[1].cleanup_selection.lifetime_binding_declaration == 17);
 }
 
 public machine test_quotient_closing_prop_dedup_defaults_and_callable_peel()
