@@ -66,6 +66,24 @@ public machine test_representation_target_profiles_and_host_geometry()
         pointer_alignment: 6u16
     };
     require_true(|checks|::validate_representation_target(host_bad_align) == |checks|::CHECK_ERR_UNREALIZABLE_HOST_POINTER);
+
+    let host_bad_arch: |checks|::RepresentationTarget = |checks|::RepresentationTarget {
+        profile: |checks|::PROFILE_CROSS_PLATFORM_CLI,
+        architecture: 99u8,
+        object_format: |checks|::OBJECT_ELF,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16
+    };
+    require_true(|checks|::validate_representation_target(host_bad_arch) == |checks|::CHECK_ERR_TARGET_COORDINATE_MISMATCH);
+
+    let host_bad_obj: |checks|::RepresentationTarget = |checks|::RepresentationTarget {
+        profile: |checks|::PROFILE_LOCAL_UNCHECKED,
+        architecture: |checks|::ARCH_X86_64,
+        object_format: 99u8,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16
+    };
+    require_true(|checks|::validate_representation_target(host_bad_obj) == |checks|::CHECK_ERR_TARGET_COORDINATE_MISMATCH);
 }
 
 public machine test_representation_policy_availability_selections_and_demands()
@@ -144,6 +162,15 @@ public machine test_representation_policy_availability_selections_and_demands()
     mutable bad_demands: [|checks|::RepresentationDemandRow; 2] = demands;
     bad_demands[1u64].use_meaning_digest = 123u64;
     require_true(|checks|::validate_representation_policy(7u64, target, 99u64, @declarations[..], @producers[..], @selections[..], @bad_demands[..]) == |checks|::CHECK_ERR_DEMAND_MEANING_MISMATCH);
+
+    // Negative twins: non-first row disagreeing on calling_target_digest or calling_opaque_use_count is refused.
+    mutable bad_target_demands: [|checks|::RepresentationDemandRow; 2] = demands;
+    bad_target_demands[1u64].calling_target_digest = 12345u64;
+    require_true(|checks|::validate_representation_policy(7u64, target, 99u64, @declarations[..], @producers[..], @selections[..], @bad_target_demands[..]) == |checks|::CHECK_ERR_DEMAND_COVERAGE_MISMATCH);
+
+    mutable bad_count_demands: [|checks|::RepresentationDemandRow; 2] = demands;
+    bad_count_demands[1u64].calling_opaque_use_count = 1u64;
+    require_true(|checks|::validate_representation_policy(7u64, target, 99u64, @declarations[..], @producers[..], @selections[..], @bad_count_demands[..]) == |checks|::CHECK_ERR_DEMAND_COVERAGE_MISMATCH);
 
     // Negative twin: selection disagreeing with producer surface carrier is refused.
     mutable bad_selections: [|checks|::SelectedAvailabilityRow; 2] = selections;

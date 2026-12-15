@@ -110,9 +110,13 @@ public machine validate_representation_target(
 ) -> u8 {
     match target.profile == PROFILE_CROSS_PLATFORM_CLI || target.profile == PROFILE_LOCAL_UNCHECKED {
         true ->
-            match target.pointer_alignment > 0u16 && is_power_of_two_u16(target.pointer_alignment) && target.pointer_size > 0u16 && (target.pointer_size % target.pointer_alignment) == 0u16 {
-                true -> CHECK_OK,
-                _ -> CHECK_ERR_UNREALIZABLE_HOST_POINTER
+            match target.architecture <= ARCH_WASM64 && target.object_format <= OBJECT_WASM_COMPONENT {
+                false -> CHECK_ERR_TARGET_COORDINATE_MISMATCH,
+                true ->
+                    match target.pointer_alignment > 0u16 && is_power_of_two_u16(target.pointer_alignment) && target.pointer_size > 0u16 && (target.pointer_size % target.pointer_alignment) == 0u16 {
+                        true -> CHECK_OK,
+                        _ -> CHECK_ERR_UNREALIZABLE_HOST_POINTER
+                    }
             },
         _ -> check_fixed_profile(target)
     }
@@ -467,6 +471,7 @@ public machine validate_representation_policy(
     }
 
     machine check_demand_group_rows(
+        target_digest: u64,
         selections: @[SelectedAvailabilityRow],
         demands: @[RepresentationDemandRow],
         group_start: u64,
@@ -491,7 +496,7 @@ public machine validate_representation_policy(
                 match !ordered_ok {
                     true -> CHECK_ERR_UNORDERED_ROWS,
                     _ ->
-                        match row.opaque_identity != row.use_opaque_identity {
+                        match row.calling_target_digest != target_digest || row.calling_opaque_use_count != group_length || row.opaque_identity != row.use_opaque_identity {
                             true -> CHECK_ERR_DEMAND_COVERAGE_MISMATCH,
                             _ -> {
                                 let selection_slot: u64 = advance_selection_cursor(selections, row.opaque_identity, selection_cursor);
@@ -505,6 +510,7 @@ public machine validate_representation_policy(
                                             true -> CHECK_ERR_DEMAND_MEANING_MISMATCH,
                                             _ ->
                                                 check_demand_group_rows(
+                                                    target_digest,
                                                     selections,
                                                     demands,
                                                     group_start,
@@ -547,7 +553,7 @@ public machine validate_representation_policy(
                         match first_row.calling_target_digest != target_digest || group_length != first_row.calling_opaque_use_count {
                             true -> CHECK_ERR_DEMAND_COVERAGE_MISMATCH,
                             _ -> {
-                                let group_status: u8 = check_demand_group_rows(selections, demands, group_start, group_length, 0u64, 0u64);
+                                let group_status: u8 = check_demand_group_rows(target_digest, selections, demands, group_start, group_length, 0u64, 0u64);
                                 match group_status != CHECK_OK {
                                     true -> group_status,
                                     _ ->

@@ -13,8 +13,7 @@ machine require_true(
     ensures ok
 {
     match ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -70,9 +69,15 @@ public machine test_quoted_escape_decoding_labels_digest_and_scope_bitset()
     require_true(res.status == 0u8 && res.next_pos == 11u64 && res.decoded_len == 4u64);
     require_true(decoded[0u64] == 97u8 && decoded[1u64] == 34u8 && decoded[2u64] == 92u8 && decoded[3u64] == 10u8);
 
-    // Invalid raw control byte inside quotes fails closed with status 3.
-    let q_ctrl: [u8; 3] = [34u8, 7u8, 34u8];
-    require_true(|tfs|::scan_and_decode_quoted(@q_ctrl[..], 0u64, @mutable decoded[..], 0u64).status == 3u8);
+    // Invalid raw control byte inside quotes fails closed with status 3 without mutating out.
+    let q_ctrl: [u8; 4] = [34u8, 98u8, 7u8, 34u8];
+    decoded[0u64] = 42u8;
+    let ctrl_res: |tfs|::QuotedScanResult = |tfs|::scan_and_decode_quoted(@q_ctrl[..], 0u64, @mutable decoded[..], 0u64);
+    require_true(ctrl_res.status == 3u8 && ctrl_res.decoded_len == 0u64 && decoded[0u64] == 42u8);
+
+    // Out-of-bounds out_start fails closed even on empty quoted string "".
+    let q_empty: [u8; 2] = [34u8, 34u8];
+    require_true(|tfs|::scan_and_decode_quoted(@q_empty[..], 0u64, @mutable decoded[..], 9u64).status == 4u8);
 
     // 3. 64-hex digest decoding: 32 pairs of "ab" -> 0xab (171u8).
     let hex_ok: [u8; 64] = [
@@ -178,6 +183,13 @@ public machine test_quoted_escape_decoding_labels_digest_and_scope_bitset()
     require_true(|tfs|::decode_hex_digest(@hex_ok[..], 0u64, @mutable dig_out[..], 0u64));
     require_true(dig_out[0u64] == 171u8 && dig_out[31u64] == 171u8);
 
+    // Malformed trailing hex byte leaves dig_out untouched.
+    mutable hex_bad: [u8; 64] = hex_ok;
+    hex_bad[63u64] = 122u8;
+    dig_out[0u64] = 55u8;
+    require_true(!|tfs|::decode_hex_digest(@hex_bad[..], 0u64, @mutable dig_out[..], 0u64));
+    require_true(dig_out[0u64] == 55u8);
+
     // 4. Compact 1024-bit ScopeBitset across word boundary (depth 70).
     mutable scopes: |tfs|::ScopeBitset = |tfs|::scope_bitset_empty();
     require_true(|tfs|::scope_scalar(@mutable scopes) == 3u8);
@@ -191,6 +203,10 @@ public machine test_quoted_escape_decoding_labels_digest_and_scope_bitset()
     require_true(|tfs|::scope_scalar(@mutable scopes) == 4u8);
     require_true(|tfs|::scope_close(@mutable scopes) == 0u8);
     require_true(scopes.depth == 69u64);
+
+    // Corrupted depth > 1024 fails closed in scope_close without decrementing.
+    scopes.depth = 1025u64;
+    require_true(|tfs|::scope_close(@mutable scopes) == 1u8 && scopes.depth == 1025u64);
 }
 
 public machine test_external_lifetime_partition_validation()
@@ -206,8 +222,9 @@ public machine test_external_lifetime_partition_validation()
     require_true(|elp|::validate_external_lifetime_partition(3u64, @args[..], @part_ok[..], @mutable seen[..]) == 0u8);
     // Lifetime ordinal 2 escapes telescope of size 2 -> status 1.
     require_true(|elp|::validate_external_lifetime_partition(2u64, @args[..], @part_ok[..], @mutable seen[..]) == 1u8);
-    // Partition mismatch -> status 2.
-    require_true(|elp|::validate_external_lifetime_partition(3u64, @args[..], @part_bad[..], @mutable seen[..]) == 2u8);
+    // Partition mismatch -> status 2 without mutating seen_scratch.
+    seen[0u64] = 99u32;
+    require_true(|elp|::validate_external_lifetime_partition(3u64, @args[..], @part_bad[..], @mutable seen[..]) == 2u8 && seen[0u64] == 99u32);
     // Length mismatch -> status 2.
     require_true(|elp|::validate_external_lifetime_partition(3u64, @args[..], @part_short[..], @mutable seen[..]) == 2u8);
 }
