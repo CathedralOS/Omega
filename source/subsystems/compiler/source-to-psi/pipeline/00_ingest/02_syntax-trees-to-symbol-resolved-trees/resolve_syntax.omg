@@ -1080,6 +1080,8 @@ public machine index_conformance(
 public machine index_trait_declaration(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    members: @[|ids|::Identifier],
     declaration: |machines|::TraitDefinition,
     decl_index: u32,
     resolved: @mutable ResolvedSyntaxSideTable
@@ -1104,7 +1106,42 @@ public machine index_trait_declaration(
                 false -> SYMBOL_NONE,
                 true -> {
                     index_generic_parameters(source, tables, declaration.generics, trait_sym, resolved);
+                    requirements(source, tables, signatures, members, trait_sym, declaration.machines, 0, resolved);
                     trait_sym
+                }
+            }
+        }
+    }
+
+    // A requirement is a state of its declaring trait. Its signature
+    // index is file-local, but its symbol survives the page change.
+    machine requirements(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        members: @[|ids|::Identifier],
+        owner: u32,
+        span: |rel|::PageHandleSpan,
+        offset: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires offset <= span.count
+        terminates by span.count - offset
+    {
+        let id: u64 = (span.start.arena_index as u64) + (offset as u64);
+        transition {
+            offset == span.count || !is_ok(resolved) -> {},
+            span.start.arena_index == 0 || id == 0 || id > signatures.used as u64 || span.start.generation != tables.text.sources[0].generation ->
+                record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+            _ -> {
+                let slot: u64 = id - 1;
+                transition slot < signatures.items.length {
+                    true -> {
+                        let signature: |machines|::Machine = signatures.items[slot];
+                        _ = index_single_machine(source, tables, members, owner, signature, slot as u32, true, resolved);
+                        requirements(source, tables, signatures, members, owner, span, offset + 1, resolved)
+                    },
+                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
                 }
             }
         }
@@ -1318,7 +1355,14 @@ machine index_single_machine(
             let free: bool = !is_nested && parent_symbol == resolved.active_module && declaration.path.count == 1 && !declaration.spelling.found
                 && declaration.generics.type_parameters.count == 0 && !constrained && leaf.kind == |ids|::IDENT_KIND_SOURCE_BACKED;
             let prior: u32 = find_direct_child_in_namespace(resolved, parent_symbol, name_id, NS_VALUE);
-            let peer: bool = free && prior > 0 && (prior as u64) <= MAX_SYMBOLS && resolved.machine_overloads[(prior - 1) as u64].free && resolved.machine_name_spans[(prior - 1) as u64].source_id == name.source_span.source_id;
+            let peer: bool = match {
+                prior == SYMBOL_NONE || (prior as u64) > MAX_SYMBOLS -> false,
+                is_nested && parent_symbol > 0 && (parent_symbol as u64) <= MAX_SYMBOLS ->
+                    resolved.symbol_kind[(parent_symbol - 1) as u64] == |rside|::KIND_TRAIT && resolved.symbol_kind[(prior - 1) as u64] == |rside|::KIND_STATE,
+                free ->
+                    resolved.machine_overloads[(prior - 1) as u64].free && resolved.machine_name_spans[(prior - 1) as u64].source_id == name.source_span.source_id,
+                _ -> false
+            };
             let machine_sym: u32 = match {
                 prior != SYMBOL_NONE && !peer -> {
                     record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, name.source_span.span.start, name.source_span.span.end, prior, SYMBOL_NONE);
@@ -3612,22 +3656,24 @@ public machine resolve_type_alias_types(
     _ = resolve_type_reference(source, tables, signatures, parameters, definition.expansion, alias_sym, resolved);
 }
 
-// Resolve the trait in the declaring module, its arguments and const
-// annotations in the implementation. Check the selected declaration's
-// arity as in declarations/trait_defaults.rs before publishing the head.
-public machine resolve_conformance_header(
+// Like declarations/trait_defaults.rs, resolve the trait in module scope
+// and check arity before visiting its arguments in the binder scope.
+machine bind_trait_reference(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
-    signatures: @|machines|::MachinePage,
-    parameters: @|machines|::ParameterPage,
-    declaration: |machines|::ConformanceItem,
+    reference: |rel|::PageHandle,
+    span: |rel|::SyntaxSpan,
     owner: u32,
+    stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
-) {
-    let at: u64 = declaration.trait_reference.arena_index as u64;
-    let span: |rel|::SyntaxSpan = declaration.alias.source_span.span;
-    transition at > 0 && at <= tables.type_references.count && at <= tables.type_references.nodes.length && at <= MAX_TYPE_SYMS {
-        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+) -> u32 {
+    let at: u64 = reference.arena_index as u64;
+    transition reference.generation == tables.text.sources[0].generation && at > 0 && at <= tables.type_references.count && at <= tables.type_references.nodes.length
+            && at <= MAX_TYPE_SYMS {
+        false -> {
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0);
+            SYMBOL_NONE
+        },
         true -> {
             mutable args: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
             let module_scope: u32 = resolved.active_module;
@@ -3654,12 +3700,8 @@ public machine resolve_conformance_header(
                     resolved.type_syms[at - 1] = target;
                 }
             };
-            mutable stack: WorkStack;
-            stack.len = 0;
-            enqueue_handle_slice(@tables.type_references.arguments[..], args, WORK_TYPE, owner, @mutable stack, resolved);
-            let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
-            enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, owner, @mutable stack, resolved);
-            drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+            enqueue_handle_slice(@tables.type_references.arguments[..], args, WORK_TYPE, owner, stack, resolved);
+            resolved.type_syms[at - 1]
         }
     }
 }
@@ -3709,6 +3751,23 @@ machine resolve_access_policy(
                 _ -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
             }
     }
+}
+
+public machine resolve_conformance_header(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    declaration: |machines|::ConformanceItem,
+    owner: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    mutable stack: WorkStack;
+    stack.len = 0;
+    _ = bind_trait_reference(source, tables, declaration.trait_reference, declaration.alias.source_span.span, owner, @mutable stack, resolved);
+    let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
+    enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, owner, @mutable stack, resolved);
+    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
 }
 
 public machine resolve_domain_declaration(
@@ -3848,12 +3907,37 @@ machine resolve_single_machine_body(
     tables: @|trees|::SyntaxTreeTables,
     signatures: @|machines|::MachinePage,
     parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
     declaration: |machines|::Machine,
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     mutable stack: WorkStack;
     stack.len = 0u64;
+    let clause: |rel|::PageHandle = declaration.satisfies_clause;
+    let id: u64 = clause.arena_index as u64;
+    match {
+        id == 0 -> {},
+        id > clauses.realization_count as u64 || id > clauses.realizations.length || clause.generation != declaration.path.start.generation ->
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, machine_sym, 0),
+        _ -> {
+            let binding: |machines|::SatisfiesClause = clauses.realizations[id - 1];
+            let span: |rel|::SyntaxSpan = binding.requirement.source_span.span;
+            let owner: u32 = bind_trait_reference(source, tables, binding.trait_reference, span, machine_sym, @mutable stack, resolved);
+            // A signature selects among overloads later. Here the requirement
+            // must exist on this trait, independently of unrelated names.
+            match owner != SYMBOL_NONE && is_ok(resolved) {
+                true -> {
+                    let name: u32 = intern_identifier(source, @tables.type_references.generated_names, binding.requirement, resolved);
+                    match |rside|::find_child_by_name_and_kind(resolved, owner, name, |rside|::KIND_STATE) == SYMBOL_NONE {
+                        true -> record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, owner, machine_sym),
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+        }
+    };
     enqueue_handle_slice(@tables.statements.handles[..], declaration.statements, WORK_STMT, machine_sym, @mutable stack, resolved);
     enqueue_signature(source, tables, parameters, declaration, machine_sym, @mutable stack, resolved);
     let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
@@ -3956,22 +4040,24 @@ public machine resolve_machine_body(
     tables: @|trees|::SyntaxTreeTables,
     signatures: @|machines|::MachinePage,
     parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
     members: @[|ids|::Identifier],
     declaration: |machines|::Machine,
     machine_sym: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    resolve_single_machine_body(source, tables, signatures, parameters, declaration, machine_sym, resolved);
+    resolve_single_machine_body(source, tables, signatures, parameters, clauses, declaration, machine_sym, resolved);
     mutable work: MachineWorkStack;
     work.len = 0u64;
     push_nested_machine_span(tables, declaration.nested_machines, machine_sym, @mutable work, resolved);
-    drain_nested_bodies(source, tables, signatures, parameters, members, @mutable work, WORKLIST_FUEL, resolved);
+    drain_nested_bodies(source, tables, signatures, parameters, clauses, members, @mutable work, WORKLIST_FUEL, resolved);
 
     machine drain_nested_bodies(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         signatures: @|machines|::MachinePage,
         parameters: @|machines|::ParameterPage,
+        clauses: @|machines|::ClausePage,
         members: @[|ids|::Identifier],
         work: @mutable MachineWorkStack,
         fuel: u64,
@@ -3995,9 +4081,9 @@ public machine resolve_machine_body(
                                 let nested_sym: u32 = find_direct_child_in_namespace(resolved, item.parent_symbol, name_id, NS_VALUE);
                                 transition nested_sym != SYMBOL_NONE {
                                     true -> {
-                                        resolve_single_machine_body(source, tables, signatures, parameters, nested, nested_sym, resolved);
+                                        resolve_single_machine_body(source, tables, signatures, parameters, clauses, nested, nested_sym, resolved);
                                         push_nested_machine_span(tables, nested.nested_machines, nested_sym, work, resolved);
-                                        drain_nested_bodies(source, tables, signatures, parameters, members, work, fuel - 1u64, resolved)
+                                        drain_nested_bodies(source, tables, signatures, parameters, clauses, members, work, fuel - 1u64, resolved)
                                     },
                                     false ->
                                         record_refusal(resolved, REFUSAL_INVALID_HANDLE, leaf.source_span.span.start, leaf.source_span.span.end, 0u32, 0u32)

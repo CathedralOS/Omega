@@ -326,16 +326,7 @@ machine index_requirements(
                             && signature.native_callback_parameters.count == 0 && signature.path.count == 1 {
                         false -> false,
                         true -> {
-                            let symbol: u32 = |resolve|::index_machine_declaration(
-                                source,
-                                @roots.tables,
-                                @roots.members[..],
-                                owner,
-                                signature,
-                                offset as u32,
-                                false,
-                                table
-                            );
+                            let symbol: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, offset as u32, |symbols|::KIND_STATE);
                             transition symbol > 0 && |symbols|::is_ok(table) {
                                 false -> false,
                                 true -> {
@@ -344,6 +335,7 @@ machine index_requirements(
                                         @roots.tables,
                                         @roots.signatures,
                                         @roots.parameters,
+                                        @roots.clauses,
                                         @roots.members[..],
                                         signature,
                                         symbol,

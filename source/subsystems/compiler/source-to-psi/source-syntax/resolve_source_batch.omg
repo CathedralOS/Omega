@@ -71,7 +71,7 @@ machine index_roots(
                 |parser|::Root::Conformance { declaration } ->
                     |stage02_resolve|::index_conformance(source, @roots.tables, declaration, root_index as u32, resolved),
                 |parser|::Root::Trait { declaration } ->
-                    |stage02_resolve|::index_trait_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
+                    |stage02_resolve|::index_trait_declaration(source, @roots.tables, @roots.signatures, members, declaration, root_index as u32, resolved),
                 |parser|::Root::Capability { declaration } ->
                     |stage02_resolve|::index_capability_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
                 |parser|::Root::Machine { declaration } ->
@@ -132,7 +132,17 @@ machine resolve_roots(
                     |stage02_resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Machine { declaration } -> {
                     |stage02_resolve|::resolve_machine_attachment(source, members, declaration, sym, toolchain, resolved);
-                    |stage02_resolve|::resolve_machine_body(source, @roots.tables, @roots.signatures, @roots.parameters, members, declaration, sym, resolved);
+                    |stage02_resolve|::resolve_machine_body(
+                        source,
+                        @roots.tables,
+                        @roots.signatures,
+                        @roots.parameters,
+                        @roots.clauses,
+                        members,
+                        declaration,
+                        sym,
+                        resolved
+                    );
                 },
                 _ -> {}
             };

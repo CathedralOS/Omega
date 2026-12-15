@@ -199,7 +199,15 @@ machine index_traits(
             let item: |parser|::Root = roots.items[index];
             match item {
                 |parser|::Root::Trait { declaration } -> {
-                    let symbol: u64 = |resolve|::index_trait_declaration(source, @roots.tables, declaration, index as u32, symbols) as u64;
+                    let symbol: u64 = |resolve|::index_trait_declaration(
+                        source,
+                        @roots.tables,
+                        @roots.signatures,
+                        @roots.members[..],
+                        declaration,
+                        index as u32,
+                        symbols
+                    ) as u64;
                     match symbol > 0 && symbol <= symbols.symbol_name.length && symbol <= symbols.symbol_parent.length && count < output.length
                             && declaration.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && declaration.name.source_span.source_id == source_id {
                         true -> {

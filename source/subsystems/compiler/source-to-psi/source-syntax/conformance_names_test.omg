@@ -120,3 +120,24 @@ public machine test_selected_conformance_names()
     resolve("data Show<T> {} Owner<T> satisfies Show<T> {}", |side|::REFUSAL_UNDECLARED_TYPE);
     resolve("trait Show<T> {} Owner<T> satisfies Show {}", |side|::REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH);
 }
+
+public machine test_machine_satisfaction_uses_the_declaring_trait()
+    satisfies ConformanceNamesTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine impl_step() satisfies Runner::step {} trait Runner { machine step(); }";
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @page.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    let owner: u32 = |side|::find_child_by_name_and_kind(@resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, "Runner"), |side|::KIND_TRAIT);
+    check(owner != 0 && resolved.type_syms[0] == owner);
+    let member: u32 = |side|::find_child_by_name_and_kind(@resolved, owner, |side|::lookup_name_id(@resolved.names, "step"), |side|::KIND_STATE);
+    check(member != 0 && |side|::find_child_by_decl_and_kind(@resolved, owner, 0, |side|::KIND_STATE) == member);
+    resolve("trait Runner { machine step(); } machine impl_step() satisfies Runner::missing {}", |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+    resolve("trait Other { machine step(); } trait Runner {} machine step() {} machine f() satisfies Runner::step {}", |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+    resolve("trait Runner<T> { machine step(); } machine f<U>() satisfies Runner<U>::step {}", |side|::REFUSAL_NONE);
+    resolve("trait Runner<T> { machine step(); } machine f() satisfies Runner::step {}", |side|::REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH);
+    resolve("trait Runner { machine step(); } machine f() { machine g() satisfies Runner::missing {} }", |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+}
