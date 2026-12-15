@@ -2449,3 +2449,265 @@ public machine test_branch_relaxation_and_patching_fail_closed()
     );
     require_true(bad_a64_jmp.status == |bp|::PATCH_DISPLACEMENT_OVERFLOW);
 }
+
+public machine test_branch_patching_threading_and_relaxation_fail_closed()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. AArch64 8-byte widened conditional (`b.<inv> #8; b target`) measures its 26-bit
+    // displacement from `row_offset + 4` (`[-134217728, 134217724]`, 4-byte aligned).
+    require_true(!|bp|::cond_branch_reaches(|tp|::ARCH_AARCH64, 134217728u64, 8u64, 0u64));
+    require_true(|bp|::cond_branch_reaches(|tp|::ARCH_AARCH64, 134217728u64, 8u64, 4u64));
+    require_true(|bp|::cond_branch_reaches(|tp|::ARCH_AARCH64, 0u64, 8u64, 134217728u64));
+    require_true(!|bp|::cond_branch_reaches(|tp|::ARCH_AARCH64, 0u64, 8u64, 134217732u64));
+
+    // 2. shift_offset_by_insertions rejects unsorted, duplicate, or non-monotonic insertion tables.
+    let good_ins: [|bp|::InsertionPoint; 2] = [
+        |bp|::InsertionPoint { position: 4u64, growth: 4u64, cumulative_growth: 4u64 },
+        |bp|::InsertionPoint { position: 12u64, growth: 4u64, cumulative_growth: 8u64 }
+    ];
+    require_true(|bp|::shift_offset_by_insertions(12u64, @good_ins[..], 2u64).some && |bp|::shift_offset_by_insertions(12u64, @good_ins[..], 2u64).value == 20u64);
+
+    let dup_ins: [|bp|::InsertionPoint; 2] = [
+        |bp|::InsertionPoint { position: 4u64, growth: 4u64, cumulative_growth: 4u64 },
+        |bp|::InsertionPoint { position: 4u64, growth: 4u64, cumulative_growth: 8u64 }
+    ];
+    require_true(!|bp|::shift_offset_by_insertions(12u64, @dup_ins[..], 2u64).some);
+
+    let dec_growth_ins: [|bp|::InsertionPoint; 2] = [
+        |bp|::InsertionPoint { position: 4u64, growth: 4u64, cumulative_growth: 8u64 },
+        |bp|::InsertionPoint { position: 12u64, growth: 4u64, cumulative_growth: 4u64 }
+    ];
+    require_true(!|bp|::shift_offset_by_insertions(12u64, @dec_growth_ins[..], 2u64).some);
+
+    // 3. Duplicate widening insertion positions fail closed with PATCH_OVERFLOW.
+    mutable dup_pos_blocks: [|br|::BlockLayout; 3] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 2u64,
+            inst_start: 0u64,
+            inst_len: 2u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 2u64,
+            byte_count: 130u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 3u64,
+            offset: 132u64,
+            byte_count: 4u64,
+            inst_start: 3u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable dup_pos_insts: [|br|::InstRow; 4] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 3u64,
+            fallthrough_block: 2u64,
+            target_offset: 132u64,
+            fallthrough_offset: 2u64,
+            displacement: 130i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 0u64,
+            byte_len: 2u64,
+            branch_kind: |br|::BRANCH_CONDITIONAL,
+            target_block: 3u64,
+            fallthrough_block: 2u64,
+            target_offset: 132u64,
+            fallthrough_offset: 2u64,
+            displacement: 130i64
+        },
+        |br|::InstRow {
+            inst_id: 3u64,
+            offset: 2u64,
+            byte_len: 130u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 4u64,
+            offset: 132u64,
+            byte_len: 4u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    mutable ep0: [u64; 1] = [0u64];
+    mutable off3: [|br|::BlockOffsetEntry; 3] = [
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 }
+    ];
+    let dup_pos_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
+        |tp|::ARCH_X86_64,
+        @mutable dup_pos_blocks[..],
+        3u64,
+        @mutable dup_pos_insts[..],
+        4u64,
+        @mutable ep0[..],
+        0u64,
+        @mutable off3[..]
+    );
+    require_true(dup_pos_res.status == |bp|::PATCH_OVERFLOW);
+
+    // 4. jump_threading: elided 0-byte fallthrough jump into relay stays unredirected;
+    // malformed elided jump, unknown branch kind, and OOB block spans fail with THREAD_OVERFLOW.
+    let budget: |br|::RelaxWorkBudget = |br|::RelaxWorkBudget {
+        iterations: 1u64,
+        rule_evaluations: 10u64,
+        candidates: 10u64,
+        validation_steps: 10u64,
+        commits: 10u64
+    };
+    let elide_blocks: [|jt|::ThreadBlock; 3] = [
+        |jt|::ThreadBlock {
+            block_id: 1u64,
+            offset: 0u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 2u64,
+            offset: 0u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        },
+        |jt|::ThreadBlock {
+            block_id: 3u64,
+            offset: 5u64,
+            inst_start: 2u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable elide_insts: [|jt|::ThreadInst; 3] = [
+        |jt|::ThreadInst {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 0u64,
+            is_direct_x86_jump: false,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 2u64,
+            target_offset: 0u64,
+            displacement: 0i64,
+            reference_offset: 0u64,
+            is_short_form: false
+        },
+        |jt|::ThreadInst {
+            inst_id: 2u64,
+            offset: 0u64,
+            byte_len: 5u64,
+            is_direct_x86_jump: true,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 3u64,
+            target_offset: 5u64,
+            displacement: 0i64,
+            reference_offset: 5u64,
+            is_short_form: false
+        },
+        |jt|::ThreadInst {
+            inst_id: 3u64,
+            offset: 5u64,
+            byte_len: 1u64,
+            is_direct_x86_jump: false,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            target_offset: 0u64,
+            displacement: 0i64,
+            reference_offset: 0u64,
+            is_short_form: false
+        }
+    ];
+    mutable idx3: [|jt|::BlockIndexEntry; 3] = [
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 },
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 },
+        |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 }
+    ];
+    let elide_ok: |jt|::ThreadOutcome = |jt|::thread_function_jumps(@elide_blocks[..], 3u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], budget);
+    require_true(elide_ok.status == |jt|::THREAD_OK && elide_ok.usage.commits == 0u64 && elide_insts[0u64].target_block == 2u64);
+
+    // Malformed elided jump (non-zero displacement) fails closed.
+    elide_insts[0u64].displacement = 4i64;
+    require_true(|jt|::thread_function_jumps(@elide_blocks[..], 3u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], budget).status == |jt|::THREAD_OVERFLOW);
+
+    // Unknown branch kind fails closed.
+    elide_insts[0u64].displacement = 0i64;
+    elide_insts[0u64].branch_kind = 99u8;
+    require_true(|jt|::thread_function_jumps(@elide_blocks[..], 3u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], budget).status == |jt|::THREAD_OVERFLOW);
+
+    // Out-of-bounds block span fails closed.
+    let oob_blocks: [|jt|::ThreadBlock; 1] = [|jt|::ThreadBlock { block_id: 1u64, offset: 0u64, inst_start: 2u64, inst_len: 5u64 }];
+    elide_insts[0u64].branch_kind = |br|::BRANCH_NONE;
+    require_true(|jt|::thread_function_jumps(@oob_blocks[..], 1u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], budget).status == |jt|::THREAD_OVERFLOW);
+
+    // 5. x86 reflow_function rejects bogus jump/conditional byte widths.
+    mutable bad_w_blocks: [|br|::BlockLayout; 2] = [
+        |br|::BlockLayout {
+            block_id: 1u64,
+            offset: 0u64,
+            byte_count: 3u64,
+            inst_start: 0u64,
+            inst_len: 1u64
+        },
+        |br|::BlockLayout {
+            block_id: 2u64,
+            offset: 3u64,
+            byte_count: 1u64,
+            inst_start: 1u64,
+            inst_len: 1u64
+        }
+    ];
+    mutable bad_w_insts: [|br|::InstRow; 2] = [
+        |br|::InstRow {
+            inst_id: 1u64,
+            offset: 0u64,
+            byte_len: 3u64,
+            branch_kind: |br|::BRANCH_JUMP,
+            target_block: 2u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        },
+        |br|::InstRow {
+            inst_id: 2u64,
+            offset: 3u64,
+            byte_len: 1u64,
+            branch_kind: |br|::BRANCH_NONE,
+            target_block: 0u64,
+            fallthrough_block: 0u64,
+            target_offset: 0u64,
+            fallthrough_offset: 0u64,
+            displacement: 0i64
+        }
+    ];
+    mutable off2: [|br|::BlockOffsetEntry; 2] = [
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 },
+        |br|::BlockOffsetEntry { block_id: 0u64, offset: 0u64 }
+    ];
+    require_true(!|br|::reflow_function(@mutable bad_w_blocks[..], 2u64, @mutable bad_w_insts[..], @mutable off2[..]).some);
+    bad_w_insts[0u64].byte_len = 5u64;
+    require_true(|br|::reflow_function(@mutable bad_w_blocks[..], 2u64, @mutable bad_w_insts[..], @mutable off2[..]).some);
+
+    // 6. ordinary_order rejects unknown terminator kinds.
+    let bad_term_blocks: [|oo|::OrderBlock; 1] = [|oo|::OrderBlock { block_id: 1u64, term_kind: 99u8, taken_or_jump_target: 0u64, fallthrough_target: 0u64 }];
+    mutable ord1: [u64; 1] = [0u64];
+    require_true(!|oo|::derive_block_order(@bad_term_blocks[..], 1u64, 1u64, false, @mutable ord1[..]));
+}

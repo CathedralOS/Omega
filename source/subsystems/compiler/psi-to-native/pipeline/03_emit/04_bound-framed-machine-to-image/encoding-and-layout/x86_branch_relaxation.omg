@@ -473,7 +473,13 @@ public machine reflow_function(
                                             _ -> {
                                                 transition r.branch_kind == BRANCH_JUMP {
                                                     true -> {
-                                                        transition r.byte_len == 0u64 && d.value != 0i64 {
+                                                        let jump_ok: bool = match r.byte_len {
+                                                            0u64 -> d.value == 0i64,
+                                                            2u64 -> fits_in_i8(d.value),
+                                                            5u64 -> d.value >= -2147483648i64 && d.value <= 2147483647i64,
+                                                            _ -> false
+                                                        };
+                                                        transition !jump_ok {
                                                             true -> false,
                                                             _ -> {
                                                                 insts[inst_index] = InstRow {
@@ -496,7 +502,12 @@ public machine reflow_function(
                                                             false -> false,
                                                             true -> {
                                                                 let ft: OptU64 = lookup_block_offset(offsets, block_count, r.fallthrough_block);
-                                                                transition !ft.some || ft.value != row_end || (r.byte_len == SHORT_WIDTH && !fits_in_i8(d.value)) {
+                                                                let cond_fits: bool = match {
+                                                                    r.byte_len == SHORT_WIDTH -> fits_in_i8(d.value),
+                                                                    r.byte_len == NEAR_WIDTH -> d.value >= -2147483648i64 && d.value <= 2147483647i64,
+                                                                    _ -> false
+                                                                };
+                                                                transition !ft.some || ft.value != row_end || !cond_fits {
                                                                     true -> false,
                                                                     _ -> {
                                                                         insts[inst_index] = InstRow {

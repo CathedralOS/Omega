@@ -128,8 +128,7 @@ public machine derive_block_order(
                 insert_pos(positions, i, e);
                 copy_sort(blocks, positions, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -289,8 +288,7 @@ public machine derive_block_order(
                 chain_tail[i] = i;
                 init_arrays(following, preceding, in_degree, jump_target, chain_head, chain_tail, i + 1u64, n)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -309,25 +307,29 @@ public machine derive_block_order(
         transition src < count {
             true -> {
                 let blk: OrderBlock = blocks[src];
-                match blk.term_kind == TERM_COND {
-                    true -> {
-                        let dst_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions[..], count, blk.fallthrough_target);
-                        match !dst_opt.some || dst_opt.value >= count {
-                            true -> false,
-                            _ -> {
-                                let dst: u64 = dst_opt.value;
-                                match dst == src || preceding[dst] != POS_NONE {
+                match blk.term_kind > TERM_COND {
+                    true -> false,
+                    false ->
+                        match blk.term_kind == TERM_COND {
+                            true -> {
+                                let dst_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions[..], count, blk.fallthrough_target);
+                                match !dst_opt.some || dst_opt.value >= count {
                                     true -> false,
                                     _ -> {
-                                        preceding[dst] = src;
-                                        following[src] = dst;
-                                        link_fallthroughs(blocks, count, positions, following, preceding, src + 1u64)
+                                        let dst: u64 = dst_opt.value;
+                                        match dst == src || preceding[dst] != POS_NONE {
+                                            true -> false,
+                                            _ -> {
+                                                preceding[dst] = src;
+                                                following[src] = dst;
+                                                link_fallthroughs(blocks, count, positions, following, preceding, src + 1u64)
+                                            }
+                                        }
                                     }
                                 }
-                            }
+                            },
+                            _ -> link_fallthroughs(blocks, count, positions, following, preceding, src + 1u64)
                         }
-                    },
-                    _ -> link_fallthroughs(blocks, count, positions, following, preceding, src + 1u64)
                 }
             },
             _ -> true
@@ -359,13 +361,11 @@ public machine derive_block_order(
                                     true -> {
                                         in_degree[dst_opt.value] = d0 + 1u64;
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                                 jump_target[src] = dst_opt.value;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
                     _ ->
@@ -379,12 +379,10 @@ public machine derive_block_order(
                                             true -> {
                                                 in_degree[t_opt.value] = d1 + 1u64;
                                             },
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         };
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                                 let f_opt: |cb|::OptU64 = |jt|::lookup_block_index(positions[..], count, blk.fallthrough_target);
                                 match f_opt.some && f_opt.value < count {
@@ -394,22 +392,18 @@ public machine derive_block_order(
                                             true -> {
                                                 in_degree[f_opt.value] = d2 + 1u64;
                                             },
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         };
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 };
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                 };
                 count_edges(blocks, count, positions, in_degree, jump_target, src + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -489,8 +483,7 @@ public machine derive_block_order(
     {
         let blocked: bool = following[src] != POS_NONE || dst == entry || dst == src || preceding[dst] != POS_NONE || chain_head[src] == dst;
         match blocked {
-            true -> {
-            },
+            true -> {},
             _ -> {
                 let head: u64 = chain_head[src];
                 let tail: u64 = chain_tail[dst];
@@ -501,8 +494,7 @@ public machine derive_block_order(
                         chain_tail[head] = tail;
                         chain_head[tail] = head;
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
         }
@@ -540,17 +532,14 @@ public machine derive_block_order(
                             true -> {
                                 try_link_jump(src, dst, count, entry, following, preceding, chain_head, chain_tail);
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 link_jumps_pass(pass_kind, count, entry, in_degree, jump_target, following, preceding, chain_head, chain_tail, src + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
