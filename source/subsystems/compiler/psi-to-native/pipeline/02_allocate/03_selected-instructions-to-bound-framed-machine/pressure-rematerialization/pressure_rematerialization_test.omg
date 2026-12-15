@@ -15,8 +15,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -289,4 +288,208 @@ public machine test_terminator_apply_and_work_budget()
     assert_true(over_budget.status == |cs|::OUTCOME_ERR_BUDGET_EXCEEDED);
     let no_act: |cs|::WorkUsage = |cs|::compute_work_usage_and_admit(@stats[1u64..2u64], 100u64, 10u64);
     assert_true(no_act.status == |cs|::OUTCOME_ERR_NO_ACTION);
+}
+
+// Test 5: Fail-closed bounds, policy, u32 ID overflow, atomic rewrite refusal, and settlement overflow checks.
+public machine test_pressure_rematerialization_fail_closed_guards()
+    satisfies Stage03PressureRematerializationTests::run
+    crashes? Trap
+{
+    let future_uses: [|cs|::FutureUseRow; 2] = [
+        |cs|::FutureUseRow {
+            block_id: 2u64,
+            point: 12u64,
+            instruction_id: 4u64,
+            operand_slot: 1u64
+        },
+        |cs|::FutureUseRow {
+            block_id: 2u64,
+            point: 18u64,
+            instruction_id: 6u64,
+            operand_slot: 0u64
+        }
+    ];
+    let operands: [|cs|::OperandRow; 2] = [
+        |cs|::OperandRow {
+            instruction_id: 4u64,
+            operand_slot: 1u64,
+            vreg: 7u64,
+            is_use: true,
+            has_fixed_view: false,
+            reg_class: 1u64
+        },
+        |cs|::OperandRow {
+            instruction_id: 6u64,
+            operand_slot: 0u64,
+            vreg: 7u64,
+            is_use: true,
+            has_fixed_view: false,
+            reg_class: 1u64
+        }
+    ];
+    let defs: [|cs|::DefOccurrenceRow; 1] = [|cs|::DefOccurrenceRow { vreg: 7u64, instruction_id: 1u64, is_def: true, point: 3u64 }];
+    let base_cand: |cs|::CandidateInput = |cs|::CandidateInput {
+        is_active_resident: true,
+        is_imm_u64: true,
+        block_id: 2u64,
+        pressure_point: 10u64,
+        victim_vreg: 7u64,
+        victim_class: 1u64,
+        victim_has_entry_fixed_view: false,
+        defining_instr: 1u64,
+        orig_is_materialize_i64: true,
+        orig_matches_value_and_constraint: true,
+        row_operand_class: 1u64,
+        imm_value: 42u64,
+        future_uses_off: 0u64,
+        future_uses_len: 2u64
+    };
+
+    // 1. Unknown policy refuses with OUTCOME_ERR_FUNCTION_MISMATCH instead of silently skipping.
+    assert_true(|cs|::derive_candidate_action(base_cand, 99u64, @future_uses[..], @operands[..], @defs[..], 8u64, 10u64).outcome == |cs|::OUTCOME_ERR_FUNCTION_MISMATCH);
+
+    // 2. OOB future_uses_off and truncated future_uses_off + future_uses_len refuse OUTCOME_ERR_FUTURE_USE_MISMATCH.
+    mutable oob_off_cand: |cs|::CandidateInput = base_cand;
+    oob_off_cand.future_uses_off = 5u64;
+    oob_off_cand.future_uses_len = 1u64;
+    assert_true(|cs|::derive_candidate_action(oob_off_cand, |cs|::POLICY_SINGLE_FUTURE_USE, @future_uses[..], @operands[..], @defs[..], 8u64, 10u64).outcome == |cs|::OUTCOME_ERR_FUTURE_USE_MISMATCH);
+
+    mutable trunc_cand: |cs|::CandidateInput = base_cand;
+    trunc_cand.future_uses_off = 1u64;
+    trunc_cand.future_uses_len = 2u64;
+    assert_true(|cs|::derive_candidate_action(trunc_cand, |cs|::POLICY_MULTI_FUTURE_USES, @future_uses[..], @operands[..], @defs[..], 8u64, 10u64).outcome == |cs|::OUTCOME_ERR_FUTURE_USE_MISMATCH);
+
+    // 3. u32 fresh instruction / vreg ID overflow refuses OUTCOME_ERR_FUNCTION_MISMATCH.
+    assert_true(|cs|::derive_candidate_action(base_cand, |cs|::POLICY_MULTI_FUTURE_USES, @future_uses[..], @operands[..], @defs[..], 4294967296u64, 10u64).outcome == |cs|::OUTCOME_ERR_FUNCTION_MISMATCH);
+
+    // 4. apply_rematerialization_action refuses truncated spans, out-of-order uses, duplicate uses,
+    //    and U64_MAX settlement shifts without mutating body, terminator, or settlements.
+    let empty_row: |ap|::BlockInstructionRow = |ap|::BlockInstructionRow {
+        instruction_id: 0u64,
+        is_materialize_i64: false,
+        imm_value: 0u64,
+        operand_slot: 0u64,
+        operand_vreg: 0u64,
+        is_use: false,
+        has_fixed_view: false
+    };
+    mutable body: [|ap|::BlockInstructionRow; 4] = [
+        |ap|::BlockInstructionRow {
+            instruction_id: 1u64,
+            is_materialize_i64: true,
+            imm_value: 99u64,
+            operand_slot: 0u64,
+            operand_vreg: 7u64,
+            is_use: false,
+            has_fixed_view: false
+        },
+        |ap|::BlockInstructionRow {
+            instruction_id: 4u64,
+            is_materialize_i64: false,
+            imm_value: 0u64,
+            operand_slot: 1u64,
+            operand_vreg: 7u64,
+            is_use: true,
+            has_fixed_view: false
+        },
+        |ap|::BlockInstructionRow {
+            instruction_id: 6u64,
+            is_materialize_i64: false,
+            imm_value: 0u64,
+            operand_slot: 0u64,
+            operand_vreg: 7u64,
+            is_use: true,
+            has_fixed_view: false
+        },
+        empty_row
+    ];
+    mutable term: [|ap|::BlockInstructionRow; 1] = [|ap|::BlockInstructionRow { instruction_id: 7u64, is_materialize_i64: false, imm_value: 0u64, operand_slot: 0u64, operand_vreg: 0u64, is_use: true, has_fixed_view: false }];
+    mutable settlements: [|ap|::BoundarySettlementRow; 1] = [|ap|::BoundarySettlementRow { block_id: 2u64, instruction_index: 1u64 }];
+
+    // 4a. Truncated rewrites span (off=1, len=2 on len=2 slice).
+    let trunc_action: |cs|::DerivedAction = |cs|::DerivedAction {
+        outcome: |cs|::OUTCOME_ACTION,
+        block_id: 2u64,
+        victim_vreg: 7u64,
+        imm_value: 99u64,
+        fresh_instr_id: 8u64,
+        fresh_vreg_id: 10u64,
+        rewrites_off: 1u64,
+        rewrites_len: 2u64
+    };
+    let r_trunc: |ap|::ApplyResult = |ap|::apply_rematerialization_action(
+        trunc_action,
+        @future_uses[..],
+        @mutable body[..],
+        3u64,
+        @mutable term[..],
+        @mutable settlements[..]
+    );
+    assert_true(r_trunc.status == |ap|::APPLY_ERR_DECISION_MISMATCH && body[2u64].operand_vreg == 7u64);
+
+    // 4b. Second rewrite fails (wrong operand_slot): first rewrite MUST NOT have mutated body[1].
+    let bad_second_uses: [|cs|::FutureUseRow; 2] = [
+        future_uses[0u64],
+        |cs|::FutureUseRow {
+            block_id: 2u64,
+            point: 18u64,
+            instruction_id: 6u64,
+            operand_slot: 99u64
+        }
+    ];
+    let ok_action: |cs|::DerivedAction = |cs|::DerivedAction {
+        outcome: |cs|::OUTCOME_ACTION,
+        block_id: 2u64,
+        victim_vreg: 7u64,
+        imm_value: 99u64,
+        fresh_instr_id: 8u64,
+        fresh_vreg_id: 10u64,
+        rewrites_off: 0u64,
+        rewrites_len: 2u64
+    };
+    let r_atomic: |ap|::ApplyResult = |ap|::apply_rematerialization_action(
+        ok_action,
+        @bad_second_uses[..],
+        @mutable body[..],
+        3u64,
+        @mutable term[..],
+        @mutable settlements[..]
+    );
+    assert_true(r_atomic.status == |ap|::APPLY_ERR_DECISION_MISMATCH && body[1u64].operand_vreg == 7u64 && body[2u64].operand_vreg == 7u64);
+
+    // 4c. Out-of-order future uses (inst 6 before inst 4) refuses instead of inserting after inst 4.
+    let reversed_uses: [|cs|::FutureUseRow; 2] = [future_uses[1u64], future_uses[0u64]];
+    let r_order: |ap|::ApplyResult = |ap|::apply_rematerialization_action(
+        ok_action,
+        @reversed_uses[..],
+        @mutable body[..],
+        3u64,
+        @mutable term[..],
+        @mutable settlements[..]
+    );
+    assert_true(r_order.status == |ap|::APPLY_ERR_DECISION_MISMATCH && body[1u64].operand_vreg == 7u64 && body[2u64].operand_vreg == 7u64);
+
+    // 4d. Duplicate rewrite target refuses cleanly without mutating body[1].
+    let dup_uses: [|cs|::FutureUseRow; 2] = [future_uses[0u64], future_uses[0u64]];
+    let r_dup: |ap|::ApplyResult = |ap|::apply_rematerialization_action(
+        ok_action,
+        @dup_uses[..],
+        @mutable body[..],
+        3u64,
+        @mutable term[..],
+        @mutable settlements[..]
+    );
+    assert_true(r_dup.status == |ap|::APPLY_ERR_DECISION_MISMATCH && body[1u64].operand_vreg == 7u64);
+
+    // 4e. Settlement index at U64_MAX refuses with APPLY_ERR_CAPACITY without mutating body or settlement.
+    mutable max_settlements: [|ap|::BoundarySettlementRow; 1] = [|ap|::BoundarySettlementRow { block_id: 2u64, instruction_index: |cs|::U64_MAX }];
+    let r_ov: |ap|::ApplyResult = |ap|::apply_rematerialization_action(
+        ok_action,
+        @future_uses[..],
+        @mutable body[..],
+        3u64,
+        @mutable term[..],
+        @mutable max_settlements[..]
+    );
+    assert_true(r_ov.status == |ap|::APPLY_ERR_CAPACITY && body[1u64].operand_vreg == 7u64 && body[2u64].operand_vreg == 7u64 && max_settlements[0u64].instruction_index == |cs|::U64_MAX);
 }

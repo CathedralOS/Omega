@@ -111,8 +111,7 @@ machine clear_words_step(
             words[idx] = 0u64;
             clear_words_step(words, count, idx + 1u64)
         },
-        false -> {
-        }
+        false -> {}
     }
 }
 
@@ -234,16 +233,13 @@ machine check_future_uses_ordered(
     block_id: u64,
     pressure_point: u64
 ) -> bool {
-    match off >= uses.length {
-        true -> true,
-        false -> {
-            let avail: u64 = uses.length - off;
-            let eff_len: u64 = match len <= avail {
-                true -> len,
-                false -> avail
-            };
-            check_future_uses_ordered_step(uses, off, eff_len, 0u64, block_id, pressure_point)
-        }
+    match off > uses.length {
+        true -> false,
+        false ->
+            match len > uses.length - off {
+                true -> false,
+                false -> check_future_uses_ordered_step(uses, off, len, 0u64, block_id, pressure_point)
+            }
     }
 }
 
@@ -341,16 +337,13 @@ machine verify_future_use_operands(
     victim_vreg: u64,
     victim_class: u64
 ) -> bool {
-    match off >= uses.length {
-        true -> true,
-        false -> {
-            let avail: u64 = uses.length - off;
-            let eff_len: u64 = match len <= avail {
-                true -> len,
-                false -> avail
-            };
-            verify_future_use_operands_step(uses, off, eff_len, 0u64, operands, victim_vreg, victim_class)
-        }
+    match off > uses.length {
+        true -> false,
+        false ->
+            match len > uses.length - off {
+                true -> false,
+                false -> verify_future_use_operands_step(uses, off, len, 0u64, operands, victim_vreg, victim_class)
+            }
     }
 }
 
@@ -378,66 +371,70 @@ public machine derive_candidate_action(
     function_instr_count: u64,
     function_vreg_count: u64
 ) -> DerivedAction {
-    match !candidate.is_active_resident || !candidate.is_imm_u64 {
-        true -> action_with_outcome(OUTCOME_SKIP),
-        false -> {
-            let arity_ok: bool = match policy == POLICY_SINGLE_FUTURE_USE {
-                true -> candidate.future_uses_len == 1u64,
-                false ->
-                    match policy == POLICY_MULTI_FUTURE_USES {
-                        true -> candidate.future_uses_len >= 2u64,
-                        false -> false
-                    }
-            };
-            match !arity_ok {
+    match policy != POLICY_SINGLE_FUTURE_USE && policy != POLICY_MULTI_FUTURE_USES {
+        true -> action_with_outcome(OUTCOME_ERR_FUNCTION_MISMATCH),
+        false ->
+            match !candidate.is_active_resident || !candidate.is_imm_u64 {
                 true -> action_with_outcome(OUTCOME_SKIP),
-                false ->
-                    match !check_future_uses_ordered(
-                            future_uses,
-                            candidate.future_uses_off,
-                            candidate.future_uses_len,
-                            candidate.block_id,
-                            candidate.pressure_point
-                        ) {
-                        true -> action_with_outcome(OUTCOME_ERR_FUTURE_USE_MISMATCH),
-                        false -> {
-                            let mat_ok: bool = !candidate.victim_has_entry_fixed_view && candidate.row_operand_class == candidate.victim_class
-                                && candidate.orig_is_materialize_i64 && candidate.orig_matches_value_and_constraint && has_prior_def_step(
-                                def_occurrences,
-                                candidate.victim_vreg,
-                                candidate.defining_instr,
-                                candidate.pressure_point,
-                                0u64
-                            );
-                            match !mat_ok {
-                                true -> action_with_outcome(OUTCOME_ERR_MATERIALIZE_MISMATCH),
-                                false ->
-                                    match !verify_future_use_operands(
-                                            future_uses,
-                                            candidate.future_uses_off,
-                                            candidate.future_uses_len,
-                                            operands,
-                                            candidate.victim_vreg,
-                                            candidate.victim_class
-                                        ) {
-                                        true -> action_with_outcome(OUTCOME_ERR_FUTURE_USE_MISMATCH),
+                false -> {
+                    let arity_ok: bool = match policy == POLICY_SINGLE_FUTURE_USE {
+                        true -> candidate.future_uses_len == 1u64,
+                        false -> candidate.future_uses_len >= 2u64
+                    };
+                    match !arity_ok {
+                        true -> action_with_outcome(OUTCOME_SKIP),
+                        false ->
+                            match !check_future_uses_ordered(
+                                    future_uses,
+                                    candidate.future_uses_off,
+                                    candidate.future_uses_len,
+                                    candidate.block_id,
+                                    candidate.pressure_point
+                                ) {
+                                true -> action_with_outcome(OUTCOME_ERR_FUTURE_USE_MISMATCH),
+                                false -> {
+                                    let mat_ok: bool = !candidate.victim_has_entry_fixed_view && candidate.row_operand_class == candidate.victim_class
+                                        && candidate.orig_is_materialize_i64 && candidate.orig_matches_value_and_constraint && has_prior_def_step(
+                                        def_occurrences,
+                                        candidate.victim_vreg,
+                                        candidate.defining_instr,
+                                        candidate.pressure_point,
+                                        0u64
+                                    );
+                                    match !mat_ok {
+                                        true -> action_with_outcome(OUTCOME_ERR_MATERIALIZE_MISMATCH),
                                         false ->
-                                            DerivedAction {
-                                                outcome: OUTCOME_ACTION,
-                                                block_id: candidate.block_id,
-                                                victim_vreg: candidate.victim_vreg,
-                                                imm_value: candidate.imm_value,
-                                                fresh_instr_id: function_instr_count,
-                                                fresh_vreg_id: function_vreg_count,
-                                                rewrites_off: candidate.future_uses_off,
-                                                rewrites_len: candidate.future_uses_len
+                                            match !verify_future_use_operands(
+                                                    future_uses,
+                                                    candidate.future_uses_off,
+                                                    candidate.future_uses_len,
+                                                    operands,
+                                                    candidate.victim_vreg,
+                                                    candidate.victim_class
+                                                ) {
+                                                true -> action_with_outcome(OUTCOME_ERR_FUTURE_USE_MISMATCH),
+                                                false ->
+                                                    match function_instr_count > 4294967295u64 || function_vreg_count > 4294967295u64 {
+                                                        true -> action_with_outcome(OUTCOME_ERR_FUNCTION_MISMATCH),
+                                                        false ->
+                                                            DerivedAction {
+                                                                outcome: OUTCOME_ACTION,
+                                                                block_id: candidate.block_id,
+                                                                victim_vreg: candidate.victim_vreg,
+                                                                imm_value: candidate.imm_value,
+                                                                fresh_instr_id: function_instr_count,
+                                                                fresh_vreg_id: function_vreg_count,
+                                                                rewrites_off: candidate.future_uses_off,
+                                                                rewrites_len: candidate.future_uses_len
+                                                            }
+                                                    }
                                             }
                                     }
+                                }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
 
