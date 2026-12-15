@@ -2031,7 +2031,7 @@ machine resolve_static_type(
                         true -> {
                             let head: |ids|::Identifier = tables.expressions.path_members[slot];
                             let id: u32 = intern_identifier(source, @tables.expressions.path_text, head, resolved);
-                            let symbol: u32 = lookup_lexical(resolved, scope, id, NS_TYPE);
+                            let symbol: u32 = resolve_named_path(resolved, scope, id, head.source_span.source_id, PathRole::StaticType);
                             let start: u64 = head.source_span.span.start;
                             let end: u64 = head.source_span.span.end;
                             match {
@@ -2085,11 +2085,12 @@ machine resolve_constructor(
 
 data PathRole [copy] {
     case Constructor;
+    case StaticType;
     case AccessPolicy;
 }
 
-// Both roles consume a normalized spelling and resolve a file prefix
-// through the importer's selected file. Only constructors admit a case.
+// Resolve the file prefix on the normalized path once. A static type
+// selects only the owner. The literal or pattern selects its case.
 machine resolve_named_path(
     resolved: @ResolvedSyntaxSideTable,
     scope: u32,
@@ -2097,11 +2098,7 @@ machine resolve_named_path(
     source_id: u64,
     role: PathRole
 ) -> u32 {
-    let namespace_mask: u32 = match role {
-        PathRole::Constructor -> NS_TYPE | NS_VALUE,
-        PathRole::AccessPolicy -> |rside|::NS_CONFORMANCE
-    };
-    let direct: u32 = lookup_lexical(resolved, scope, name, namespace_mask);
+    let direct: u32 = lookup_lexical(resolved, scope, name, path_namespace(role));
     transition {
         direct != SYMBOL_NONE || name == 0 || name > resolved.names.count || (name as u64) > MAX_NAMES -> direct,
         _ -> {
@@ -2116,6 +2113,16 @@ machine resolve_named_path(
                 },
                 false -> SYMBOL_NONE
             }
+        }
+    }
+
+    machine path_namespace(
+        role: PathRole
+    ) -> u32 {
+        match role {
+            PathRole::Constructor -> NS_TYPE | NS_VALUE,
+            PathRole::StaticType -> NS_TYPE,
+            PathRole::AccessPolicy -> |rside|::NS_CONFORMANCE
         }
     }
 
@@ -2164,12 +2171,11 @@ machine resolve_named_path(
                 let selected: |rside|::FileAlias = imported_scope(resolved, source_id, alias, 0);
                 transition {
                     selected.scope == SYMBOL_NONE -> SYMBOL_NONE,
-                    role in PathRole::AccessPolicy ->
-                        visible_symbol(resolved, selected, lookup_name_id(@resolved.names, @spelling[pos + 2..]), |rside|::NS_CONFORMANCE),
-                    _ -> qualified(resolved, scope, source_id, spelling, role, selected, pos + 2, pos + 2)
+                    role in PathRole::Constructor -> qualified(resolved, scope, source_id, spelling, role, selected, pos + 2, pos + 2),
+                    _ -> visible_symbol(resolved, selected, lookup_name_id(@resolved.names, @spelling[pos + 2..]), path_namespace(role))
                 }
             },
-            role in PathRole::AccessPolicy -> SYMBOL_NONE,
+            !(role in PathRole::Constructor) -> SYMBOL_NONE,
             _ -> {
                 let owner_name: u32 = lookup_name_id(@resolved.names, @spelling[start..pos]);
                 let case_name: u32 = lookup_name_id(@resolved.names, @spelling[pos + 2..]);

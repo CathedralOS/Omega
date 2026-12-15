@@ -243,8 +243,60 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
     );
 }
 
+public machine test_applied_imported_cases_keep_the_selected_owner_and_arguments()
+    satisfies ImportedTypesTests::run
+    crashes? Trap
+{
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<u64>::None {} }public data Optional<T> { case Some(value: T); case None; }",
+        92,
+        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Optional<u64> { | src | :: Optional :: <u64> :: None {} }public data Optional<T> { case Some(value: T); case None; }",
+        100,
+        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+    );
+    constructor_fixture(
+        "use a.omg as src; data Optional<T> { case None; } machine read() -> |src|::Optional<u64> { |src|::Optional::<u64>::None {} }public data Optional<T> { case Some(value: T); case None; }",
+        124,
+        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<u64>::None {} }data Optional<T> { case Some(value: T); case None; }",
+        92,
+        ConstructorResult::CaseValue { argument: |types|::TYPE_U64 }
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<bool>::None {} }public data Optional<T> { case Some(value: T); case None; }",
+        93,
+        ConstructorResult::Mismatch
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<u64, bool>::None {} }public data Optional<T> { case Some(value: T); case None; }",
+        98,
+        ConstructorResult::InvalidApplication
+    );
+    constructor_fixture(
+        "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<u64>::Empty {} }public data Optional<T> { case Some(value: T); case None; }",
+        93,
+        ConstructorResult::Missing
+    );
+    constructor_fixture(
+        "use a.omg as src; data Optional<T> { case None; } machine read() -> Optional<u64> { |other|::Optional::<u64>::None {} }public data Optional<T> { case Some(value: T); case None; }",
+        119,
+        ConstructorResult::Missing
+    );
+    constructor_fixture(
+        "use a.omg as src; data Optional<T> { case None; } machine read() -> Optional<u64> { |src|::Optional::<u64>::None {} }public data Foreign<T> { case Some(value: T); case None; }",
+        117,
+        ConstructorResult::Missing
+    );
+}
+
 data ConstructorResult [copy] {
     case Missing;
+    case InvalidApplication;
     case Records;
     case CaseValue(argument: u32);
     case Mismatch;
@@ -323,13 +375,21 @@ machine constructor_fixture(
                 },
                 ConstructorResult::Mismatch -> check(result in |type_batch|::ModuleResult::Refused && typed.refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH),
                 ConstructorResult::Arity -> check(result in |type_batch|::ModuleResult::Refused && typed.refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH),
-                ConstructorResult::Missing -> {
+                _ -> {
                     crash Trap;
                 }
             };
         },
-        |resolve_batch|::ModuleResult::Refused { source_id, refusal } ->
-            check(expected in ConstructorResult::Missing && source_id == 0 && refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE),
+        |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> {
+            check(source_id == 0);
+            match expected {
+                ConstructorResult::Missing -> check(refusal.kind == |side|::REFUSAL_UNDECLARED_TYPE),
+                ConstructorResult::InvalidApplication -> check(refusal.kind == |side|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION),
+                _ -> {
+                    crash Trap;
+                }
+            }
+        },
         _ -> {
             crash Trap;
         }
