@@ -346,6 +346,48 @@ fn callable_aliases_and_stack_demands_match_the_hosted_cli() {
 }
 
 #[test]
+fn native_callback_parameters_match_the_hosted_cli() {
+    let compare = parser_comparison();
+    compare(
+        "boundary trait IO { machine install<const Entry: Worker::run>(v: u64, native callback run from Entry, r: u8, native callback wake from Entry,) reaches none; }",
+        None,
+    );
+    compare("machine f(native: u64) {}", None);
+    for (source, message) in [
+        (
+            "trait IO { machine f(native callback x from F); }",
+            "only on a bodyless boundary-trait requirement",
+        ),
+        (
+            "boundary trait IO { machine f(native callback x from F) reaches none {} }",
+            "only on a bodyless boundary-trait requirement",
+        ),
+        (
+            "boundary trait IO { machine f(native callback x from F, native callback x from G) reaches none; }",
+            "native callback parameter `x` is declared more than once",
+        ),
+        (
+            "boundary trait IO { machine f(native x from F) reaches none; }",
+            "expected `callback`",
+        ),
+        (
+            "boundary trait IO { machine f(native callback x F) reaches none; }",
+            "expected `from`",
+        ),
+        (
+            "boundary trait IO { machine f(native callback x from) reaches none; }",
+            "expected identifier",
+        ),
+        (
+            "boundary trait IO { machine f(native callback x from F); }",
+            "must declare an explicit `reaches` clause",
+        ),
+    ] {
+        compare(source, Some(message));
+    }
+}
+
+#[test]
 fn expression_syntax_and_diagnostics_match_the_hosted_cli() {
     let compare = parser_comparison();
 

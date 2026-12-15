@@ -14,6 +14,10 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 
 public data Error [copy] {
     case Type(issue: |refs|::TypeError);
+    case ExpectedCallback;
+    case ExpectedFrom;
+    case DuplicateCallback(name: |tokens|::TokenSpan);
+    case CallbackOnMethod;
     case MutableInput;
     case RetiredSelf;
     case DuplicateErased;
@@ -52,10 +56,9 @@ public machine parse_signature(
         false -> parse_optional_return_type(source, stream, cursor, declaration, generation, table),
         true -> {
             let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            let first: u32 = parameters.used;
             transition |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN {
                 true -> parse_optional_return_type(source, stream, |input|::cursor_advance(stream, next), declaration, generation, table),
-                false -> parse_parameters(source, stream, next, declaration, generation, trait_requirement, parameters, table, first, first)
+                false -> parse_parameters(source, stream, next, declaration, generation, trait_requirement, parameters, table, 0u32, 0u32)
             }
         }
     }
@@ -86,11 +89,9 @@ machine parse_optional_return_type(
     }
 }
 
-data Parameter [copy] {
-    case Parsed(node: |syntax|::StateParameterNode, rest: |input|::ParserCursor);
-    case Stop(result: Result);
-}
-
+// Rust declarations/traits.rs::parse_boundary_parameter_telescope. Both kinds
+// advance the native ordinal. Only ordinary inputs consume runtime slots.
+// Publish both ranges together after the closing parenthesis.
 machine parse_parameters(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -100,45 +101,158 @@ machine parse_parameters(
     trait_requirement: bool,
     parameters: @mutable |syntax|::ParameterPage,
     table: @mutable |trees|::SyntaxTreeTables,
-    first: u32,
-    index: u32
+    ordinal: u32,
+    callbacks: u32
 ) -> Result
-    requires first <= index
-    terminates by 4294967295u32 - index
+    terminates by 4294967295u32 - ordinal
     crashes? Trap
 {
-    transition index < 4294967295u32 && (index as u64) < parameters.items.length {
+    transition ordinal < 4294967295u32 && callbacks <= ordinal {
         false -> Result::Incomplete,
         true -> {
-            transition parse_parameter(source, stream, cursor, generation, table) {
-                Parameter::Stop { result } -> result,
-                Parameter::Parsed { node, rest } -> {
-                    parameters.items[index as u64] = node;
+            let runtime: u32 = ordinal - callbacks;
+            let native: bool = trait_requirement && at_word(source, stream, cursor, "native");
+            let next_slot: Slot = match native {
+                true -> parse_callback(source, stream, cursor, generation, parameters, ordinal, callbacks),
+                false -> parse_parameter(source, stream, cursor, generation, parameters, runtime, table)
+            };
+            transition next_slot {
+                Slot::Stop { result } -> result,
+                Slot::Taken { rest } -> {
+                    let count: u32 = match native {
+                        true -> callbacks + 1u32,
+                        false -> callbacks
+                    };
                     let code: u8 = |input|::cursor_code(stream, rest);
                     let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    // declarations/traits.rs checks the closer at the top of
-                    // the parameter loop. Ordinary signatures require another
-                    // parameter after every comma.
                     let trailing: bool = trait_requirement && code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN;
                     transition {
                         code == |input|::PUNCT_COMMA && !trailing ->
-                            parse_parameters(source, stream, next, declaration, generation, trait_requirement, parameters, table, first, index + 1u32),
+                            parse_parameters(source, stream, next, declaration, generation, trait_requirement, parameters, table, ordinal + 1u32, count),
                         code == |input|::PUNCT_RIGHT_PAREN || trailing -> {
-                            mutable item: |syntax|::Machine = declaration;
-                            item.parameters = |spans|::PageHandleSpan {
-                                start: |spans|::PageHandle { arena_index: first + 1u32, generation: generation },
-                                count: (index - first) + 1u32
-                            };
-                            parameters.used = index + 1u32;
-                            let after: |input|::ParserCursor = match trailing {
-                                true -> |input|::cursor_advance(stream, next),
-                                false -> next
-                            };
-                            parse_optional_return_type(source, stream, after, item, generation, table)
+                            let inputs: u32 = ordinal + 1u32 - count;
+                            let first: u32 = parameters.used;
+                            let base: u32 = parameters.callback_count;
+                            let end: u64 = (first as u64) + (inputs as u64);
+                            let limit: u64 = (base as u64) + (count as u64);
+                            transition end <= parameters.items.length && limit <= parameters.callbacks.length && end <= 4294967295u64 && limit <= 4294967295u64 {
+                                false -> Result::Incomplete,
+                                true -> {
+                                    mutable item: |syntax|::Machine = declaration;
+                                    parameters.used = end as u32;
+                                    parameters.callback_count = limit as u32;
+                                    item.parameters = |spans|::page_handle_span(first, parameters.used, generation);
+                                    item.native_callback_parameters = |spans|::page_handle_span(base, parameters.callback_count, generation);
+                                    let after: |input|::ParserCursor = match trailing {
+                                        true -> |input|::cursor_advance(stream, next),
+                                        false -> next
+                                    };
+                                    parse_optional_return_type(source, stream, after, item, generation, table)
+                                }
+                            }
                         },
                         _ -> expected(rest, |input|::PUNCT_RIGHT_PAREN)
                     }
                 }
+            }
+        }
+    }
+}
+
+data Slot [copy] {
+    case Taken(rest: |input|::ParserCursor);
+    case Stop(result: Result);
+}
+
+machine parse_callback(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    parameters: @mutable |syntax|::ParameterPage,
+    ordinal: u32,
+    callbacks: u32
+) -> Slot
+    crashes? Trap
+{
+    let keyword: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    let name: |input|::ParserCursor = |input|::cursor_advance(stream, keyword);
+    let from: |input|::ParserCursor = |input|::cursor_advance(stream, name);
+    let binder: |input|::ParserCursor = |input|::cursor_advance(stream, from);
+    transition {
+        !at_word(source, stream, keyword, "callback") -> Slot::Stop {
+                result: Result::Refused { error: Error::ExpectedCallback, site: keyword }
+            },
+        _ -> {
+            transition |input|::take_identifier(stream, name, generation) {
+                |input|::IdentifierResult::Refused { .. } -> Slot::Stop { result: expected(name, |tokens|::KIND_IDENTIFIER) },
+                |input|::IdentifierResult::Taken { member as destination,.. } -> {
+                    transition {
+                        !at_word(source, stream, from, "from") -> Slot::Stop {
+                                result: Result::Refused { error: Error::ExpectedFrom, site: from }
+                            },
+                        _ -> {
+                            transition |input|::take_identifier(stream, binder, generation) {
+                                |input|::IdentifierResult::Refused { .. } -> Slot::Stop { result: expected(binder, |tokens|::KIND_IDENTIFIER) },
+                                |input|::IdentifierResult::Taken { member, rest } -> {
+                                    let node: |syntax|::NativeCallbackParameterNode = |syntax|::NativeCallbackParameterNode {
+                                        name: destination,
+                                        binder: member,
+                                        native_ordinal: ordinal
+                                    };
+                                    append_callback(source, parameters, callbacks, node, |tokens|::stream_span(stream, name.pos), rest)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_callback(
+    source: @[u8],
+    parameters: @mutable |syntax|::ParameterPage,
+    callbacks: u32,
+    node: |syntax|::NativeCallbackParameterNode,
+    name: |tokens|::TokenSpan,
+    rest: |input|::ParserCursor
+) -> Slot
+    crashes? Trap
+{
+    let first: u64 = parameters.callback_count as u64;
+    let index: u64 = first + (callbacks as u64);
+    transition {
+        index >= parameters.callbacks.length -> Slot::Stop { result: Result::Incomplete },
+        duplicate_callback(source, @parameters.callbacks[first..index], name, 0u64) ->
+            Slot::Stop {
+                result: Result::Refused { error: Error::DuplicateCallback { name: name }, site: rest }
+            },
+        _ -> {
+            parameters.callbacks[index] = node;
+            Slot::Taken { rest: rest }
+        }
+    }
+}
+
+machine duplicate_callback(
+    source: @[u8],
+    prior: @[|syntax|::NativeCallbackParameterNode],
+    name: |tokens|::TokenSpan,
+    index: u64
+) -> bool
+    requires index <= prior.length
+    terminates by prior.length - index
+{
+    transition index < prior.length {
+        false -> false,
+        true -> {
+            let span: |spans|::SyntaxSpan = prior[index].name.source_span.span;
+            transition {
+                span.start >= span.end || span.end > source.length -> true,
+                |keywords|::lexeme_equals(@source[span.start..span.end], |text|::spelling(source, name)) -> true,
+                _ -> duplicate_callback(source, prior, name, index + 1u64)
             }
         }
     }
@@ -158,8 +272,13 @@ machine parse_parameter(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
     generation: u32,
+    parameters: @mutable |syntax|::ParameterPage,
+    runtime: u32,
     table: @mutable |trees|::SyntaxTreeTables
-) -> Parameter {
+) -> Slot
+    crashes? Trap
+{
+    let slot: u64 = (parameters.used as u64) + (runtime as u64);
     let is_const: bool = at_word(source, stream, cursor, "const");
     let original: |input|::ParserCursor = match is_const {
         true -> |input|::cursor_advance(stream, cursor),
@@ -185,33 +304,34 @@ machine parse_parameter(
         false -> access
     };
     transition {
+        slot >= parameters.items.length -> Slot::Stop { result: Result::Incomplete },
         |input|::cursor_code(stream, name) == |tokens|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE ->
-            Parameter::Stop {
+            Slot::Stop {
                 result: Result::Refused { error: Error::RetiredSelf, site: name }
             },
-        leading_mutable -> Parameter::Stop {
+        leading_mutable -> Slot::Stop {
                 result: Result::Refused { error: Error::MutableInput, site: original }
             },
         _ -> {
             transition |input|::take_identifier(stream, name, generation) {
-                |input|::IdentifierResult::Refused { .. } -> Parameter::Stop { result: expected(name, |tokens|::KIND_IDENTIFIER) },
+                |input|::IdentifierResult::Refused { .. } -> Slot::Stop { result: expected(name, |tokens|::KIND_IDENTIFIER) },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     transition parse_binding_annotation(source, stream, rest, generation, table) {
-                        BindingAnnotation::Missing { site } -> Parameter::Stop {
+                        BindingAnnotation::Missing { site } -> Slot::Stop {
                                 result: expected(site, |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON)
                             },
-                        BindingAnnotation::Refused { error, site } -> Parameter::Stop { result: Result::Refused { error: error, site: site } },
-                        BindingAnnotation::Incomplete -> Parameter::Stop { result: Result::Incomplete },
+                        BindingAnnotation::Refused { error, site } -> Slot::Stop { result: Result::Refused { error: error, site: site } },
+                        BindingAnnotation::Incomplete -> Slot::Stop { result: Result::Incomplete },
                         BindingAnnotation::Parsed { handle, erased, rest as after } -> {
                             let index: u64 = handle.arena_index as u64;
                             transition index > 0 && index <= table.type_references.count && index <= table.type_references.nodes.length {
-                                false -> Parameter::Stop { result: Result::Incomplete },
+                                false -> Slot::Stop { result: Result::Incomplete },
                                 true -> {
                                     let borrowed_mutable: bool = match table.type_references.nodes[index - 1] {
                                         |types|::TypeReferenceNode::Reference { access as mode,.. } -> |semantics|::ref_access_is_exclusive(mode),
                                         _ -> false
                                     };
-                                    let node: |syntax|::StateParameterNode = |syntax|::StateParameterNode {
+                                    parameters.items[slot] = |syntax|::StateParameterNode {
                                         name: member,
                                         is_const: is_const,
                                         is_mutable: exclusive || borrowed_mutable,
@@ -219,7 +339,7 @@ machine parse_parameter(
                                         type_reference: handle,
                                         ..
                                     };
-                                    Parameter::Parsed { node: node, rest: after }
+                                    Slot::Taken { rest: after }
                                 }
                             }
                         }

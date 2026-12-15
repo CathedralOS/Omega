@@ -64,7 +64,16 @@ public data StateParameterNode [copy] {
     is_erased: bool;
 }
 
+// A native destination occupies an ABI position but has no runtime argument.
+public data NativeCallbackParameterNode [copy] {
+    name: |ids|::Identifier;
+    binder: |ids|::Identifier;
+    native_ordinal: u32;
+}
+
 public data ParameterPage {
+    callbacks: [NativeCallbackParameterNode; 128];
+    callback_count: u32;
     items: [StateParameterNode; 512];
     used: u32;
 }
@@ -77,6 +86,7 @@ public data Machine [copy] {
     qualifier_offset: u64;
     path: |spans|::PageHandleSpan;
     parameters: |spans|::PageHandleSpan;
+    native_callback_parameters: |spans|::PageHandleSpan;
     return_type: |spans|::PageHandle;
     satisfies_clause: |spans|::PageHandle;
     is_public: bool;
