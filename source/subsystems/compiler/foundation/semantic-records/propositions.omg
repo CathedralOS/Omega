@@ -186,7 +186,7 @@ public machine scalar_type_eq(
             match a.kind {
                 1u8 -> true,
                 2u8 -> a.int_carrier == b.int_carrier && a.int_sign == b.int_sign && a.int_bits == b.int_bits,
-                3u8 -> a.float_format == b.float_format,
+                3u8 -> a.float_format == b.float_format && (a.float_format == |sc|::IEEE_FMT_BINARY32 || a.float_format == |sc|::IEEE_FMT_BINARY64),
                 4u8 -> a.callable_contract_id == b.callable_contract_id,
                 _ -> false
             }
@@ -222,13 +222,24 @@ public machine scalar_node_type(
                         callable_contract_id: 0u64
                     },
                 _ ->
-                    |sc|::ScalarTypeDesc {
-                        kind: |sc|::SCALAR_TYPE_INTEGER,
-                        int_carrier: |sc|::INT_CARRIER_FIXED,
-                        int_sign: |ic|::SIGN_UNSIGNED,
-                        int_bits: 64u16,
-                        float_format: 0u8,
-                        callable_contract_id: 0u64
+                    match n.scalar_type.float_format == |sc|::IEEE_FMT_BINARY64 {
+                        true ->
+                            |sc|::ScalarTypeDesc {
+                                kind: |sc|::SCALAR_TYPE_INTEGER,
+                                int_carrier: |sc|::INT_CARRIER_FIXED,
+                                int_sign: |ic|::SIGN_UNSIGNED,
+                                int_bits: 64u16,
+                                float_format: 0u8,
+                                callable_contract_id: 0u64
+                            },
+                        _ -> |sc|::ScalarTypeDesc {
+                                kind: 0u8,
+                                int_carrier: 0u8,
+                                int_sign: 0u8,
+                                int_bits: 0u16,
+                                float_format: 0u8,
+                                callable_contract_id: 0u64
+                            }
                     }
             },
         _ -> n.scalar_type
@@ -245,7 +256,11 @@ public machine scalar_node_validate_at(
     let ty: |sc|::ScalarTypeDesc = scalar_node_type(@arena.nodes[idx]);
     match ty.kind == |sc|::SCALAR_TYPE_CALLABLE {
         true -> PROP_ERR_OPAQUE_CALLABLE,
-        false -> check_kind(arena, idx)
+        false ->
+            match |sc|::scalar_type_is_valid(ty) {
+                false -> PROP_ERR_TYPE_MISMATCH,
+                true -> check_kind(arena, idx)
+            }
     }
 
     machine check_kind(
@@ -260,7 +275,12 @@ public machine scalar_node_validate_at(
         match k {
             0u8 -> PROP_OK,
             2u8 -> PROP_OK,
-            15u8 -> PROP_OK,
+            15u8 ->
+                match arena.nodes[idx].scalar_type.kind == |sc|::SCALAR_TYPE_IEEE_FLOAT && (arena.nodes[idx].scalar_type.float_format == |sc|::IEEE_FMT_BINARY32
+                        || arena.nodes[idx].scalar_type.float_format == |sc|::IEEE_FMT_BINARY64) {
+                    true -> PROP_OK,
+                    _ -> PROP_ERR_TYPE_MISMATCH
+                },
             1u8 ->
                 match |it|::int_type_admits_val(arena.nodes[idx].int_type, arena.nodes[idx].int_val) {
                     true -> PROP_OK,
@@ -297,11 +317,16 @@ public machine scalar_node_validate_at(
             16u8 ->
                 match l < idx {
                     false -> PROP_ERR_OUT_OF_BOUNDS,
-                    true ->
-                        match scalar_type_eq(scalar_node_type(@arena.nodes[l]), scalar_type_float(arena.nodes[idx].scalar_type.float_format)) {
+                    true -> {
+                        let fmt: u8 = arena.nodes[idx].scalar_type.float_format;
+                        match (fmt == |sc|::IEEE_FMT_BINARY32 || fmt == |sc|::IEEE_FMT_BINARY64) && scalar_type_eq(
+                                scalar_node_type(@arena.nodes[l]),
+                                scalar_type_float(fmt)
+                            ) {
                             true -> PROP_OK,
                             _ -> PROP_ERR_TYPE_MISMATCH
                         }
+                    }
                 },
             _ -> PROP_ERR_OPAQUE_CALLABLE
         }
