@@ -262,8 +262,8 @@ public machine test_late_vzeroupper_block_insertion_and_save_fp_placement()
     items18[17u64].kind_tag = |vz|::INST_NORMALIZED_FOREIGN_CALL;
     mutable out20: [|vz|::BlockInstructionItem; 20];
     let res18: |vz|::VzeroupperSliceResult = |vz|::insert_late_vzeroupper_block_into(@items18[..], true, true, 300u32, @mutable out20[..]);
-    require_true(res18.inserted && !res18.overflow && res18.instruction_count == 20u64 && out20[17u64].kind_tag == |vz|::INST_VZEROUPPER
-        && out20[18u64].kind_tag == |vz|::INST_NORMALIZED_FOREIGN_CALL && out20[19u64].kind_tag == |vz|::INST_VZEROUPPER && res18.next_instruction_id == 302u32);
+    require_true(res18.inserted && !res18.overflow && res18.instruction_count == 20u64 && out20[17u64].kind_tag == |vz|::INST_VZEROUPPER && out20[18u64].kind_tag == |vz|::INST_NORMALIZED_FOREIGN_CALL
+        && out20[19u64].kind_tag == |vz|::INST_VZEROUPPER && res18.next_instruction_id == 302u32);
 }
 
 public machine test_movemask_bitwise_fusion_block_rewrite()
@@ -312,11 +312,11 @@ public machine test_movemask_bitwise_fusion_block_rewrite()
     uses[4u64] = 1u32;
     uses[5u64] = 1u32;
     let fused: |vz|::MovemaskFusionBlockResult = |vz|::fuse_movemask_bitwise_block(@items[..], true, true, @uses[..], 0u64, 90u32, 10u32);
-    require_true(fused.changed && !fused.overflow && fused.instruction_count == 2u64 && fused.instructions[0u64].kind_tag == |vz|::INST_PACKED_BIT_OR_U8X16 && fused.instructions[0u64].instruction_id == 90u32
-        && fused.instructions[0u64].operand_0 == 0u32 && fused.instructions[0u64].operand_1 == 1u32 && fused.instructions[0u64].operand_2 == 10u32
-        && fused.instructions[1u64].kind_tag == |vz|::INST_PACKED_MOVEMASK_U8X16 && fused.instructions[1u64].instruction_id == 50u32 && fused.instructions[1u64].operand_0 == 10u32
-        && fused.instructions[1u64].operand_1 == 6u32 && fused.instructions[1u64].provenance_mask == 31u64 && fused.next_instruction_id == 91u32
-        && fused.next_vreg_id == 11u32);
+    require_true(fused.changed && !fused.overflow && fused.instruction_count == 2u64 && fused.instructions[0u64].kind_tag == |vz|::INST_PACKED_BIT_OR_U8X16
+        && fused.instructions[0u64].instruction_id == 90u32 && fused.instructions[0u64].operand_0 == 0u32 && fused.instructions[0u64].operand_1 == 1u32
+        && fused.instructions[0u64].operand_2 == 10u32 && fused.instructions[1u64].kind_tag == |vz|::INST_PACKED_MOVEMASK_U8X16 && fused.instructions[1u64].instruction_id == 50u32
+        && fused.instructions[1u64].operand_0 == 10u32 && fused.instructions[1u64].operand_1 == 6u32 && fused.instructions[1u64].provenance_mask == 31u64
+        && fused.next_instruction_id == 91u32 && fused.next_vreg_id == 11u32);
 
     // Negative twin 1: tied operand on bitwise op blocks fusion.
     mutable tied_items: [|vz|::BlockInstructionItem; 5] = items;
@@ -480,3 +480,44 @@ public machine test_chunk_liveness_and_scc_with_dirty_scratch()
     require_true(scc_cycle == 112u64);
 }
 
+public machine test_vector_promotion_and_vzeroupper_fail_closed()
+    satisfies VectorPromotionTests::run
+    crashes? Trap
+{
+    // 1. Out-of-bounds successor mask bit fails closed in compute_chunk_liveness (all 64 chunks live-in).
+    let bad_succs: [u64; 2] = [|vp|::bit_u64(5u64), 0u64];
+    let zero_masks: [u64; 2] = [0u64, 0u64];
+    mutable live_in: [u64; 2] = [0u64, 0u64];
+    |vp|::compute_chunk_liveness(2u64, @bad_succs[..], @zero_masks[..], @zero_masks[..], @zero_masks[..], @mutable live_in[..]);
+    require_true(live_in[0u64] == 18446744073709551615u64 && live_in[1u64] == 18446744073709551615u64);
+
+    // 2. Out-of-bounds successor or call mask bits fail closed in compute_in_call_cycle and compute_in_call_cycle_scc.
+    let valid_two: u64 = 3u64;
+    require_true(|vp|::compute_in_call_cycle(2u64, @bad_succs[..], @zero_masks[..], 0u64) == valid_two);
+    require_true(|vp|::compute_in_call_cycle(2u64, @zero_masks[..], @zero_masks[..], |vp|::bit_u64(4u64)) == valid_two);
+    require_true(|vp|::compute_in_call_cycle_scc(2u64, @bad_succs[..], 0u64) == valid_two);
+    require_true(|vp|::compute_in_call_cycle_scc(2u64, @zero_masks[..], |vp|::bit_u64(4u64)) == valid_two);
+
+    // 3. Out-of-bounds call-graph edge (bad caller or bad callee) fails closed in BOTH fixpoint and BFS
+    //    module YMM analyses: marks all functions may_dirty_ymm=true and returns_to_foreign=true.
+    mutable clean_fns: [|vz|::ModuleFunctionVzeroupperInfo; 3];
+    clean_fns[0u64].is_entry_machine = true;
+    let bad_caller_edge: [|vz|::CallGraphEdge; 1] = [|vz|::CallGraphEdge { caller_index: 9u64, callee_index: 1u64, is_tail_call: false }];
+    let bad_callee_edge: [|vz|::CallGraphEdge; 1] = [|vz|::CallGraphEdge { caller_index: 0u64, callee_index: 7u64, is_tail_call: true }];
+
+    let fp_bad_caller: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns(@clean_fns[..], @bad_caller_edge[..], true);
+    require_true(fp_bad_caller.any_dirty_ymm && fp_bad_caller.may_dirty_ymm[0u64] && fp_bad_caller.may_dirty_ymm[1u64] && fp_bad_caller.may_dirty_ymm[2u64]);
+    require_true(fp_bad_caller.returns_to_foreign[0u64] && fp_bad_caller.returns_to_foreign[1u64] && fp_bad_caller.returns_to_foreign[2u64]);
+
+    let bfs_bad_caller: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns_bfs(@clean_fns[..], @bad_caller_edge[..], true);
+    require_true(bfs_bad_caller.any_dirty_ymm && bfs_bad_caller.may_dirty_ymm[0u64] && bfs_bad_caller.may_dirty_ymm[1u64] && bfs_bad_caller.may_dirty_ymm[2u64]);
+    require_true(bfs_bad_caller.returns_to_foreign[0u64] && bfs_bad_caller.returns_to_foreign[1u64] && bfs_bad_caller.returns_to_foreign[2u64]);
+
+    let fp_bad_callee: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns(@clean_fns[..], @bad_callee_edge[..], true);
+    require_true(fp_bad_callee.any_dirty_ymm && fp_bad_callee.may_dirty_ymm[0u64] && fp_bad_callee.may_dirty_ymm[1u64] && fp_bad_callee.may_dirty_ymm[2u64]);
+    require_true(fp_bad_callee.returns_to_foreign[0u64] && fp_bad_callee.returns_to_foreign[1u64] && fp_bad_callee.returns_to_foreign[2u64]);
+
+    let bfs_bad_callee: |vz|::ModuleVzeroupperAnalysis = |vz|::propagate_module_ymm_dirty_and_foreign_returns_bfs(@clean_fns[..], @bad_callee_edge[..], true);
+    require_true(bfs_bad_callee.any_dirty_ymm && bfs_bad_callee.may_dirty_ymm[0u64] && bfs_bad_callee.may_dirty_ymm[1u64] && bfs_bad_callee.may_dirty_ymm[2u64]);
+    require_true(bfs_bad_callee.returns_to_foreign[0u64] && bfs_bad_callee.returns_to_foreign[1u64] && bfs_bad_callee.returns_to_foreign[2u64]);
+}

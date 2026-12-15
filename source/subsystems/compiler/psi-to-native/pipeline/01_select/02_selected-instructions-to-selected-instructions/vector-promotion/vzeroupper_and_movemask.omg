@@ -253,6 +253,43 @@ machine propagate_dirty_fixpoint(
     }
 }
 
+machine set_bool_slice_true_loop(
+    flags: @mutable [bool],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= flags.length
+    terminates by count - idx
+{
+    transition idx < count {
+        false -> {},
+        true -> {
+            flags[idx] = true;
+            set_bool_slice_true_loop(flags, idx + 1u64, count)
+        }
+    }
+}
+
+machine call_edges_in_bounds(
+    edges: @[CallGraphEdge],
+    function_count: u64,
+    edge_index: u64
+) -> bool
+    requires edge_index <= edges.length
+    terminates by edges.length - edge_index
+{
+    transition edge_index < edges.length {
+        false -> true,
+        true -> {
+            let edge: CallGraphEdge = edges[edge_index];
+            match edge.caller_index < function_count && edge.callee_index < function_count {
+                false -> false,
+                true -> call_edges_in_bounds(edges, function_count, edge_index + 1u64)
+            }
+        }
+    }
+}
+
 machine mark_internal_callers_loop(
     edges: @[CallGraphEdge],
     edge_index: u64,
@@ -264,10 +301,10 @@ machine mark_internal_callers_loop(
 {
     transition edge_index < edges.length {
         true -> {
-            let callee_index: u64 = edges[edge_index].callee_index;
-            match callee_index < function_count && callee_index < has_internal_caller.length {
+            let edge: CallGraphEdge = edges[edge_index];
+            match edge.caller_index < function_count && edge.callee_index < function_count && edge.callee_index < has_internal_caller.length {
                 true -> {
-                    has_internal_caller[callee_index] = true;
+                    has_internal_caller[edge.callee_index] = true;
                 },
                 _ -> {}
             };
@@ -368,23 +405,32 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_into(
     requires functions.length <= returns_to_foreign.length
     requires functions.length <= has_internal_caller.length
 {
-    clear_bool_slice_loop(returns_to_foreign, 0u64, functions.length);
-    let any_dirty: bool = seed_dirty_ymm_loop(functions, 0u64, may_dirty_ymm, false);
-    match !any_dirty {
-        true -> false,
+    match call_edges_in_bounds(edges, functions.length, 0u64) {
         false -> {
-            mark_indirect_dirty_loop(functions, 0u64, may_dirty_ymm);
-            propagate_dirty_fixpoint(edges, functions.length, functions.length, may_dirty_ymm);
-            clear_bool_slice_loop(has_internal_caller, 0u64, functions.length);
-            mark_internal_callers_loop(edges, 0u64, functions.length, has_internal_caller);
-            seed_foreign_returns_loop(functions, 0u64, has_execution_contracts, has_internal_caller, returns_to_foreign);
-            match has_execution_contracts {
-                true -> {
-                    propagate_tail_returns_fixpoint(edges, functions.length, functions.length, returns_to_foreign);
-                },
-                _ -> {}
-            };
+            set_bool_slice_true_loop(may_dirty_ymm, 0u64, functions.length);
+            set_bool_slice_true_loop(returns_to_foreign, 0u64, functions.length);
             true
+        },
+        true -> {
+            clear_bool_slice_loop(returns_to_foreign, 0u64, functions.length);
+            let any_dirty: bool = seed_dirty_ymm_loop(functions, 0u64, may_dirty_ymm, false);
+            match !any_dirty {
+                true -> false,
+                false -> {
+                    mark_indirect_dirty_loop(functions, 0u64, may_dirty_ymm);
+                    propagate_dirty_fixpoint(edges, functions.length, functions.length, may_dirty_ymm);
+                    clear_bool_slice_loop(has_internal_caller, 0u64, functions.length);
+                    mark_internal_callers_loop(edges, 0u64, functions.length, has_internal_caller);
+                    seed_foreign_returns_loop(functions, 0u64, has_execution_contracts, has_internal_caller, returns_to_foreign);
+                    match has_execution_contracts {
+                        true -> {
+                            propagate_tail_returns_fixpoint(edges, functions.length, functions.length, returns_to_foreign);
+                        },
+                        _ -> {}
+                    };
+                    true
+                }
+            }
         }
     }
 }
@@ -636,14 +682,7 @@ machine insert_vzeroupper_block_loop(
                     match out_count < out_items.length {
                         true -> {
                             out_items[out_count] = inst;
-                            insert_vzeroupper_block_loop(
-                                input_items,
-                                input_index + 1u64,
-                                out_items,
-                                out_count + 1u64,
-                                next_instruction_id,
-                                inserted
-                            )
+                            insert_vzeroupper_block_loop(input_items, input_index + 1u64, out_items, out_count + 1u64, next_instruction_id, inserted)
                         },
                         false ->
                             VzeroupperSliceResult {
@@ -655,8 +694,7 @@ machine insert_vzeroupper_block_loop(
                     }
             }
         },
-        _ ->
-            VzeroupperSliceResult {
+        _ -> VzeroupperSliceResult {
                 inserted: inserted,
                 overflow: false,
                 instruction_count: out_count,
@@ -1198,17 +1236,7 @@ public machine fuse_movemask_bitwise_block_into(
                             }
                     },
                 false ->
-                    rebuild_movemask_block_loop(
-                        input_items,
-                        0u64,
-                        deleted_mask,
-                        fused_sites_scratch,
-                        out_items,
-                        0u64,
-                        next_instruction_id,
-                        next_vreg_id,
-                        false
-                    )
+                    rebuild_movemask_block_loop(input_items, 0u64, deleted_mask, fused_sites_scratch, out_items, 0u64, next_instruction_id, next_vreg_id, false)
             }
         }
     }
@@ -1274,59 +1302,52 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
     requires functions.length <= scratch_worklist.length
 {
     let n: u64 = functions.length;
-    clear_bool_slice_loop(returns_to_foreign, 0u64, n);
-    let any_dirty: bool = seed_dirty_ymm_loop(functions, 0u64, may_dirty_ymm, false);
-    match !any_dirty {
-        true -> false,
+    match call_edges_in_bounds(edges, n, 0u64) {
         false -> {
-            mark_indirect_dirty_loop(functions, 0u64, may_dirty_ymm);
+            set_bool_slice_true_loop(may_dirty_ymm, 0u64, n);
+            set_bool_slice_true_loop(returns_to_foreign, 0u64, n);
+            true
+        },
+        true -> {
+            clear_bool_slice_loop(returns_to_foreign, 0u64, n);
+            let any_dirty: bool = seed_dirty_ymm_loop(functions, 0u64, may_dirty_ymm, false);
+            match !any_dirty {
+                true -> false,
+                false -> {
+                    mark_indirect_dirty_loop(functions, 0u64, may_dirty_ymm);
 
-            // Build reverse CSR `scratch_offsets`/`scratch_targets` for direct calls.
-            zero_counts(scratch_counts, n, 0u64);
-            scratch_offsets[0u64] = 0u64;
-            count_reverse_callers(edges, n, scratch_counts, scratch_targets.length, 0u64);
-            prefix_sum(scratch_counts, scratch_offsets, n, scratch_targets.length, 0u64);
-            copy_cursors(scratch_offsets, scratch_counts, n, 0u64);
-            scatter_reverse_callers(edges, n, scratch_counts, scratch_targets, 0u64);
-
-            let dirty_seed_len: u64 = seed_true_flags(may_dirty_ymm, n, scratch_worklist, 0u64, 0u64);
-            drain_csr_bfs(
-                scratch_offsets,
-                scratch_targets,
-                n,
-                may_dirty_ymm,
-                scratch_worklist,
-                dirty_seed_len,
-                n + 1u64
-            );
-
-            clear_bool_slice_loop(has_internal_caller, 0u64, n);
-            mark_internal_callers_loop(edges, 0u64, n, has_internal_caller);
-            seed_foreign_returns_loop(functions, 0u64, has_execution_contracts, has_internal_caller, returns_to_foreign);
-            match has_execution_contracts {
-                true -> {
-                    // Build forward CSR `scratch_offsets`/`scratch_targets` for tail calls.
+                    // Build reverse CSR `scratch_offsets`/`scratch_targets` for direct calls.
                     zero_counts(scratch_counts, n, 0u64);
                     scratch_offsets[0u64] = 0u64;
-                    count_tail_callees(edges, n, scratch_counts, scratch_targets.length, 0u64);
+                    count_reverse_callers(edges, n, scratch_counts, scratch_targets.length, 0u64);
                     prefix_sum(scratch_counts, scratch_offsets, n, scratch_targets.length, 0u64);
                     copy_cursors(scratch_offsets, scratch_counts, n, 0u64);
-                    scatter_tail_callees(edges, n, scratch_counts, scratch_targets, 0u64);
+                    scatter_reverse_callers(edges, n, scratch_counts, scratch_targets, 0u64);
 
-                    let tail_seed_len: u64 = seed_true_flags(returns_to_foreign, n, scratch_worklist, 0u64, 0u64);
-                    drain_csr_bfs(
-                        scratch_offsets,
-                        scratch_targets,
-                        n,
-                        returns_to_foreign,
-                        scratch_worklist,
-                        tail_seed_len,
-                        n + 1u64
-                    );
-                },
-                false -> {}
-            };
-            true
+                    let dirty_seed_len: u64 = seed_true_flags(may_dirty_ymm, n, scratch_worklist, 0u64, 0u64);
+                    drain_csr_bfs(scratch_offsets, scratch_targets, n, may_dirty_ymm, scratch_worklist, dirty_seed_len, n + 1u64);
+
+                    clear_bool_slice_loop(has_internal_caller, 0u64, n);
+                    mark_internal_callers_loop(edges, 0u64, n, has_internal_caller);
+                    seed_foreign_returns_loop(functions, 0u64, has_execution_contracts, has_internal_caller, returns_to_foreign);
+                    match has_execution_contracts {
+                        true -> {
+                            // Build forward CSR `scratch_offsets`/`scratch_targets` for tail calls.
+                            zero_counts(scratch_counts, n, 0u64);
+                            scratch_offsets[0u64] = 0u64;
+                            count_tail_callees(edges, n, scratch_counts, scratch_targets.length, 0u64);
+                            prefix_sum(scratch_counts, scratch_offsets, n, scratch_targets.length, 0u64);
+                            copy_cursors(scratch_offsets, scratch_counts, n, 0u64);
+                            scatter_tail_callees(edges, n, scratch_counts, scratch_targets, 0u64);
+
+                            let tail_seed_len: u64 = seed_true_flags(returns_to_foreign, n, scratch_worklist, 0u64, 0u64);
+                            drain_csr_bfs(scratch_offsets, scratch_targets, n, returns_to_foreign, scratch_worklist, tail_seed_len, n + 1u64);
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
         }
     }
 
