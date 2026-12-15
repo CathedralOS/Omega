@@ -1505,6 +1505,14 @@ public machine test_ranking_cast_preserves_fractional_intermediates()
     require_ok(prepared.expr_const[4].kind == |pside|::CONST_UINT && prepared.expr_const[4].u64_val == 7);
     require_ok(prepared.expr_const[2].kind == |pside|::CONST_NONE);
 
+    // A selected machine on the inner division cannot be folded as a builtin.
+    typed.call_targets[2] = 1;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, declaration, 1, @mutable prepared);
+    require_ok(prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+    require_ok(prepared.expr_const[4].kind == |pside|::CONST_NONE);
+    typed.call_targets[2] = 0;
+
     // The same product without an explicit cast must reject the fractional quotient.
     tables.expressions.expression_handles[0] = make_handle(4);
     |prep|::init_prepared_side_table(@mutable prepared);

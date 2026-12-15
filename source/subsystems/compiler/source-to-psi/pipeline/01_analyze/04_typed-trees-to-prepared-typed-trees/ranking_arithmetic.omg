@@ -127,6 +127,8 @@ machine enter(
                     },
                 |exprs|::ExpressionNode::Binary { expression } ->
                     match {
+                        // A selected operator has to be specialized before folding.
+                        typed.call_targets[index - 1] != 0 -> |prep|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET,
                         expression.policy != |numeric|::ARITH_EXACT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
                         depth >= walk.frames.length -> |prep|::PREP_REFUSAL_CAPACITY,
                         _ -> {
