@@ -847,26 +847,27 @@ machine push_work(
 }
 
 machine push_expr_handles(
-    tables: @|trees|::SyntaxTreeTables,
+    handles: @[|rel|::PageHandle],
     span: |rel|::PageHandleSpan,
     require_const: bool,
     stack: @mutable PrepWorkStack,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
-    transition span.count == 0u32 || span.start.arena_index == 0u32 {
-        true -> {},
-        false -> {
+    transition {
+        span.count == 0u32 -> {},
+        span.start.arena_index == 0u32 -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        _ -> {
             let base_slot: u64 = (span.start.arena_index - 1u32) as u64;
             let handle_count: u64 = span.count as u64;
-            transition base_slot <= tables.expressions.expression_handles.length && handle_count <= tables.expressions.expression_handles.length - base_slot {
-                true -> push_loop(tables, base_slot, 0u64, handle_count, require_const, stack, prepared),
+            transition base_slot <= handles.length && handle_count <= handles.length - base_slot {
+                true -> push_loop(handles, base_slot, 0u64, handle_count, require_const, stack, prepared),
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32)
             }
         }
     }
 
     machine push_loop(
-        tables: @|trees|::SyntaxTreeTables,
+        handles: @[|rel|::PageHandle],
         base_slot: u64,
         offset: u64,
         handle_count: u64,
@@ -874,17 +875,36 @@ machine push_expr_handles(
         stack: @mutable PrepWorkStack,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires offset <= handle_count
-            && base_slot <= tables.expressions.expression_handles.length
-            && handle_count <= tables.expressions.expression_handles.length - base_slot
+        requires offset <= handle_count && base_slot <= handles.length && handle_count <= handles.length - base_slot
         terminates by handle_count - offset
     {
         transition offset < handle_count && |pside|::is_ok(prepared) {
             true -> {
-                push_work(stack, WORK_EXPR_EXPAND, tables.expressions.expression_handles[base_slot + offset], require_const, prepared);
-                push_loop(tables, base_slot, offset + 1u64, handle_count, require_const, stack, prepared)
+                let handle: |rel|::PageHandle = handles[base_slot + offset];
+                match handle.arena_index == 0u32 {
+                    true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                    false -> push_work(stack, WORK_EXPR_EXPAND, handle, require_const, prepared)
+                };
+                push_loop(handles, base_slot, offset + 1u64, handle_count, require_const, stack, prepared)
             },
             false -> {}
+        }
+    }
+}
+
+machine push_dispatch_subjects(
+    page: @|flow|::DispatchPage,
+    handle: |rel|::PageHandle,
+    stack: @mutable PrepWorkStack,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    let index: u64 = handle.arena_index as u64;
+    let used: u64 = page.used.subjects as u64;
+    transition index > 0 && index <= (page.used.count as u64) && index <= page.items.length && used <= page.subjects.length {
+        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+        true -> {
+            let item: |flow|::TableDispatch = page.items[index - 1];
+            push_expr_handles(@page.subjects[..used], item.subjects, false, stack, prepared);
         }
     }
 }
@@ -1846,7 +1866,7 @@ machine drain_prep_worklist(
                                                 |exprs|::ExpressionNode::Cast { expression } ->
                                                     push_work(stack, WORK_EXPR_EXPAND, expression.value, work.require_const, prepared),
                                                 |exprs|::ExpressionNode::Call { value } -> {
-                                                    push_expr_handles(tables, value.arguments, false, stack, prepared);
+                                                    push_expr_handles(@tables.expressions.expression_handles[..], value.arguments, false, stack, prepared);
                                                     push_work(stack, WORK_EXPR_EXPAND, value.callee, false, prepared);
                                                     push_work(stack, WORK_EXPR_EXPAND, value.receiver, false, prepared);
                                                 },
@@ -1859,7 +1879,7 @@ machine drain_prep_worklist(
                                                 |exprs|::ExpressionNode::Membership { expression } ->
                                                     push_work(stack, WORK_EXPR_EXPAND, expression.value, false, prepared),
                                                 |exprs|::ExpressionNode::ArrayLiteral { elements } ->
-                                                    push_expr_handles(tables, elements, work.require_const, stack, prepared),
+                                                    push_expr_handles(@tables.expressions.expression_handles[..], elements, work.require_const, stack, prepared),
                                                 |exprs|::ExpressionNode::Block { value } -> {
                                                     push_work(stack, WORK_EXPR_EXPAND, value.tail, false, prepared);
                                                     push_stmt_handles_rev(@tables.statements.block_statements[..], value.statements, stack, prepared);
@@ -1894,6 +1914,8 @@ machine drain_prep_worklist(
                                                     push_work(stack, WORK_EXPR_EXPAND, expression, false, prepared),
                                                 |flow|::StatementNode::ProofOutputBindingStatement { value } ->
                                                     push_work(stack, WORK_EXPR_EXPAND, value.call, false, prepared),
+                                                |flow|::StatementNode::Dispatch { handle } ->
+                                                    push_dispatch_subjects(@tables.statements.dispatches, handle, stack, prepared),
                                                 |flow|::StatementNode::Transition { value } -> {
                                                     match value.guard {
                                                         |flow|::TransitionGuardNode::When { condition } ->
