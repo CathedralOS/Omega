@@ -220,22 +220,21 @@ public machine classify_edge_transfer_action(
 // =========================================================================
 
 machine find_block_by_id_loop(
-    blocks: @[TrivialJumpBlockRow; 16],
-    block_count: u64,
+    blocks: @[TrivialJumpBlockRow],
     target_block_id: u64,
     scan_index: u64
 ) -> u64
-    requires scan_index <= block_count && block_count <= MAX_BLOCKS
-    ensures result <= block_count
-    terminates by block_count - scan_index
+    requires scan_index <= blocks.length
+    ensures result <= blocks.length
+    terminates by blocks.length - scan_index
 {
-    transition scan_index < block_count {
+    transition scan_index < blocks.length {
         true ->
             match blocks[scan_index].block_id == target_block_id {
                 true -> scan_index,
-                _ -> find_block_by_id_loop(blocks, block_count, target_block_id, scan_index + 1)
+                _ -> find_block_by_id_loop(blocks, target_block_id, scan_index + 1u64)
             },
-        _ -> block_count
+        _ -> blocks.length
     }
 }
 
@@ -243,26 +242,24 @@ machine is_trivial_jump_block(
     block: @TrivialJumpBlockRow,
     entry_block_id: u64
 ) -> bool {
-    block.block_id != entry_block_id && block.inst_count == 0 && !block.has_block_params && (block.origin == ORIGIN_SOURCE || block.origin == ORIGIN_EDGE_TRANSFER
+    block.block_id != entry_block_id && block.inst_count == 0u64 && !block.has_block_params && (block.origin == ORIGIN_SOURCE || block.origin == ORIGIN_EDGE_TRANSFER
         || block.origin == ORIGIN_OPERATION) && block.is_jump && block.jump_target_block_id != block.block_id && !block.jump_has_live_bindings_or_payload
         && !block.jump_has_work_edges_or_obligations
 }
 
 machine follow_trivial_jump_loop(
-    blocks: @[TrivialJumpBlockRow; 16],
-    block_count: u64,
+    blocks: @[TrivialJumpBlockRow],
     entry_block_id: u64,
     start_index: u64,
     current_index: u64,
     visited_mask: u64,
     hops: u64
 ) -> TrivialJumpChainResult
-    requires block_count <= MAX_BLOCKS
-    requires start_index < block_count && current_index < block_count
-    requires hops <= MAX_BLOCKS
-    terminates by MAX_BLOCKS - hops
+    requires start_index < blocks.length && current_index < blocks.length
+    requires hops <= blocks.length
+    terminates by blocks.length - hops
 {
-    transition hops < MAX_BLOCKS {
+    transition hops < blocks.length {
         true -> {
             let current_block: TrivialJumpBlockRow = blocks[current_index];
             match !is_trivial_jump_block(@current_block, entry_block_id) {
@@ -273,22 +270,25 @@ machine follow_trivial_jump_loop(
                         hops: hops
                     },
                 _ -> {
-                    let bit: u64 = 1 << current_index;
-                    match (visited_mask & bit) != 0 {
+                    let bit: u64 = match current_index < 64u64 {
+                        true -> 1u64 << current_index,
+                        false -> 0u64
+                    };
+                    match bit != 0u64 && (visited_mask & bit) != 0u64 {
                         true -> TrivialJumpChainResult {
                                 resolved: false,
                                 target_block_index: current_index,
                                 hops: hops
                             },
                         _ -> {
-                            let next_index: u64 = find_block_by_id_loop(blocks, block_count, current_block.jump_target_block_id, 0);
-                            match next_index >= block_count {
+                            let next_index: u64 = find_block_by_id_loop(blocks, current_block.jump_target_block_id, 0u64);
+                            match next_index >= blocks.length {
                                 true -> TrivialJumpChainResult {
                                         resolved: false,
                                         target_block_index: current_index,
                                         hops: hops
                                     },
-                                _ -> follow_trivial_jump_loop(blocks, block_count, entry_block_id, start_index, next_index, visited_mask | bit, hops + 1)
+                                _ -> follow_trivial_jump_loop(blocks, entry_block_id, start_index, next_index, visited_mask | bit, hops + 1u64)
                             }
                         }
                     }
@@ -304,30 +304,33 @@ machine follow_trivial_jump_loop(
 }
 
 public machine resolve_trivial_jump_chain(
-    blocks: @[TrivialJumpBlockRow; 16],
-    block_count: u64,
+    blocks: @[TrivialJumpBlockRow],
     entry_block_id: u64,
     start_index: u64
-) -> TrivialJumpChainResult
-    requires block_count <= MAX_BLOCKS
-    requires start_index < block_count
-{
-    follow_trivial_jump_loop(blocks, block_count, entry_block_id, start_index, start_index, 0, 0)
+) -> TrivialJumpChainResult {
+    match start_index < blocks.length {
+        false ->
+            TrivialJumpChainResult {
+                resolved: false,
+                target_block_index: start_index,
+                hops: 0u64
+            },
+        true -> follow_trivial_jump_loop(blocks, entry_block_id, start_index, start_index, 0u64, 0u64)
+    }
 }
 
 machine fallthrough_reaches_loop(
-    fallthrough_next: @[u64; 16],
-    has_fallthrough: @[bool; 16],
-    block_count: u64,
+    fallthrough_next: @[u64],
+    has_fallthrough: @[bool],
     cursor_index: u64,
     forbidden_index: u64,
     remaining_steps: u64
 ) -> bool
-    requires block_count <= MAX_BLOCKS
-    requires cursor_index < block_count
+    requires fallthrough_next.length == has_fallthrough.length
+    requires cursor_index < fallthrough_next.length
     terminates by remaining_steps
 {
-    transition remaining_steps > 0 {
+    transition remaining_steps > 0u64 {
         true ->
             match cursor_index == forbidden_index {
                 true -> true,
@@ -336,9 +339,9 @@ machine fallthrough_reaches_loop(
                         false -> false,
                         true -> {
                             let next_index: u64 = fallthrough_next[cursor_index];
-                            match next_index >= block_count {
+                            match next_index >= fallthrough_next.length {
                                 true -> true,
-                                _ -> fallthrough_reaches_loop(fallthrough_next, has_fallthrough, block_count, next_index, forbidden_index, remaining_steps - 1)
+                                _ -> fallthrough_reaches_loop(fallthrough_next, has_fallthrough, next_index, forbidden_index, remaining_steps - 1u64)
                             }
                         }
                     }
@@ -352,18 +355,14 @@ public machine can_thread_fallthrough_edge(
     target_index: u64,
     entry_block_index: u64,
     target_fallthrough_pred_count: u64,
-    fallthrough_next: @[u64; 16],
-    has_fallthrough: @[bool; 16],
-    block_count: u64,
+    fallthrough_next: @[u64],
+    has_fallthrough: @[bool],
     fallthrough_edge_count: u64
-) -> bool
-    requires block_count <= MAX_BLOCKS
-    requires target_index < block_count
-    requires fallthrough_edge_count <= MAX_BLOCKS
-{
-    match target_index == entry_block_index || target_index == source_index || target_fallthrough_pred_count != 0 {
+) -> bool {
+    match fallthrough_next.length != has_fallthrough.length || target_index >= fallthrough_next.length || fallthrough_edge_count >= 18446744073709551615u64
+            || target_index == entry_block_index || target_index == source_index || target_fallthrough_pred_count != 0u64 {
         true -> false,
-        _ -> !fallthrough_reaches_loop(fallthrough_next, has_fallthrough, block_count, target_index, source_index, fallthrough_edge_count + 1)
+        _ -> !fallthrough_reaches_loop(fallthrough_next, has_fallthrough, target_index, source_index, fallthrough_edge_count + 1u64)
     }
 }
 
@@ -373,16 +372,13 @@ public machine can_thread_fallthrough_edge(
 
 public machine can_merge_single_predecessor_pair(
     candidate: @SinglePredMergeCandidate,
-    fallthrough_next: @[u64; 16],
-    has_fallthrough: @[bool; 16],
-    block_count: u64,
+    fallthrough_next: @[u64],
+    has_fallthrough: @[bool],
     fallthrough_edge_count: u64
-) -> bool
-    requires block_count <= MAX_BLOCKS
-    requires fallthrough_edge_count <= MAX_BLOCKS
-{
-    match candidate.b1_origin == ORIGIN_EDGE_TRANSFER || candidate.b1_origin == ORIGIN_CASE_DISPATCH || !candidate.b1_is_jump || candidate.b1_succ_has_live_or_structural
-            || candidate.b1_index == candidate.b2_index || candidate.b2_index == candidate.entry_block_index || candidate.b2_pred_count != 1 || candidate.b2_has_block_params
+) -> bool {
+    match fallthrough_next.length != has_fallthrough.length || fallthrough_edge_count >= 18446744073709551615u64
+            || candidate.b1_origin == ORIGIN_EDGE_TRANSFER || candidate.b1_origin == ORIGIN_CASE_DISPATCH || !candidate.b1_is_jump || candidate.b1_succ_has_live_or_structural
+            || candidate.b1_index == candidate.b2_index || candidate.b2_index == candidate.entry_block_index || candidate.b2_pred_count != 1u64 || candidate.b2_has_block_params
             || (candidate.b2_origin != ORIGIN_SOURCE && candidate.b2_origin != ORIGIN_OPERATION) || candidate.b2_terminator_kind == TERM_OPERATION_TRAP
             || candidate.b2_terminator_kind == TERM_OPERATION_INVOKE_NO_NORMAL || candidate.b2_has_nonsemantic_continuation {
         true -> false,
@@ -398,15 +394,14 @@ public machine can_merge_single_predecessor_pair(
                 && candidate.b2_term_accepts_op_only);
             let creates_cycle: bool = match candidate.b2_has_fallthrough {
                 true ->
-                    match candidate.b2_fallthrough_index < block_count {
+                    match candidate.b2_fallthrough_index < fallthrough_next.length {
                         true ->
                             fallthrough_reaches_loop(
                                 fallthrough_next,
                                 has_fallthrough,
-                                block_count,
                                 candidate.b2_fallthrough_index,
                                 candidate.b1_index,
-                                fallthrough_edge_count + 1
+                                fallthrough_edge_count + 1u64
                             ),
                         _ -> true
                     },
@@ -427,30 +422,30 @@ data SingleDiffResult [copy] {
 }
 
 machine find_single_diff_binding_loop(
-    true_args: @[u64; 8],
-    false_args: @[u64; 8],
-    binding_count: u64,
+    true_args: @[u64],
+    false_args: @[u64],
     binding_index: u64,
     found_count: u64,
     found_index: u64
 ) -> SingleDiffResult
-    requires binding_index <= binding_count && binding_count <= MAX_BINDINGS
+    requires true_args.length == false_args.length
+    requires binding_index <= true_args.length
     requires found_count <= binding_index
-    requires found_index <= binding_count
-    terminates by binding_count - binding_index
+    requires found_index <= true_args.length
+    terminates by true_args.length - binding_index
 {
-    transition binding_index < binding_count {
+    transition binding_index < true_args.length {
         true ->
             match true_args[binding_index] != false_args[binding_index] {
                 true ->
-                    match found_count > 0 {
-                        true -> SingleDiffResult { found_unique: false, diff_index: binding_count },
-                        _ -> find_single_diff_binding_loop(true_args, false_args, binding_count, binding_index + 1, found_count + 1, binding_index)
+                    match found_count > 0u64 {
+                        true -> SingleDiffResult { found_unique: false, diff_index: true_args.length },
+                        _ -> find_single_diff_binding_loop(true_args, false_args, binding_index + 1u64, found_count + 1u64, binding_index)
                     },
-                _ -> find_single_diff_binding_loop(true_args, false_args, binding_count, binding_index + 1, found_count, found_index)
+                _ -> find_single_diff_binding_loop(true_args, false_args, binding_index + 1u64, found_count, found_index)
             },
         _ -> SingleDiffResult {
-                found_unique: found_count == 1 && found_index < binding_count,
+                found_unique: found_count == 1u64 && found_index < true_args.length,
                 diff_index: found_index
             }
     }
@@ -458,31 +453,28 @@ machine find_single_diff_binding_loop(
 
 public machine classify_float_minmax_diamond(
     input: @FloatMinMaxDiamondInput
-) -> FloatMinMaxMatchResult
-    requires input.binding_count <= MAX_BINDINGS
-{
+) -> FloatMinMaxMatchResult {
     mutable out: FloatMinMaxMatchResult;
-    match !input.is_x86_64 || !input.has_float_and_jump_rows || !input.c_is_source_cond_branch || !input.branch_targets_distinct || !input.branch_edges_clean
-            || !input.branch_work_units_equal || !input.cmp_bool_single_use_clean || !input.true_edge_has_psi_edge || !input.arms_same_join_and_work {
+    match input.binding_count > MAX_BINDINGS || !input.is_x86_64 || !input.has_float_and_jump_rows || !input.c_is_source_cond_branch || !input.branch_targets_distinct
+            || !input.branch_edges_clean || !input.branch_work_units_equal || !input.cmp_bool_single_use_clean || !input.true_edge_has_psi_edge || !input.arms_same_join_and_work {
         true -> out,
         _ -> {
             let tail_pop_count: u64 = match input.cmp_tail_kind == CMP_TAIL_COMPARE_ZERO || input.cmp_tail_kind == CMP_TAIL_COMPARE_IMM_ONE {
-                true -> 2,
+                true -> 2u64,
                 _ ->
                     match input.cmp_tail_kind == CMP_TAIL_MATERIALIZE_ONE_COMPARE && input.materialize_one_single_use_clean {
-                        true -> 3,
-                        _ -> 0
+                        true -> 3u64,
+                        _ -> 0u64
                     }
             };
-            match tail_pop_count == 0 {
+            match tail_pop_count == 0u64 {
                 true -> out,
                 _ -> {
                     let diff: SingleDiffResult = find_single_diff_binding_loop(
-                        @input.true_arm_args,
-                        @input.false_arm_args,
-                        input.binding_count,
-                        0,
-                        0,
+                        @input.true_arm_args[0u64..input.binding_count],
+                        @input.false_arm_args[0u64..input.binding_count],
+                        0u64,
+                        0u64,
                         input.binding_count
                     );
                     match !diff.found_unique || diff.diff_index >= input.binding_count {
@@ -558,179 +550,252 @@ machine is_float_bit_xfer_kind(
     kind == INST_FLOAT32_TO_BITS || kind == INST_BITS_TO_FLOAT32 || kind == INST_FLOAT64_TO_BITS || kind == INST_BITS_TO_FLOAT64
 }
 
-machine scan_roundtrips_loop(
-    insts: @[RoundtripInstRow; 16],
-    inst_count: u64,
-    def_counts: @[u64; 32],
-    reg_classes: @[u64; 32],
-    in_settlement_block: bool,
-    inst_index: u64,
-    has_f32_to_bits: @mutable [bool; 32],
-    f32_to_bits_val: @mutable [u64; 32],
-    has_bits_to_f32: @mutable [bool; 32],
-    bits_to_f32_val: @mutable [u64; 32],
-    has_f64_to_bits: @mutable [bool; 32],
-    f64_to_bits_val: @mutable [u64; 32],
-    has_bits_to_f64: @mutable [bool; 32],
-    bits_to_f64_val: @mutable [u64; 32],
-    alias_count: u64,
-    deleted_count: u64,
-    result: @mutable RoundtripBlockResult
+public data RoundtripSliceResult [copy] {
+    alias_count: u64;
+    deleted_count: u64;
+}
+
+machine clear_bool_slice(
+    buf: @mutable [bool],
+    idx: u64
 )
-    requires inst_index <= inst_count && inst_count <= MAX_INSTS
-    requires alias_count <= inst_index
-    requires deleted_count <= inst_index
-    terminates by inst_count - inst_index
+    requires idx <= buf.length
+    terminates by buf.length - idx
 {
-    transition inst_index < inst_count {
+    transition idx < buf.length {
+        false -> {},
         true -> {
-            let row: RoundtripInstRow = insts[inst_index];
-            let valid_vregs: bool = row.src_vreg < MAX_VREGS && row.dst_vreg < MAX_VREGS;
-            let single_defs: bool = match valid_vregs {
-                true -> def_counts[row.src_vreg] == 1 && def_counts[row.dst_vreg] == 1,
-                _ -> false
+            buf[idx] = false;
+            clear_bool_slice(buf, idx + 1u64)
+        }
+    }
+}
+
+machine step_roundtrip_alias(
+    row: RoundtripInstRow,
+    reg_classes: @[u64],
+    vreg_limit: u64,
+    has_f32_to_bits: @mutable [bool],
+    f32_to_bits_val: @mutable [u64],
+    has_bits_to_f32: @mutable [bool],
+    bits_to_f32_val: @mutable [u64],
+    has_f64_to_bits: @mutable [bool],
+    f64_to_bits_val: @mutable [u64],
+    has_bits_to_f64: @mutable [bool],
+    bits_to_f64_val: @mutable [u64],
+    aliased_dst_vregs: @mutable [u64],
+    aliased_target_vregs: @mutable [u64],
+    alias_count: u64
+) -> bool
+    requires row.src_vreg < vreg_limit && row.dst_vreg < vreg_limit
+    requires vreg_limit <= reg_classes.length
+    requires vreg_limit <= has_f32_to_bits.length && vreg_limit <= f32_to_bits_val.length
+    requires vreg_limit <= has_bits_to_f32.length && vreg_limit <= bits_to_f32_val.length
+    requires vreg_limit <= has_f64_to_bits.length && vreg_limit <= f64_to_bits_val.length
+    requires vreg_limit <= has_bits_to_f64.length && vreg_limit <= bits_to_f64_val.length
+    requires alias_count <= aliased_dst_vregs.length && alias_count <= aliased_target_vregs.length
+{
+    let can_record_alias: bool = alias_count < aliased_dst_vregs.length && alias_count < aliased_target_vregs.length;
+    match row.kind == INST_COPY_I64 {
+        true -> {
+            match has_f32_to_bits[row.src_vreg] {
+                true -> {
+                    has_f32_to_bits[row.dst_vreg] = true;
+                    f32_to_bits_val[row.dst_vreg] = f32_to_bits_val[row.src_vreg];
+                },
+                _ -> {}
             };
-            let next_alias_count: u64 = match valid_vregs && !row.has_fixed_or_early_clobber && single_defs {
-                false -> alias_count,
+            match has_f64_to_bits[row.src_vreg] {
+                true -> {
+                    has_f64_to_bits[row.dst_vreg] = true;
+                    f64_to_bits_val[row.dst_vreg] = f64_to_bits_val[row.src_vreg];
+                },
+                _ -> {}
+            };
+            false
+        },
+        _ ->
+            match row.kind == INST_FLOAT32_TO_BITS {
                 true ->
-                    match row.kind == INST_COPY_I64 {
+                    match has_bits_to_f32[row.src_vreg] {
                         true -> {
+                            let orig: u64 = bits_to_f32_val[row.src_vreg];
+                            match orig < vreg_limit && reg_classes[orig] == reg_classes[row.dst_vreg] && can_record_alias {
+                                true -> {
+                                    aliased_dst_vregs[alias_count] = row.dst_vreg;
+                                    aliased_target_vregs[alias_count] = orig;
+                                    true
+                                },
+                                _ -> {
+                                    has_f32_to_bits[row.dst_vreg] = true;
+                                    f32_to_bits_val[row.dst_vreg] = row.src_vreg;
+                                    false
+                                }
+                            }
+                        },
+                        _ -> {
+                            has_f32_to_bits[row.dst_vreg] = true;
+                            f32_to_bits_val[row.dst_vreg] = row.src_vreg;
+                            false
+                        }
+                    },
+                _ ->
+                    match row.kind == INST_BITS_TO_FLOAT32 {
+                        true ->
                             match has_f32_to_bits[row.src_vreg] {
                                 true -> {
-                                    has_f32_to_bits[row.dst_vreg] = true;
-                                    f32_to_bits_val[row.dst_vreg] = f32_to_bits_val[row.src_vreg];
-                                },
-                                _ -> {}
-                            };
-                            match has_f64_to_bits[row.src_vreg] {
-                                true -> {
-                                    has_f64_to_bits[row.dst_vreg] = true;
-                                    f64_to_bits_val[row.dst_vreg] = f64_to_bits_val[row.src_vreg];
-                                },
-                                _ -> {}
-                            };
-                            alias_count
-                        },
-                        _ ->
-                            match row.kind == INST_FLOAT32_TO_BITS {
-                                true ->
-                                    match has_bits_to_f32[row.src_vreg] {
+                                    let orig: u64 = f32_to_bits_val[row.src_vreg];
+                                    match orig < vreg_limit && reg_classes[orig] == reg_classes[row.dst_vreg] && can_record_alias {
                                         true -> {
-                                            let orig: u64 = bits_to_f32_val[row.src_vreg];
-                                            match orig < MAX_VREGS && reg_classes[orig] == reg_classes[row.dst_vreg] {
+                                            aliased_dst_vregs[alias_count] = row.dst_vreg;
+                                            aliased_target_vregs[alias_count] = orig;
+                                            true
+                                        },
+                                        _ -> {
+                                            has_bits_to_f32[row.dst_vreg] = true;
+                                            bits_to_f32_val[row.dst_vreg] = row.src_vreg;
+                                            false
+                                        }
+                                    }
+                                },
+                                _ -> {
+                                    has_bits_to_f32[row.dst_vreg] = true;
+                                    bits_to_f32_val[row.dst_vreg] = row.src_vreg;
+                                    false
+                                }
+                            },
+                        _ ->
+                            match row.kind == INST_FLOAT64_TO_BITS {
+                                true ->
+                                    match has_bits_to_f64[row.src_vreg] {
+                                        true -> {
+                                            let orig: u64 = bits_to_f64_val[row.src_vreg];
+                                            match orig < vreg_limit && reg_classes[orig] == reg_classes[row.dst_vreg] && can_record_alias {
                                                 true -> {
-                                                    result.aliased_dst_vregs[alias_count] = row.dst_vreg;
-                                                    result.aliased_target_vregs[alias_count] = orig;
-                                                    alias_count + 1
+                                                    aliased_dst_vregs[alias_count] = row.dst_vreg;
+                                                    aliased_target_vregs[alias_count] = orig;
+                                                    true
                                                 },
                                                 _ -> {
-                                                    has_f32_to_bits[row.dst_vreg] = true;
-                                                    f32_to_bits_val[row.dst_vreg] = row.src_vreg;
-                                                    alias_count
+                                                    has_f64_to_bits[row.dst_vreg] = true;
+                                                    f64_to_bits_val[row.dst_vreg] = row.src_vreg;
+                                                    false
                                                 }
                                             }
                                         },
                                         _ -> {
-                                            has_f32_to_bits[row.dst_vreg] = true;
-                                            f32_to_bits_val[row.dst_vreg] = row.src_vreg;
-                                            alias_count
+                                            has_f64_to_bits[row.dst_vreg] = true;
+                                            f64_to_bits_val[row.dst_vreg] = row.src_vreg;
+                                            false
                                         }
                                     },
                                 _ ->
-                                    match row.kind == INST_BITS_TO_FLOAT32 {
+                                    match row.kind == INST_BITS_TO_FLOAT64 {
                                         true ->
-                                            match has_f32_to_bits[row.src_vreg] {
+                                            match has_f64_to_bits[row.src_vreg] {
                                                 true -> {
-                                                    let orig: u64 = f32_to_bits_val[row.src_vreg];
-                                                    match orig < MAX_VREGS && reg_classes[orig] == reg_classes[row.dst_vreg] {
+                                                    let orig: u64 = f64_to_bits_val[row.src_vreg];
+                                                    match orig < vreg_limit && reg_classes[orig] == reg_classes[row.dst_vreg] && can_record_alias {
                                                         true -> {
-                                                            result.aliased_dst_vregs[alias_count] = row.dst_vreg;
-                                                            result.aliased_target_vregs[alias_count] = orig;
-                                                            alias_count + 1
+                                                            aliased_dst_vregs[alias_count] = row.dst_vreg;
+                                                            aliased_target_vregs[alias_count] = orig;
+                                                            true
                                                         },
                                                         _ -> {
-                                                            has_bits_to_f32[row.dst_vreg] = true;
-                                                            bits_to_f32_val[row.dst_vreg] = row.src_vreg;
-                                                            alias_count
+                                                            has_bits_to_f64[row.dst_vreg] = true;
+                                                            bits_to_f64_val[row.dst_vreg] = row.src_vreg;
+                                                            false
                                                         }
                                                     }
                                                 },
                                                 _ -> {
-                                                    has_bits_to_f32[row.dst_vreg] = true;
-                                                    bits_to_f32_val[row.dst_vreg] = row.src_vreg;
-                                                    alias_count
+                                                    has_bits_to_f64[row.dst_vreg] = true;
+                                                    bits_to_f64_val[row.dst_vreg] = row.src_vreg;
+                                                    false
                                                 }
                                             },
-                                        _ ->
-                                            match row.kind == INST_FLOAT64_TO_BITS {
-                                                true ->
-                                                    match has_bits_to_f64[row.src_vreg] {
-                                                        true -> {
-                                                            let orig: u64 = bits_to_f64_val[row.src_vreg];
-                                                            match orig < MAX_VREGS && reg_classes[orig] == reg_classes[row.dst_vreg] {
-                                                                true -> {
-                                                                    result.aliased_dst_vregs[alias_count] = row.dst_vreg;
-                                                                    result.aliased_target_vregs[alias_count] = orig;
-                                                                    alias_count + 1
-                                                                },
-                                                                _ -> {
-                                                                    has_f64_to_bits[row.dst_vreg] = true;
-                                                                    f64_to_bits_val[row.dst_vreg] = row.src_vreg;
-                                                                    alias_count
-                                                                }
-                                                            }
-                                                        },
-                                                        _ -> {
-                                                            has_f64_to_bits[row.dst_vreg] = true;
-                                                            f64_to_bits_val[row.dst_vreg] = row.src_vreg;
-                                                            alias_count
-                                                        }
-                                                    },
-                                                _ ->
-                                                    match row.kind == INST_BITS_TO_FLOAT64 {
-                                                        true ->
-                                                            match has_f64_to_bits[row.src_vreg] {
-                                                                true -> {
-                                                                    let orig: u64 = f64_to_bits_val[row.src_vreg];
-                                                                    match orig < MAX_VREGS && reg_classes[orig] == reg_classes[row.dst_vreg] {
-                                                                        true -> {
-                                                                            result.aliased_dst_vregs[alias_count] = row.dst_vreg;
-                                                                            result.aliased_target_vregs[alias_count] = orig;
-                                                                            alias_count + 1
-                                                                        },
-                                                                        _ -> {
-                                                                            has_bits_to_f64[row.dst_vreg] = true;
-                                                                            bits_to_f64_val[row.dst_vreg] = row.src_vreg;
-                                                                            alias_count
-                                                                        }
-                                                                    }
-                                                                },
-                                                                _ -> {
-                                                                    has_bits_to_f64[row.dst_vreg] = true;
-                                                                    bits_to_f64_val[row.dst_vreg] = row.src_vreg;
-                                                                    alias_count
-                                                                }
-                                                            },
-                                                        _ -> alias_count
-                                                    }
-                                            }
+                                        _ -> false
                                     }
                             }
                     }
+            }
+    }
+}
+
+machine scan_roundtrips_loop(
+    insts: @[RoundtripInstRow],
+    def_counts: @[u64],
+    reg_classes: @[u64],
+    in_settlement_block: bool,
+    inst_index: u64,
+    vreg_limit: u64,
+    has_f32_to_bits: @mutable [bool],
+    f32_to_bits_val: @mutable [u64],
+    has_bits_to_f32: @mutable [bool],
+    bits_to_f32_val: @mutable [u64],
+    has_f64_to_bits: @mutable [bool],
+    f64_to_bits_val: @mutable [u64],
+    has_bits_to_f64: @mutable [bool],
+    bits_to_f64_val: @mutable [u64],
+    aliased_dst_vregs: @mutable [u64],
+    aliased_target_vregs: @mutable [u64],
+    alias_count: u64,
+    deleted_count: u64
+) -> RoundtripSliceResult
+    requires inst_index <= insts.length
+    requires vreg_limit <= def_counts.length && vreg_limit <= reg_classes.length
+    requires vreg_limit <= has_f32_to_bits.length && vreg_limit <= f32_to_bits_val.length
+    requires vreg_limit <= has_bits_to_f32.length && vreg_limit <= bits_to_f32_val.length
+    requires vreg_limit <= has_f64_to_bits.length && vreg_limit <= f64_to_bits_val.length
+    requires vreg_limit <= has_bits_to_f64.length && vreg_limit <= bits_to_f64_val.length
+    requires alias_count <= inst_index && alias_count <= aliased_dst_vregs.length && alias_count <= aliased_target_vregs.length
+    requires deleted_count <= inst_index
+    terminates by insts.length - inst_index
+{
+    transition inst_index < insts.length {
+        true -> {
+            let row: RoundtripInstRow = insts[inst_index];
+            let valid_vregs: bool = row.src_vreg < vreg_limit && row.dst_vreg < vreg_limit;
+            let single_defs: bool = match valid_vregs {
+                true -> def_counts[row.src_vreg] == 1u64 && def_counts[row.dst_vreg] == 1u64,
+                _ -> false
+            };
+            let added_alias: bool = match valid_vregs && !row.has_fixed_or_early_clobber && single_defs {
+                false -> false,
+                true -> step_roundtrip_alias(
+                    row,
+                    reg_classes,
+                    vreg_limit,
+                    has_f32_to_bits,
+                    f32_to_bits_val,
+                    has_bits_to_f32,
+                    bits_to_f32_val,
+                    has_f64_to_bits,
+                    f64_to_bits_val,
+                    has_bits_to_f64,
+                    bits_to_f64_val,
+                    aliased_dst_vregs,
+                    aliased_target_vregs,
+                    alias_count
+                )
+            };
+            let next_alias_count: u64 = match added_alias && alias_count < aliased_dst_vregs.length && alias_count < aliased_target_vregs.length {
+                true -> alias_count + 1u64,
+                false -> alias_count
             };
             let is_dead_xfer: bool = !in_settlement_block && is_float_bit_xfer_kind(row.kind) && valid_vregs && !row.has_fixed_or_early_clobber
-                && !row.has_distinct_other_scratch && def_counts[row.dst_vreg] == 1 && !row.dst_used_after_rewrite;
+                && !row.has_distinct_other_scratch && def_counts[row.dst_vreg] == 1u64 && !row.dst_used_after_rewrite;
             let next_deleted_count: u64 = match is_dead_xfer {
-                true -> deleted_count + 1,
+                true -> deleted_count + 1u64,
                 _ -> deleted_count
             };
             scan_roundtrips_loop(
                 insts,
-                inst_count,
                 def_counts,
                 reg_classes,
                 in_settlement_block,
-                inst_index + 1,
+                inst_index + 1u64,
+                vreg_limit,
                 has_f32_to_bits,
                 f32_to_bits_val,
                 has_bits_to_f32,
@@ -739,27 +804,80 @@ machine scan_roundtrips_loop(
                 f64_to_bits_val,
                 has_bits_to_f64,
                 bits_to_f64_val,
+                aliased_dst_vregs,
+                aliased_target_vregs,
                 next_alias_count,
-                next_deleted_count,
-                result
+                next_deleted_count
             )
         },
-        _ -> {
-            result.alias_count = alias_count;
-            result.deleted_count = deleted_count;
-        }
+        _ -> RoundtripSliceResult { alias_count: alias_count, deleted_count: deleted_count }
     }
 }
 
-public machine cancel_float_bit_roundtrips_block(
-    insts: @[RoundtripInstRow; 16],
-    inst_count: u64,
-    def_counts: @[u64; 32],
-    reg_classes: @[u64; 32],
-    in_settlement_block: bool
-) -> RoundtripBlockResult
-    requires inst_count <= MAX_INSTS
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result <= a && result <= b
 {
+    match a <= b {
+        true -> a,
+        false -> b
+    }
+}
+
+public machine cancel_float_bit_roundtrips_block_into(
+    insts: @[RoundtripInstRow],
+    def_counts: @[u64],
+    reg_classes: @[u64],
+    in_settlement_block: bool,
+    has_f32_to_bits: @mutable [bool],
+    f32_to_bits_val: @mutable [u64],
+    has_bits_to_f32: @mutable [bool],
+    bits_to_f32_val: @mutable [u64],
+    has_f64_to_bits: @mutable [bool],
+    f64_to_bits_val: @mutable [u64],
+    has_bits_to_f64: @mutable [bool],
+    bits_to_f64_val: @mutable [u64],
+    aliased_dst_vregs: @mutable [u64],
+    aliased_target_vregs: @mutable [u64]
+) -> RoundtripSliceResult {
+    clear_bool_slice(has_f32_to_bits, 0u64);
+    clear_bool_slice(has_bits_to_f32, 0u64);
+    clear_bool_slice(has_f64_to_bits, 0u64);
+    clear_bool_slice(has_bits_to_f64, 0u64);
+    let lim0: u64 = min_u64(def_counts.length, reg_classes.length);
+    let lim1: u64 = min_u64(min_u64(has_f32_to_bits.length, f32_to_bits_val.length), min_u64(has_bits_to_f32.length, bits_to_f32_val.length));
+    let lim2: u64 = min_u64(min_u64(has_f64_to_bits.length, f64_to_bits_val.length), min_u64(has_bits_to_f64.length, bits_to_f64_val.length));
+    let vreg_limit: u64 = min_u64(lim0, min_u64(lim1, lim2));
+    scan_roundtrips_loop(
+        insts,
+        def_counts,
+        reg_classes,
+        in_settlement_block,
+        0u64,
+        vreg_limit,
+        has_f32_to_bits,
+        f32_to_bits_val,
+        has_bits_to_f32,
+        bits_to_f32_val,
+        has_f64_to_bits,
+        f64_to_bits_val,
+        has_bits_to_f64,
+        bits_to_f64_val,
+        aliased_dst_vregs,
+        aliased_target_vregs,
+        0u64,
+        0u64
+    )
+}
+
+public machine cancel_float_bit_roundtrips_block(
+    insts: @[RoundtripInstRow],
+    def_counts: @[u64],
+    reg_classes: @[u64],
+    in_settlement_block: bool
+) -> RoundtripBlockResult {
     mutable out: RoundtripBlockResult;
     mutable has_f32_to_bits: [bool; 32];
     mutable f32_to_bits_val: [u64; 32];
@@ -769,25 +887,24 @@ public machine cancel_float_bit_roundtrips_block(
     mutable f64_to_bits_val: [u64; 32];
     mutable has_bits_to_f64: [bool; 32];
     mutable bits_to_f64_val: [u64; 32];
-    scan_roundtrips_loop(
+    let summary: RoundtripSliceResult = cancel_float_bit_roundtrips_block_into(
         insts,
-        inst_count,
         def_counts,
         reg_classes,
         in_settlement_block,
-        0,
-        @mutable has_f32_to_bits,
-        @mutable f32_to_bits_val,
-        @mutable has_bits_to_f32,
-        @mutable bits_to_f32_val,
-        @mutable has_f64_to_bits,
-        @mutable f64_to_bits_val,
-        @mutable has_bits_to_f64,
-        @mutable bits_to_f64_val,
-        0,
-        0,
-        @mutable out
+        @mutable has_f32_to_bits[..],
+        @mutable f32_to_bits_val[..],
+        @mutable has_bits_to_f32[..],
+        @mutable bits_to_f32_val[..],
+        @mutable has_f64_to_bits[..],
+        @mutable f64_to_bits_val[..],
+        @mutable has_bits_to_f64[..],
+        @mutable bits_to_f64_val[..],
+        @mutable out.aliased_dst_vregs[..],
+        @mutable out.aliased_target_vregs[..]
     );
+    out.alias_count = summary.alias_count;
+    out.deleted_count = summary.deleted_count;
     out
 }
 
@@ -799,45 +916,40 @@ public data RoundtripRetainOutcome [copy] {
 }
 
 public machine retain_roundtrip_block_and_decrement_defs(
-    insts: @[RoundtripInstRow; 16],
-    inst_count: u64,
+    insts: @[RoundtripInstRow],
     in_settlement_block: bool,
-    def_counts: @mutable [u64; 32]
-) -> RoundtripRetainOutcome
-    requires inst_count <= MAX_INSTS
-{
+    def_counts: @mutable [u64]
+) -> RoundtripRetainOutcome {
     match in_settlement_block {
         true -> RoundtripRetainOutcome { deleted_count: 0u64, still_has_xfer: true },
-        false -> retain_step(insts, inst_count, 0u64, def_counts, 0u64, false)
+        false -> retain_step(insts, 0u64, def_counts, 0u64, false)
     }
 
     machine retain_step(
-        insts: @[RoundtripInstRow; 16],
-        inst_count: u64,
+        insts: @[RoundtripInstRow],
         inst_index: u64,
-        def_counts: @mutable [u64; 32],
+        def_counts: @mutable [u64],
         deleted_count: u64,
         still_has_xfer: bool
     ) -> RoundtripRetainOutcome
-        requires inst_count <= MAX_INSTS
-        requires inst_index <= inst_count
+        requires inst_index <= insts.length
         requires deleted_count <= inst_index
-        terminates by inst_count - inst_index
+        terminates by insts.length - inst_index
     {
-        match inst_index < inst_count {
+        match inst_index < insts.length {
             false -> RoundtripRetainOutcome { deleted_count: deleted_count, still_has_xfer: still_has_xfer },
             true -> {
                 let row: RoundtripInstRow = insts[inst_index];
                 let is_xfer: bool = is_float_bit_xfer_kind(row.kind);
-                let valid_dst: bool = row.dst_vreg < MAX_VREGS;
+                let valid_dst: bool = row.dst_vreg < def_counts.length;
                 let is_dead_xfer: bool = is_xfer && valid_dst && !row.has_fixed_or_early_clobber && !row.has_distinct_other_scratch && def_counts[row.dst_vreg] == 1u64
                     && !row.dst_used_after_rewrite;
                 match is_dead_xfer {
                     true -> {
                         def_counts[row.dst_vreg] = 0u64;
-                        retain_step(insts, inst_count, inst_index + 1u64, def_counts, deleted_count + 1u64, still_has_xfer)
+                        retain_step(insts, inst_index + 1u64, def_counts, deleted_count + 1u64, still_has_xfer)
                     },
-                    false -> retain_step(insts, inst_count, inst_index + 1u64, def_counts, deleted_count, still_has_xfer || is_xfer)
+                    false -> retain_step(insts, inst_index + 1u64, def_counts, deleted_count, still_has_xfer || is_xfer)
                 }
             }
         }
