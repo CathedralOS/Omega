@@ -1513,7 +1513,8 @@ machine term_syms_are_leaves_loop(
     ws: @AlgebraWorkspace,
     sym_start: u64,
     sym_len: u64,
-    offset: u64
+    offset: u64,
+    allow_inputs: bool
 ) -> bool
     requires offset <= sym_len
     terminates by sym_len - offset
@@ -1522,7 +1523,7 @@ machine term_syms_are_leaves_loop(
         true -> true,
         false -> {
             let pos: u64 = sym_start +% offset;
-            match pos >= ALG_MAX_TERM_SYMS {
+            match pos >= ws.term_sym_count || pos >= ALG_MAX_TERM_SYMS {
                 true -> false,
                 false -> {
                     let sym_id: u64 = ws.term_syms[pos] as u64;
@@ -1530,10 +1531,11 @@ machine term_syms_are_leaves_loop(
                         true -> false,
                         false -> {
                             let sym: AlgebraSymbol = ws.symbols[sym_id];
-                            let is_leaf: bool = sym.kind == SYM_KIND_INPUT || (sym.kind == SYM_KIND_UNARY && sym.op_kind == UNARY_OP_MASK);
+                            let is_leaf: bool = (allow_inputs && sym.kind == SYM_KIND_INPUT) || (sym.kind == SYM_KIND_UNARY && sym.op_kind == UNARY_OP_MASK
+                                && sym.amount > 0u8 && sym.amount < 64u8);
                             transition !is_leaf {
                                 true -> false,
-                                false -> term_syms_are_leaves_loop(ws, sym_start, sym_len, offset + 1u64)
+                                false -> term_syms_are_leaves_loop(ws, sym_start, sym_len, offset + 1u64, allow_inputs)
                             }
                         }
                     }
@@ -1547,7 +1549,8 @@ machine value_all_symbols_are_leaves_loop(
     ws: @AlgebraWorkspace,
     terms_start: u64,
     terms_len: u64,
-    offset: u64
+    offset: u64,
+    allow_inputs: bool
 ) -> bool
     requires offset <= terms_len
     terminates by terms_len - offset
@@ -1556,15 +1559,34 @@ machine value_all_symbols_are_leaves_loop(
         true -> true,
         false -> {
             let t_idx: u64 = terms_start +% offset;
-            match t_idx >= ALG_MAX_TERMS {
+            match t_idx >= ws.term_count || t_idx >= ALG_MAX_TERMS {
                 true -> false,
                 false -> {
                     let term: AlgebraTerm = ws.terms[t_idx];
-                    transition !term_syms_are_leaves_loop(ws, term.symbol_start as u64, term.symbol_len as u64, 0u64) {
+                    transition !term_syms_are_leaves_loop(ws, term.symbol_start as u64, term.symbol_len as u64, 0u64, allow_inputs) {
                         true -> false,
-                        false -> value_all_symbols_are_leaves_loop(ws, terms_start, terms_len, offset + 1u64)
+                        false -> value_all_symbols_are_leaves_loop(ws, terms_start, terms_len, offset + 1u64, allow_inputs)
                     }
                 }
+            }
+        }
+    }
+}
+
+// Only explicit masks and constants may justify an erased operation.
+// An entry range in the same workspace must not provide that proof.
+public machine algebra_masked_bounds(
+    ws: @mutable AlgebraWorkspace,
+    value_id: u32
+) -> Interval128 {
+    let index: u64 = value_id as u64;
+    match index >= ws.value_count || index >= ALG_MAX_VALUES {
+        true -> interval128_none(),
+        false -> {
+            let span: AlgebraValueSpan = ws.values[index];
+            match value_all_symbols_are_leaves_loop(ws, span.terms_start as u64, span.terms_len as u64, 0u64, false) {
+                true -> algebra_bounds(ws, value_id),
+                false -> interval128_none()
             }
         }
     }
@@ -1901,7 +1923,7 @@ public machine algebra_unsigned_limit(
             let span: AlgebraValueSpan = ws.values[value_index];
             let terms_start: u64 = span.terms_start as u64;
             let terms_len: u64 = span.terms_len as u64;
-            match !value_all_symbols_are_leaves_loop(ws, terms_start, terms_len, 0u64) {
+            match !value_all_symbols_are_leaves_loop(ws, terms_start, terms_len, 0u64, true) {
                 true -> 0xFFFFFFFFFFFFFFFFu64,
                 false -> {
                     mutable sym_cursor: u64 = 0u64;

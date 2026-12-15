@@ -71,8 +71,13 @@ product must stay in 0 through 127, the range common to all those signed
 and unsigned carriers. For example, a four-bit mask followed by additions
 of one and two yields intervals of 1 through 16 and 3 through 18. Both
 additions are safe. If a register type is missing or an interval falls
-outside this range, this rule gives no credit. The Omega comparator
-continues to use the universal identities above.
+outside this range, this rule gives no credit. The Omega bridge exposes
+`compare_bound_indexed_exact_facts` for this rule. Provide one original
+binding per fact, a register inventory and the algebra value for each
+register. It checks operand identities, immediate bits and the destination
+producer before using masked bounds. The other comparison entry points
+only discharge universal identities. The caller still owns the link
+between the original selected stream and those input tables.
 
 The Rust report keeps `absent = input - retained`. The `exact_disposition` line splits that count into `discharged` and `unresolved`. A commutation is a subset of retained occurrences. With `OMEGA_DAG_EVIDENCE=1`, a direct check with absent tokens also emits `DAGDISCHARGE1 <file-index> <line-number> <discharged> <unresolved>` using the same coordinates as `DAGEVIDENCE1`. Conditional and unsupported regions earn no discharge credit.
 
