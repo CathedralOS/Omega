@@ -5,6 +5,7 @@ use source-syntax/resolve_source_batch.omg as resolve;
 use {stage07_build_custody}/receiver.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/types.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 
@@ -130,17 +131,18 @@ machine names_plan(
     parameter: |machines|::StateParameterNode,
     generation: u32
 ) -> bool {
-    let index: u64 = parameter.type_reference.arena_index as u64;
+    let handle: |rel|::PageHandle = parameter.type_reference;
+    let index: u64 = (handle.arena_index as u64) -| 1;
     transition {
-        parameter.type_reference.generation != generation || index == 0 || index > table.count || index > table.nodes.length -> false,
+        handle.generation != generation || handle.arena_index == 0 || index >= table.count || index >= table.nodes.length -> false,
         _ ->
-            match table.nodes[index - 1] {
+            match table.nodes[index] {
                 |types|::TypeReferenceNode::Named { .. } -> true,
                 |types|::TypeReferenceNode::Reference { referee,.. } -> {
-                    let target: u64 = referee.arena_index as u64;
+                    let target: u64 = (referee.arena_index as u64) -| 1;
                     transition {
-                        referee.generation != generation || target == 0 || target > table.count || target > table.nodes.length -> false,
-                        _ -> table.nodes[target -1] in |types|::TypeReferenceNode::Named
+                        referee.generation != generation || referee.arena_index == 0 || target >= table.count || target >= table.nodes.length -> false,
+                        _ -> table.nodes[target] in |types|::TypeReferenceNode::Named
                     }
                 },
                 _ -> false
