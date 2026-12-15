@@ -108,7 +108,7 @@ machine active_contains_step(
 machine leaf_type_mutation(
     row: SharedMutTypeRow
 ) -> u8 {
-    transition row.shape == SM_SHAPE_OPAQUE || row.shape == SM_SHAPE_BYTE_SEQ_MUT_VIEW || row.shape == SM_SHAPE_REF_OTHER {
+    transition row.shape == SM_SHAPE_OPAQUE || row.shape == SM_SHAPE_BYTE_SEQ_MUT_VIEW || row.shape == SM_SHAPE_REF_OTHER || row.shape > SM_SHAPE_COMPOSITE {
         true -> MUT_UNBOUNDED,
         false -> {
             transition row.shape == SM_SHAPE_PRIMITIVE_SCALAR || row.shape == SM_SHAPE_BYTE_SEQ_SHARED {
@@ -168,7 +168,7 @@ machine push_composite_frame(
                     PushFrameOutcome { ok: true, edges: 1u64 }
                 },
                 false -> {
-                    transition row.fields_start <= fields_len_cap {
+                    transition row.shape == SM_SHAPE_COMPOSITE && row.fields_start <= fields_len_cap {
                         false -> PushFrameOutcome { ok: false, edges: 0u64 },
                         true -> {
                             transition row.fields_len <= fields_len_cap - row.fields_start {
@@ -241,8 +241,7 @@ machine mut_dfs_step(
                                     done_flag[top.type_pos] = true;
                                     done_val[top.type_pos] = MUT_UNBOUNDED;
                                 },
-                                false -> {
-                                }
+                                false -> {}
                             };
                             mut_dfs_step(types, types_len, fields, frames, top_idx, done_flag, done_val, 1u64, MUT_UNBOUNDED, rem_edges, rem_unpushed)
                         },
@@ -405,8 +404,7 @@ machine mut_dfs_step(
                                             done_flag[top.type_pos] = true;
                                             done_val[top.type_pos] = res;
                                         },
-                                        false -> {
-                                        }
+                                        false -> {}
                                     };
                                     mut_dfs_step(types, types_len, fields, frames, top_idx, done_flag, done_val, 1u64, res, rem_edges, rem_unpushed)
                                 },
@@ -474,7 +472,7 @@ machine mut_dfs_step(
                                                                         rem_unpushed
                                                                     ),
                                                                 false -> {
-                                                                    transition f.kind == SM_FIELD_BYTE_MUT_VIEW {
+                                                                    transition f.kind == SM_FIELD_BYTE_MUT_VIEW || f.kind != SM_FIELD_STRUCTURAL {
                                                                         true ->
                                                                             mut_dfs_step(
                                                                                 types,
@@ -704,9 +702,9 @@ public machine shared_mutation_for_field(
             transition field.kind == SM_FIELD_ATOMIC {
                 true -> MUT_INLINE,
                 false -> {
-                    transition field.kind == SM_FIELD_BYTE_MUT_VIEW {
-                        true -> MUT_UNBOUNDED,
-                        false -> shared_mutation_for_type(types, types_len, fields, field.structural_type_id)
+                    transition field.kind == SM_FIELD_STRUCTURAL {
+                        true -> shared_mutation_for_type(types, types_len, fields, field.structural_type_id),
+                        false -> MUT_UNBOUNDED
                     }
                 }
             }

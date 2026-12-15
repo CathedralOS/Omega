@@ -335,6 +335,47 @@ machine eval_requirements_step(
     }
 }
 
+machine row_has_duplicate_after(
+    rows: @[DecodedFieldRow],
+    target_id: u32,
+    j: u64,
+    rows_len: u64
+) -> bool
+    requires j <= rows_len
+    requires rows_len <= rows.length
+    terminates by rows_len - j
+{
+    transition j == rows_len {
+        true -> false,
+        false -> {
+            transition rows[j].field_id == target_id {
+                true -> true,
+                false -> row_has_duplicate_after(rows, target_id, j + 1u64, rows_len)
+            }
+        }
+    }
+}
+
+machine has_duplicate_field_id(
+    rows: @[DecodedFieldRow],
+    i: u64,
+    rows_len: u64
+) -> bool
+    requires i <= rows_len
+    requires rows_len <= rows.length
+    terminates by rows_len - i
+{
+    transition i == rows_len {
+        true -> false,
+        false -> {
+            transition row_has_duplicate_after(rows, rows[i].field_id, i + 1u64, rows_len) {
+                true -> true,
+                false -> has_duplicate_field_id(rows, i + 1u64, rows_len)
+            }
+        }
+    }
+}
+
 // Mirrors `check_decoded_record_requirements`.
 public machine check_decoded_record_requirements(
     reqs: @[DecodedRequirementRow],
@@ -351,9 +392,14 @@ public machine check_decoded_record_requirements(
             transition rows_len <= 1u64 {
                 true -> eval_requirements_step(reqs, 0u64, reqs_len, rows, rows_len),
                 false -> {
-                    transition sort_unique_fields_heapsort(rows, rows_len) {
-                        false -> DECODED_UNSUPPORTED,
-                        true -> eval_requirements_step(reqs, 0u64, reqs_len, rows, rows_len)
+                    transition has_duplicate_field_id(rows, 0u64, rows_len) {
+                        true -> DECODED_UNSUPPORTED,
+                        false -> {
+                            transition sort_unique_fields_heapsort(rows, rows_len) {
+                                false -> DECODED_UNSUPPORTED,
+                                true -> eval_requirements_step(reqs, 0u64, reqs_len, rows, rows_len)
+                            }
+                        }
                     }
                 }
             }

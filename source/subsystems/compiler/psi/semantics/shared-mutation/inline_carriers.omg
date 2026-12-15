@@ -89,7 +89,8 @@ machine scalar_entails(
             transition !carrier.has_scalar_restriction {
                 true -> true,
                 false -> {
-                    field.has_bounds && field.bound_min >= carrier.restriction_min && field.bound_max <= carrier.restriction_max
+                    field.has_bounds && field.bound_min <= field.bound_max && carrier.restriction_min <= carrier.restriction_max && field.bound_min >= carrier.restriction_min
+                        && field.bound_max <= carrier.restriction_max
                 }
             }
         }

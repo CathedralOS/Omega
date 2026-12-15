@@ -370,6 +370,7 @@ machine enter_type(
             transition {
                 (walk.complete & bit) != 0u64 -> StorageStepResult::Resume,
                 (walk.entered & bit) != 0u64 || depth >= MAX_TYPES -> StorageStepResult::Failed { status: EXTENT_ERR_CYCLE },
+                row.shape > FSHAPE_SUM_OR_MIXED -> StorageStepResult::Failed { status: EXTENT_ERR_MISSING },
                 callbacks && row.shape != FSHAPE_RECORD -> StorageStepResult::Resume,
                 callbacks && row.has_private_callbacks -> StorageStepResult::Callback,
                 _ -> {
@@ -392,19 +393,23 @@ machine enter_type(
                             }
                         },
                         row.shape == FSHAPE_FIXED_ARRAY -> {
-                            match row.has_app_extent {
-                                true -> {
-                                    walk.applications = walk.applications | bit_u64(row.app_bit);
-                                },
-                                false -> {}
-                            };
-                            StorageStepResult::Enter { identity: row.array_element }
+                            transition row.has_app_extent && row.app_bit >= 64u64 {
+                                true -> StorageStepResult::Failed { status: EXTENT_ERR_MISSING },
+                                false -> {
+                                    match row.has_app_extent {
+                                        true -> {
+                                            walk.applications = walk.applications | bit_u64(row.app_bit);
+                                        },
+                                        false -> {}
+                                    };
+                                    StorageStepResult::Enter { identity: row.array_element }
+                                }
+                            }
                         },
                         row.shape == FSHAPE_TYPE_PARAM -> StorageStepResult::Failed { status: EXTENT_ERR_TYPE_PARAM },
                         row.shape == FSHAPE_OPAQUE -> StorageStepResult::Failed { status: EXTENT_ERR_OPAQUE },
                         row.shape == FSHAPE_SUM_OR_MIXED -> StorageStepResult::Failed { status: EXTENT_ERR_CASE_DATA },
-                        row.shape == FSHAPE_LEAF -> StorageStepResult::Resume,
-                        _ -> StorageStepResult::Failed { status: EXTENT_ERR_MISSING }
+                        _ -> StorageStepResult::Resume
                     }
                 }
             }

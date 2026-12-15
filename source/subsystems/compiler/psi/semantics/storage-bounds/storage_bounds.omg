@@ -95,7 +95,7 @@ public machine branch_mutually_exclusive(
     a: ActivationClaimBranchSpan,
     b: ActivationClaimBranchSpan
 ) -> bool {
-    !branch_covers(pool, a, b) && !branch_covers(pool, b, a)
+    branch_span_valid(pool.length, a) && branch_span_valid(pool.length, b) && !branch_covers(pool, a, b) && !branch_covers(pool, b, a)
 }
 
 public machine aligned_claim_bound(
@@ -140,29 +140,80 @@ public machine compose_claim_bounds(
     match aligned_scratch.length < rows.length {
         true -> BoundResult { status: BOUND_ERR_SCRATCH_TOO_SMALL, value: 0u64 },
         _ -> {
-            let prep: PreparedClaims = prepare_aligned(pool, rows, aligned_scratch, 0u64, 0u64, false, 0u64, 0u64);
-            match prep.status != BOUND_OK {
-                true -> BoundResult { status: prep.status, value: 0u64 },
-                _ ->
-                    match prep.trunk_overflow {
-                        true -> BoundResult { status: BOUND_ERR_COMPOSITION_OVERFLOW, value: 0u64 },
+            let pre_status: u8 = precheck_rows(pool, rows, 0u64, 0u64, false);
+            match pre_status != BOUND_OK {
+                true -> BoundResult { status: pre_status, value: 0u64 },
+                _ -> {
+                    let prep: PreparedClaims = prepare_aligned(pool, rows, aligned_scratch, 0u64, 0u64, false, 0u64, 0u64);
+                    match prep.status != BOUND_OK {
+                        true -> BoundResult { status: prep.status, value: 0u64 },
                         _ ->
-                            match prep.non_trunk_count == 0u64 {
-                                true -> BoundResult { status: BOUND_OK, value: prep.trunk_sum },
+                            match prep.trunk_overflow {
+                                true -> BoundResult { status: BOUND_ERR_COMPOSITION_OVERFLOW, value: 0u64 },
                                 _ ->
-                                    match prep.non_trunk_count == 1u64 && prep.last_non_trunk_idx < rows.length {
-                                        true -> {
-                                            let only: u64 = aligned_scratch[prep.last_non_trunk_idx];
-                                            match only > U64_MAX - prep.trunk_sum {
-                                                true -> BoundResult { status: BOUND_ERR_COMPOSITION_OVERFLOW, value: 0u64 },
-                                                _ -> BoundResult { status: BOUND_OK, value: prep.trunk_sum + only }
+                                    match prep.non_trunk_count == 0u64 {
+                                        true -> BoundResult { status: BOUND_OK, value: prep.trunk_sum },
+                                        _ ->
+                                            match prep.non_trunk_count == 1u64 && prep.last_non_trunk_idx < rows.length {
+                                                true -> {
+                                                    let only: u64 = aligned_scratch[prep.last_non_trunk_idx];
+                                                    match only > U64_MAX - prep.trunk_sum {
+                                                        true -> BoundResult { status: BOUND_ERR_COMPOSITION_OVERFLOW, value: 0u64 },
+                                                        _ -> BoundResult { status: BOUND_OK, value: prep.trunk_sum + only }
+                                                    }
+                                                },
+                                                _ -> outer_loop(pool, rows, aligned_scratch, 0u64, prep.trunk_sum, prep.trunk_sum)
                                             }
-                                        },
-                                        _ -> outer_loop(pool, rows, aligned_scratch, 0u64, prep.trunk_sum, prep.trunk_sum)
                                     }
                             }
                     }
+                }
             }
+        }
+    }
+
+    // Validate all rows without mutating caller scratch, preserving row-error precedence over trunk overflow.
+    machine precheck_rows(
+        pool: @[u32],
+        rows: @[ClaimBoundRow],
+        i: u64,
+        trunk_sum: u64,
+        trunk_overflow: bool
+    ) -> u8
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            true -> {
+                let row: ClaimBoundRow = rows[i];
+                match !row.has_bound {
+                    true -> BOUND_ERR_UNBOUNDED_CLAIM,
+                    _ ->
+                        match !branch_span_valid(pool.length, row.branch) {
+                            true -> BOUND_ERR_INVALID_BRANCH_SPAN,
+                            _ -> {
+                                let al: BoundResult = aligned_claim_bound(row.bound, row.alignment);
+                                match al.status != BOUND_OK {
+                                    true -> al.status,
+                                    _ ->
+                                        match row.branch.len == 0u64 {
+                                            true ->
+                                                match trunk_overflow || al.value > U64_MAX - trunk_sum {
+                                                    true -> precheck_rows(pool, rows, i + 1u64, trunk_sum, true),
+                                                    _ -> precheck_rows(pool, rows, i + 1u64, trunk_sum + al.value, false)
+                                                },
+                                            _ -> precheck_rows(pool, rows, i + 1u64, trunk_sum, trunk_overflow)
+                                        }
+                                }
+                            }
+                        }
+                }
+            },
+            _ ->
+                match trunk_overflow {
+                    true -> BOUND_ERR_COMPOSITION_OVERFLOW,
+                    _ -> BOUND_OK
+                }
         }
     }
 
