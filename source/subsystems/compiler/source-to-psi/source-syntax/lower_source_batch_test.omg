@@ -14,6 +14,11 @@ use {symbol_table}/source_selection.omg as sources;
 use {symbol_table}/resolved_syntax_side_table.omg as side;
 use source-syntax/parse_source_batch.omg as batch;
 use source-syntax/resolve_source_batch.omg as resolve_batch;
+use source-syntax/natural_ranking.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {syntax_trees_text}/machine_declarations.omg as machines;
+use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolver;
+use {syntax_trees_to_symbol_resolved_trees}/spelled_integers.omg;
 
 public trait LowerSourceBatchTests {
     machine run()
@@ -535,6 +540,7 @@ public machine test_lower_selected_rankings()
     expect("machine scalar(n: u64) terminates by n -> Slice::Length {}", 0, true);
     expect("machine pair(xs: @[u8], ys: @[u8]) terminates by (xs, ys) -> Slice::Length {}", 0, true);
     expect("machine arg(xs: @[u8]) terminates by xs -> Slice::Length(2u64) {}", 0, true);
+    expect("machine walk(n: u64) terminates by n -> Nat::Descending {} machine Nat::Descending(n: u64) -> u64 { n }", 0, true);
     expect("machine bogus(n: u64) terminates by n -> Order {} machine Order(n: u64) -> u64 { n }", 0, true);
     expect("machine caller() { machine helper(n: i32) terminates by n {} }", 1, true);
 
@@ -568,6 +574,116 @@ public machine test_lower_selected_rankings()
                     true -> check(program.block_count == 0 && program.local_count == 0 && program.inst_count == 0),
                     false -> {}
                 };
+            }
+        }
+    }
+}
+
+// Exercise the Stage 02 supply contract directly so these small tests
+// need no copy of the installed math library. The batch resolver owns
+// the file authentication tests.
+public machine test_lower_explicit_descending()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    expect("machine walk(n: u8) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", true);
+    expect("machine walk(n: u64) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", true);
+    expect("machine walk(n: @u64) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", true);
+    expect("machine walk(n: i64) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", false);
+    expect("machine walk(n: address) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", false);
+    expect("machine walk(n: u128) terminates by n -> Nat::Descending {} public machine Nat::Descending(value: u64) -> u64;", false);
+
+    machine expect(
+        source: @[u8],
+        accepted: bool
+    )
+        crashes? Trap
+    {
+        mutable file: |syntax|::ParsedText;
+        mutable symbols: |side|::ResolvedSyntaxSideTable;
+        mutable typed: |types|::TypedSyntaxSideTable;
+        mutable prepared: |prep|::PreparedSyntaxSideTable;
+        mutable program: |ir|::LoweredProgram;
+        check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+        let roots: @|parser|::ParsedRootItems = @file.roots;
+        check(roots.count == 2);
+        let caller: |machines|::Machine = header(roots.items[0]);
+        let catalog: |machines|::Machine = header(roots.items[1]);
+        |resolver|::init_side_table(@mutable symbols);
+        |spelled_integers|::install(source, @roots.tables, @mutable symbols);
+        let walk: u32 = |resolver|::index_machine_declaration(
+            source,
+            @roots.tables,
+            @roots.members[..],
+            |side|::ROOT_SYMBOL,
+            caller,
+            0,
+            false,
+            @mutable symbols
+        );
+        let target: u32 = |resolver|::index_machine_declaration(
+            source,
+            @roots.tables,
+            @roots.members[..],
+            |side|::ROOT_SYMBOL,
+            catalog,
+            1,
+            false,
+            @mutable symbols
+        );
+        |natural_ranking|::check_supply(source, roots, @catalog, target, true, @mutable symbols);
+        |resolver|::resolve_machine_body(
+            source,
+            @roots.tables,
+            @roots.signatures,
+            @roots.parameters,
+            @roots.clauses,
+            @roots.members[..],
+            caller,
+            walk,
+            @mutable symbols
+        );
+        |resolver|::resolve_machine_body(
+            source,
+            @roots.tables,
+            @roots.signatures,
+            @roots.parameters,
+            @roots.clauses,
+            @roots.members[..],
+            catalog,
+            target,
+            @mutable symbols
+        );
+        check(|side|::is_ok(@symbols));
+        |type_batch|::type_resolved_file(source, roots, @symbols, @mutable typed);
+        check(|types|::is_ok(@typed));
+        |prepare|::prepare_typed_file(roots, @symbols, @typed, @mutable prepared);
+        check(|prep|::is_ok(@prepared));
+        check(prepared.specs.count == 1 && prepared.specs.template_sym[0] == walk);
+        check(|prep|::has_sym_flag_bits(@prepared, target, |prep|::SYM_FLAG_BODYLESS));
+        |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
+        match accepted {
+            true -> {
+                check(|ir|::is_ok(@program) && program.machine_count == 1);
+                check(walk > 0 && (walk as u64) <= symbols.ranking_views.length);
+                symbols.ranking_views[(walk - 1) as u64] = |side|::RankingViewSelection::Unresolved;
+                |lower|::lower_prepared_file(source, @file, @symbols, @typed, @prepared, @mutable program);
+            },
+            false -> {}
+        };
+        check(program.refusal.kind == |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR && program.refusal.related_symbol == walk);
+        check(program.machine_count == 0 && program.block_count == 0);
+    }
+
+    machine header(
+        root: |parser|::Root
+    ) -> |machines|::Machine
+        crashes? Trap
+    {
+        transition root {
+            |parser|::Root::Machine { declaration } -> declaration,
+            _ -> {
+                crash Trap;
             }
         }
     }

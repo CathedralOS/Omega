@@ -22,6 +22,7 @@
 //     implementation row selection.
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
@@ -667,6 +668,21 @@ machine validate_nested_child_binders(
     }
 }
 
+// A catalog ranking has a signature but no runtime body. Check the
+// declaration on its own page before a caller on another page uses it.
+machine closed_ranking_header(
+    declaration: @|machines|::Machine,
+    view: u32
+) -> bool {
+    let row: |catalog|::RankingViewCatalogRow = |catalog|::ranking_view_catalog_row(view);
+    row.valid && declaration.bodyless && !declaration.boundary && !declaration.spelling.found && declaration.generics.type_parameters.count == 0
+        && declaration.generics.lifetime_parameters.count == 0 && declaration.satisfies_clause.arena_index == 0 && declaration.native_callback_parameters.count == 0
+        && (declaration.parameters.count as u64) == row.subject_count && declaration.statements.count == 0 && declaration.nested_machines.count == 0
+        && declaration.clauses.count == 0 && declaration.invokes.count == 0 && declaration.service_reaches.count == 0 && declaration.suspend_modality == |semantics|::MODALITY_NEVER
+        && declaration.block_modality == |semantics|::MODALITY_NEVER && declaration.terminates_guarantee && declaration.ranking_subjects.count == 0
+        && declaration.ranking_view.count == 0 && declaration.ranking_view_arguments.count == 0 && declaration.ranking_range.arena_index == 0
+}
+
 // Registers concrete specializations for a machine and all its nested machines,
 // indexing symbol flags, canonical FNV-1a hashes, parameter arities, and
 // generic template validity via `specialization_index` and `template_copy_validation`.
@@ -706,16 +722,10 @@ public machine prepare_machine_spec(
                         false -> {}
                     };
 
-                    // Mirror canonical symbol flag recording via `{stage04_specialization_index}::set_symbol_flag`.
-                    mutable local_flag_entry: [|spec_idx|::SymbolFlagEntry; 1];
-                    let index_identity: |spec_idx|::SymbolIdentity = |spec_idx|::SymbolIdentity { arena_index: 0u32, generation: 1u32, is_valid: true };
-                    match declaration.bodyless {
-                        true -> {
-                            _ = |spec_idx|::set_symbol_flag(@mutable local_flag_entry[..], index_identity, |spec_idx|::FLAG_BODYLESS_MACHINE);
-                        },
-                        false -> {}
+                    let view: u32 = match symbol_slot < resolved.natural_ranking_view.length {
+                        true -> resolved.natural_ranking_view[symbol_slot],
+                        false -> |catalog|::RANKING_VIEW_NULL
                     };
-
                     mutable root_binders: [|copy_val|::SymbolKey; MAX_TEMPLATE_BINDERS];
                     let root_binder_count: u64 = validate_generic_parameter_binders(
                         tables,
@@ -725,9 +735,22 @@ public machine prepare_machine_spec(
                         @mutable root_binders,
                         prepared
                     );
-                    match |pside|::is_ok(prepared) {
-                        false -> {},
-                        true -> {
+                    match {
+                        !|pside|::is_ok(prepared) -> {},
+                        view != |catalog|::RANKING_VIEW_NULL -> {
+                            match resolved_kind == |rside|::KIND_MACHINE && closed_ranking_header(@declaration, view) {
+                                true -> {},
+                                false ->
+                                    |pside|::record_refusal(
+                                        prepared,
+                                        |pside|::PREP_REFUSAL_TEMPLATE_INVALID,
+                                        declaration.span.span.start,
+                                        declaration.span.span.end,
+                                        machine_sym
+                                    )
+                            };
+                        },
+                        _ -> {
                             let has_callable_params: bool = |spec_app|::machine_has_callable_parameters(declaration.generics.type_parameters.count as u64, 0u64);
                             match has_callable_params {
                                 false -> {
