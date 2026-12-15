@@ -11,12 +11,12 @@ public trait DeclaredTypesTests {
 }
 
 machine assert_true(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
-    ensures cond
+    ensures condition
 {
-    match cond {
+    match condition {
         true -> {},
         false -> {
             crash Trap;
@@ -33,73 +33,73 @@ public machine test_alias_application_and_binders()
         |declared_types|::GenericParamRole::PackageWitness,
         |declared_types|::GenericParamRole::ConstParam
     ];
-    let ok_args: [|declared_types|::TypeArgKind; 2] = [
+    let public_arguments: [|declared_types|::TypeArgKind; 2] = [
         |declared_types|::TypeArgKind::OrdinaryType,
         |declared_types|::TypeArgKind::ConstExpr
     ];
     let active: [u64; 2] = [10u64, 20u64];
 
     assert_true(
-        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @ok_args[..], 30u64, @active[..]) {
+        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @public_arguments[..], 30u64, @active[..]) {
             |declared_types|::AliasCheckOutcome::Valid -> true,
             _ -> false
         }
     );
     assert_true(
-        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @ok_args[..], 20u64, @active[..]) {
+        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @public_arguments[..], 20u64, @active[..]) {
             |declared_types|::AliasCheckOutcome::RecursiveCycle -> true,
             _ -> false
         }
     );
 
-    let bad_args: [|declared_types|::TypeArgKind; 3] = [
+    let extra_type_arguments: [|declared_types|::TypeArgKind; 3] = [
         |declared_types|::TypeArgKind::OrdinaryType,
         |declared_types|::TypeArgKind::OrdinaryType,
         |declared_types|::TypeArgKind::ConstExpr
     ];
     assert_true(
-        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @bad_args[..], 30u64, @active[..]) {
+        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @extra_type_arguments[..], 30u64, @active[..]) {
             |declared_types|::AliasCheckOutcome::PackageArgCountMismatch -> true,
             _ -> false
         }
     );
 
-    let open_args: [|declared_types|::TypeArgKind; 3] = [
+    let arguments_with_opening: [|declared_types|::TypeArgKind; 3] = [
         |declared_types|::TypeArgKind::OrdinaryType,
         |declared_types|::TypeArgKind::SomeOpening,
         |declared_types|::TypeArgKind::ConstExpr
     ];
     assert_true(
-        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @open_args[..], 30u64, @active[..]) {
+        match |declared_types|::validate_alias_application(1u64, 1u64, @roles[..], @arguments_with_opening[..], 30u64, @active[..]) {
             |declared_types|::AliasCheckOutcome::Valid -> true,
             _ -> false
         }
     );
     assert_true(
-        match |declared_types|::validate_alias_application(2u64, 1u64, @roles[..], @ok_args[..], 30u64, @active[..]) {
+        match |declared_types|::validate_alias_application(2u64, 1u64, @roles[..], @public_arguments[..], 30u64, @active[..]) {
             |declared_types|::AliasCheckOutcome::IncompleteTelescope -> true,
             _ -> false
         }
     );
 
-    let binders_no_val: [|declared_types|::BinderKind; 2] = [
+    let binders_without_value: [|declared_types|::BinderKind; 2] = [
         |declared_types|::BinderKind::TypeBinder,
         |declared_types|::BinderKind::ConstBinder
     ];
-    let contracts_none: [|declared_types|::ContractKind; 1] = [|declared_types|::ContractKind::Ensures];
-    assert_true(|declared_types|::admit_callable_binders(@binders_no_val[..], @contracts_none[..]));
+    let ensures_only: [|declared_types|::ContractKind; 1] = [|declared_types|::ContractKind::Ensures];
+    assert_true(|declared_types|::admit_callable_binders(@binders_without_value[..], @ensures_only[..]));
 
-    let binders_with_val: [|declared_types|::BinderKind; 2] = [
+    let binders_with_value: [|declared_types|::BinderKind; 2] = [
         |declared_types|::BinderKind::TypeBinder,
         |declared_types|::BinderKind::ValueBinder
     ];
-    assert_true(!|declared_types|::admit_callable_binders(@binders_with_val[..], @contracts_none[..]));
+    assert_true(!|declared_types|::admit_callable_binders(@binders_with_value[..], @ensures_only[..]));
 
-    let contracts_req: [|declared_types|::ContractKind; 2] = [
+    let contracts_with_requires: [|declared_types|::ContractKind; 2] = [
         |declared_types|::ContractKind::Ensures,
         |declared_types|::ContractKind::Requires
     ];
-    assert_true(|declared_types|::admit_callable_binders(@binders_with_val[..], @contracts_req[..]));
+    assert_true(|declared_types|::admit_callable_binders(@binders_with_value[..], @contracts_with_requires[..]));
 }
 
 public machine test_header_reference_marking()
@@ -293,17 +293,17 @@ public machine test_hoisted_bound_stack_and_constrained_domain_arg_precheck()
     assert_true(|bound_names|::bound_stack_contains(@stack[..], outer_count, 10u32));
 
     // Zero-alloc Constrained domain-arg precheck: policy-only and 0-arg domain skip clone.
-    let no_args: [|bound_names|::ConstraintArgRow; 2] = [
+    let without_domain_arguments: [|bound_names|::ConstraintArgRow; 2] = [
         |bound_names|::ConstraintArgRow { is_domain: false, arg_count: 0u32 },
         |bound_names|::ConstraintArgRow { is_domain: true, arg_count: 0u32 }
     ];
-    assert_true(!|bound_names|::constrained_has_domain_args(@no_args[..]));
+    assert_true(!|bound_names|::constrained_has_domain_args(@without_domain_arguments[..]));
 
-    let with_args: [|bound_names|::ConstraintArgRow; 2] = [
+    let with_domain_arguments: [|bound_names|::ConstraintArgRow; 2] = [
         |bound_names|::ConstraintArgRow { is_domain: false, arg_count: 0u32 },
         |bound_names|::ConstraintArgRow { is_domain: true, arg_count: 1u32 }
     ];
-    assert_true(|bound_names|::constrained_has_domain_args(@with_args[..]));
+    assert_true(|bound_names|::constrained_has_domain_args(@with_domain_arguments[..]));
 }
 
 public machine test_trait_const_param_promotion_plan()
