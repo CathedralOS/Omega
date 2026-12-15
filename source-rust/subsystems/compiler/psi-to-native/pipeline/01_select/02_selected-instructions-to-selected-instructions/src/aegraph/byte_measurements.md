@@ -285,10 +285,21 @@ inlining a still-published target. Paths crossing a published body count
 separately under `beyond_retained`. Neither case proves a valid removal.
 
 For x86-64, `DAG nested structure` partitions unmatched direct calls.
-A removed helper may have one call to a retained leaf and all its incoming
-sites in published bodies. When the entire set of those direct sites is
-unmatched, require a unique matching loop at each outer operation, both at
-the optimizer visit and at publication. The comparison follows ordered
+Consider a removed helper with one call to a retained target when all
+incoming sites are in published bodies and all those paths are unmatched.
+
+`DAG unreachable nested call` reports a path that sealed Psi rules out.
+The caller supplies an unsigned literal of up to 64 bits. The helper
+compares that parameter for equality with a literal of the same type.
+Require the call to be reachable before fixing the branch and unreachable
+after fixing it, including through loops and alternate predecessors.
+Check the selected actual and its literal materialization and copy to the
+formal at both the optimizer visit and publication. This establishes source
+unreachability for that invocation only. It gives no credit for the machine
+code on the taken path.
+
+For remaining paths to a retained leaf, require a unique matching loop at
+each outer operation at both snapshots. The comparison follows ordered
 successors from the retained leaf's first branch, checks the common exit
 and rejects external entries into the loop interior. It compares recorded
 opcodes, including immediate values and exact fact identities, and requires

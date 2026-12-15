@@ -6,6 +6,7 @@ use super::{Input, Site};
 #[derive(Default)]
 pub(in crate::aegraph::byte_site_replay) struct Audit(Vec<Snapshot>);
 struct Snapshot {
+    literals: Vec<LiteralCopy>,
     serial: usize,
     machine: u64,
     graph: Graph,
@@ -106,6 +107,7 @@ impl Audit {
             .collect::<Vec<_>>();
         assert_eq!(registers.len(), input.registers.len());
         self.0.push(Snapshot {
+            literals: literal_copies(input, stream),
             serial: input.serial,
             machine,
             graph: Graph {
@@ -116,6 +118,32 @@ impl Audit {
         });
     }
 
+    pub(in crate::aegraph::byte_site_replay) fn check_literal(
+        &self,
+        stage: (usize, usize),
+        machine: u64,
+        literal: &Literal,
+    ) {
+        let mut counts = [0, 0];
+        for snapshot in self
+            .0
+            .iter()
+            .filter(|row| row.machine == machine && row.serial > stage.0 && row.serial <= stage.1)
+        {
+            counts[usize::from(snapshot.serial == stage.1)] += 1;
+            assert_eq!(
+                snapshot
+                    .literals
+                    .iter()
+                    .filter(|copy| copy.agrees(literal))
+                    .count(),
+                1,
+                "missing or ambiguous selected literal copy in snapshot {}",
+                snapshot.serial
+            );
+        }
+        assert!(counts[0] > 0 && counts[1] == 1, "missing literal snapshot");
+    }
     pub(in crate::aegraph::byte_site_replay) fn check(
         &self,
         stage: (usize, usize),
@@ -335,6 +363,129 @@ impl Graph {
     }
 }
 
+pub(in crate::aegraph::byte_site_replay) struct Literal {
+    pub(in crate::aegraph::byte_site_replay) call: u64,
+    pub(in crate::aegraph::byte_site_replay) slot: usize,
+    pub(in crate::aegraph::byte_site_replay) actual: u64,
+    pub(in crate::aegraph::byte_site_replay) formal: u64,
+    pub(in crate::aegraph::byte_site_replay) scalar: String,
+    pub(in crate::aegraph::byte_site_replay) value: u128,
+    pub(in crate::aegraph::byte_site_replay) definition: u64,
+    pub(in crate::aegraph::byte_site_replay) block: u64,
+    pub(in crate::aegraph::byte_site_replay) node: usize,
+}
+
+struct LiteralCopy {
+    call: u64,
+    constant: String,
+    references: String,
+    source: String,
+    destination: String,
+}
+
+fn declaration(text: &str, register: usize, instruction: u32) -> Option<String> {
+    let fields = text.strip_prefix(&format!("{register}~0~"))?;
+    let (kind, tail) = fields.split_once(&format!(
+        "~InstructionResult{{instruction:SelectedInstructionId({instruction}),source_value:ValueId("
+    ))?;
+    let (value, tail) = tail.split_once(")}~")?;
+    let site = tail.strip_suffix("~None~")?;
+    Some(format!("{kind}~{value}~{site}"))
+}
+
+fn literal_copies(input: &Input, stream: &str) -> Vec<LiteralCopy> {
+    let declarations = stream
+        .split_once('!')
+        .unwrap()
+        .0
+        .split_terminator(';')
+        .collect::<Vec<_>>();
+    let mut copies = Vec::new();
+    let mut reached = vec![false; input.flow.outgoing().len()];
+    let mut pending = vec![input.flow.entry_block()];
+    while let Some(block) = pending.pop() {
+        if !std::mem::replace(&mut reached[block], true) {
+            pending.extend(input.flow.outgoing()[block].iter().flatten().copied());
+        }
+    }
+    for (bounds, reachable) in input.blocks.windows(2).zip(reached) {
+        if !reachable {
+            continue;
+        }
+        let (branch, body) = input.rows[bounds[0]..bounds[1]].split_last().unwrap();
+        let Some(call) = tag(branch) else {
+            continue;
+        };
+        for (offset, row) in body.iter().enumerate() {
+            let ([source], [destination]) = (row.reads.as_slice(), row.writes.as_slice()) else {
+                continue;
+            };
+            if row.kind != "CopyI64"
+                || tag(row) != Some(call)
+                || input.registers[*source].definitions != 1
+                || input.registers[*destination].definitions != 1
+            {
+                continue;
+            }
+            let Some(writer) = input.registers[*source].producer else {
+                continue;
+            };
+            if !(bounds[0]..bounds[0] + offset).contains(&writer) {
+                continue;
+            }
+            let producer = &input.rows[writer];
+            if !producer.kind.starts_with("MaterializeI64{value:Unsigned(")
+                || !producer.reads.is_empty()
+                || producer.writes != [*source]
+            {
+                continue;
+            }
+            if let (Some(source), Some(destination)) = (
+                declaration(declarations[*source], *source, producer.id),
+                declaration(declarations[*destination], *destination, row.id),
+            ) {
+                copies.push(LiteralCopy {
+                    call,
+                    constant: producer.kind.clone(),
+                    references: producer.operations.clone(),
+                    source,
+                    destination,
+                });
+            }
+        }
+    }
+    copies
+}
+
+impl LiteralCopy {
+    fn agrees(&self, literal: &Literal) -> bool {
+        let Literal {
+            call,
+            slot,
+            actual,
+            formal,
+            scalar,
+            value,
+            definition,
+            block,
+            node,
+        } = literal;
+        self.call == *call
+            && self.constant == format!("MaterializeI64{{value:Unsigned({value})}}")
+            && self
+                .references
+                .split_terminator(',')
+                .any(|id| id == definition.to_string())
+            && self
+                .references
+                .split_terminator(',')
+                .any(|id| id == format!("v{actual}"))
+            && self.source
+                == format!("{scalar}~{actual}~Some(Node{{block:BlockId({block}),node:{node}}})")
+            && self.destination == format!("{scalar}~{formal}~Some(FunctionParameter({slot}))")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,6 +499,56 @@ mod tests {
                 reads,
                 writes: vec![],
             }],
+        }
+    }
+    #[test]
+    fn scalar_literal_copy_requires_both_identities_and_the_original_definition() {
+        let expected = Literal {
+            call: 6,
+            slot: 0,
+            actual: 2,
+            formal: 1,
+            scalar: "word".into(),
+            value: 7,
+            definition: 3,
+            block: 1,
+            node: 2,
+        };
+        let record = || LiteralCopy {
+            call: 6,
+            constant: "MaterializeI64{value:Unsigned(7)}".into(),
+            references: "3,4,v2,v3,".into(),
+            source: "word~2~Some(Node{block:BlockId(1),node:2})".into(),
+            destination: "word~1~Some(FunctionParameter(0))".into(),
+        };
+        assert!(record().agrees(&expected));
+        for altered in [
+            LiteralCopy {
+                call: 7,
+                ..record()
+            },
+            LiteralCopy {
+                constant: "MaterializeI64{value:Unsigned(8)}".into(),
+                ..record()
+            },
+            LiteralCopy {
+                references: "4,v2,".into(),
+                ..record()
+            },
+            LiteralCopy {
+                references: "3,v3,".into(),
+                ..record()
+            },
+            LiteralCopy {
+                source: "word~2~Some(Node{block:BlockId(1),node:3})".into(),
+                ..record()
+            },
+            LiteralCopy {
+                destination: "word~1~Some(FunctionParameter(1))".into(),
+                ..record()
+            },
+        ] {
+            assert!(!altered.agrees(&expected));
         }
     }
     fn reference() -> Graph {

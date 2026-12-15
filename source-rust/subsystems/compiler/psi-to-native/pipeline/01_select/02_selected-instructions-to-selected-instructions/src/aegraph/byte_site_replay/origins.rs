@@ -256,10 +256,7 @@ impl Audit {
             origin: Origin { site, path },
             target,
             payload: digest.finish(),
-            arguments: (kind == "DAGCONTRACT1"
-                && (arguments.contains("locations: [Stack { ")
-                    || arguments.contains("Structural { ")))
-            .then(|| arguments.to_owned()),
+            arguments: (kind == "DAGCONTRACT1").then(|| arguments.to_owned()),
         };
         match kind {
             "DAGCONTRACT1" => self.stages.push(contract),
@@ -445,6 +442,7 @@ impl Audit {
                             &inputs,
                             &deficits,
                             &observations.expansions,
+                            &psi.decode().0,
                         );
                     }
                     let removed = original
