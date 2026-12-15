@@ -1253,14 +1253,29 @@ public machine test_atomics_element_views_and_f16_simd(
     register_entry_machine(bufs, empty_off_2, blocks_off_2, end_off_2);
     require_ok(is_malformed(run_module(bufs, end_off_2, 0u64, 0u64)));
 
-    // Negative twin 2: ElementViewRead out-of-bounds index (idx=2 on len=2) -> Malformed
-    writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
-    let empty_off_3: u64 = writer.offset;
+    require_ok(is_malformed(run_element_access(bufs, false, 2u64, scalar_u64_type(), scalar_u64_type())));
+}
+
+// Access a two-element array [10, 10]. Keep the index and length operands
+// independent so their types can vary without changing the backing or bounds.
+machine run_element_access(
+    bufs: @mutable EngineTestBufs,
+    writing: bool,
+    index: u64,
+    index_type: |places|::ScalarTypeWire,
+    length_type: |places|::ScalarTypeWire
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
-    let blocks_off_3: u64 = writer.offset;
-    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 5u32);
+    let blocks_offset: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 6u32);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 560u64, 1u64, scalar_u64_type(), 10u64, 0u64);
-    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 561u64, 2u64, scalar_u64_type(), 2u64, 0u64);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 561u64, 2u64, index_type, index, 0u64);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 565u64, 3u64, length_type, 2u64, 0u64);
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 562u64, 1u64, 31u64);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 64u8);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
@@ -1268,22 +1283,72 @@ public machine test_atomics_element_views_and_f16_simd(
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1u64);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 563u64, 2u64, 33u64);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 79u8);
+    let tag: u8 = match writing {
+        true -> 98u8,
+        false -> 79u8
+    };
+    let access: u8 = match writing {
+        true -> 3u8,
+        false -> 2u8
+    };
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], tag);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
-    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, 2u8);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, access);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 34u64);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0u8);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
-    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 564u64, 3u64, scalar_u64_type());
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 81u8);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+    match writing {
+        true -> {
+            write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 564u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 97u8);
+            write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 2u64, 3u8);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3u64);
+        },
+        false -> {
+            write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 564u64, 4u64, scalar_u64_type());
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 81u8);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2u64);
+        }
+    };
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 985u64);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 932u64);
-    let end_off_3: u64 = writer.offset;
-    require_ok(end_off_3 <= 4096u64);
-    register_entry_machine(bufs, empty_off_3, blocks_off_3, end_off_3);
-    require_ok(is_malformed(run_module(bufs, end_off_3, 0u64, 0u64)));
+    let end_offset: u64 = writer.offset;
+    require_ok(end_offset <= 4096u64);
+    register_entry_machine(bufs, empty_offset, blocks_offset, end_offset);
+    run_module(bufs, end_offset, 0u64, 0u64)
+}
+
+public machine test_element_read_requires_u64_counts(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    require_ok(is_complete_unit(run_element_access(bufs, false, 1u64, scalar_u64_type(), scalar_u64_type())));
+    require_ok(bufs.vm.scalar_vals[3u64].lo == 10u64);
+    require_ok(is_malformed(run_element_access(bufs, false, 1u64, scalar_i64_type(), scalar_u64_type())));
+    require_ok(is_malformed(run_element_access(bufs, false, 1u64, scalar_u64_type(), scalar_u32_type())));
+}
+
+public machine test_element_write_requires_u64_counts(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    require_ok(is_complete_unit(run_element_access(bufs, true, 1u64, scalar_u64_type(), scalar_u64_type())));
+    let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 1u64);
+    let changed: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, bufs.vm.place_bindings[0u64].root_id, path);
+    require_ok(changed.found && changed.val.lo == 2u64);
+    require_ok(is_malformed(run_element_access(bufs, true, 1u64, scalar_u32_type(), scalar_u64_type())));
+    let unchanged: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, bufs.vm.place_bindings[0u64].root_id, path);
+    require_ok(unchanged.found && unchanged.val.lo == 10u64);
+    require_ok(is_malformed(run_element_access(bufs, true, 1u64, scalar_u64_type(), scalar_i64_type())));
 }
