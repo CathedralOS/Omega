@@ -272,6 +272,9 @@ fn build_recursive_factorial_module() -> TerminalModule {
 
 #[test]
 fn driver_produce_branches_to_wasm_and_runs_in_wasmtime() {
+    use native_compiler::test_support::{NativePipelineUnit, native_pipeline_invocations};
+
+    let first = native_pipeline_invocations().len();
     let module = build_recursive_factorial_module();
     let record = terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
 
@@ -321,6 +324,15 @@ fn driver_produce_branches_to_wasm_and_runs_in_wasmtime() {
         .expect("prepare_saved_program for wasm32_freestanding")
         .emit(&[], &Default::default())
         .expect("emit wasm module via driver branch");
+
+    // Stack emission must complete admission without entering register stages.
+    let invocations = native_pipeline_invocations();
+    let root = invocations[first..]
+        .iter()
+        .find(|event| event.profile == profile && event.unit == NativePipelineUnit::Application)
+        .expect("observed Wasm application");
+    assert!(root.completed);
+    assert_eq!(root.stages, [1, 0, 0, 0, 0, 0, 0]);
 
     let (requested, _) = emission.image.parts();
     let RequestedNativeArtifact::Wasm(wasm_artifact) = requested else {

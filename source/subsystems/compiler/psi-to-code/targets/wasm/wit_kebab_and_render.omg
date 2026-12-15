@@ -1,6 +1,6 @@
 // Canonical ABI WIT kebab-case identifier normalization, scalar-to-WIT kind
 // mapping, and zero-allocation `.wit` syntax rendering mirroring
-// `source-rust/subsystems/compiler/psi-to-code/wasm/src/component/wit.rs`.
+// `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/wit.rs`.
 
 use leb128.omg as leb;
 use memory_layout.omg as mlay;

@@ -169,10 +169,13 @@ fn cohort_image_rejects_entry(
 pub(crate) fn selected_physical_pipeline_failed(
     selections: &optimization_core::OptimizationSelections,
     architecture: target::Architecture,
-    error: crate::driver::compile_body::OptimizedVerifiedPhysicalPipelineError,
+    error: crate::driver::register::compile_body::OptimizedVerifiedPhysicalPipelineError,
 ) -> Vec<Diagnostic> {
     if let Some(optimization) = error.unimplemented_optimization() {
-        return crate::driver::compile_body::unimplemented_optimization(optimization, architecture);
+        return crate::driver::register::compile_body::unimplemented_optimization(
+            optimization,
+            architecture,
+        );
     }
     if selections.is_empty() {
         return realization_error("identity physical pipeline", error);

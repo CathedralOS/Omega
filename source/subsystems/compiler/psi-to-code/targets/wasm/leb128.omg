@@ -1,6 +1,6 @@
 // Canonical LEB128 integer, UTF-8 name, and section encoding/decoding for
 // WebAssembly binaries.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/wasm/src/codec/
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/codec/
 // leb128.rs` 1:1 with zero heap allocation and proved totality.
 
 public const CODEC_OK: u8 = 0u8;

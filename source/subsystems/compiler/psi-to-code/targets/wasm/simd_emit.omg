@@ -2,7 +2,7 @@
 // all `PackedInteger*` and `PackedFloat*` unary, binary, and ternary
 // operations, planar deinterleave/interleave shuffle sequences, carryless
 // multiply, per-lane variable shifts, and horizontal reductions.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/wasm/src/simd.rs`
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/simd.rs`
 // (lines 325-3155) 1:1 with zero heap allocation, zero `crashes?`, and
 // fail-closed status reporting on capacity overflow or invalid operations.
 

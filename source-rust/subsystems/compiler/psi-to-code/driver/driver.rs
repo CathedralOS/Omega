@@ -21,10 +21,9 @@ From there the two engines diverge:
     compiles foreign adapters (or refuses them when contained), and returns
     `AdmittedRuntimeProgram` without invoking native codegen.
   - `compile` / `compile_cohort` (`ExecutionEngine::Native`): verifies host
-    producer authorization, then either dispatches to `produce_wasm` (Wasm
-    targets bypass x86-64/ARM64 machine planning) or runs `image::prepare_*` +
-    `image.emit()` (Native 03–15: ABI/frame planning, instruction selection,
-    register allocation, encoding, and ELF/Mach-O/PE image emission).
+    producer authorization, then dispatches on the target operand model.
+    Stack machines structure control flow and place operands on the stack.
+    Register machines select instructions, allocate registers and emit images.
 */
 
 /*
@@ -47,7 +46,6 @@ requires `retained.authorization().authorized()` before entering Wasm or native
 emission.
 */
 
-pub(crate) mod compile_body;
 #[cfg(feature = "graph-probes")]
 mod frontier;
 #[path = "image/image.rs"]
@@ -55,9 +53,11 @@ pub(crate) mod image;
 #[path = "inputs/inputs.rs"]
 pub(crate) mod inputs;
 pub(crate) mod observations;
+pub(crate) mod register;
 pub(crate) mod request;
 #[path = "runtime/runtime.rs"]
 pub(crate) mod runtime;
+mod stack;
 mod synchronization;
 
 use self::inputs::PreparedNativeCompilation;
@@ -346,13 +346,15 @@ enum Produced {
     ),
 }
 
+type Cohort<'a, 'b> = (
+    &'a [semantic_vocabulary::MachineId],
+    &'b mut dyn FnMut(usize, FinishedNativeImage) -> Result<(), Vec<Diagnostic>>,
+);
+
 fn produce_inner(
     prepared: PreparedNativeCompilation<'_>,
     engine: ExecutionEngine,
-    cohort: Option<(
-        &[semantic_vocabulary::MachineId],
-        &mut dyn FnMut(usize, FinishedNativeImage) -> Result<(), Vec<Diagnostic>>,
-    )>,
+    cohort: Option<Cohort<'_, '_>>,
     clock: &observations::NativeTimings,
 ) -> Result<Produced, Vec<Diagnostic>> {
     let PreparedNativeCompilation {
@@ -527,177 +529,47 @@ fn produce_inner(
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ProducerAuthorizationRequired),
         ]
     })?;
-    if proposal.target_profile().is_wasm() {
-        if cohort.is_some() {
-            return Err(vec![Diagnostic::error(
-                "native cohort compilation does not support Wasm targets",
-            )]);
-        }
-        let native_target = admission.providers.target();
-        return produce_wasm(
-            artifact,
-            proposal,
-            native_target,
-            realization,
-            admission.providers.selected_provider_plans,
-            &request.image_request,
-        );
-    }
-    // Keep the canonical declarations available to the independent call
-    // verifier, including definitions eliminated before selection.
-    #[cfg(feature = "dag-bytes")]
-    if std::env::var_os("OMEGA_DAG_PSI").is_some_and(|value| value == "1") {
-        use std::fmt::Write;
-        let bytes = artifact.semantic_bytes();
-        eprintln!("DAGPSI1 {}", bytes.len());
-        for (index, chunk) in bytes.chunks(4096).enumerate() {
-            let mut hex = String::with_capacity(chunk.len() * 2);
-            for byte in chunk {
-                write!(hex, "{byte:02x}").unwrap();
+    let target = admission.providers.target();
+    match target.machine_model() {
+        target::MachineModel::Stack => {
+            if cohort.is_some() {
+                return Err(vec![Diagnostic::error(
+                    "native cohort compilation does not support Wasm targets",
+                )]);
             }
-            eprintln!("DAGPSICHUNK1 {index} {hex}");
+            let product = stack::produce(
+                artifact,
+                proposal,
+                target,
+                realization,
+                admission.providers.selected_provider_plans,
+                &request.image_request,
+            )?;
+            observation.complete();
+            Ok(product)
+        }
+        target::MachineModel::Register => {
+            let planning = image::plan_callables::NativeProgramPlanningRequest {
+                clock,
+                proposal,
+                execution: &execution,
+                scalar_applications: scalars.as_ref(),
+                admission: &admission,
+                optimization_selections: optimizations,
+                budget: request::native_optimization_budget(),
+                retain_native_stage_inputs: request.retain_native_stage_inputs,
+            };
+            register::produce(
+                artifact,
+                realization,
+                &planning,
+                request.image_request,
+                components,
+                observation,
+                cohort,
+            )
         }
     }
-    let planning = image::plan_callables::NativeProgramPlanningRequest {
-        clock,
-        proposal,
-        execution: &execution,
-        scalar_applications: scalars.as_ref(),
-        admission: &admission,
-        optimization_selections: optimizations,
-        budget: request::native_optimization_budget(),
-        retain_native_stage_inputs: request.retain_native_stage_inputs,
-    };
-    if let Some((cohort_entries, on_image)) = cohort {
-        let (mut image, hosted_entries) = image::prepare_cohort_program_image(
-            std::sync::Arc::clone(artifact),
-            realization,
-            &planning,
-            request.image_request,
-            cohort_entries,
-            &observation,
-        )?;
-        observation.enter(NativePipelineStage::ImageEmission);
-        image.components = components.products;
-        let emit_start = std::env::var_os("OMEGA_TEST_TIMINGS").map(|_| std::time::Instant::now());
-        let entry_count = hosted_entries.len();
-        let (terminal, runtime) = image.emit_cohort(hosted_entries, on_image)?;
-        if let Some(started) = emit_start {
-            eprintln!(
-                "OMEGA_TEST_TIMINGS cohort_emit_images count={} elapsed={:.3}s",
-                entry_count,
-                started.elapsed().as_secs_f64()
-            );
-        }
-        observation.complete();
-        return Ok(Produced::Cohort(terminal, runtime));
-    }
-    let (mut image, stage_inputs) = image::prepare_program_image(
-        std::sync::Arc::clone(artifact),
-        realization,
-        &planning,
-        request.image_request,
-        &observation,
-    )?;
-    observation.enter(NativePipelineStage::ImageEmission);
-    image.components = components.products;
-    let stage_inputs = stage_inputs
-        .with_components(components.originals)
-        .map_err(|why| vec![why])?;
-    let object_count = (1 + image.components.len()) as u64;
-    let image = clock.measure_counted(
-        StageMeta::new("Native 15", "Objects", "ExecutableImage"),
-        || image.emit(),
-        |result| match result {
-            Ok(emitted) => BoundaryCounts::new(
-                object_count,
-                "objects",
-                emitted.emitted_byte_count(),
-                "emitted_bytes",
-            ),
-            Err(_) => BoundaryCounts::input(object_count, "objects"),
-        },
-    )?;
-    observation.complete();
-    Ok(Produced::Image(image, stage_inputs))
-}
-
-fn produce_wasm(
-    artifact: &std::sync::Arc<terminal_codec::CanonicalTerminalArtifact>,
-    proposal: &TerminalNativeRealizationProposal,
-    native_target: target::NativeTarget,
-    realization: AdmittedRealization<'_>,
-    selected_provider_plans: &build_providers::selections::SelectedProviderPlanFacts,
-    image_request: &target::ExecutableImageEmissionRequest,
-) -> Result<Produced, Vec<Diagnostic>> {
-    let target_profile = proposal.target_profile();
-    let entry_machine = realization
-        .entry_settlement
-        .as_ref()
-        .and_then(|s| s.physical_entry_machine());
-    let plan = realization.admitted.input.plan();
-    let module = realization.admitted.input.module();
-
-    let product_name_owned = match image_request {
-        target::ExecutableImageEmissionRequest::ForeignSharedLibrary(shared) => Some(
-            shared
-                .file_name
-                .strip_suffix(".wasm")
-                .unwrap_or(&shared.file_name),
-        ),
-        _ => proposal.application().name.as_deref(),
-    };
-    let emitted = crate::wasm::emit_wasm_module(crate::wasm::WasmEmitRequest {
-        plan,
-        module,
-        target_profile,
-        native_target,
-        providers: &realization.admitted.providers,
-        entry_machine,
-        image_request,
-        emit_name_section: true,
-        product_name: product_name_owned,
-    })?;
-
-    let runtime_provisions = realization.runtime_provisions.map(|provisions| {
-        native_artifact::TerminalRuntimeProvisions::from_plan(
-            provisions
-                .map_adapters(runtime::foreign_adapters::compile)
-                .map_adapters(native_artifact::emit_runtime_adapter),
-        )
-    });
-    let image_providers = native_artifact::NativeImageProviders::from_admission(
-        realization.admitted.providers,
-        selected_provider_plans,
-    )?;
-    let shared_file_name = match image_request {
-        target::ExecutableImageEmissionRequest::ForeignSharedLibrary(shared) => {
-            Some(shared.file_name.as_str())
-        }
-        _ => None,
-    };
-    let file_name = wasm_output_file_name(shared_file_name, proposal.application().name.as_deref());
-
-    let wasm_artifact =
-        native_artifact::WasmNativeArtifact::from_emitted(native_artifact::WasmArtifactInput {
-            psi: std::sync::Arc::clone(artifact),
-            target_profile,
-            target: native_target,
-            file_name,
-            wasm_bytes: emitted.wasm_bytes,
-            wit_text: emitted.wit_text,
-            exported_symbols: emitted.exported_symbols,
-            is_memory64: emitted.is_memory64,
-            providers: image_providers,
-        })
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
-
-    let retained_inputs =
-        RetainedStageInputs::from_bodies(None, Vec::new()).map_err(|d| vec![d])?;
-    Ok(Produced::Image(
-        native_artifact::FinishedNativeImage::from_wasm(wasm_artifact, runtime_provisions),
-        retained_inputs,
-    ))
 }
 
 pub(crate) struct AdmittedRealization<'request> {
@@ -799,33 +671,9 @@ fn contained_forbids_components(
     is_contained && (export_count > 0 || supplier_count > 0)
 }
 
-fn wasm_output_file_name(shared_file_name: Option<&str>, application_name: Option<&str>) -> String {
-    let base = shared_file_name.or(application_name).unwrap_or("program");
-    if base.ends_with(".wasm") {
-        base.to_owned()
-    } else {
-        format!("{base}.wasm")
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{contained_forbids_components, wasm_output_file_name};
-
-    #[test]
-    fn wasm_output_file_name_normalizes_extension_and_fallback() {
-        assert_eq!(
-            wasm_output_file_name(Some("libfoo.wasm"), Some("ignored")),
-            "libfoo.wasm"
-        );
-        assert_eq!(
-            wasm_output_file_name(Some("libfoo"), Some("ignored")),
-            "libfoo.wasm"
-        );
-        assert_eq!(wasm_output_file_name(None, Some("app.wasm")), "app.wasm");
-        assert_eq!(wasm_output_file_name(None, Some("app")), "app.wasm");
-        assert_eq!(wasm_output_file_name(None, None), "program.wasm");
-    }
+    use super::contained_forbids_components;
 
     #[test]
     fn contained_mode_forbids_any_component_export_or_supplier() {

@@ -3,7 +3,7 @@
 // `data.drop`, shared linear memory CAS init-once body) and M3 `memory64`
 // (`wasm64` address value type, checked `u64 -> i32` narrowing traps, and
 // `$__heap_cursor`-synchronized `memory.grow 0`).
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/wasm/src/{atomics.rs,
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/{atomics.rs,
 // memory64.rs}` 1:1 with zero heap allocation and proved totality.
 
 public const GLOBAL_STACK_POINTER: u32 = 0u32;

@@ -3,8 +3,8 @@ psi-to-code/targets/wasm/id_table_and_imports_exports/id_table_and_imports_expor
 1:1 Omega port of flat sorted ID tables (`FlatIdMap`, `FlatSet`), Wasm type
 interning, explicit Wasm import deduplication & `proc_exit` lookup, and boundary
 signature lowering from:
-- `source-rust/subsystems/compiler/psi-to-code/wasm/src/id_table.rs`
-- `source-rust/subsystems/compiler/psi-to-code/wasm/src/lower/imports_exports.rs`
+- `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/id_table.rs`
+- `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/lower/imports_exports.rs`
 
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */

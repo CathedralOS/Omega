@@ -2,7 +2,7 @@
 // table/global types, constant expressions, instruction encoder, zero-allocation
 // local run-length compression, section encoders, name custom section, and
 // direct zero-copy custom section framing).
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/wasm/src/codec/module.rs`
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/codec/module.rs`
 // 1:1 with zero heap allocation and proved totality.
 
 use atomics_and_memory64.omg as am;

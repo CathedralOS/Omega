@@ -27,7 +27,7 @@ mod layout_replay;
 mod scalar;
 
 fn check_missing_framed_reference(
-    physical: &crate::driver::compile_body::PreparedPhysicalBody,
+    physical: &crate::driver::register::compile_body::PreparedPhysicalBody,
     callback: function_identity::MachineFunctionIdentity,
 ) {
     let admitted = physical_program::NativeBodyFacts::retain_selected_body_facts(
@@ -54,7 +54,7 @@ fn emit_body<'execution>(
     retain_native_stage_inputs: bool,
     inspect_target: impl FnOnce(&native_body_plan::NativeBodyPlan),
 ) -> (
-    crate::driver::compile_body::BodyObject,
+    crate::driver::register::compile_body::BodyObject,
     provider_admission::AdmittedNativeProviders<'execution>,
 ) {
     emit_body_inspecting_physical(
@@ -73,9 +73,9 @@ fn emit_body_inspecting_physical<'execution>(
     retain_native_stage_inputs: bool,
     selections: &optimization_core::PostTerminalOptimizationSelections,
     inspect_target: impl FnOnce(&native_body_plan::NativeBodyPlan),
-    inspect_physical: impl FnOnce(&crate::driver::compile_body::PreparedPhysicalBody),
+    inspect_physical: impl FnOnce(&crate::driver::register::compile_body::PreparedPhysicalBody),
 ) -> (
-    crate::driver::compile_body::BodyObject,
+    crate::driver::register::compile_body::BodyObject,
     provider_admission::AdmittedNativeProviders<'execution>,
 ) {
     emit_body_with_target(
@@ -96,16 +96,16 @@ fn emit_body_with_target<'execution>(
     selections: &optimization_core::PostTerminalOptimizationSelections,
     validation_limit: u64,
     inspect_target: impl FnOnce(&target_lowering::TargetLoweringOutput),
-    inspect_physical: impl FnOnce(&crate::driver::compile_body::PreparedPhysicalBody),
+    inspect_physical: impl FnOnce(&crate::driver::register::compile_body::PreparedPhysicalBody),
 ) -> (
-    crate::driver::compile_body::BodyObject,
+    crate::driver::register::compile_body::BodyObject,
     provider_admission::AdmittedNativeProviders<'execution>,
 ) {
     let observation = crate::driver::observations::NativePipelineObservation::new(
         profile,
         crate::driver::observations::NativePipelineUnit::Application,
     );
-    let mut target = crate::driver::compile_body::plan_native_body(
+    let mut target = crate::driver::register::compile_body::plan_native_body(
         admitted.input,
         target_lowering::OptimizedTargetLoweringRequest {
             target: profile.native_target(),
@@ -125,10 +125,10 @@ fn emit_body_with_target<'execution>(
         true, // This fixture independently inspects the optimized input.
     )
     .unwrap_or_else(|error| match error {
-        crate::driver::compile_body::NativeBodyPlanningError::AbstractInput(error) => {
+        crate::driver::register::compile_body::NativeBodyPlanningError::AbstractInput(error) => {
             panic!("constant abstract input: {error:?}")
         }
-        crate::driver::compile_body::NativeBodyPlanningError::Target(error) => {
+        crate::driver::register::compile_body::NativeBodyPlanningError::Target(error) => {
             panic!("constant target lowering: {error:?}")
         }
     });
@@ -136,19 +136,23 @@ fn emit_body_with_target<'execution>(
     if !retain_native_stage_inputs {
         target.release_replay();
     }
-    let physical =
-        crate::driver::compile_body::prepare_physical_body(target, None, Vec::new(), &observation)
-            .unwrap_or_else(|error| match error {
-                crate::driver::compile_body::BodyEmissionError::Physical(error) => {
-                    panic!("constant emission: {error}")
-                }
-                crate::driver::compile_body::BodyEmissionError::Installation(error) => {
-                    panic!("constant installation: {error}")
-                }
-                crate::driver::compile_body::BodyEmissionError::Object(errors) => {
-                    panic!("constant object: {errors:?}")
-                }
-            });
+    let physical = crate::driver::register::compile_body::prepare_physical_body(
+        target,
+        None,
+        Vec::new(),
+        &observation,
+    )
+    .unwrap_or_else(|error| match error {
+        crate::driver::register::compile_body::BodyEmissionError::Physical(error) => {
+            panic!("constant emission: {error}")
+        }
+        crate::driver::register::compile_body::BodyEmissionError::Installation(error) => {
+            panic!("constant installation: {error}")
+        }
+        crate::driver::register::compile_body::BodyEmissionError::Object(errors) => {
+            panic!("constant object: {errors:?}")
+        }
+    });
     inspect_physical(&physical);
     // A physical program whose machine plan differs from the one the frame
     // was planned for cannot take the installation resources.
@@ -199,11 +203,13 @@ fn emit_body_with_target<'execution>(
     ));
     let audit_frame = retain_native_stage_inputs.then(|| bound.stage.program().frame.frame.clone());
     let (original, projection) =
-        crate::driver::compile_body::encode_physical_body(bound, &observation)
+        crate::driver::register::compile_body::encode_physical_body(bound, &observation)
             .and_then(|encoded| {
                 let original = encoded.original_encoding_weak();
-                let projection =
-                    crate::driver::compile_body::publish_encoded_body(encoded, &observation)?;
+                let projection = crate::driver::register::compile_body::publish_encoded_body(
+                    encoded,
+                    &observation,
+                )?;
                 assert_eq!(
                     original.upgrade().is_some(),
                     retain_native_stage_inputs,
@@ -212,13 +218,13 @@ fn emit_body_with_target<'execution>(
                 Ok((original, projection))
             })
             .unwrap_or_else(|error| match error {
-                crate::driver::compile_body::BodyEmissionError::Physical(error) => {
+                crate::driver::register::compile_body::BodyEmissionError::Physical(error) => {
                     panic!("constant encoding: {error}")
                 }
-                crate::driver::compile_body::BodyEmissionError::Installation(error) => {
+                crate::driver::register::compile_body::BodyEmissionError::Installation(error) => {
                     panic!("constant installation: {error}")
                 }
-                crate::driver::compile_body::BodyEmissionError::Object(errors) => {
+                crate::driver::register::compile_body::BodyEmissionError::Object(errors) => {
                     panic!("constant publication: {errors:?}")
                 }
             });
@@ -1180,7 +1186,7 @@ fn check_canonical_publication(
         },
         |_| {},
     );
-    let crate::driver::compile_body::BodyObject {
+    let crate::driver::register::compile_body::BodyObject {
         projection,
         originals,
     } = projection;

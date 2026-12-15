@@ -6,7 +6,7 @@
 // canonical ABI options/lift/lower/resource intrinsics, recursive embedded CoreModule
 // validation via `validator_binary.omg`, helper core-module detection, and
 // zero-ambient-import contract enforcement.
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/wasm/src/validate/component_validator.rs`
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/validate/component_validator.rs`
 // 1:1 with zero heap allocation, zero `crashes?`, and proved totality.
 
 use component_model.omg as cm;

@@ -2,7 +2,7 @@
 // - conflict-free parallel edge-copy cycle breaker (`emit_parallel_edge_copies`)
 // - single-pass O(V + E) multi-entry SCC irreducibility detector (`is_any_scc_irreducible`)
 // - natural-loop max RPO extent discovery (`compute_natural_loop_max_pos`)
-// Mirrors `source-rust/subsystems/compiler/psi-to-code/wasm/src/cfg/
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/cfg/
 // stackifier.rs` 1:1 with zero heap allocation and proved totality.
 
 use atomics_and_memory64.omg as am;

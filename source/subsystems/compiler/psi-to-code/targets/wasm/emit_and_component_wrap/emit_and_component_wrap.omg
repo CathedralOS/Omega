@@ -2,8 +2,8 @@
 psi-to-code/targets/wasm/emit_and_component_wrap/emit_and_component_wrap.omg:
 1:1 Omega port of top-level Wasm emission orchestration & Wasm Component Model
 wrapping policies from:
-- `source-rust/subsystems/compiler/psi-to-code/wasm/src/emit.rs`
-- `source-rust/subsystems/compiler/psi-to-code/wasm/src/component/mod.rs`
+- `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/emit.rs`
+- `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/mod.rs`
 
 Covers entry wrapper synthesis policy, materialized entry parameter & `Extent`
 stack-frame layout, indirect call table sizing, component import/shim slot
