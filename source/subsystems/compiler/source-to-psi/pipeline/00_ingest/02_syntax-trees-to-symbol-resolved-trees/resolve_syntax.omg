@@ -1649,6 +1649,7 @@ machine enqueue_match_pattern(
             push_work(stack, WORK_EXPR, pattern.guard, arm_scope, resolved);
             enqueue_pattern_fields(source, tables, pattern.fields, arm_scope, stack, resolved);
             push_work(stack, WORK_EXPR, pattern.head, arm_scope, resolved);
+            push_work(stack, WORK_TYPE, pattern.application_type, arm_scope, resolved);
         }
     };
 }
