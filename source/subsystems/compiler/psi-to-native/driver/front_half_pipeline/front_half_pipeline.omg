@@ -40,13 +40,15 @@ public machine run_front_half_pipeline(
     abstract_out: @mutable |abstract_ir|::AbstractOperationProgram,
     selected_out: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> FrontHalfPipelineResult {
+    abstract_out.admitted = false;
     selected_out.admitted = false;
     selected_out.function_count = 0u64;
     selected_out.block_count = 0u64;
     selected_out.instruction_count = 0u64;
     let admit_status: u32 = |stage00_admit|::admit_native_inputs_to_abstract_operations(input, abstract_out);
     match admit_status != |abstract_ir|::ADMIT_OK {
-        true ->
+        true -> {
+            abstract_out.admitted = false;
             FrontHalfPipelineResult {
                 admitted: false,
                 failed_stage: FRONT_HALF_STAGE_ADMIT,
@@ -63,11 +65,13 @@ public machine run_front_half_pipeline(
                 slp_lane_matches: 0u64,
                 published_flag_units: 0u64,
                 body_facts_digest: 0u64
-            },
+            }
+        },
         false -> {
             let select_status: u32 = |stage01_select|::select_abstract_operations(abstract_out, selected_out);
             match select_status != |selected_ir|::SELECT_OK {
-                true ->
+                true -> {
+                    selected_out.admitted = false;
                     FrontHalfPipelineResult {
                         admitted: false,
                         failed_stage: FRONT_HALF_STAGE_SELECT,
@@ -84,11 +88,13 @@ public machine run_front_half_pipeline(
                         slp_lane_matches: 0u64,
                         published_flag_units: 0u64,
                         body_facts_digest: 0u64
-                    },
+                    }
+                },
                 false -> {
                     let rewrite_status: u32 = |stage02_rewrite|::rewrite_selected_instructions(selected_out);
                     match rewrite_status != |selected_ir|::REWRITE_OK {
-                        true ->
+                        true -> {
+                            selected_out.admitted = false;
                             FrontHalfPipelineResult {
                                 admitted: false,
                                 failed_stage: FRONT_HALF_STAGE_REWRITE,
@@ -105,7 +111,8 @@ public machine run_front_half_pipeline(
                                 slp_lane_matches: selected_out.slp_lane_matches,
                                 published_flag_units: selected_out.published_flag_units,
                                 body_facts_digest: selected_out.body_facts_digest
-                            },
+                            }
+                        },
                         false ->
                             FrontHalfPipelineResult {
                                 admitted: true,
