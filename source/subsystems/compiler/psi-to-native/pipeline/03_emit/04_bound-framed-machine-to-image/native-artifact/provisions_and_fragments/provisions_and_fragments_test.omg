@@ -113,6 +113,24 @@ public machine test_fragment_publication_and_settlement_framing()
     mutable uefi_bad: |paf|::EmittedReceiverSpec = uefi_ok;
     uefi_bad.physical_stack_matches = false;
     require_true(|paf|::validate_emitted_receiver_binding(uefi_bad) == |paf|::ERR_RECEIVER_BINDING);
+    let hosted_bad_profile: |paf|::EmittedReceiverSpec = |paf|::EmittedReceiverSpec {
+        has_admitted_settlement: true,
+        owner_profile: 2u8,
+        has_hosted_binding: true,
+        has_physical_binding: false,
+        physical_semantic_entry_matches: false,
+        physical_contract_matches: false,
+        physical_plan_matches: false,
+        physical_stack_matches: false,
+        physical_machine_matches_object: false,
+        hosted_source_matches: true,
+        hosted_contract_matches: true
+    };
+    require_true(|paf|::validate_emitted_receiver_binding(hosted_bad_profile) == |paf|::ERR_RECEIVER_BINDING);
+    mutable hosted_with_phys: |paf|::EmittedReceiverSpec = hosted_bad_profile;
+    hosted_with_phys.owner_profile = |paf|::PROFILE_HOSTED;
+    hosted_with_phys.has_physical_binding = true;
+    require_true(|paf|::validate_emitted_receiver_binding(hosted_with_phys) == |paf|::ERR_RECEIVER_BINDING);
 
     // Streaming foreign call custody replay preserves span-error precedence over mismatch.
     let empty_plan: |paf|::ForeignCallPlanRow = |paf|::ForeignCallPlanRow { span_valid: true, placed_fingerprint: 0u64 };
@@ -233,6 +251,10 @@ public machine test_runtime_provisions_and_component_imports()
     require_true(|paf|::record_component_publications(false, @receipts, 1u64, @components, 1u64) == |paf|::ERR_OK);
     // Double-recording is rejected.
     require_true(|paf|::record_component_publications(true, @receipts, 1u64, @components, 1u64) == |paf|::ERR_COMPONENT_ROSTER_MISMATCH);
+    // Mismatched receiver_psi between receipt and component is rejected.
+    mutable bad_rcpts: [|paf|::ComponentReceiptRow; 16] = receipts;
+    bad_rcpts[0u64].product.receiver_psi = 99u64;
+    require_true(|paf|::record_component_publications(false, @bad_rcpts, 1u64, @components, 1u64) == |paf|::ERR_COMPONENT_ROSTER_MISMATCH);
 
     // Component imports & foreign calls match uniquely.
     let imports: [u64; 16] = [
@@ -295,7 +317,8 @@ public machine test_runtime_provisions_and_component_imports()
     // Missing host settlement fails call check.
     require_true(|paf|::validate_component_imports(10u64, @imports, 1u64, @calls, 1u64, @host, 0u64, @components, 1u64) == |paf|::ERR_COMPONENT_CALL_UNSETTLED);
 
-    // Process input directory adjacency check.
+    // Process input directory adjacency check and zero-component stray receipt rejection.
     require_true(|paf|::validate_component_process_inputs(1u64, @receipts, 1u64, 77u64) == |paf|::ERR_OK);
     require_true(|paf|::validate_component_process_inputs(1u64, @receipts, 1u64, 88u64) == |paf|::ERR_PROCESS_ADJACENCY);
+    require_true(|paf|::validate_component_process_inputs(0u64, @receipts, 1u64, 77u64) == |paf|::ERR_COMPONENT_ROSTER_MISMATCH);
 }
