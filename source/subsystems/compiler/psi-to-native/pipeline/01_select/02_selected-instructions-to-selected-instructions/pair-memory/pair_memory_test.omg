@@ -801,3 +801,196 @@ public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fai
     }
 }
 
+public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
+    bufs: @mutable TestBufs
+)
+    satisfies PairMemoryTests::run
+    crashes? Trap
+{
+    // 1. Unknown pair kinds and unknown instruction kinds fail closed.
+    require_true(|pm|::pair_kind_stride(0u8) == 0u32 && |pm|::pair_kind_stride(99u8) == 0u32);
+    require_true(|pm|::pair_kind_pair_width(99u8) == 0u32);
+    require_true(|pm|::pair_kind_max_offset(99u8) == 0u32);
+    require_true(|pm|::paired_inst_kind(99u8) == |pm|::IK_OTHER);
+    require_true(|pm|::inst_may_write_memory(99u8) && |pm|::inst_is_barrier_or_trap(99u8));
+
+    // 2. inst_writes_vreg detects writes to op2 (rt2) on paired loads.
+    let paired_ld: |pm|::InstRec = |pm|::InstRec {
+        id: 1u32,
+        kind: |pm|::IK_LOAD64_PAIR,
+        op0: 10u32,
+        op1: 11u32,
+        op2: 12u32,
+        op_count: 3u8,
+        op0_reads: 1u8,
+        op0_writes: 0u8,
+        op1_reads: 0u8,
+        op1_writes: 1u8,
+        byte_offset: 0u32,
+        access_width: 16u32,
+        slot_kind: |pm|::SLOT_NONE,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    require_true(|pm|::inst_writes_vreg(paired_ld, 11u32));
+    require_true(|pm|::inst_writes_vreg(paired_ld, 12u32));
+    require_true(!|pm|::inst_writes_vreg(paired_ld, 10u32));
+
+    // 3. Outgoing slot pointer flowing into multi_def vreg or read in op2 marks the outgoing slot escaped.
+    _ = clear_bufs(bufs);
+    bufs.multi_def[2u64] = 1u8;
+    bufs.insts[0u64] = |pm|::InstRec {
+        id: 1u32,
+        kind: |pm|::IK_FRAME_ADDRESS,
+        op0: 1u32,
+        op1: |pm|::NONE_U32,
+        op2: |pm|::NONE_U32,
+        op_count: 1u8,
+        op0_reads: 0u8,
+        op0_writes: 1u8,
+        op1_reads: 0u8,
+        op1_writes: 0u8,
+        byte_offset: 0u32,
+        access_width: 0u32,
+        slot_kind: |pm|::SLOT_OUTGOING,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    bufs.insts[1u64] = |pm|::InstRec {
+        id: 2u32,
+        kind: |pm|::IK_COPY_I64,
+        op0: 1u32,
+        op1: 2u32,
+        op2: |pm|::NONE_U32,
+        op_count: 2u8,
+        op0_reads: 1u8,
+        op0_writes: 0u8,
+        op1_reads: 0u8,
+        op1_writes: 1u8,
+        byte_offset: 0u32,
+        access_width: 0u32,
+        slot_kind: |pm|::SLOT_NONE,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    // Slot 1 escapes via op2 of a paired store at inst index 3.
+    bufs.insts[2u64] = |pm|::InstRec {
+        id: 3u32,
+        kind: |pm|::IK_FRAME_ADDRESS,
+        op0: 3u32,
+        op1: |pm|::NONE_U32,
+        op2: |pm|::NONE_U32,
+        op_count: 1u8,
+        op0_reads: 0u8,
+        op0_writes: 1u8,
+        op1_reads: 0u8,
+        op1_writes: 0u8,
+        byte_offset: 0u32,
+        access_width: 0u32,
+        slot_kind: |pm|::SLOT_OUTGOING,
+        slot_id: 1u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    bufs.insts[3u64] = |pm|::InstRec {
+        id: 4u32,
+        kind: |pm|::IK_STORE64_PAIR,
+        op0: 9u32,
+        op1: 8u32,
+        op2: 3u32,
+        op_count: 3u8,
+        op0_reads: 1u8,
+        op0_writes: 0u8,
+        op1_reads: 1u8,
+        op1_writes: 0u8,
+        byte_offset: 0u32,
+        access_width: 16u32,
+        slot_kind: |pm|::SLOT_NONE,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    _ = |pp|::build_block_disjoint_info(
+        @bufs.insts[..],
+        4u64,
+        @bufs.non_escaping_locals[..],
+        @bufs.multi_def[..],
+        @bufs.global_kind[..],
+        @bufs.global_id[..],
+        @bufs.global_off[..],
+        @mutable bufs.vreg_kind[..],
+        @mutable bufs.vreg_id[..],
+        @mutable bufs.vreg_off[..],
+        @mutable bufs.outgoing_escape[..]
+    );
+    require_true(bufs.outgoing_escape[0u64] == 1u64);
+    require_true(bufs.outgoing_escape[1u64] == 3u64);
+
+    // 4. Exhausted origin_remaps or mem_remaps capacity refuses to pair instead of dropping remaps.
+    _ = clear_bufs(bufs);
+    bufs.insts[0u64] = |pm|::InstRec {
+        id: 10u32,
+        kind: |pm|::IK_LOAD64,
+        op0: 1u32,
+        op1: 2u32,
+        op2: |pm|::NONE_U32,
+        op_count: 2u8,
+        op0_reads: 1u8,
+        op0_writes: 0u8,
+        op1_reads: 0u8,
+        op1_writes: 1u8,
+        byte_offset: 0u32,
+        access_width: 8u32,
+        slot_kind: |pm|::SLOT_NONE,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    bufs.insts[1u64] = |pm|::InstRec {
+        id: 11u32,
+        kind: |pm|::IK_LOAD64,
+        op0: 1u32,
+        op1: 3u32,
+        op2: |pm|::NONE_U32,
+        op_count: 2u8,
+        op0_reads: 1u8,
+        op0_writes: 0u8,
+        op1_reads: 0u8,
+        op1_writes: 1u8,
+        byte_offset: 8u32,
+        access_width: 8u32,
+        slot_kind: |pm|::SLOT_NONE,
+        slot_id: 0u32,
+        is_protected: 0u8,
+        has_disqualifying_attr: 0u8
+    };
+    let caps: |pm|::PairCapabilities = |pm|::PairCapabilities {
+        has_load64_pair: 1u8,
+        has_store64_pair: 1u8,
+        has_vec_load_pair: 1u8,
+        has_vec_store_pair: 1u8
+    };
+    mutable empty_orig: [|pm|::OriginRemap; 0];
+    let res: |pp|::PairResult = |pp|::pair_block_loads_and_stores(
+        @mutable bufs.insts[..],
+        2u64,
+        caps,
+        @bufs.non_escaping_locals[..],
+        @bufs.multi_def[..],
+        @bufs.global_kind[..],
+        @bufs.global_id[..],
+        @bufs.global_off[..],
+        @mutable bufs.vreg_kind[..],
+        @mutable bufs.vreg_id[..],
+        @mutable bufs.vreg_off[..],
+        @mutable bufs.outgoing_escape[..],
+        @mutable bufs.removed[..],
+        @mutable empty_orig[..],
+        @mutable bufs.mem_remaps[..]
+    );
+    require_true(res.changed == 0u8 && res.new_inst_count == 2u64 && res.origin_remap_count == 0u64 && res.mem_remap_count == 0u64);
+    require_true(bufs.insts[0u64].kind == |pm|::IK_LOAD64 && bufs.insts[1u64].kind == |pm|::IK_LOAD64);
+}

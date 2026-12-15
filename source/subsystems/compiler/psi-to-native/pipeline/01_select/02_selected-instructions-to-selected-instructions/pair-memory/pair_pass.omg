@@ -202,6 +202,7 @@ machine reset_escape_loop(
 
 machine track_disjoint_def(
     inst: |pm|::InstRec,
+    inst_idx: u64,
     non_escaping_locals: @[u8],
     multi_def: @[u8],
     global_kind: @[u8],
@@ -209,7 +210,8 @@ machine track_disjoint_def(
     global_off: @[u32],
     vreg_kind: @mutable [u8],
     vreg_id: @mutable [u32],
-    vreg_off: @mutable [u32]
+    vreg_off: @mutable [u32],
+    outgoing_escape: @mutable [u64]
 ) -> u64 {
     transition inst.kind == |pm|::IK_FRAME_ADDRESS && inst.op_count == 1u8 {
         true -> {
@@ -220,13 +222,24 @@ machine track_disjoint_def(
                         true -> set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, |pm|::SLOT_LOCAL, inst.slot_id, inst.byte_offset),
                         false -> {
                             transition inst.slot_kind == |pm|::SLOT_OUTGOING {
-                                true -> set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, |pm|::SLOT_OUTGOING, inst.slot_id, inst.byte_offset),
+                                true -> {
+                                    let wrote: u64 = set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, |pm|::SLOT_OUTGOING, inst.slot_id, inst.byte_offset);
+                                    transition wrote == 0u64 {
+                                        true -> lower_escape_idx(outgoing_escape, inst.slot_id, inst_idx),
+                                        false -> wrote
+                                    }
+                                },
                                 false -> 0u64
                             }
                         }
                     }
                 },
-                false -> 0u64
+                false -> {
+                    transition inst.slot_kind == |pm|::SLOT_OUTGOING {
+                        true -> lower_escape_idx(outgoing_escape, inst.slot_id, inst_idx),
+                        false -> 0u64
+                    }
+                }
             }
         },
         false -> {
@@ -234,12 +247,23 @@ machine track_disjoint_def(
                 true -> {
                     let src: u32 = inst.op0;
                     let dst: u32 = inst.op1;
-                    transition !is_multi_def_flag(multi_def, dst) {
+                    let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, src);
+                    transition orig.kind != |pm|::SLOT_NONE {
                         true -> {
-                            let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, src);
-                            transition orig.kind != |pm|::SLOT_NONE {
-                                true -> set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, orig.kind, orig.slot_id, orig.offset),
-                                false -> 0u64
+                            transition !is_multi_def_flag(multi_def, dst) {
+                                true -> {
+                                    let wrote: u64 = set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, orig.kind, orig.slot_id, orig.offset);
+                                    transition wrote == 0u64 && orig.kind == |pm|::SLOT_OUTGOING {
+                                        true -> lower_escape_idx(outgoing_escape, orig.slot_id, inst_idx),
+                                        false -> wrote
+                                    }
+                                },
+                                false -> {
+                                    transition orig.kind == |pm|::SLOT_OUTGOING {
+                                        true -> lower_escape_idx(outgoing_escape, orig.slot_id, inst_idx),
+                                        false -> 0u64
+                                    }
+                                }
                             }
                         },
                         false -> 0u64
@@ -250,15 +274,24 @@ machine track_disjoint_def(
                         true -> {
                             let src: u32 = inst.op0;
                             let dst: u32 = inst.op1;
-                            transition !is_multi_def_flag(multi_def, dst) {
+                            let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, src);
+                            transition orig.kind != |pm|::SLOT_NONE {
                                 true -> {
-                                    let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, src);
-                                    transition orig.kind != |pm|::SLOT_NONE && |pm|::checked_add_u32_ok(orig.offset, inst.byte_offset) {
+                                    transition !is_multi_def_flag(multi_def, dst) && |pm|::checked_add_u32_ok(orig.offset, inst.byte_offset) {
                                         true -> {
                                             let sum: u32 = |pm|::checked_add_u32_val(orig.offset, inst.byte_offset);
-                                            set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, orig.kind, orig.slot_id, sum)
+                                            let wrote: u64 = set_slot_origin_if(vreg_kind, vreg_id, vreg_off, dst, orig.kind, orig.slot_id, sum);
+                                            transition wrote == 0u64 && orig.kind == |pm|::SLOT_OUTGOING {
+                                                true -> lower_escape_idx(outgoing_escape, orig.slot_id, inst_idx),
+                                                false -> wrote
+                                            }
                                         },
-                                        false -> 0u64
+                                        false -> {
+                                            transition orig.kind == |pm|::SLOT_OUTGOING {
+                                                true -> lower_escape_idx(outgoing_escape, orig.slot_id, inst_idx),
+                                                false -> 0u64
+                                            }
+                                        }
                                     }
                                 },
                                 false -> 0u64
@@ -294,9 +327,26 @@ machine build_disjoint_loop(
         true -> 0u64,
         false -> {
             let inst: |pm|::InstRec = insts[inst_index];
-            _ = track_disjoint_def(inst, non_escaping_locals, multi_def, global_kind, global_id, global_off, vreg_kind, vreg_id, vreg_off);
+            _ = track_disjoint_def(
+                inst,
+                inst_index,
+                non_escaping_locals,
+                multi_def,
+                global_kind,
+                global_id,
+                global_off,
+                vreg_kind,
+                vreg_id,
+                vreg_off,
+                outgoing_escape
+            );
             _ = record_outgoing_escape_for_op(vreg_kind, vreg_id, vreg_off, outgoing_escape, inst.kind, inst.op0, inst.op0_reads, 0u8, inst_index);
             _ = record_outgoing_escape_for_op(vreg_kind, vreg_id, vreg_off, outgoing_escape, inst.kind, inst.op1, inst.op1_reads, 1u8, inst_index);
+            let op2_reads: u8 = match inst.op_count >= 3u8 && inst.kind != |pm|::IK_LOAD64_PAIR && inst.kind != |pm|::IK_PACKED_LOAD128_PAIR {
+                true -> 1u8,
+                false -> 0u8
+            };
+            _ = record_outgoing_escape_for_op(vreg_kind, vreg_id, vreg_off, outgoing_escape, inst.kind, inst.op2, op2_reads, 2u8, inst_index);
             build_disjoint_loop(
                 insts,
                 inst_index + 1u64,
@@ -1281,7 +1331,8 @@ machine pair_block_loop(
                                 c1
                             );
                             let hit_i2: u64 = hit.i2;
-                            transition hit.found != 0u8 && hit_i2 < inst_count {
+                            let has_remap_room: bool = st.orig_count < origin_remaps.length && st.mem_count < mem_remaps.length;
+                            transition hit.found != 0u8 && hit_i2 < inst_count && has_remap_room {
                                 true -> {
                                     let next_st: LoopState = apply_pair_hit(insts, inst_count, removed, origin_remaps, mem_remaps, i1, hit_i2, c1, hit, st);
                                     pair_block_loop(
@@ -1449,12 +1500,8 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
 {
     let vreg_count: u64 = global_kind.length;
     clear_global_ptrs(global_kind, global_id, global_off, 0u64);
-    let scratch_ok: bool = vreg_count <= worklist.length
-        && vreg_count <= edge_counts.length
-        && vreg_count < edge_offsets.length
-        && vreg_count <= write_cursors.length
-        && inst_count <= edge_dsts.length
-        && inst_count <= edge_deltas.length;
+    let scratch_ok: bool = vreg_count <= worklist.length && vreg_count <= edge_counts.length && vreg_count < edge_offsets.length && vreg_count <= write_cursors.length
+        && inst_count <= edge_dsts.length && inst_count <= edge_deltas.length;
     match scratch_ok {
         false -> false,
         true -> {
@@ -1467,7 +1514,19 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
                     count_local_edges(insts, inst_count, vreg_count, edge_cap, multi_def, 0u64, edge_counts);
                     prefix_sum_local_edges(@edge_counts[..], vreg_count, edge_cap, 0u64, 0u64, edge_offsets, write_cursors);
                     fill_local_edges(insts, inst_count, vreg_count, edge_cap, multi_def, 0u64, write_cursors, edge_dsts, edge_deltas);
-                    bfs_local_ptrs(@edge_offsets[..], @edge_dsts[..], @edge_deltas[..], edge_cap, global_kind, global_id, global_off, worklist, 0u64, root_count, vreg_count);
+                    bfs_local_ptrs(
+                        @edge_offsets[..],
+                        @edge_dsts[..],
+                        @edge_deltas[..],
+                        edge_cap,
+                        global_kind,
+                        global_id,
+                        global_off,
+                        worklist,
+                        0u64,
+                        root_count,
+                        vreg_count
+                    );
                     true
                 }
             }
