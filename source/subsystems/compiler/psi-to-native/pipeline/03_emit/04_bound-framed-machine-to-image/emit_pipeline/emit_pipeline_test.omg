@@ -1668,7 +1668,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
         143u8
     ];
     let expected_arm_cond: [u8; 10] = [1u8, 0u8, 3u8, 11u8, 2u8, 10u8, 9u8, 8u8, 13u8, 12u8];
-    verify_all_conds(bufs, @expected_x64_jcc, @expected_arm_cond, 0u64);
+    verify_all_conds(bufs, @expected_x64_jcc[..], @expected_arm_cond[..], 0u64);
 
     // 2. Verify SEL_TERM_JUMP fallthrough elision saves 5 bytes on x86-64 and 4 bytes on AArch64.
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
@@ -1769,15 +1769,15 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
 
     machine verify_all_conds(
         b: @mutable EmitTestBuffers,
-        x64_jccs: @[u8; 10],
-        arm_conds: @[u8; 10],
+        x64_jccs: @[u8],
+        arm_conds: @[u8],
         idx: u64
     )
-        requires idx <= 10u64
-        terminates by 10u64 - idx
+        requires x64_jccs.length <= 16u64 && x64_jccs.length == arm_conds.length && idx <= x64_jccs.length
+        terminates by x64_jccs.length - idx
         crashes? Trap
     {
-        transition idx < 10u64 {
+        transition idx < x64_jccs.length {
             false -> {},
             true -> {
                 let cond_kind: u64 = idx + 2u64;
