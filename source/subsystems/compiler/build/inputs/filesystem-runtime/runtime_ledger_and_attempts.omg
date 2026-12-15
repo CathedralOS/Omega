@@ -594,9 +594,14 @@ public machine resolve_view(
     transition relative.len > 0u64 {
         true -> resolve_relative(scope, root_id, pool, relative),
         false -> {
-            transition root_id != |obl|::BUILD_OUTPUT_ROOT_IDENTITY && root_id != |obl|::BUILD_SOURCE_ROOT_IDENTITY {
-                true -> require_snapshot_status(scope, root_id),
-                false -> LEDGER_OK
+            transition relative.offset > pool.length {
+                true -> LEDGER_ERR_NON_CANONICAL_RELATIVE,
+                false -> {
+                    transition root_id != |obl|::BUILD_OUTPUT_ROOT_IDENTITY && root_id != |obl|::BUILD_SOURCE_ROOT_IDENTITY {
+                        true -> require_snapshot_status(scope, root_id),
+                        false -> LEDGER_OK
+                    }
+                }
             }
         }
     }
@@ -654,54 +659,67 @@ public machine runtime_directory(
     relative: |obl|::TextSpan,
     access: u8
 ) -> RuntimeDirOutcome {
-    let view_status: u8 = resolve_view(scope, root_id, pool, relative);
-    transition view_status != LEDGER_OK {
-        true -> RuntimeDirOutcome {
-                status: view_status,
+    transition access != DIR_ACCESS_READ_ONLY && access != DIR_ACCESS_READ_WRITE {
+        true ->
+            RuntimeDirOutcome {
+                status: LEDGER_ERR_CAPTURED_READ_WRITE,
                 kind: RT_DIR_CAPTURED,
                 relative: relative,
                 clears_delegated_dirs: false,
                 captured_snapshot_id: 0u64
             },
         false -> {
-            transition root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY {
+            let view_status: u8 = resolve_view(scope, root_id, pool, relative);
+            transition view_status != LEDGER_OK {
                 true ->
                     RuntimeDirOutcome {
-                        status: LEDGER_OK,
-                        kind: RT_DIR_OUTPUT,
+                        status: view_status,
+                        kind: RT_DIR_CAPTURED,
                         relative: relative,
-                        clears_delegated_dirs: true,
+                        clears_delegated_dirs: false,
                         captured_snapshot_id: 0u64
                     },
                 false -> {
-                    transition access == DIR_ACCESS_READ_WRITE {
+                    transition root_id == |obl|::BUILD_OUTPUT_ROOT_IDENTITY {
                         true ->
                             RuntimeDirOutcome {
-                                status: LEDGER_ERR_CAPTURED_READ_WRITE,
-                                kind: RT_DIR_CAPTURED,
+                                status: LEDGER_OK,
+                                kind: RT_DIR_OUTPUT,
                                 relative: relative,
-                                clears_delegated_dirs: false,
+                                clears_delegated_dirs: true,
                                 captured_snapshot_id: 0u64
                             },
                         false -> {
-                            let snap_status: u8 = require_snapshot_status(scope, root_id);
-                            transition snap_status != LEDGER_OK {
+                            transition access == DIR_ACCESS_READ_WRITE {
                                 true ->
                                     RuntimeDirOutcome {
-                                        status: snap_status,
+                                        status: LEDGER_ERR_CAPTURED_READ_WRITE,
                                         kind: RT_DIR_CAPTURED,
                                         relative: relative,
                                         clears_delegated_dirs: false,
                                         captured_snapshot_id: 0u64
                                     },
-                                false ->
-                                    RuntimeDirOutcome {
-                                        status: LEDGER_OK,
-                                        kind: RT_DIR_CAPTURED,
-                                        relative: relative,
-                                        clears_delegated_dirs: false,
-                                        captured_snapshot_id: scope.captured_snapshot_id
+                                false -> {
+                                    let snap_status: u8 = require_snapshot_status(scope, root_id);
+                                    transition snap_status != LEDGER_OK {
+                                        true ->
+                                            RuntimeDirOutcome {
+                                                status: snap_status,
+                                                kind: RT_DIR_CAPTURED,
+                                                relative: relative,
+                                                clears_delegated_dirs: false,
+                                                captured_snapshot_id: 0u64
+                                            },
+                                        false ->
+                                            RuntimeDirOutcome {
+                                                status: LEDGER_OK,
+                                                kind: RT_DIR_CAPTURED,
+                                                relative: relative,
+                                                clears_delegated_dirs: false,
+                                                captured_snapshot_id: scope.captured_snapshot_id
+                                            }
                                     }
+                                }
                             }
                         }
                     }
@@ -828,70 +846,75 @@ public machine begin_observation(
     has_handle: bool,
     handle_identity: u64
 ) -> BeginAttemptOutcome {
-    transition state.has_incomplete_attempt || state.has_refused {
-        true -> BeginAttemptOutcome {
-                status: LEDGER_ERR_ALREADY_FAILED,
-                ordinal: 0u64,
-                state: state
-            },
+    transition provider > OBS_PROVIDER_REAL_SCOPED || (has_authorized && (authorized_root > BUILD_FS_ROOT_OUTPUT || authorized_access > GRANT_ACCESS_WRITE)) {
+        true -> BeginAttemptOutcome { status: LEDGER_ERR_UNKNOWN_ROOT, ordinal: 0u64, state: state },
         false -> {
-            transition state.attempt_count >= attempts.length {
-                true -> BeginAttemptOutcome { status: LEDGER_ERR_CAPACITY, ordinal: 0u64, state: state },
+            transition state.has_incomplete_attempt || state.has_refused {
+                true -> BeginAttemptOutcome {
+                        status: LEDGER_ERR_ALREADY_FAILED,
+                        ordinal: 0u64,
+                        state: state
+                    },
                 false -> {
-                    let next_attempts: CheckedU64 = checked_add_u64(state.account.attempts_used, 1u64);
-                    transition !next_attempts.ok || next_attempts.value > state.account.attempt_limit {
-                        true -> BeginAttemptOutcome {
-                                status: LEDGER_ERR_ATTEMPT_BUDGET,
-                                ordinal: 0u64,
-                                state: state
-                            },
+                    transition state.attempt_count >= attempts.length {
+                        true -> BeginAttemptOutcome { status: LEDGER_ERR_CAPACITY, ordinal: 0u64, state: state },
                         false -> {
-                            let charged_account: InvocationBudgetAccount = InvocationBudgetAccount {
-                                attempts_used: next_attempts.value,
-                                attempt_limit: state.account.attempt_limit,
-                                storage_rows_used: state.account.storage_rows_used,
-                                storage_row_limit: state.account.storage_row_limit,
-                                storage_bytes_used: state.account.storage_bytes_used,
-                                storage_byte_limit: state.account.storage_byte_limit
-                            };
-                            let site_rows: u64 = select_u64(has_handle, 5u64, 3u64);
-                            let site_bytes: u64 = select_u64(has_authorized, authorized_name.len, 0u64);
-                            let res: AccountReserveOutcome = reserve_account_storage(charged_account, site_rows, site_bytes);
-                            transition res.status != LEDGER_OK {
-                                true -> BeginAttemptOutcome { status: res.status, ordinal: 0u64, state: state },
+                            let next_attempts: CheckedU64 = checked_add_u64(state.account.attempts_used, 1u64);
+                            transition !next_attempts.ok || next_attempts.value > state.account.attempt_limit {
+                                true -> BeginAttemptOutcome {
+                                        status: LEDGER_ERR_ATTEMPT_BUDGET,
+                                        ordinal: 0u64,
+                                        state: state
+                                    },
                                 false -> {
-                                    let ordinal: u64 = state.attempt_count;
-                                    attempts[ordinal] = OperationAttemptRow {
-                                        operation_tag: operation_tag,
-                                        provider: provider,
-                                        result_kind: RESULT_KIND_SCALAR,
-                                        result_scalar: -1i64,
-                                        result_handle: 0u64,
-                                        post_error: 0i32,
-                                        has_authorized: has_authorized,
-                                        authorized_root: authorized_root,
-                                        authorized_access: authorized_access,
-                                        authorized_name: authorized_name,
-                                        has_handle_input: has_handle,
-                                        handle_input: handle_identity,
-                                        has_handle_output: false,
-                                        handle_output: 0u64,
-                                        handle_output_source: HANDLE_OUTPUT_CREATED,
-                                        has_grant_refusal: false,
-                                        refusal_access: GRANT_ACCESS_READ,
-                                        refusal_reason: 0u8,
-                                        reserved_rows: site_rows,
-                                        reserved_bytes: site_bytes
+                                    let charged_account: InvocationBudgetAccount = InvocationBudgetAccount {
+                                        attempts_used: next_attempts.value,
+                                        attempt_limit: state.account.attempt_limit,
+                                        storage_rows_used: state.account.storage_rows_used,
+                                        storage_row_limit: state.account.storage_row_limit,
+                                        storage_bytes_used: state.account.storage_bytes_used,
+                                        storage_byte_limit: state.account.storage_byte_limit
                                     };
-                                    let next_state: RuntimeLedgerState = RuntimeLedgerState {
-                                        scope: state.scope,
-                                        account: res.account,
-                                        attempt_count: ordinal + 1u64,
-                                        has_incomplete_attempt: true,
-                                        incomplete_attempt: ordinal,
-                                        has_refused: state.has_refused
-                                    };
-                                    BeginAttemptOutcome { status: LEDGER_OK, ordinal: ordinal, state: next_state }
+                                    let site_rows: u64 = select_u64(has_handle, 5u64, 3u64);
+                                    let site_bytes: u64 = select_u64(has_authorized, authorized_name.len, 0u64);
+                                    let res: AccountReserveOutcome = reserve_account_storage(charged_account, site_rows, site_bytes);
+                                    transition res.status != LEDGER_OK {
+                                        true -> BeginAttemptOutcome { status: res.status, ordinal: 0u64, state: state },
+                                        false -> {
+                                            let ordinal: u64 = state.attempt_count;
+                                            attempts[ordinal] = OperationAttemptRow {
+                                                operation_tag: operation_tag,
+                                                provider: provider,
+                                                result_kind: RESULT_KIND_SCALAR,
+                                                result_scalar: -1i64,
+                                                result_handle: 0u64,
+                                                post_error: 0i32,
+                                                has_authorized: has_authorized,
+                                                authorized_root: authorized_root,
+                                                authorized_access: authorized_access,
+                                                authorized_name: authorized_name,
+                                                has_handle_input: has_handle,
+                                                handle_input: handle_identity,
+                                                has_handle_output: false,
+                                                handle_output: 0u64,
+                                                handle_output_source: HANDLE_OUTPUT_CREATED,
+                                                has_grant_refusal: false,
+                                                refusal_access: GRANT_ACCESS_READ,
+                                                refusal_reason: 0u8,
+                                                reserved_rows: site_rows,
+                                                reserved_bytes: site_bytes
+                                            };
+                                            let next_state: RuntimeLedgerState = RuntimeLedgerState {
+                                                scope: state.scope,
+                                                account: res.account,
+                                                attempt_count: ordinal + 1u64,
+                                                has_incomplete_attempt: true,
+                                                incomplete_attempt: ordinal,
+                                                has_refused: state.has_refused
+                                            };
+                                            BeginAttemptOutcome { status: LEDGER_OK, ordinal: ordinal, state: next_state }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -939,7 +962,7 @@ public machine complete_attempt(
     result_scalar: i64,
     post_error: i32
 ) -> CompleteAttemptOutcome {
-    transition ordinal >= state.attempt_count || ordinal >= attempts.length {
+    transition !state.has_incomplete_attempt || state.has_refused || ordinal != state.incomplete_attempt || ordinal >= state.attempt_count || ordinal >= attempts.length {
         true -> CompleteAttemptOutcome {
                 status: LEDGER_ERR_INVALID_ORDINAL,
                 result_scalar: result_scalar,
@@ -992,7 +1015,8 @@ public machine refuse_access(
     ordinal: u64,
     access: u8
 ) -> CompleteAttemptOutcome {
-    transition ordinal >= state.attempt_count || ordinal >= attempts.length {
+    transition access > GRANT_ACCESS_WRITE || !state.has_incomplete_attempt || state.has_refused || ordinal != state.incomplete_attempt || ordinal >= state.attempt_count
+            || ordinal >= attempts.length {
         true -> CompleteAttemptOutcome {
                 status: LEDGER_ERR_INVALID_ORDINAL,
                 result_scalar: -1i64,
@@ -1049,7 +1073,7 @@ public machine complete_logical_handle(
     ordinal: u64,
     descriptor: i32
 ) -> CompleteHandleOutcome {
-    transition ordinal >= state.attempt_count || ordinal >= attempts.length {
+    transition !state.has_incomplete_attempt || state.has_refused || ordinal != state.incomplete_attempt || ordinal >= state.attempt_count || ordinal >= attempts.length {
         true -> CompleteHandleOutcome {
                 status: LEDGER_ERR_INVALID_ORDINAL,
                 descriptor: descriptor,

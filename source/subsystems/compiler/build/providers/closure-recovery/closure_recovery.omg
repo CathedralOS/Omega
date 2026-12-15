@@ -79,13 +79,13 @@ public machine validate_recovered_candidate(
 public machine check_external_requirement_application(
     check: ExternalApplicationCheck
 ) -> u8 {
-    match check.selected_requirement_identity == 0u64 || check.requirement_identity == 0u64 || check.selected_requirement_identity == check.requirement_identity {
+    match check.selected_requirement_identity == 0u64 || check.requirement_identity == 0u64 || check.provider_plan_fingerprint == 0u64 || check.selected_requirement_identity == check.requirement_identity {
         true -> EXTERNAL_APP_INVALID_IDENTITIES,
         _ -> {
             match !check.plan_is_selected {
                 true -> EXTERNAL_APP_UNSELECTED_PLAN,
                 _ -> {
-                    match check.expected_plan_digest != check.actual_plan_digest {
+                    match check.expected_plan_digest == 0u64 || check.actual_plan_digest == 0u64 || check.expected_plan_digest != check.actual_plan_digest {
                         true -> EXTERNAL_APP_PLAN_DIGEST_MISMATCH,
                         _ -> {
                             match check.matching_row_count != 1u64 || check.matched_binding_kind != BINDING_KIND_IMPORT {
@@ -221,6 +221,31 @@ public machine retained_specializations_without_checked_adapters(
     }
 }
 
+machine is_strictly_ascending_nonzero_loop(
+    values: [u64; 8],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= 8u64 && idx <= count
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> true,
+        false -> {
+            let cur: u64 = values[idx];
+            transition cur == 0u64 {
+                true -> false,
+                false -> {
+                    transition idx > 0u64 && values[idx - 1u64] >= cur {
+                        true -> false,
+                        false -> is_strictly_ascending_nonzero_loop(values, count, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Checks whether a sorted resolved-service slice is a subset of a sorted
 // declared upper-bound slice (`resolve_root_service_reach` / `with_installation_reach_resolutions`).
 machine sorted_subset_loop(
@@ -289,5 +314,12 @@ public machine resolved_services_within_upper_bound(
 ) -> bool
     requires resolved_count <= 8u64 && upper_bound_count <= 8u64
 {
-    sorted_subset_loop(resolved_services, resolved_count, upper_bound_services, upper_bound_count, 0u64, 0u64)
+    transition is_strictly_ascending_nonzero_loop(resolved_services, resolved_count, 0u64) && is_strictly_ascending_nonzero_loop(
+            upper_bound_services,
+            upper_bound_count,
+            0u64
+        ) {
+        false -> false,
+        true -> sorted_subset_loop(resolved_services, resolved_count, upper_bound_services, upper_bound_count, 0u64, 0u64)
+    }
 }

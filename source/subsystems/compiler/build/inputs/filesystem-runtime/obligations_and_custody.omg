@@ -140,6 +140,13 @@ public machine is_descendant(
     }
 }
 
+machine span_nonempty_in_bounds(
+    pool: @[u8],
+    span: TextSpan
+) -> bool {
+    span.len > 0u64 && span.offset <= pool.length && span.len <= pool.length - span.offset
+}
+
 machine obligations_collide(
     pool: @[u8],
     obligations: @[OutputObligationRow],
@@ -155,7 +162,8 @@ machine obligations_collide(
         true -> false,
         false -> {
             let existing: TextSpan = obligations[idx].name;
-            transition spans_equal(pool, existing, candidate) || is_descendant(pool, existing, candidate) || is_descendant(pool, candidate, existing) {
+            transition !span_nonempty_in_bounds(pool, existing) || spans_equal(pool, existing, candidate) || is_descendant(pool, existing, candidate)
+                    || is_descendant(pool, candidate, existing) {
                 true -> true,
                 false -> obligations_collide(pool, obligations, count, idx + 1u64, candidate)
             }
@@ -181,7 +189,7 @@ public machine require_output_obligation(
                 next_count: count
             },
         false -> {
-            transition obligations_collide(pool, obligations, count, 0u64, candidate) {
+            transition !span_nonempty_in_bounds(pool, candidate) || obligations_collide(pool, obligations, count, 0u64, candidate) {
                 true -> RequireObligationOutcome {
                         status: RT_ERR_NAME_COLLISION,
                         obligation_id: 0u64,
@@ -276,8 +284,17 @@ public machine can_complete_obligation(
     transition st != RT_OK {
         true -> CanCompleteOutcome { status: st, can_complete: false },
         false -> {
-            let pos: u64 = find_sealed_index(pool, sealed, sealed_count, 0u64, target);
-            CanCompleteOutcome { status: RT_OK, can_complete: pos < sealed_count }
+            transition obligation_id < obligation_count && obligation_id < obligations.length && span_nonempty_in_bounds(pool, target) && spans_equal(
+                    pool,
+                    obligations[obligation_id].name,
+                    target
+                ) {
+                false -> CanCompleteOutcome { status: RT_ERR_NAME_COLLISION, can_complete: false },
+                true -> {
+                    let pos: u64 = find_sealed_index(pool, sealed, sealed_count, 0u64, target);
+                    CanCompleteOutcome { status: RT_OK, can_complete: pos < sealed_count }
+                }
+            }
         }
     }
 }
@@ -315,42 +332,51 @@ public machine complete_output_obligation(
                         next_receipt_count: receipt_count
                     },
                 false -> {
-                    let s_idx: u64 = find_sealed_index(pool, sealed, sealed_count, 0u64, target);
-                    transition s_idx < sealed_count && s_idx < sealed.length {
-                        false -> CompleteOutputOutcome {
-                                status: RT_ERR_NOT_SEALED,
+                    transition !span_nonempty_in_bounds(pool, target) || !spans_equal(pool, row.name, target) {
+                        true -> CompleteOutputOutcome {
+                                status: RT_ERR_NAME_COLLISION,
                                 receipt_id: 0u64,
                                 next_receipt_count: receipt_count
                             },
-                        true -> {
-                            transition receipt_count == receipts.length {
-                                true -> CompleteOutputOutcome {
-                                        status: RT_ERR_CAPACITY,
+                        false -> {
+                            let s_idx: u64 = find_sealed_index(pool, sealed, sealed_count, 0u64, target);
+                            transition s_idx < sealed_count && s_idx < sealed.length {
+                                false -> CompleteOutputOutcome {
+                                        status: RT_ERR_NOT_SEALED,
                                         receipt_id: 0u64,
                                         next_receipt_count: receipt_count
                                     },
-                                false -> {
-                                    let sealed_at: u64 = sealed[s_idx].sealed_at;
-                                    receipts[receipt_count] = OutputReceiptRow {
-                                        obligation: obligation_id,
-                                        root: BUILD_OUTPUT_ROOT_IDENTITY,
-                                        name: target,
-                                        sealed_at: sealed_at,
-                                        completed_at: attempt_count
-                                    };
-                                    obligations[obligation_id] = OutputObligationRow {
-                                        root: row.root,
-                                        name: row.name,
-                                        issued_at: row.issued_at,
-                                        state: OBL_STATE_COMPLETED,
-                                        completed_at: attempt_count,
-                                        receipt_index: receipt_count,
-                                        failed_at: 0u64
-                                    };
-                                    CompleteOutputOutcome {
-                                        status: RT_OK,
-                                        receipt_id: receipt_count,
-                                        next_receipt_count: receipt_count + 1u64
+                                true -> {
+                                    transition receipt_count == receipts.length {
+                                        true -> CompleteOutputOutcome {
+                                                status: RT_ERR_CAPACITY,
+                                                receipt_id: 0u64,
+                                                next_receipt_count: receipt_count
+                                            },
+                                        false -> {
+                                            let sealed_at: u64 = sealed[s_idx].sealed_at;
+                                            receipts[receipt_count] = OutputReceiptRow {
+                                                obligation: obligation_id,
+                                                root: BUILD_OUTPUT_ROOT_IDENTITY,
+                                                name: target,
+                                                sealed_at: sealed_at,
+                                                completed_at: attempt_count
+                                            };
+                                            obligations[obligation_id] = OutputObligationRow {
+                                                root: row.root,
+                                                name: row.name,
+                                                issued_at: row.issued_at,
+                                                state: OBL_STATE_COMPLETED,
+                                                completed_at: attempt_count,
+                                                receipt_index: receipt_count,
+                                                failed_at: 0u64
+                                            };
+                                            CompleteOutputOutcome {
+                                                status: RT_OK,
+                                                receipt_id: receipt_count,
+                                                next_receipt_count: receipt_count + 1u64
+                                            }
+                                        }
                                     }
                                 }
                             }

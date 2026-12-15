@@ -98,11 +98,11 @@ public machine classify_open_flags(
     flags: i32,
     wants_write: bool
 ) -> u8 {
-    transition flags == 0i32 {
-        true -> OPEN_FLAGS_READ_OK,
+    transition wants_write || (flags & 3i32) != 0i32 {
+        true -> OPEN_FLAGS_REFUSE_WRITE,
         false -> {
-            transition wants_write || (flags & 3i32) != 0i32 {
-                true -> OPEN_FLAGS_REFUSE_WRITE,
+            transition flags == 0i32 {
+                true -> OPEN_FLAGS_READ_OK,
                 false -> OPEN_FLAGS_UNSUPPORTED
             }
         }
@@ -230,7 +230,7 @@ public machine check_mapped_access(
                 io_kind: IO_OK
             },
         false -> {
-            transition !mapping_found && lookup_error_kind != IO_ERR_PERMISSION_DENIED {
+            transition !mapping_found && lookup_error_kind != IO_OK && lookup_error_kind <= IO_ERR_OTHER && lookup_error_kind != IO_ERR_PERMISSION_DENIED {
                 true ->
                     MappedCheckOutcome {
                         allowed: false,

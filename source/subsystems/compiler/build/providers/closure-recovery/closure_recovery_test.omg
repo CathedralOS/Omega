@@ -190,3 +190,44 @@ machine test_checked_specialization_filter_and_sorted_reach_subset()
     assert_true(|closure_recovery|::resolved_services_within_upper_bound(valid_resolved, 2u64, upper_bounds, 4u64));
     assert_true(!|closure_recovery|::resolved_services_within_upper_bound(exceeding_resolved, 2u64, upper_bounds, 4u64));
 }
+
+machine test_fail_closed_zero_digests_and_unsorted_reach_lists()
+    satisfies BuildProviderClosureRecoveryTests::run
+    crashes? Trap
+{
+    let zero_fp: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
+        requirement_identity: 10u64,
+        selected_requirement_identity: 20u64,
+        provider_plan_fingerprint: 0u64,
+        expected_plan_digest: 999u64,
+        actual_plan_digest: 999u64,
+        plan_is_selected: true,
+        matching_row_count: 1u64,
+        matched_binding_kind: |closure_recovery|::BINDING_KIND_IMPORT,
+        conflicts_with_specialization_or_plan_row: false
+    };
+    assert_true(|closure_recovery|::check_external_requirement_application(zero_fp) == |closure_recovery|::EXTERNAL_APP_INVALID_IDENTITIES);
+
+    let zero_digests: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
+        requirement_identity: 10u64,
+        selected_requirement_identity: 20u64,
+        provider_plan_fingerprint: 1001u64,
+        expected_plan_digest: 0u64,
+        actual_plan_digest: 0u64,
+        plan_is_selected: true,
+        matching_row_count: 1u64,
+        matched_binding_kind: |closure_recovery|::BINDING_KIND_IMPORT,
+        conflicts_with_specialization_or_plan_row: false
+    };
+    assert_true(|closure_recovery|::check_external_requirement_application(zero_digests) == |closure_recovery|::EXTERNAL_APP_PLAN_DIGEST_MISMATCH);
+
+    let unsorted_bounds: [u64; 8] = [2u64, 9u64, 5u64, 14u64, 0u64, 0u64, 0u64, 0u64];
+    let valid_resolved: [u64; 8] = [2u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let dup_list: [u64; 8] = [2u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let zero_id: [u64; 8] = [0u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(valid_resolved, 2u64, unsorted_bounds, 4u64));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(valid_resolved, 0u64, unsorted_bounds, 4u64));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(dup_list, 2u64, dup_list, 2u64));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(zero_id, 2u64, zero_id, 2u64));
+}
