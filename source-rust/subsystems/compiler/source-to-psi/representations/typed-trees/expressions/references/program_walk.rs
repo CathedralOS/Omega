@@ -2,17 +2,17 @@
 
 use super::*;
 
+type ProductOperandRow = (
+    SymbolHandle,
+    arena::Handle<crate::source_state::product_operand::ProductOperandApplication>,
+);
+
 /// Machine-owned rows found by owner symbol. Specialization receipts carry
 /// their own instance index ([`crate::source_state::MachineSpecializations`]),
 /// and authored service ceilings are sorted by owner in their own table.
 #[derive(Default)]
 pub struct MachineSidecarIndex {
-    product_operands: std::sync::OnceLock<
-        Vec<(
-            SymbolHandle,
-            arena::Handle<crate::source_state::product_operand::ProductOperandApplication>,
-        )>,
-    >,
+    product_operands: std::sync::OnceLock<Vec<ProductOperandRow>>,
     requirement_invocations: std::sync::OnceLock<
         Vec<(
             SymbolHandle,
@@ -115,15 +115,11 @@ pub fn visit_product_operand_inputs(
 }
 
 impl MachineSidecarIndex {
-    pub(super) fn visit_product_operand_inputs(
+    fn product_operand_rows(
         &self,
         program: &TypedTrees,
-        roots: &mut impl TypedReferences,
         owner: SymbolHandle,
-    ) {
-        if program.product_operand_applications.is_empty() {
-            return;
-        }
+    ) -> &[ProductOperandRow] {
         let rows = self.product_operands.get_or_init(|| {
             let mut rows = program
                 .live_product_operand_applications()
@@ -148,7 +144,19 @@ impl MachineSidecarIndex {
             }
             rows
         });
-        for &(_, handle) in sidecar_symbol_rows(rows, owner) {
+        sidecar_symbol_rows(rows, owner)
+    }
+
+    pub(super) fn visit_product_operand_inputs(
+        &self,
+        program: &TypedTrees,
+        roots: &mut impl TypedReferences,
+        owner: SymbolHandle,
+    ) {
+        if program.product_operand_applications.is_empty() {
+            return;
+        }
+        for &(_, handle) in self.product_operand_rows(program, owner) {
             let application = program.product_operand_applications.get(handle);
             let source = program.static_machine_application(application.supplying_application);
             roots.enter_lexical_scope(application.declaration);
