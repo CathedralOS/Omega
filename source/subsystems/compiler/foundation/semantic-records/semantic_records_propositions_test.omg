@@ -420,6 +420,67 @@ public machine test_normalization_does_not_erase_a_malformed_float_projection(
     require_true(buffers.scalars_a.nodes[1u64].integer_value.unsigned_val == 0x8000000000000000u64);
 }
 
+public machine test_float_bits_evaluate_before_their_integer_users(
+    buffers: @mutable PropositionsTestBufs
+)
+    satisfies SemanticRecordsPropositionsTests::run
+    crashes? Trap
+{
+    check_float_bits_comparison(buffers, |scalars|::IEEE_FMT_BINARY32, 0x80000000u64);
+    check_float_bits_comparison(buffers, |scalars|::IEEE_FMT_BINARY64, 0xfff0000000000042u64);
+}
+
+machine check_float_bits_comparison(
+    buffers: @mutable PropositionsTestBufs,
+    format: u8,
+    bits: u64
+)
+    crashes? Trap
+{
+    reset_scalar_arena(@mutable buffers.scalars_a);
+    let source: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(
+        @mutable buffers.scalars_a,
+        1u64,
+        |scalar_terms|::scalar_type_ieee_float(format)
+    );
+    require_true(source.status == |scalar_terms|::SCALAR_OK);
+    let read: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_ieee_float_bits(@mutable buffers.scalars_a, format, source.node_index);
+    require_true(read.status == |scalar_terms|::SCALAR_OK);
+    let unsigned: |integer_types|::IntegerType = |scalar_terms|::ieee_float_bits_type(format);
+    let expected: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(
+        @mutable buffers.scalars_a,
+        unsigned,
+        |integer_types|::int_val_u(bits)
+    );
+    require_true(expected.status == |scalar_terms|::SCALAR_OK);
+    let comparison: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
+        @mutable buffers.scalars_a,
+        |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL,
+        unsigned,
+        unsigned,
+        read.node_index,
+        expected.node_index
+    );
+    require_true(comparison.status == |scalar_terms|::SCALAR_OK);
+    let result: u64 = require_index(comparison.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
+    require_true(!buffers.eval_table.booleans[result].some);
+
+    // Close the source while preserving the projection and comparison.
+    let index: u64 = require_index(source.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
+    mutable literal: |scalar_terms|::FullScalarNode = |scalar_terms|::zero_scalar_node();
+    literal.kind = |scalar_terms|::SCALAR_KIND_IEEE_FLOAT_LITERAL;
+    literal.float_format = format;
+    literal.float_bits = bits;
+    buffers.scalars_a.nodes[index] = literal;
+    require_true(|scalar_terms|::validate_full_scalar_arena(@buffers.scalars_a, buffers.scalars_a.node_len) == |scalar_terms|::SCALAR_OK);
+    |scalar_terms|::eval_full_scalar_arena(@buffers.scalars_a, @mutable buffers.eval_table);
+    require_true(buffers.eval_table.booleans[result].some && buffers.eval_table.booleans[result].value);
+    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 2u64);
+    require_true(buffers.scalars_a.nodes[result].kind == |scalar_terms|::SCALAR_KIND_BOOLEAN && buffers.scalars_a.nodes[result].bool_value);
+    require_true(|expression_ops|::normalize_scalar_arena(@mutable buffers.scalars_a, @mutable buffers.eval_table, @mutable buffers.expr_scratch) == 0u64);
+}
+
 public machine test_float_bits_fold_during_value_substitution(
     buffers: @mutable PropositionsTestBufs
 )
