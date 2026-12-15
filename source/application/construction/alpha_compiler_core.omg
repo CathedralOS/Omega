@@ -1208,6 +1208,56 @@ machine lex_int(
     }
 }
 
+// Only an adjacent scalar name belongs to a decimal literal. Leave
+// lex_int unchanged so consumers that need the spelling (including
+// termination measures) still see the magnitude and suffix separately.
+public machine integer_suffix(
+    st: @mutable CompilerState,
+    max_kind: u64
+) -> u64 {
+    let end: u64 = st.pos;
+    next_tok(st);
+    let suffix: u64 = scalar_type(st);
+    transition st.tok_start == end && suffix >= SCALAR_U8 && suffix <= max_kind {
+        true -> {
+            next_tok(st);
+            suffix
+        },
+        _ -> 0
+    }
+}
+
+public machine integer_operand(
+    st: @mutable CompilerState,
+    base: u64
+) {
+    let literal: u64 = integer_kind(st.tok_val);
+    // Only byte arithmetic tracks literal bounds through each operation.
+    let suffix: u64 = integer_suffix(st, SCALAR_U8);
+    let negative: bool = st.op_sp > base && op_top_k(st) == OPK_NEG;
+    transition {
+        suffix == 0 -> {
+            st.last_expr_kind = literal;
+        },
+        _ -> {
+            let typed: u64 = cast_kind(suffix, literal);
+            // Directly negated zero still has the stated carrier.
+            match negative && literal == LITERAL_BYTE && st.op_sp > 0 {
+                true -> {
+                    st.op_sp = st.op_sp - 1;
+                },
+                _ -> {}
+            };
+            match typed == 0 {
+                true -> set_err(st, ERR_TYPING),
+                _ -> {
+                    st.last_expr_kind = typed;
+                }
+            };
+        }
+    }
+}
+
 public machine integer_kind(
     value: u64
 ) -> u64 {
@@ -1264,8 +1314,9 @@ public machine check_byte_return(
     };
 }
 
-// Only apply a chain after parsing all its terms. An operator following
-// a bound can change the meaning of the entire expression.
+// Compare a whole chain of literal bounds. A suffix belongs to the
+// magnitude only when adjacent. A following operator can change the
+// expression, so never accept a literal prefix as a complete bound.
 machine byte_guarantees(
     st: @mutable CompilerState,
     value: u64,
@@ -1284,12 +1335,18 @@ machine byte_guarantees(
             let comparison: bool = op == TK_EQEQ || op == TK_LT || op == TK_LE || op == TK_GT || op == TK_GE;
             transition comparison && st.tok_kind == TK_INT {
                 true -> {
-                    let valid: bool = holds && bound == normalized_limb(bound) && bound <= 255 && byte_comparison(op, value, bound);
-                    next_tok(st);
+                    let end: u64 = st.pos;
+                    let suffix: u64 = integer_suffix(st, SCALAR_U64);
+                    let valid: bool = holds && (suffix == 0 || suffix == SCALAR_U8) && bound == normalized_limb(bound) && bound <= 255 && byte_comparison(
+                        op,
+                        value,
+                        bound
+                    );
+                    let clause: bool = st.tok_kind == TK_IDENT && st.tok_start > end && scalar_type(st) == 0;
                     transition {
-                        st.tok_kind == TK_ANDAND || tok_is7(st, 101, 110, 115, 117, 114, 101, 115) -> byte_guarantees(st, value, valid, fuel - 1),
-                        st.tok_kind == TK_LBRACE && !valid -> set_err(st, ERR_CHECKING),
-                        _ -> {}
+                        st.tok_kind == TK_ANDAND || (clause && tok_is7(st, 101, 110, 115, 117, 114, 101, 115)) -> byte_guarantees(st, value, valid, fuel - 1),
+                        valid && (st.tok_kind == TK_LBRACE || clause) -> {},
+                        _ -> set_err(st, ERR_CHECKING)
                     }
                 },
                 _ -> {}
@@ -3129,7 +3186,14 @@ public machine rank_argument(
                     let wrong: bool = (st.tok_kind == TK_PLUS) != st.rank_increasing;
                     rank_token(st, end, MAX_OPS);
                     match st.tok_kind == TK_INT && (wrong || st.tok_val == 0) {
-                        true -> rank_token(st, end, MAX_OPS),
+                        true -> {
+                            let suffix: u64 = st.pos;
+                            rank_token(st, end, MAX_OPS);
+                            match st.tok_start == suffix && tok_is2(st, 117, 56) {
+                                true -> rank_token(st, end, MAX_OPS),
+                                _ -> {}
+                            };
+                        },
                         _ -> {}
                     };
                 },
