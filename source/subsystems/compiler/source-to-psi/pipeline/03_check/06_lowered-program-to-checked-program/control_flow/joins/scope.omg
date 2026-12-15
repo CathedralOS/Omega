@@ -410,33 +410,37 @@ machine in_scope_stack_step(
                                                             )
                                                     },
                                                 false ->
-                                                    match node.child_start <= node.child_end && node.child_end <= children.length {
+                                                    match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION {
                                                         false -> false,
                                                         true ->
-                                                            match node.child_end - node.child_start <= stack.length - top {
+                                                            match node.child_start <= node.child_end && node.child_end <= children.length {
                                                                 false -> false,
-                                                                true -> {
-                                                                    let next_sp: u64 = push_children_to_stack(
-                                                                        children,
-                                                                        node.child_start,
-                                                                        node.child_end,
-                                                                        stack,
-                                                                        top
-                                                                    );
-                                                                    in_scope_stack_step(
-                                                                        places,
-                                                                        values,
-                                                                        doms,
-                                                                        has_doms,
-                                                                        block,
-                                                                        entry_reads,
-                                                                        nodes,
-                                                                        children,
-                                                                        stack,
-                                                                        next_sp,
-                                                                        steps_remaining - 1u64
-                                                                    )
-                                                                }
+                                                                true ->
+                                                                    match node.child_end - node.child_start <= stack.length - top {
+                                                                        false -> false,
+                                                                        true -> {
+                                                                            let next_sp: u64 = push_children_to_stack(
+                                                                                children,
+                                                                                node.child_start,
+                                                                                node.child_end,
+                                                                                stack,
+                                                                                top
+                                                                            );
+                                                                            in_scope_stack_step(
+                                                                                places,
+                                                                                values,
+                                                                                doms,
+                                                                                has_doms,
+                                                                                block,
+                                                                                entry_reads,
+                                                                                nodes,
+                                                                                children,
+                                                                                stack,
+                                                                                next_sp,
+                                                                                steps_remaining - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
                                                             }
                                                     }
                                             }
@@ -473,23 +477,27 @@ public machine in_scope(
                         false ->
                             match node.kind == PROP_SCALAR_FACT {
                                 true -> scalar_leaf_in_scope(places, values, doms, has_doms, block, entry_reads, node),
-                                false -> {
-                                    mutable stack: [u64; 64];
-                                    stack[0u64] = root_node;
-                                    in_scope_stack_step(
-                                        places,
-                                        values,
-                                        doms,
-                                        has_doms,
-                                        block,
-                                        entry_reads,
-                                        nodes,
-                                        children,
-                                        @mutable stack[..],
-                                        1u64,
-                                        1048576u64
-                                    )
-                                }
+                                false ->
+                                    match node.kind == PROP_CONJUNCTION || node.kind == PROP_DISJUNCTION || node.kind == PROP_IMPLICATION {
+                                        false -> false,
+                                        true -> {
+                                            mutable stack: [u64; 64];
+                                            stack[0u64] = root_node;
+                                            in_scope_stack_step(
+                                                places,
+                                                values,
+                                                doms,
+                                                has_doms,
+                                                block,
+                                                entry_reads,
+                                                nodes,
+                                                children,
+                                                @mutable stack[..],
+                                                1u64,
+                                                1048576u64
+                                            )
+                                        }
+                                    }
                             }
                     }
             }
@@ -671,7 +679,7 @@ machine flatten_connective_step(
                                                         }
                                                     },
                                                 false ->
-                                                    match f_len < flat.length {
+                                                    match node.kind <= PROP_IMPLICATION && f_len < flat.length {
                                                         false -> truth_connective_result(),
                                                         true -> {
                                                             flat[f_len] = nid;
@@ -746,7 +754,7 @@ public machine normalize_connective(
                                         false ->
                                             match only_node.kind == same_kind {
                                                 false ->
-                                                    match flat_out.length > 0u64 {
+                                                    match only_node.kind <= PROP_IMPLICATION && flat_out.length > 0u64 {
                                                         true -> {
                                                             flat_out[0u64] = only_node_index;
                                                             ConnectiveResult {

@@ -590,6 +590,25 @@ machine decrement_neighbors(
     }
 }
 
+machine all_edge_comparisons_valid(
+    idx: u64,
+    edge_count: u64,
+    edges: @[RankEdgeRow]
+) -> bool
+    requires idx <= edge_count
+    requires edge_count <= edges.length
+    terminates by edge_count - idx
+{
+    match idx >= edge_count {
+        true -> true,
+        false ->
+            match edges[idx].comparison <= RANK_PRESERVING {
+                true -> all_edge_comparisons_valid(idx + 1u64, edge_count, edges),
+                false -> false
+            }
+    }
+}
+
 // Settles strict-vs-preserving rank comparisons for one cycle using dense masks
 // instead of BTreeMap/BTreeSet (1:1 port of `rankings.rs::settle_comparisons`).
 public machine settle_cycle_comparisons(
@@ -623,32 +642,14 @@ public machine settle_cycle_comparisons(
     requires edge_count <= out_targets.length
     requires rank_count <= queue.length
 {
-    let weak_count: u64 = mark_weak_candidates(0u64, 0u64, edge_count, edges, edge_verdicts, can_preserve, weak_mask, work_mask);
-    match weak_count == 0u64 {
-        true -> SETTLE_UNCHANGED,
+    match !all_edge_comparisons_valid(0u64, edge_count, edges) {
+        true -> SETTLE_ERR_GRAPH,
         false -> {
-            let acyclic_rc: u8 = is_acyclic_rank_subgraph(
-                rank_count,
-                rank_blocks,
-                edge_count,
-                edges,
-                work_mask,
-                in_degree,
-                out_offsets,
-                out_cursor,
-                out_targets,
-                queue
-            );
-            match acyclic_rc {
-                2u8 -> SETTLE_ERR_GRAPH,
-                1u8 -> {
-                    apply_weak_downgrades(0u64, edge_count, weak_mask, edges, edge_verdicts);
-                    SETTLE_DOWNGRADED
-                },
-                _ -> {
-                    // Preserving + weak contains a cycle: check whether provably equal edges form a circuit.
-                    build_fixed_mask(0u64, edge_count, work_mask, can_equal);
-                    let fixed_acyclic: u8 = is_acyclic_rank_subgraph(
+            let weak_count: u64 = mark_weak_candidates(0u64, 0u64, edge_count, edges, edge_verdicts, can_preserve, weak_mask, work_mask);
+            match weak_count == 0u64 {
+                true -> SETTLE_UNCHANGED,
+                false -> {
+                    let acyclic_rc: u8 = is_acyclic_rank_subgraph(
                         rank_count,
                         rank_blocks,
                         edge_count,
@@ -660,13 +661,36 @@ public machine settle_cycle_comparisons(
                         out_targets,
                         queue
                     );
-                    match fixed_acyclic {
+                    match acyclic_rc {
                         2u8 -> SETTLE_ERR_GRAPH,
-                        0u8 -> {
-                            mark_equal_circuit_refusals(0u64, edge_count, weak_mask, work_mask, edge_verdicts);
-                            SETTLE_EQUAL_CIRCUIT
+                        1u8 -> {
+                            apply_weak_downgrades(0u64, edge_count, weak_mask, edges, edge_verdicts);
+                            SETTLE_DOWNGRADED
                         },
-                        _ -> SETTLE_UNCHANGED
+                        _ -> {
+                            // Preserving + weak contains a cycle: check whether provably equal edges form a circuit.
+                            build_fixed_mask(0u64, edge_count, work_mask, can_equal);
+                            let fixed_acyclic: u8 = is_acyclic_rank_subgraph(
+                                rank_count,
+                                rank_blocks,
+                                edge_count,
+                                edges,
+                                work_mask,
+                                in_degree,
+                                out_offsets,
+                                out_cursor,
+                                out_targets,
+                                queue
+                            );
+                            match fixed_acyclic {
+                                2u8 -> SETTLE_ERR_GRAPH,
+                                0u8 -> {
+                                    mark_equal_circuit_refusals(0u64, edge_count, weak_mask, work_mask, edge_verdicts);
+                                    SETTLE_EQUAL_CIRCUIT
+                                },
+                                _ -> SETTLE_UNCHANGED
+                            }
+                        }
                     }
                 }
             }
@@ -820,7 +844,7 @@ public machine build_lexicographic_goal(
     requires arity <= after_vals.length
     requires arity <= before_vals.length
 {
-    match arity == 0u64 || out_nodes.length == 0u64 {
+    match arity == 0u64 || out_nodes.length == 0u64 || query_comparison > COMP_EQUAL || (query_comparison == COMP_CLAIMED && edge_claimed_comparison > RANK_PRESERVING) {
         true -> GoalBuildResult { ok: false, root_idx: 0u64, node_count: 0u64 },
         false -> {
             match query_comparison == COMP_EQUAL {

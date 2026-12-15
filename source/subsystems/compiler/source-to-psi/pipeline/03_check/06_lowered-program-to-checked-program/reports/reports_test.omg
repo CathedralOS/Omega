@@ -160,6 +160,29 @@ public machine test_branch_citation_verification()
     );
     assert_true(!bad.valid);
     assert_true(bad.retained_len == 0u64);
+
+    // Mismatched citation slice lengths and undersized output slice must fail closed.
+    let short_hashes: [u64; 2] = [904u64, 902u64];
+    let mismatched: |bw|::CitationResult = |bw|::verify_and_retain_citations(
+        @assumption_rows[..],
+        @assumption_hashes[..],
+        @cited_indices[..],
+        @short_hashes[..],
+        @mutable used_scratch[..],
+        @mutable out_rows[..]
+    );
+    assert_true(!mismatched.valid && mismatched.retained_len == 0u64);
+
+    mutable tiny_out: [u64; 1] = [0u64];
+    let overflowed: |bw|::CitationResult = |bw|::verify_and_retain_citations(
+        @assumption_rows[..],
+        @assumption_hashes[..],
+        @cited_indices[..],
+        @cited_hashes[..],
+        @mutable used_scratch[..],
+        @mutable tiny_out[..]
+    );
+    assert_true(!overflowed.valid && overflowed.retained_len == 0u64);
 }
 
 // Test 3: Slow-check threshold resolution, poll clamping, stats fallback, and subphase tracking.

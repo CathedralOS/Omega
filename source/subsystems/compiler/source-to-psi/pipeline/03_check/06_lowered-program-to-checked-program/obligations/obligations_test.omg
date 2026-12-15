@@ -16,8 +16,7 @@ machine expect_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -128,6 +127,19 @@ public machine test_canceled_without_earlier_refusal_rejected()
     expect_true(summary.status == |batch|::SUMMARY_CANCELED_WITHOUT_REFUSAL);
     expect_true(summary.first_failing_machine == 2u64);
     expect_true(summary.total_activity == 2u64);
+
+    // Unrecognized outcome status must fail closed as SUMMARY_REFUSED instead of STATUS_ACCEPTED.
+    let o_unknown: |batch|::BatchOutcome = |batch|::BatchOutcome {
+        machine_id: 2u64,
+        status: 99u8,
+        refusal_code: 404u64,
+        activity_count: 1u64
+    };
+    let unknown_ordered: [|batch|::BatchOutcome; 2] = [o1, o_unknown];
+    let unknown_summary: |batch|::BatchSummary = |batch|::collect_batch_summary(@unknown_ordered[..], 2u64);
+    expect_true(unknown_summary.status == |batch|::SUMMARY_REFUSED);
+    expect_true(unknown_summary.first_failing_machine == 2u64);
+    expect_true(unknown_summary.first_refusal_code == 404u64);
 }
 
 public machine test_machine_inputs_linear_association()

@@ -555,6 +555,40 @@ public machine test_rankings_acyclic_and_settle()
     ];
     assert_eq_u8(|r|::admit_pure_callee(5u64, 1u64, @dense_callees[..], 2u64), |r|::CALLEE_OK);
     assert_eq_u8(|r|::admit_pure_callee(5u64, 2u64, @dense_callees[..], 2u64), |r|::CALLEE_ERR_IMPURE);
+
+    // Unrecognized RankEdgeRow comparison tag must fail closed with SETTLE_ERR_GRAPH.
+    mutable edges_bad_comp: [|r|::RankEdgeRow; 2] = [
+        |r|::RankEdgeRow {
+            edge_id: 10u64,
+            source_block: 2u64,
+            target_block: 3u64,
+            comparison: 99u8
+        },
+        |r|::RankEdgeRow {
+            edge_id: 11u64,
+            source_block: 3u64,
+            target_block: 2u64,
+            comparison: |r|::RANK_STRICT
+        }
+    ];
+    mutable verdicts_bad: [u8; 2] = [|r|::EDGE_VERDICT_PROVED, |r|::EDGE_VERDICT_UNPROVED_MISSING];
+    let rc_bad: u8 = |r|::settle_cycle_comparisons(
+        2u64,
+        @rank_blocks[..],
+        2u64,
+        @mutable edges_bad_comp[..],
+        @mutable verdicts_bad[..],
+        @can_preserve_ok[..],
+        @can_equal_none[..],
+        @mutable weak_mask[..],
+        @mutable work_mask[..],
+        @mutable in_deg[..],
+        @mutable out_off[..],
+        @mutable out_cur[..],
+        @mutable out_tgt[..],
+        @mutable queue[..]
+    );
+    assert_eq_u8(rc_bad, |r|::SETTLE_ERR_GRAPH);
 }
 
 public machine test_rankings_lexicographic_goal()
@@ -594,6 +628,12 @@ public machine test_rankings_lexicographic_goal()
     assert_eq_u64(nodes[4u64].right, 3u64);
     assert_eq_u8(nodes[3u64].kind, |r|::GOAL_EQ);
     assert_eq_u64(nodes[3u64].left, 103u64);
+
+    // Unrecognized query_comparison or edge_claimed_comparison must fail closed instead of weakening to GOAL_LE.
+    let g_bad_query: |r|::GoalBuildResult = |r|::build_lexicographic_goal(1u64, @after[..], @before[..], |r|::RANK_STRICT, 99u8, @mutable nodes[..]);
+    assert_true(!g_bad_query.ok);
+    let g_bad_strength: |r|::GoalBuildResult = |r|::build_lexicographic_goal(1u64, @after[..], @before[..], 99u8, |r|::COMP_CLAIMED, @mutable nodes[..]);
+    assert_true(!g_bad_strength.ok);
 }
 
 public machine test_graph_dag_fast_path_and_self_dominance()

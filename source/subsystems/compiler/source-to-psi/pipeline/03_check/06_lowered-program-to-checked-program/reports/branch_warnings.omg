@@ -469,19 +469,23 @@ machine collect_used_rows_step(
     idx: u64,
     out: @mutable [u64],
     written: u64
-) -> u64
+) -> CitationResult
     requires idx <= assumption_rows.length
     terminates by assumption_rows.length - idx
 {
     match idx < assumption_rows.length && idx < used.length {
-        false -> written,
+        false -> CitationResult { valid: true, retained_len: written },
         true ->
-            match used[idx] && written < out.length {
-                true -> {
-                    out[written] = assumption_rows[idx];
-                    collect_used_rows_step(assumption_rows, used, idx + 1u64, out, written + 1u64)
-                },
-                false -> collect_used_rows_step(assumption_rows, used, idx + 1u64, out, written)
+            match used[idx] {
+                false -> collect_used_rows_step(assumption_rows, used, idx + 1u64, out, written),
+                true ->
+                    match written < out.length {
+                        true -> {
+                            out[written] = assumption_rows[idx];
+                            collect_used_rows_step(assumption_rows, used, idx + 1u64, out, written + 1u64)
+                        },
+                        false -> CitationResult { valid: false, retained_len: 0u64 }
+                    }
             }
     }
 }
@@ -496,13 +500,15 @@ public machine verify_and_retain_citations(
     used_scratch: @mutable [bool],
     out_rows: @mutable [u64]
 ) -> CitationResult {
-    clear_bools_step(used_scratch, assumption_rows.length, 0u64);
-    let ok: bool = mark_citations_step(assumption_hashes, cited_indices, cited_hashes, used_scratch, 0u64);
-    match ok {
+    match cited_indices.length == cited_hashes.length && assumption_rows.length == assumption_hashes.length && assumption_rows.length <= used_scratch.length {
         false -> CitationResult { valid: false, retained_len: 0u64 },
         true -> {
-            let retained: u64 = collect_used_rows_step(assumption_rows, used_scratch, 0u64, out_rows, 0u64);
-            CitationResult { valid: true, retained_len: retained }
+            clear_bools_step(used_scratch, assumption_rows.length, 0u64);
+            let ok: bool = mark_citations_step(assumption_hashes, cited_indices, cited_hashes, used_scratch, 0u64);
+            match ok {
+                false -> CitationResult { valid: false, retained_len: 0u64 },
+                true -> collect_used_rows_step(assumption_rows, used_scratch, 0u64, out_rows, 0u64)
+            }
         }
     }
 }
