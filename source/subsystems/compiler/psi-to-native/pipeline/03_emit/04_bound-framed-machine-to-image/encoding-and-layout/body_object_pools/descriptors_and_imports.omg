@@ -13,6 +13,7 @@ public const BO_ERR_ABSENT_FUNCTION: u8 = 5u8;
 public const BO_ERR_IMPORT_COUNT_MISMATCH: u8 = 6u8;
 public const BO_ERR_IMPORT_CUSTODY: u8 = 7u8;
 public const BO_ERR_OUTPUT_CAPACITY: u8 = 8u8;
+public const BO_ERR_INVALID_INPUT: u8 = 9u8;
 
 public const RELOC_ABSOLUTE64: u64 = 3u64;
 
@@ -269,6 +270,119 @@ public machine sort_and_dedup_descriptor_ids(
     dedup_sorted_u64_loop(ids, len, 0u64, 0u64, false, 0u64)
 }
 
+machine u64s_strictly_sorted(
+    values: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    transition idx < values.length {
+        false -> true,
+        true -> {
+            let next: u64 = idx + 1u64;
+            transition next < values.length {
+                false -> true,
+                true ->
+                    match values[idx] < values[next] {
+                        true -> u64s_strictly_sorted(values, next),
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine descriptors_strictly_sorted(
+    descriptors: @[PlacedDescriptorRow],
+    idx: u64
+) -> bool
+    requires idx <= descriptors.length
+    terminates by descriptors.length - idx
+{
+    transition idx < descriptors.length {
+        false -> true,
+        true -> {
+            let next: u64 = idx + 1u64;
+            transition next < descriptors.length {
+                false -> true,
+                true ->
+                    match descriptors[idx].descriptor_id < descriptors[next].descriptor_id {
+                        true -> descriptors_strictly_sorted(descriptors, next),
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine functions_strictly_sorted_ids(
+    functions: @[FunctionLocationRow],
+    idx: u64
+) -> bool
+    requires idx <= functions.length
+    terminates by functions.length - idx
+{
+    transition idx < functions.length {
+        false -> true,
+        true -> {
+            let next: u64 = idx + 1u64;
+            transition next < functions.length {
+                false -> true,
+                true ->
+                    match functions[idx].machine_id < functions[next].machine_id {
+                        true -> functions_strictly_sorted_ids(functions, next),
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine functions_has_dup_from(
+    functions: @[FunctionLocationRow],
+    machine_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= functions.length
+    terminates by functions.length - idx
+{
+    transition idx < functions.length {
+        false -> false,
+        true ->
+            match functions[idx].machine_id == machine_id {
+                true -> true,
+                _ -> functions_has_dup_from(functions, machine_id, idx + 1u64)
+            }
+    }
+}
+
+machine functions_has_dup_ids(
+    functions: @[FunctionLocationRow],
+    idx: u64
+) -> bool
+    requires idx <= functions.length
+    terminates by functions.length - idx
+{
+    transition idx < functions.length {
+        false -> false,
+        true ->
+            match functions_has_dup_from(functions, functions[idx].machine_id, idx + 1u64) {
+                true -> true,
+                _ -> functions_has_dup_ids(functions, idx + 1u64)
+            }
+    }
+}
+
+machine functions_unique_ids(
+    functions: @[FunctionLocationRow]
+) -> bool {
+    match functions_strictly_sorted_ids(functions, 0u64) {
+        true -> true,
+        _ -> !functions_has_dup_ids(functions, 0u64)
+    }
+}
+
 // Mirrors `code_descriptors::place` layout calculation over sorted, deduped descriptor ids.
 public machine place_code_descriptor_pool(
     sorted_descriptor_ids: @[u64],
@@ -292,8 +406,74 @@ public machine place_code_descriptor_pool(
                         descriptor_count: 0u64,
                         data_len: 0u64
                     },
-                _ -> place_loop(sorted_descriptor_ids, entry_counts, base_symbol_handle, 0u64, 0u64, out_descriptors)
+                _ ->
+                    match !u64s_strictly_sorted(sorted_descriptor_ids, 0u64) {
+                        true -> DescriptorPlaceResult {
+                                error: BO_ERR_INVALID_INPUT,
+                                descriptor_count: 0u64,
+                                data_len: 0u64
+                            },
+                        _ -> {
+                            let check: DescriptorPlaceResult = validate_place_loop(
+                                sorted_descriptor_ids,
+                                entry_counts,
+                                base_symbol_handle,
+                                0u64,
+                                0u64,
+                                out_descriptors.length
+                            );
+                            match check.error != BO_OK {
+                                true -> check,
+                                _ -> place_loop(sorted_descriptor_ids, entry_counts, base_symbol_handle, 0u64, 0u64, out_descriptors)
+                            }
+                        }
+                    }
             }
+    }
+
+    machine validate_place_loop(
+        ids: @[u64],
+        counts: @[u64],
+        base_sym: u64,
+        idx: u64,
+        data_offset: u64,
+        out_cap: u64
+    ) -> DescriptorPlaceResult
+        requires ids.length == counts.length && idx <= ids.length
+        terminates by ids.length - idx
+    {
+        transition idx < ids.length {
+            true -> {
+                let entries: u64 = counts[idx];
+                match entries > |bop|::MAX_U64 / 8u64 {
+                    true -> DescriptorPlaceResult {
+                            error: BO_ERR_OVERFLOW,
+                            descriptor_count: 0u64,
+                            data_len: 0u64
+                        },
+                    _ -> {
+                        let byte_count: u64 = entries * 8u64;
+                        match byte_count > |bop|::MAX_U64 - data_offset || idx > |bop|::MAX_U64 - base_sym {
+                            true -> DescriptorPlaceResult {
+                                    error: BO_ERR_OVERFLOW,
+                                    descriptor_count: 0u64,
+                                    data_len: 0u64
+                                },
+                            _ ->
+                                match idx < out_cap {
+                                    true -> validate_place_loop(ids, counts, base_sym, idx + 1u64, data_offset + byte_count, out_cap),
+                                    _ -> DescriptorPlaceResult {
+                                            error: BO_ERR_OUTPUT_CAPACITY,
+                                            descriptor_count: 0u64,
+                                            data_len: 0u64
+                                        }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> DescriptorPlaceResult { error: BO_OK, descriptor_count: idx, data_len: data_offset }
+        }
     }
 
     machine place_loop(
@@ -411,10 +591,188 @@ public machine emit_code_descriptor_relocations(
 ) -> DescriptorRelocResult
     requires descriptors.length == slot_starts.length && descriptors.length == slot_counts.length
 {
-    let table_res: DescriptorRelocResult = emit_tables_loop(descriptors, slot_starts, slot_counts, slot_targets, functions, 0u64, out_relocs, 0u64);
-    transition table_res.error == BO_OK && table_res.reloc_count <= out_relocs.length {
-        true -> emit_addr_loop(descriptors, addresses, functions, 0u64, out_relocs, table_res.reloc_count),
-        _ -> table_res
+    match !descriptors_strictly_sorted(descriptors, 0u64) || !functions_unique_ids(functions) {
+        true -> DescriptorRelocResult { error: BO_ERR_INVALID_INPUT, reloc_count: 0u64 },
+        _ -> {
+            let out_cap: u64 = out_relocs.length;
+            let pre_tables: DescriptorRelocResult = validate_tables_loop(descriptors, slot_starts, slot_counts, slot_targets, functions, 0u64, out_cap, 0u64);
+            transition pre_tables.error == BO_OK && pre_tables.reloc_count <= out_cap {
+                false -> DescriptorRelocResult { error: pre_tables.error, reloc_count: 0u64 },
+                true -> {
+                    let pre_addrs: DescriptorRelocResult = validate_addr_loop(descriptors, addresses, functions, 0u64, out_cap, pre_tables.reloc_count);
+                    match pre_addrs.error != BO_OK {
+                        true -> DescriptorRelocResult { error: pre_addrs.error, reloc_count: 0u64 },
+                        _ -> {
+                            let table_res: DescriptorRelocResult = emit_tables_loop(
+                                descriptors,
+                                slot_starts,
+                                slot_counts,
+                                slot_targets,
+                                functions,
+                                0u64,
+                                out_relocs,
+                                0u64
+                            );
+                            transition table_res.error == BO_OK && table_res.reloc_count <= out_relocs.length {
+                                true -> emit_addr_loop(descriptors, addresses, functions, 0u64, out_relocs, table_res.reloc_count),
+                                _ -> table_res
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_slots_loop(
+        data_offset: u64,
+        targets: @[DescriptorSlotTarget],
+        functions: @[FunctionLocationRow],
+        cursor: u64,
+        remaining: u64,
+        slot: u64,
+        out_cap: u64,
+        out_idx: u64
+    ) -> DescriptorRelocResult
+        requires cursor <= targets.length && slot <= targets.length && out_idx <= out_cap
+        terminates by remaining
+    {
+        transition remaining > 0u64 && cursor < targets.length && slot < targets.length {
+            true -> {
+                let tgt: DescriptorSlotTarget = targets[cursor];
+                match !tgt.present {
+                    true -> validate_slots_loop(data_offset, targets, functions, cursor + 1u64, remaining - 1u64, slot + 1u64, out_cap, out_idx),
+                    _ -> {
+                        let fn_hit: FunctionLookup = find_object_function(functions, tgt.machine_id);
+                        match !fn_hit.found {
+                            true -> DescriptorRelocResult { error: BO_ERR_ABSENT_FUNCTION, reloc_count: out_idx },
+                            _ ->
+                                match slot > |bop|::MAX_U64 / 8u64 {
+                                    true -> DescriptorRelocResult { error: BO_ERR_OVERFLOW, reloc_count: out_idx },
+                                    _ -> {
+                                        let slot_off: u64 = slot * 8u64;
+                                        match slot_off > |bop|::MAX_U64 - data_offset {
+                                            true -> DescriptorRelocResult { error: BO_ERR_OVERFLOW, reloc_count: out_idx },
+                                            _ -> {
+                                                transition out_idx < out_cap {
+                                                    true ->
+                                                        validate_slots_loop(
+                                                            data_offset,
+                                                            targets,
+                                                            functions,
+                                                            cursor + 1u64,
+                                                            remaining - 1u64,
+                                                            slot + 1u64,
+                                                            out_cap,
+                                                            out_idx + 1u64
+                                                        ),
+                                                    _ -> DescriptorRelocResult { error: BO_ERR_OUTPUT_CAPACITY, reloc_count: out_idx }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> DescriptorRelocResult { error: BO_OK, reloc_count: out_idx }
+        }
+    }
+
+    machine validate_tables_loop(
+        descs: @[PlacedDescriptorRow],
+        starts: @[u64],
+        counts: @[u64],
+        targets: @[DescriptorSlotTarget],
+        functions: @[FunctionLocationRow],
+        idx: u64,
+        out_cap: u64,
+        out_idx: u64
+    ) -> DescriptorRelocResult
+        requires descs.length == starts.length && descs.length == counts.length && idx <= descs.length && out_idx <= out_cap
+        terminates by descs.length - idx
+    {
+        transition idx < descs.length {
+            true -> {
+                let s: u64 = starts[idx];
+                let c: u64 = counts[idx];
+                let tlen: u64 = targets.length;
+                transition s <= tlen {
+                    true -> {
+                        let rem: u64 = tlen - s;
+                        transition c <= rem {
+                            true -> {
+                                let r: DescriptorRelocResult = validate_slots_loop(descs[idx].data_offset, targets, functions, s, c, 0u64, out_cap, out_idx);
+                                transition r.error == BO_OK && r.reloc_count <= out_cap {
+                                    true -> validate_tables_loop(descs, starts, counts, targets, functions, idx + 1u64, out_cap, r.reloc_count),
+                                    _ -> r
+                                }
+                            },
+                            _ -> DescriptorRelocResult { error: BO_ERR_ABSENT_DESCRIPTOR, reloc_count: out_idx }
+                        }
+                    },
+                    _ -> DescriptorRelocResult { error: BO_ERR_ABSENT_DESCRIPTOR, reloc_count: out_idx }
+                }
+            },
+            _ -> DescriptorRelocResult { error: BO_OK, reloc_count: out_idx }
+        }
+    }
+
+    machine validate_addr_loop(
+        descs: @[PlacedDescriptorRow],
+        addrs: @[DescriptorAddressRow],
+        functions: @[FunctionLocationRow],
+        idx: u64,
+        out_cap: u64,
+        out_idx: u64
+    ) -> DescriptorRelocResult
+        requires idx <= addrs.length && out_idx <= out_cap
+        terminates by addrs.length - idx
+    {
+        transition idx < addrs.length {
+            true -> {
+                let a: DescriptorAddressRow = addrs[idx];
+                let d_idx: u64 = bsearch_descriptor(descs, a.descriptor_id, 0u64, descs.length);
+                transition d_idx < descs.length {
+                    true -> {
+                        let fn_hit: FunctionLookup = find_object_function(functions, a.machine_id);
+                        match !fn_hit.found {
+                            true -> DescriptorRelocResult { error: BO_ERR_ABSENT_FUNCTION, reloc_count: out_idx },
+                            _ -> {
+                                let pair: |bop|::AddressRelocPair = |bop|::emit_image_address_relocations(
+                                    a.fields_kind,
+                                    a.offset0,
+                                    a.offset1,
+                                    descs[d_idx].symbol_handle,
+                                    0i64
+                                );
+                                match pair.count == 1u64 {
+                                    true -> {
+                                        transition out_idx < out_cap {
+                                            true -> validate_addr_loop(descs, addrs, functions, idx + 1u64, out_cap, out_idx + 1u64),
+                                            _ -> DescriptorRelocResult { error: BO_ERR_OUTPUT_CAPACITY, reloc_count: out_idx }
+                                        }
+                                    },
+                                    _ ->
+                                        match pair.count == 2u64 {
+                                            true -> {
+                                                transition out_idx < out_cap && out_idx + 1u64 < out_cap {
+                                                    true -> validate_addr_loop(descs, addrs, functions, idx + 1u64, out_cap, out_idx + 2u64),
+                                                    _ -> DescriptorRelocResult { error: BO_ERR_OUTPUT_CAPACITY, reloc_count: out_idx }
+                                                }
+                                            },
+                                            _ -> DescriptorRelocResult { error: BO_ERR_INVALID_INPUT, reloc_count: out_idx }
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    _ -> DescriptorRelocResult { error: BO_ERR_ABSENT_DESCRIPTOR, reloc_count: out_idx }
+                }
+            },
+            _ -> DescriptorRelocResult { error: BO_OK, reloc_count: out_idx }
+        }
     }
 
     machine emit_slots_loop(
@@ -559,13 +917,18 @@ public machine emit_code_descriptor_relocations(
                                         }
                                     },
                                     _ -> {
-                                        transition out_idx < out.length && out_idx + 1u64 < out.length {
+                                        match pair.count == 2u64 {
                                             true -> {
-                                                out[out_idx] = pair.first;
-                                                out[out_idx + 1u64] = pair.second;
-                                                emit_addr_loop(descs, addrs, functions, idx + 1u64, out, out_idx + 2u64)
+                                                transition out_idx < out.length && out_idx + 1u64 < out.length {
+                                                    true -> {
+                                                        out[out_idx] = pair.first;
+                                                        out[out_idx + 1u64] = pair.second;
+                                                        emit_addr_loop(descs, addrs, functions, idx + 1u64, out, out_idx + 2u64)
+                                                    },
+                                                    _ -> DescriptorRelocResult { error: BO_ERR_OUTPUT_CAPACITY, reloc_count: out_idx }
+                                                }
                                             },
-                                            _ -> DescriptorRelocResult { error: BO_ERR_OUTPUT_CAPACITY, reloc_count: out_idx }
+                                            _ -> DescriptorRelocResult { error: BO_ERR_INVALID_INPUT, reloc_count: out_idx }
                                         }
                                     }
                                 }
@@ -630,6 +993,27 @@ machine find_unique_import_call(
     }
 }
 
+machine field_seen_before(
+    fields: @[ImportFieldRow],
+    limit: u64,
+    target: ImportFieldRow,
+    idx: u64
+) -> bool
+    requires limit <= fields.length && idx <= limit
+    terminates by limit - idx
+{
+    transition idx < limit {
+        false -> false,
+        true -> {
+            let prev: ImportFieldRow = fields[idx];
+            match prev.caller == target.caller && prev.owner_kind == target.owner_kind && prev.owner_id == target.owner_id && prev.field_section_offset == target.field_section_offset {
+                true -> true,
+                _ -> field_seen_before(fields, limit, target, idx + 1u64)
+            }
+        }
+    }
+}
+
 // Mirrors `body_object::imports::placed_calls`.
 public machine place_import_calls(
     functions: @[FunctionLocationRow],
@@ -637,10 +1021,59 @@ public machine place_import_calls(
     fields: @[ImportFieldRow],
     out_placed: @mutable [PlacedImportOut]
 ) -> PlacedImportsResult {
-    let import_count: u64 = count_import_calls(calls, 0u64, 0u64);
-    match fields.length != import_count {
-        true -> PlacedImportsResult { error: BO_ERR_IMPORT_COUNT_MISMATCH, placed_count: 0u64 },
-        _ -> match_loop(functions, calls, fields, 0u64, out_placed)
+    match !functions_unique_ids(functions) {
+        true -> PlacedImportsResult { error: BO_ERR_INVALID_INPUT, placed_count: 0u64 },
+        _ -> {
+            let import_count: u64 = count_import_calls(calls, 0u64, 0u64);
+            match fields.length != import_count {
+                true -> PlacedImportsResult { error: BO_ERR_IMPORT_COUNT_MISMATCH, placed_count: 0u64 },
+                _ -> {
+                    let check_err: u8 = validate_imports_loop(functions, calls, fields, 0u64, out_placed.length);
+                    match check_err != BO_OK {
+                        true -> PlacedImportsResult { error: check_err, placed_count: 0u64 },
+                        _ -> match_loop(functions, calls, fields, 0u64, out_placed)
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_imports_loop(
+        fns: @[FunctionLocationRow],
+        cs: @[ImportCallRow],
+        fs: @[ImportFieldRow],
+        idx: u64,
+        out_cap: u64
+    ) -> u8
+        requires idx <= fs.length
+        terminates by fs.length - idx
+    {
+        transition idx < fs.length {
+            false -> BO_OK,
+            true -> {
+                let f: ImportFieldRow = fs[idx];
+                match field_seen_before(fs, idx, f, 0u64) {
+                    true -> BO_ERR_IMPORT_CUSTODY,
+                    _ -> {
+                        let hit: UniqueImportHit = find_unique_import_call(cs, f, 0u64, UniqueImportHit { count: 0u64, call_index: 0u64, locator_id: 0u64 });
+                        match hit.count != 1u64 {
+                            true -> BO_ERR_IMPORT_CUSTODY,
+                            _ -> {
+                                let fn_hit: FunctionLookup = find_object_function(fns, f.caller);
+                                match !fn_hit.found {
+                                    true -> BO_ERR_ABSENT_FUNCTION,
+                                    _ ->
+                                        match idx < out_cap {
+                                            true -> validate_imports_loop(fns, cs, fs, idx + 1u64, out_cap),
+                                            _ -> BO_ERR_OUTPUT_CAPACITY
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine match_loop(
