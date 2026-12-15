@@ -766,6 +766,45 @@ machine scatter_all_preds_loop(
     }
 }
 
+machine zero_u32_loop(
+    buf: @mutable [u32],
+    count: u64,
+    idx: u64
+)
+    requires count <= buf.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> {},
+        true -> {
+            buf[idx] = 0u32;
+            zero_u32_loop(buf, count, idx + 1u64)
+        }
+    }
+}
+
+machine u32_offsets_monotonic_loop(
+    offsets: @[u32],
+    count: u64,
+    max_val: u64,
+    idx: u64
+) -> bool
+    requires count < offsets.length && idx <= count
+    terminates by count - idx
+{
+    transition (idx < count) {
+        false -> (offsets[count] as u64) <= max_val,
+        true -> {
+            let cur: u64 = offsets[idx] as u64;
+            let nxt: u64 = offsets[idx + 1u64] as u64;
+            match cur <= nxt && nxt <= max_val {
+                true -> u32_offsets_monotonic_loop(offsets, count, max_val, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine build_predecessor_csr(
     edge_offsets: @[u32],
     edge_targets: @[u32],
@@ -778,9 +817,15 @@ public machine build_predecessor_csr(
     requires block_count < edge_offsets.length && block_count <= pred_counts.length && block_count < pred_offsets.length && block_count <= pred_cursors.length
 {
     let total_edges: u64 = edge_offsets[block_count] as u64;
-    match total_edges <= edge_targets.length && total_edges <= pred_entries.length {
+    match edge_offsets[0u64] == 0u32 && total_edges <= edge_targets.length && total_edges <= pred_entries.length && u32_offsets_monotonic_loop(
+            edge_offsets,
+            block_count,
+            total_edges,
+            0u64
+        ) {
         false -> FLOW_ERR_CAPACITY_EXCEEDED,
         true -> {
+            zero_u32_loop(pred_counts, block_count, 0u64);
             let rc1: u32 = count_preds_loop(edge_targets, total_edges, block_count, 0u64, pred_counts);
             match rc1 != FLOW_OK {
                 true -> rc1,
@@ -1212,6 +1257,97 @@ machine validate_live_entries_loop(
     }
 }
 
+machine edge_subs_in_range_loop(
+    subs: @[EdgeSub],
+    sub_count: u64,
+    word_count: u64,
+    idx: u64
+) -> bool
+    requires sub_count <= subs.length && idx <= sub_count
+    terminates by sub_count - idx
+{
+    transition (idx < sub_count) {
+        false -> true,
+        true -> {
+            let s: EdgeSub = subs[idx];
+            match ((s.parameter as u64) >> 6u64) < word_count && ((s.argument as u64) >> 6u64) < word_count {
+                false -> false,
+                true -> edge_subs_in_range_loop(subs, sub_count, word_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine sparse_slice_strictly_valid_loop(
+    words: @[SparseWord],
+    end_idx: u64,
+    word_count: u64,
+    idx: u64,
+    has_prev: bool,
+    prev_word: u64
+) -> bool
+    requires end_idx <= words.length && idx <= end_idx
+    terminates by end_idx - idx
+{
+    transition (idx < end_idx) {
+        false -> true,
+        true -> {
+            let w: u64 = words[idx].word as u64;
+            match w < word_count && (!has_prev || prev_word < w) {
+                false -> false,
+                true -> sparse_slice_strictly_valid_loop(words, end_idx, word_count, idx + 1u64, true, w)
+            }
+        }
+    }
+}
+
+machine sparse_blocks_valid_loop(
+    offsets: @[u32],
+    words: @[SparseWord],
+    block_count: u64,
+    word_count: u64,
+    b: u64
+) -> bool
+    requires block_count < offsets.length && b <= block_count
+    terminates by block_count - b
+{
+    transition (b < block_count) {
+        false -> true,
+        true -> {
+            let s: u64 = offsets[b] as u64;
+            let e: u64 = offsets[b + 1u64] as u64;
+            match s <= e && e <= words.length {
+                false -> false,
+                true ->
+                    match sparse_slice_strictly_valid_loop(words, e, word_count, s, false, 0u64) {
+                        false -> false,
+                        true -> sparse_blocks_valid_loop(offsets, words, block_count, word_count, b + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine use_bounds_valid_loop(
+    use_lo_arr: @[u64],
+    use_hi_arr: @[u64],
+    block_count: u64,
+    word_count: u64,
+    b: u64
+) -> bool
+    requires block_count <= use_lo_arr.length && block_count <= use_hi_arr.length && b <= block_count
+    terminates by block_count - b
+{
+    transition (b < block_count) {
+        false -> true,
+        true ->
+            match use_lo_arr[b] <= word_count && use_hi_arr[b] <= word_count {
+                false -> false,
+                true -> use_bounds_valid_loop(use_lo_arr, use_hi_arr, block_count, word_count, b + 1u64)
+            }
+    }
+}
+
 public machine solve_sparse_liveness_flow(
     block_count: u64,
     word_count: u64,
@@ -1268,59 +1404,91 @@ public machine solve_sparse_liveness_flow(
         && block_count <= pending.length
         && block_count <= queue.length
 {
-    let pred_rc: u32 = build_predecessor_csr(edge_offsets, edge_targets, block_count, pred_counts, pred_offsets, pred_cursors, pred_entries);
-    match pred_rc != FLOW_OK {
-        true -> FlowSolveResult { status: pred_rc, iterations: 0u64, first_bad_block: 0u64 },
-        false -> {
-            init_worklist_loop(block_count, 0u64, pending, queue, entry_lo, entry_hi, unit_entry, unit_exit, word_count);
-            let solved: FlowSolveResult = worklist_solve_loop(
-                block_count,
-                word_count,
-                edge_offsets,
-                edge_targets,
-                edge_sub_offsets,
-                edge_subs,
-                pred_offsets,
-                pred_entries,
-                use_offsets,
-                use_words,
-                kill_offsets,
-                kill_words,
-                use_lo_arr,
-                use_hi_arr,
-                unit_uses,
-                unit_kills,
-                entry_bits,
-                entry_lo,
-                entry_hi,
-                unit_entry,
-                unit_exit,
-                scratch_exit,
-                scratch_param,
-                pending,
-                queue,
-                0u64,
-                block_count,
-                0u64,
-                budget
-            );
-            match solved.status != FLOW_OK || !check_valid_registers {
-                true -> solved,
-                false -> {
-                    let check: FlowSolveResult = validate_live_entries_loop(
-                        block_count,
-                        word_count,
-                        pred_offsets,
-                        entry_bits,
-                        entry_lo,
-                        entry_hi,
-                        valid_register_bits,
-                        0u64
-                    );
-                    FlowSolveResult {
-                        status: check.status,
-                        iterations: solved.iterations,
-                        first_bad_block: check.first_bad_block
+    let total_words: u64 = block_count * word_count;
+    let total_edges: u64 = edge_offsets[block_count] as u64;
+    match total_words <= entry_bits.length && 0u64 < edge_sub_offsets.length && total_edges < edge_sub_offsets.length && edge_sub_offsets[0u64] == 0u32
+            && use_offsets[0u64] == 0u32 && kill_offsets[0u64] == 0u32 && u32_offsets_monotonic_loop(edge_sub_offsets, total_edges, edge_subs.length, 0u64)
+            && sparse_blocks_valid_loop(use_offsets, use_words, block_count, word_count, 0u64) && sparse_blocks_valid_loop(
+            kill_offsets,
+            kill_words,
+            block_count,
+            word_count,
+            0u64
+        ) && use_bounds_valid_loop(use_lo_arr, use_hi_arr, block_count, word_count, 0u64) {
+        false -> FlowSolveResult {
+                status: FLOW_ERR_CAPACITY_EXCEEDED,
+                iterations: 0u64,
+                first_bad_block: 0u64
+            },
+        true -> {
+            let total_subs: u64 = edge_sub_offsets[total_edges] as u64;
+            match total_subs <= edge_subs.length && edge_subs_in_range_loop(edge_subs, total_subs, word_count, 0u64) {
+                false -> FlowSolveResult {
+                        status: FLOW_ERR_INVALID_LIVE_REGISTER,
+                        iterations: 0u64,
+                        first_bad_block: 0u64
+                    },
+                true -> {
+                    let pred_rc: u32 = build_predecessor_csr(edge_offsets, edge_targets, block_count, pred_counts, pred_offsets, pred_cursors, pred_entries);
+                    match pred_rc != FLOW_OK {
+                        true -> FlowSolveResult { status: pred_rc, iterations: 0u64, first_bad_block: 0u64 },
+                        false -> {
+                            zero_words_loop(entry_bits, total_words, 0u64);
+                            zero_words_loop(scratch_exit, word_count, 0u64);
+                            zero_words_loop(scratch_param, word_count, 0u64);
+                            init_worklist_loop(block_count, 0u64, pending, queue, entry_lo, entry_hi, unit_entry, unit_exit, word_count);
+                            let solved: FlowSolveResult = worklist_solve_loop(
+                                block_count,
+                                word_count,
+                                edge_offsets,
+                                edge_targets,
+                                edge_sub_offsets,
+                                edge_subs,
+                                pred_offsets,
+                                pred_entries,
+                                use_offsets,
+                                use_words,
+                                kill_offsets,
+                                kill_words,
+                                use_lo_arr,
+                                use_hi_arr,
+                                unit_uses,
+                                unit_kills,
+                                entry_bits,
+                                entry_lo,
+                                entry_hi,
+                                unit_entry,
+                                unit_exit,
+                                scratch_exit,
+                                scratch_param,
+                                pending,
+                                queue,
+                                0u64,
+                                block_count,
+                                0u64,
+                                budget
+                            );
+                            match solved.status != FLOW_OK || !check_valid_registers {
+                                true -> solved,
+                                false -> {
+                                    let check: FlowSolveResult = validate_live_entries_loop(
+                                        block_count,
+                                        word_count,
+                                        pred_offsets,
+                                        entry_bits,
+                                        entry_lo,
+                                        entry_hi,
+                                        valid_register_bits,
+                                        0u64
+                                    );
+                                    FlowSolveResult {
+                                        status: check.status,
+                                        iterations: solved.iterations,
+                                        first_bad_block: check.first_bad_block
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1536,6 +1704,28 @@ machine sorted_unit_union_diff_loop(
     }
 }
 
+machine u16_strictly_ascending_loop(
+    items: @[u16],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= items.length && idx <= len
+    terminates by len - idx
+{
+    transition (idx < len) {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> u16_strictly_ascending_loop(items, len, idx + 1u64),
+                false ->
+                    match items[idx - 1u64] < items[idx] {
+                        false -> false,
+                        true -> u16_strictly_ascending_loop(items, len, idx + 1u64)
+                    }
+            }
+    }
+}
+
 public machine sorted_unit_union_diff(
     exit_units: @[u16],
     exit_len: u64,
@@ -1553,9 +1743,60 @@ public machine sorted_unit_union_diff(
         && use_len <= 1000000u64
     ensures result.len <= out.length
 {
-    match exit_len == 0u64 && use_len == 0u64 {
-        true -> SortedUnitUnionResult { ok: true, len: 0u64 },
-        false -> sorted_unit_union_diff_loop(exit_units, exit_len, 0u64, kills, kill_len, 0u64, uses, use_len, 0u64, out, 0u64)
+    match u16_strictly_ascending_loop(exit_units, exit_len, 0u64) && u16_strictly_ascending_loop(kills, kill_len, 0u64) && u16_strictly_ascending_loop(
+            uses,
+            use_len,
+            0u64
+        ) {
+        false -> SortedUnitUnionResult { ok: false, len: 0u64 },
+        true ->
+            match exit_len == 0u64 && use_len == 0u64 {
+                true -> SortedUnitUnionResult { ok: true, len: 0u64 },
+                false -> sorted_unit_union_diff_loop(exit_units, exit_len, 0u64, kills, kill_len, 0u64, uses, use_len, 0u64, out, 0u64)
+            }
+    }
+}
+
+machine subs_strictly_ascending_loop(
+    subs: @[EdgeSub],
+    sub_count: u64,
+    idx: u64
+) -> bool
+    requires sub_count <= subs.length && idx <= sub_count
+    terminates by sub_count - idx
+{
+    transition (idx < sub_count) {
+        false -> true,
+        true ->
+            match idx == 0u64 {
+                true -> subs_strictly_ascending_loop(subs, sub_count, idx + 1u64),
+                false ->
+                    match subs[idx - 1u64].parameter < subs[idx].parameter {
+                        false -> false,
+                        true -> subs_strictly_ascending_loop(subs, sub_count, idx + 1u64)
+                    }
+            }
+    }
+}
+
+machine incoming_arg_linear_loop(
+    subs: @[EdgeSub],
+    sub_count: u64,
+    destination: u32,
+    idx: u64
+) -> u32
+    requires sub_count <= subs.length && idx <= sub_count
+    terminates by sub_count - idx
+{
+    transition (idx < sub_count) {
+        false -> destination,
+        true -> {
+            let sub: EdgeSub = subs[idx];
+            match sub.parameter == destination {
+                true -> sub.argument,
+                false -> incoming_arg_linear_loop(subs, sub_count, destination, idx + 1u64)
+            }
+        }
     }
 }
 
@@ -1602,6 +1843,10 @@ public machine incoming_argument(
 {
     match sub_count == 0u64 {
         true -> destination,
-        false -> incoming_arg_search_span(subs, destination, 0u64, sub_count)
+        false ->
+            match subs_strictly_ascending_loop(subs, sub_count, 0u64) {
+                true -> incoming_arg_search_span(subs, destination, 0u64, sub_count),
+                false -> incoming_arg_linear_loop(subs, sub_count, destination, 0u64)
+            }
     }
 }

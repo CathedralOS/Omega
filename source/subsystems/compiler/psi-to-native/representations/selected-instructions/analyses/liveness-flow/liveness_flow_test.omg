@@ -204,5 +204,202 @@ public machine test_sorted_unit_union_diff_and_incoming_arg()
     ];
     let arg_ok: bool = |lf|::incoming_argument(@subs[..], 3u64, 12u32) == 120u32 && |lf|::incoming_argument(@subs[..], 3u64, 99u32) == 990u32
         && |lf|::incoming_argument(@subs[..], 3u64, 50u32) == 50u32;
-    require_ok(units_ok && ov_ok && ov_tail_ok && arg_ok);
+
+    // Unsorted or duplicate inputs to sorted_unit_union_diff fail closed.
+    let bad_exit: [u16; 2] = [20u16, 10u16];
+    let dup_uses: [u16; 2] = [5u16, 5u16];
+    let bad_u1: |lf|::SortedUnitUnionResult = |lf|::sorted_unit_union_diff(@bad_exit[..], 2u64, @kills[0..0], 0u64, @uses[0..0], 0u64, @mutable out[..]);
+    let bad_u2: |lf|::SortedUnitUnionResult = |lf|::sorted_unit_union_diff(@exit_units[0..0], 0u64, @kills[0..0], 0u64, @dup_uses[..], 2u64, @mutable out[..]);
+
+    // Unsorted edge substitutions still resolve via linear fallback in incoming_argument.
+    let unsorted_subs: [|lf|::EdgeSub; 3] = [
+        |lf|::EdgeSub { parameter: 99u32, argument: 990u32 },
+        |lf|::EdgeSub { parameter: 4u32, argument: 40u32 },
+        |lf|::EdgeSub { parameter: 12u32, argument: 120u32 }
+    ];
+    let unsorted_arg_ok: bool = |lf|::incoming_argument(@unsorted_subs[..], 3u64, 4u32) == 40u32 && |lf|::incoming_argument(@unsorted_subs[..], 3u64, 12u32) == 120u32;
+
+    require_ok(units_ok && ov_ok && ov_tail_ok && arg_ok && !bad_u1.ok && !bad_u2.ok && unsorted_arg_ok);
+}
+
+public machine test_sparse_liveness_flow_fail_closed_inputs()
+    satisfies LivenessFlowTests::run
+    crashes? Trap
+{
+    let edge_offsets: [u32; 3] = [0u32, 1u32, 1u32];
+    let edge_targets: [u32; 1] = [1u32];
+    let ok_sub_offsets: [u32; 2] = [0u32, 1u32];
+    let bad_sub_offsets: [u32; 2] = [0u32, 5u32];
+    let oob_reg_subs: [|lf|::EdgeSub; 1] = [|lf|::EdgeSub { parameter: 0u32, argument: 500u32 }];
+    let ok_subs: [|lf|::EdgeSub; 1] = [|lf|::EdgeSub { parameter: 0u32, argument: 1u32 }];
+    let use_offsets: [u32; 3] = [0u32, 0u32, 2u32];
+    let unsorted_uses: [|lf|::SparseWord; 2] = [
+        |lf|::SparseWord { word: 1u32, mask: 1u64 },
+        |lf|::SparseWord { word: 0u32, mask: 1u64 }
+    ];
+    let ok_uses: [|lf|::SparseWord; 2] = [
+        |lf|::SparseWord { word: 0u32, mask: 1u64 },
+        |lf|::SparseWord { word: 1u32, mask: 1u64 }
+    ];
+    let kill_offsets: [u32; 3] = [0u32, 0u32, 0u32];
+    let kill_words: [|lf|::SparseWord; 1] = [|lf|::SparseWord { word: 0u32, mask: 0u64 }];
+    let use_lo: [u64; 2] = [2u64, 0u64];
+    let use_hi: [u64; 2] = [0u64, 2u64];
+    let unit_uses: [u64; 2] = [0u64, 0u64];
+    let unit_kills: [u64; 2] = [0u64, 0u64];
+    let valid_bits: [u64; 2] = [3u64, 3u64];
+
+    mutable pred_counts: [u32; 2] = [9u32, 9u32];
+    mutable pred_offsets: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable pred_cursors: [u32; 2] = [0u32, 0u32];
+    mutable pred_entries: [u32; 1] = [0u32];
+    mutable entry_bits: [u64; 4] = [99u64, 99u64, 99u64, 99u64];
+    mutable entry_lo: [u64; 2] = [0u64, 0u64];
+    mutable entry_hi: [u64; 2] = [0u64, 0u64];
+    mutable unit_entry: [u64; 2] = [0u64, 0u64];
+    mutable unit_exit: [u64; 2] = [0u64, 0u64];
+    mutable scratch_exit: [u64; 2] = [99u64, 99u64];
+    mutable scratch_param: [u64; 2] = [99u64, 99u64];
+    mutable pending: [bool; 2] = [false, false];
+    mutable queue: [u64; 2] = [0u64, 0u64];
+
+    // 1. Out-of-bounds edge_sub_offsets rejects with FLOW_ERR_CAPACITY_EXCEEDED.
+    let r_bad_sub: |lf|::FlowSolveResult = |lf|::solve_sparse_liveness_flow(
+        2u64,
+        2u64,
+        @edge_offsets[..],
+        @edge_targets[..],
+        @bad_sub_offsets[..],
+        @ok_subs[..],
+        @use_offsets[..],
+        @ok_uses[..],
+        @kill_offsets[..],
+        @kill_words[..],
+        @use_lo[..],
+        @use_hi[..],
+        @unit_uses[..],
+        @unit_kills[..],
+        @valid_bits[..],
+        false,
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable pred_entries[..],
+        @mutable entry_bits[..],
+        @mutable entry_lo[..],
+        @mutable entry_hi[..],
+        @mutable unit_entry[..],
+        @mutable unit_exit[..],
+        @mutable scratch_exit[..],
+        @mutable scratch_param[..],
+        @mutable pending[..],
+        @mutable queue[..],
+        16u64
+    );
+    require_ok(r_bad_sub.status == |lf|::FLOW_ERR_CAPACITY_EXCEEDED);
+
+    // 2. Out-of-range EdgeSub register (>= word_count * 64) rejects with FLOW_ERR_INVALID_LIVE_REGISTER.
+    let r_oob_reg: |lf|::FlowSolveResult = |lf|::solve_sparse_liveness_flow(
+        2u64,
+        2u64,
+        @edge_offsets[..],
+        @edge_targets[..],
+        @ok_sub_offsets[..],
+        @oob_reg_subs[..],
+        @use_offsets[..],
+        @ok_uses[..],
+        @kill_offsets[..],
+        @kill_words[..],
+        @use_lo[..],
+        @use_hi[..],
+        @unit_uses[..],
+        @unit_kills[..],
+        @valid_bits[..],
+        false,
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable pred_entries[..],
+        @mutable entry_bits[..],
+        @mutable entry_lo[..],
+        @mutable entry_hi[..],
+        @mutable unit_entry[..],
+        @mutable unit_exit[..],
+        @mutable scratch_exit[..],
+        @mutable scratch_param[..],
+        @mutable pending[..],
+        @mutable queue[..],
+        16u64
+    );
+    require_ok(r_oob_reg.status == |lf|::FLOW_ERR_INVALID_LIVE_REGISTER);
+
+    // 3. Unsorted sparse use_words rejects with FLOW_ERR_CAPACITY_EXCEEDED.
+    let r_unsorted_use: |lf|::FlowSolveResult = |lf|::solve_sparse_liveness_flow(
+        2u64,
+        2u64,
+        @edge_offsets[..],
+        @edge_targets[..],
+        @ok_sub_offsets[..],
+        @ok_subs[..],
+        @use_offsets[..],
+        @unsorted_uses[..],
+        @kill_offsets[..],
+        @kill_words[..],
+        @use_lo[..],
+        @use_hi[..],
+        @unit_uses[..],
+        @unit_kills[..],
+        @valid_bits[..],
+        false,
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable pred_entries[..],
+        @mutable entry_bits[..],
+        @mutable entry_lo[..],
+        @mutable entry_hi[..],
+        @mutable unit_entry[..],
+        @mutable unit_exit[..],
+        @mutable scratch_exit[..],
+        @mutable scratch_param[..],
+        @mutable pending[..],
+        @mutable queue[..],
+        16u64
+    );
+    require_ok(r_unsorted_use.status == |lf|::FLOW_ERR_CAPACITY_EXCEEDED);
+
+    // 4. Reused dirty pred_counts/entry_bits/scratch buffers still solve cleanly without stale bits.
+    let r_ok: |lf|::FlowSolveResult = |lf|::solve_sparse_liveness_flow(
+        2u64,
+        2u64,
+        @edge_offsets[..],
+        @edge_targets[..],
+        @ok_sub_offsets[..],
+        @ok_subs[..],
+        @use_offsets[..],
+        @ok_uses[..],
+        @kill_offsets[..],
+        @kill_words[..],
+        @use_lo[..],
+        @use_hi[..],
+        @unit_uses[..],
+        @unit_kills[..],
+        @valid_bits[..],
+        true,
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_cursors[..],
+        @mutable pred_entries[..],
+        @mutable entry_bits[..],
+        @mutable entry_lo[..],
+        @mutable entry_hi[..],
+        @mutable unit_entry[..],
+        @mutable unit_exit[..],
+        @mutable scratch_exit[..],
+        @mutable scratch_param[..],
+        @mutable pending[..],
+        @mutable queue[..],
+        16u64
+    );
+    require_ok(r_ok.status == |lf|::FLOW_OK && entry_bits[0u64] == 2u64 && entry_bits[1u64] == 1u64);
 }
