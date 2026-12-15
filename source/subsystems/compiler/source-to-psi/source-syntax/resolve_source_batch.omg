@@ -89,7 +89,12 @@ machine index_roots(
                         false,
                         resolved
                     );
-                    |natural_ranking|::check_supply(source, roots, @declaration, machine_sym, origin in PageOrigin::NaturalRankings, resolved);
+                    let installed: bool = match origin {
+                        PageOrigin::NaturalRankings { source_id } ->
+                            machine_sym > 0 && (machine_sym as u64) <= resolved.machine_name_spans.length && resolved.machine_name_spans[(machine_sym - 1) as u64].source_id == source_id,
+                        _ -> false
+                    };
+                    |natural_ranking|::check_supply(source, roots, @declaration, machine_sym, installed, resolved);
                     machine_sym
                 },
                 |parser|::Root::Measure { declaration } -> |stage02_resolve|::index_measure(source, @roots.tables, declaration, root_index as u32, resolved),
@@ -384,7 +389,7 @@ machine visit(
 data PageOrigin [copy] {
     case User;
     case Toolchain;
-    case NaturalRankings;
+    case NaturalRankings(source_id: u64);
     case BuildPrelude;
     case BuildNamespace;
 }
@@ -401,7 +406,7 @@ machine page_origin(
     let module_path: @[u8] = "<build-prelude>/Build/mod.omg";
     transition {
         file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN -> PageOrigin::User,
-        indexing && |foundation|::is_nat(bytes, file) -> PageOrigin::NaturalRankings,
+        indexing && |foundation|::is_nat(bytes, file) -> PageOrigin::NaturalRankings { source_id: file.source_id.index },
         file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE ->
             PageOrigin::Toolchain,
         |custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: module_path.length }, module_path) -> PageOrigin::BuildNamespace,
