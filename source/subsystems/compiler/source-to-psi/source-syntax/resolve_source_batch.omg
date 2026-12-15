@@ -79,28 +79,7 @@ machine index_roots(
                     |stage02_resolve|::index_capability_declaration(source, @roots.tables, declaration, root_index as u32, resolved),
                 |parser|::Root::Machine { declaration } ->
                     |stage02_resolve|::index_machine_declaration(source, @roots.tables, members, module_scope, declaration, root_index as u32, false, resolved),
-                |parser|::Root::Measure { declaration } -> {
-                    // Until measure resolution owns these expressions, a parsed
-                    // measure must not disappear from a single file or a module.
-                    let first: u64 = declaration.name.start.arena_index as u64;
-                    let count: u64 = declaration.name.count as u64;
-                    let end: u64 = first + count;
-                    match first > 0 && count > 0 && end >= 2 && end - 2 < (roots.tables.expressions.path_count as u64) && end - 2 < roots.tables.expressions.path_members.length {
-                        true -> {
-                            let leaf: |syntax_ids|::Identifier = roots.tables.expressions.path_members[end - 2];
-                            |rside|::record_refusal(
-                                resolved,
-                                |rside|::REFUSAL_UNSUPPORTED_MATHEMATICS,
-                                leaf.source_span.span.start,
-                                leaf.source_span.span.end,
-                                0,
-                                0
-                            );
-                        },
-                        false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
-                    };
-                    |stage02_resolve|::SYMBOL_NONE
-                },
+                |parser|::Root::Measure { declaration } -> |stage02_resolve|::index_measure(source, @roots.tables, declaration, root_index as u32, resolved),
                 |parser|::Root::Package { declaration } -> |stage02_resolve|::SYMBOL_NONE,
                 |parser|::Root::Use { index } -> |stage02_resolve|::SYMBOL_NONE
             };
@@ -168,6 +147,8 @@ machine resolve_roots(
                         sym,
                         resolved
                     ),
+                |parser|::Root::Measure { declaration } ->
+                    |stage02_resolve|::resolve_measure(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Proposition { declaration } ->
                     |stage02_resolve|::resolve_proposition(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Mathematical { declaration } ->
