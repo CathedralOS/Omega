@@ -10,6 +10,7 @@ use std::{
 
 // Require each existing regression by name. Run the full library so added
 // tests are included before they are added to this minimum roster.
+const SELECTOR_TESTS: &str = include_str!("selector-tests.txt");
 const PUBLISHED_OBJECTS: &[&str] = &[
     "backing_geometry::incoming_calls::invocation_index_tests::caller_invocation_index_matches_linear_lookup",
     "backing_geometry::incoming_calls::source_sites::tests::cleanup_sites_keep_action_subjects_and_requirements",
@@ -207,23 +208,33 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Suite {
         Published,
+        Selector,
         Optimizer,
         Minima,
     }
-    for suite in [Suite::Published, Suite::Optimizer, Suite::Minima] {
+    let selector_tests: Vec<_> = SELECTOR_TESTS.lines().collect();
+    for suite in [
+        Suite::Published,
+        Suite::Selector,
+        Suite::Optimizer,
+        Suite::Minima,
+    ] {
         let (label, required) = match suite {
             Suite::Published => ("optimizer-published-objects", PUBLISHED_OBJECTS),
+            Suite::Selector => ("optimizer-rust-selector", selector_tests.as_slice()),
             Suite::Optimizer => ("optimizer-tests", REQUIRED),
             Suite::Minima => ("optimizer-minima", POSITIVE),
         };
         let strict = suite == Suite::Minima;
-        let published = suite == Suite::Published;
+        let filtered = matches!(suite, Suite::Optimizer | Suite::Minima);
         let mut command = Command::new("mbx");
         command
             .current_dir(root)
             .stdin(Stdio::null())
             .args(["test", "--locked", "-p"]);
-        if published {
+        if suite == Suite::Selector {
+            command.args(["target-operations-to-selected-instructions", "--lib", "--"]);
+        } else if suite == Suite::Published {
             command.args(["published-object-verification", "--lib", "--"]);
         } else {
             command.args([
@@ -274,7 +285,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
             String::from_utf8(bytes).map_err(|error| error.to_string())
         };
         let output = read("stdout")?;
-        let tests = passing(&output, required, !published)?;
+        let tests = passing(&output, required, filtered)?;
         if strict {
             check_reports(&read("stderr")?)?;
         }
@@ -291,26 +302,35 @@ mod tests {
     use super::*;
     #[test]
     fn qualification_requires_the_published_object_regressions_by_name() {
+        check_unfiltered(PUBLISHED_OBJECTS);
+    }
+
+    #[test]
+    fn qualification_requires_all_selector_regressions_by_name() {
+        let required: Vec<_> = SELECTOR_TESTS.lines().collect();
+        assert!(required.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(
+            required
+                .iter()
+                .any(|name| name.contains("::shifted_alu_fusion::"))
+        );
+        check_unfiltered(&required);
+    }
+
+    fn check_unfiltered(required: &[&str]) {
         let mut log = String::new();
-        for name in PUBLISHED_OBJECTS {
+        for name in required {
             log.push_str(&format!("test {name} ... ok\n"));
         }
         log.push_str(&format!(
             "test result: ok. {} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
-            PUBLISHED_OBJECTS.len()
+            required.len()
         ));
-        assert!(passing(&log, PUBLISHED_OBJECTS, false).is_ok());
-        assert!(
-            passing(
-                &log.replace("0 filtered", "1 filtered"),
-                PUBLISHED_OBJECTS,
-                false
-            )
-            .is_err()
-        );
-        for name in PUBLISHED_OBJECTS {
+        assert!(passing(&log, required, false).is_ok());
+        assert!(passing(&log.replace("0 filtered", "1 filtered"), required, false).is_err());
+        for name in required {
             let replaced = log.replace(name, "unrelated::replacement");
-            assert!(passing(&replaced, PUBLISHED_OBJECTS, false).is_err());
+            assert!(passing(&replaced, required, false).is_err());
         }
     }
     #[test]
