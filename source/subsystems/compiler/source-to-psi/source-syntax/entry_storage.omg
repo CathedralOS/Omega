@@ -109,6 +109,10 @@ public machine project_parent(
                     clear(page);
                     false
                 },
+                !|projection|::type_arrival_record(source, |core|::core_vocabulary_declaration_name(|core|::core_vocabulary_new(|core|::CV_EXTENT, 0)), @page.parsed.roots, @mutable page.symbols, @mutable page.surface) -> {
+                    clear(page);
+                    false
+                },
                 _ -> {
                     page.bundled_file = file.file;
                     page.source_id = source_id;
