@@ -12,6 +12,7 @@
 //   closed on duplicate declarations, undeclared types, undeclared identifiers,
 //   invalid handles, or table capacity overflow.
 
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/identifiers.omg as ids;
@@ -58,12 +59,16 @@ public const REFUSAL_AMBIGUOUS_NAME: u8 = |rside|::REFUSAL_AMBIGUOUS_NAME;
 public const REFUSAL_CAPACITY: u8 = |rside|::REFUSAL_CAPACITY;
 public const REFUSAL_INVALID_HANDLE: u8 = |rside|::REFUSAL_INVALID_HANDLE;
 public const REFUSAL_DEPTH_LIMIT: u8 = |rside|::REFUSAL_DEPTH_LIMIT;
+public const REFUSAL_BINDING_NAME_CONFLICT: u8 = |rside|::REFUSAL_BINDING_NAME_CONFLICT;
+public const REFUSAL_DUPLICATE_PARAMETER: u8 = |rside|::REFUSAL_DUPLICATE_PARAMETER;
 
 // Worklist item kinds for flat iterative traversal.
 const WORK_EXPR: u8 = 1u8;
 const WORK_STMT: u8 = 2u8;
 const WORK_TYPE: u8 = 3u8;
 const WORK_BIND_LOCAL: u8 = 4u8;
+const WORK_MATCH_ARM: u8 = 5u8;
+const WORK_DISPATCH_ARM: u8 = 6u8;
 
 public data NamePool = |rside|::NamePool;
 public data ResolveRefusal = |rside|::ResolveRefusal;
@@ -250,6 +255,37 @@ machine insert_symbol_raw(
     span_end: u64
 ) -> u32 {
     |rside|::insert_symbol_raw(resolved, kind, parent_symbol, name_id, is_public, decl_index, span_start, span_end)
+}
+
+machine bind_runtime_name(
+    source: @[u8],
+    owned: @|ids|::IdentifierTextArena,
+    name: |ids|::Identifier,
+    kind: u8,
+    scope: u32,
+    index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let name_id: u32 = intern_identifier(source, owned, name, resolved);
+    transition name_id != 0u32 && is_ok(resolved) {
+        true -> {
+            let prior: u32 = |rside|::live_binding(resolved, scope, name_id);
+            let span: |rel|::SyntaxSpan = name.source_span.span;
+            transition prior == SYMBOL_NONE {
+                true -> {
+                    _ = insert_symbol_raw(resolved, kind, scope, name_id, false, index, span.start, span.end);
+                },
+                false -> {
+                    let reason: u8 = match kind == KIND_PARAMETER {
+                        true -> REFUSAL_DUPLICATE_PARAMETER,
+                        false -> REFUSAL_BINDING_NAME_CONFLICT
+                    };
+                    record_refusal(resolved, reason, span.start, span.end, prior, SYMBOL_NONE)
+                }
+            }
+        },
+        false -> {}
+    }
 }
 
 machine insert_unique_symbol(
@@ -1035,22 +1071,15 @@ machine enqueue_pattern_fields(
                 match field_pat.action {
                     |exprs|::MatchFieldAction::Waive -> {},
                     |exprs|::MatchFieldAction::Bind { binding } -> {
-                        let name_id: u32 = intern_identifier(source, @tables.expressions.path_text, binding, resolved);
-                        match name_id != 0u32 && is_ok(resolved) {
-                            true -> {
-                                _ = insert_symbol_raw(
-                                    resolved,
-                                    KIND_LOCAL,
-                                    arm_scope,
-                                    name_id,
-                                    false,
-                                    (start_slot + offset) as u32,
-                                    binding.source_span.span.start,
-                                    binding.source_span.span.end
-                                );
-                            },
-                            false -> {}
-                        };
+                        bind_runtime_name(
+                            source,
+                            @tables.expressions.path_text,
+                            binding,
+                            |rside|::KIND_PATTERN_BINDING,
+                            arm_scope,
+                            (start_slot + offset) as u32,
+                            resolved
+                        );
                     },
                     |exprs|::MatchFieldAction::Equal { value } -> {
                         push_work(stack, WORK_EXPR, value, arm_scope, resolved);
@@ -1059,6 +1088,29 @@ machine enqueue_pattern_fields(
                 walk_fields(source, tables, start_slot, offset + 1u64, count, arm_scope, stack, resolved)
             },
             false -> {}
+        }
+    }
+}
+
+// Stage 01 rewrites uses to SavedSubject. The declaration itself is
+// retained as a Name expression, including its original diagnostic span.
+machine bind_pattern_subject(
+    source: @[u8],
+    expressions: @|exprs|::ExpressionTable,
+    subject: |rel|::PageHandle,
+    scope: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let id: u64 = subject.arena_index as u64;
+    transition {
+        id == 0u64 || !is_ok(resolved) -> {},
+        id > expressions.count || id > expressions.nodes.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> {
+            transition expressions.nodes[id - 1u64] {
+                |exprs|::ExpressionNode::Name { name,.. } ->
+                    bind_runtime_name(source, @expressions.path_text, name, |rside|::KIND_PATTERN_BINDING, scope, subject.arena_index - 1u32, resolved),
+                _ -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
+            }
         }
     }
 }
@@ -1077,6 +1129,7 @@ machine enqueue_match_pattern(
             push_work(stack, WORK_EXPR, value, arm_scope, resolved);
         },
         |exprs|::MatchPattern::Destructure { pattern } -> {
+            bind_pattern_subject(source, @tables.expressions, pattern.subject_binding, arm_scope, resolved);
             push_work(stack, WORK_EXPR, pattern.guard, arm_scope, resolved);
             enqueue_pattern_fields(source, tables, pattern.fields, arm_scope, stack, resolved);
             push_work(stack, WORK_EXPR, pattern.head, arm_scope, resolved);
@@ -1084,8 +1137,49 @@ machine enqueue_match_pattern(
     };
 }
 
+// Queue arms in reverse, but create their scopes only when popped. Subjects
+// and earlier arms must resolve before a later arm can report a conflict.
+machine enqueue_arms(
+    stack: @mutable WorkStack,
+    span: |rel|::PageHandleSpan,
+    used: u32,
+    kind: u8,
+    scope: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let start: u32 = span.start.arena_index;
+    transition {
+        span.count == 0u32 || !is_ok(resolved) -> {},
+        start == 0u32 || start > used || span.count - 1u32 > used - start -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        _ -> push_reverse(stack, span.start, span.count, kind, scope, resolved)
+    }
+
+    machine push_reverse(
+        stack: @mutable WorkStack,
+        start: |rel|::PageHandle,
+        remaining: u32,
+        kind: u8,
+        scope: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        terminates by remaining
+    {
+        transition {
+            remaining == 0u32 || !is_ok(resolved) -> {},
+            remaining - 1u32 > 4294967295u32 - start.arena_index -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+            _ -> {
+                let handle: |rel|::PageHandle = |rel|::PageHandle {
+                    arena_index: start.arena_index + (remaining - 1u32),
+                    generation: start.generation
+                };
+                push_work(stack, kind, handle, scope, resolved);
+                push_reverse(stack, start, remaining - 1u32, kind, scope, resolved)
+            }
+        }
+    }
+}
+
 machine enqueue_match_subjects_and_arms(
-    source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     subjects_span: |rel|::PageHandleSpan,
     arms_span: |rel|::PageHandleSpan,
@@ -1093,17 +1187,7 @@ machine enqueue_match_subjects_and_arms(
     stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
-    match arms_span.count > 0u32 && arms_span.start.arena_index > 0u32 && is_ok(resolved) {
-        true -> {
-            let start_slot: u64 = (arms_span.start.arena_index - 1u32) as u64;
-            let count: u64 = arms_span.count as u64;
-            match start_slot <= tables.expressions.arms.length && count <= tables.expressions.arms.length - start_slot {
-                true -> push_arms(source, tables, start_slot, count, scope_symbol, stack, resolved),
-                false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
-            };
-        },
-        false -> {}
-    };
+    enqueue_arms(stack, arms_span, tables.expressions.arm_count, WORK_MATCH_ARM, scope_symbol, resolved);
     transition subjects_span.count > 0u32 && subjects_span.start.arena_index > 0u32 && is_ok(resolved) {
         true -> {
             let start_slot: u64 = (subjects_span.start.arena_index - 1u32) as u64;
@@ -1136,40 +1220,36 @@ machine enqueue_match_subjects_and_arms(
             false -> {}
         }
     }
+}
 
-    machine push_arms(
-        source: @[u8],
-        tables: @|trees|::SyntaxTreeTables,
-        start_slot: u64,
-        remaining: u64,
-        scope_symbol: u32,
-        stack: @mutable WorkStack,
-        resolved: @mutable ResolvedSyntaxSideTable
-    )
-        requires start_slot <= tables.expressions.arms.length && remaining <= tables.expressions.arms.length - start_slot
-        terminates by remaining
-    {
-        transition remaining > 0u64 && is_ok(resolved) {
-            true -> {
-                let arm_slot: u64 = start_slot + (remaining - 1u64);
-                let arm: |exprs|::TableMatchArm = tables.expressions.arms[arm_slot];
-                let arm_scope: u32 = insert_symbol_raw(
-                    resolved,
-                    KIND_BLOCK_SCOPE,
-                    scope_symbol,
-                    0u32,
-                    false,
-                    arm_slot as u32,
-                    arm.source_span.span.start,
-                    arm.source_span.span.end
-                );
-                push_work(stack, WORK_EXPR, arm.value, arm_scope, resolved);
-                push_work(stack, WORK_EXPR, arm.guard, arm_scope, resolved);
-                enqueue_arm_patterns(source, tables, arm.patterns, arm_scope, stack, resolved);
-                push_arms(source, tables, start_slot, remaining - 1u64, scope_symbol, stack, resolved)
-            },
-            false -> {}
-        }
+machine process_match_arm(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle,
+    scope_symbol: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let id: u64 = handle.arena_index as u64;
+    transition id > 0u64 && id <= tables.expressions.arms.length {
+        true -> {
+            let arm_slot: u64 = id - 1u64;
+            let arm: |exprs|::TableMatchArm = tables.expressions.arms[arm_slot];
+            let arm_scope: u32 = insert_symbol_raw(
+                resolved,
+                KIND_BLOCK_SCOPE,
+                scope_symbol,
+                0u32,
+                false,
+                arm_slot as u32,
+                arm.source_span.span.start,
+                arm.source_span.span.end
+            );
+            push_work(stack, WORK_EXPR, arm.value, arm_scope, resolved);
+            push_work(stack, WORK_EXPR, arm.guard, arm_scope, resolved);
+            enqueue_arm_patterns(source, tables, arm.patterns, arm_scope, stack, resolved);
+        },
+        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
     }
 
     machine enqueue_arm_patterns(
@@ -1247,7 +1327,6 @@ machine enqueue_transition_target(
 }
 
 machine enqueue_dispatch(
-    source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     dispatch_handle: |rel|::PageHandle,
     scope_symbol: u32,
@@ -1261,73 +1340,48 @@ machine enqueue_dispatch(
                 false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                 true -> {
                     let dispatch: |flow|::TableDispatch = tables.statements.dispatches.items[slot];
-                    enqueue_dispatch_arms(source, tables, dispatch.arms, scope_symbol, stack, resolved);
+                    enqueue_arms(stack, dispatch.arms, tables.statements.dispatches.used.arms, WORK_DISPATCH_ARM, scope_symbol, resolved);
                     enqueue_handle_slice(@tables.statements.dispatches.subjects[..], dispatch.subjects, WORK_EXPR, scope_symbol, stack, resolved);
                 }
             }
         },
         false -> {}
     }
+}
 
-    machine enqueue_dispatch_arms(
-        source: @[u8],
-        tables: @|trees|::SyntaxTreeTables,
-        arms_span: |rel|::PageHandleSpan,
-        scope_symbol: u32,
-        stack: @mutable WorkStack,
-        resolved: @mutable ResolvedSyntaxSideTable
-    ) {
-        transition arms_span.count > 0u32 && arms_span.start.arena_index > 0u32 && is_ok(resolved) {
-            true -> {
-                let start_slot: u64 = (arms_span.start.arena_index - 1u32) as u64;
-                let count: u64 = arms_span.count as u64;
-                transition start_slot <= tables.statements.dispatches.arms.length && count <= tables.statements.dispatches.arms.length - start_slot {
-                    true -> push_arms(source, tables, start_slot, count, scope_symbol, stack, resolved),
-                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+machine process_dispatch_arm(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    handle: |rel|::PageHandle,
+    scope_symbol: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    let id: u64 = handle.arena_index as u64;
+    transition id > 0u64 && id <= tables.statements.dispatches.arms.length {
+        true -> {
+            let arm_slot: u64 = id - 1u64;
+            let arm: |flow|::DispatchArm = tables.statements.dispatches.arms[arm_slot];
+            let arm_scope: u32 = insert_symbol_raw(
+                resolved,
+                KIND_BLOCK_SCOPE,
+                scope_symbol,
+                0u32,
+                false,
+                arm_slot as u32,
+                arm.source_span.span.start,
+                arm.source_span.span.end
+            );
+            enqueue_transition_target(tables, arm.target, arm_scope, stack, resolved);
+            match arm.guard {
+                |flow|::TransitionGuardNode::Always -> {},
+                |flow|::TransitionGuardNode::When { condition } -> {
+                    push_work(stack, WORK_EXPR, condition, arm_scope, resolved);
                 }
-            },
-            false -> {}
-        }
-    }
-
-    machine push_arms(
-        source: @[u8],
-        tables: @|trees|::SyntaxTreeTables,
-        start_slot: u64,
-        remaining: u64,
-        scope_symbol: u32,
-        stack: @mutable WorkStack,
-        resolved: @mutable ResolvedSyntaxSideTable
-    )
-        requires start_slot <= tables.statements.dispatches.arms.length && remaining <= tables.statements.dispatches.arms.length - start_slot
-        terminates by remaining
-    {
-        transition remaining > 0u64 && is_ok(resolved) {
-            true -> {
-                let arm_slot: u64 = start_slot + (remaining - 1u64);
-                let arm: |flow|::DispatchArm = tables.statements.dispatches.arms[arm_slot];
-                let arm_scope: u32 = insert_symbol_raw(
-                    resolved,
-                    KIND_BLOCK_SCOPE,
-                    scope_symbol,
-                    0u32,
-                    false,
-                    arm_slot as u32,
-                    arm.source_span.span.start,
-                    arm.source_span.span.end
-                );
-                enqueue_transition_target(tables, arm.target, arm_scope, stack, resolved);
-                match arm.guard {
-                    |flow|::TransitionGuardNode::Always -> {},
-                    |flow|::TransitionGuardNode::When { condition } -> {
-                        push_work(stack, WORK_EXPR, condition, arm_scope, resolved);
-                    }
-                };
-                enqueue_dispatch_patterns(source, tables, arm.patterns, arm_scope, stack, resolved);
-                push_arms(source, tables, start_slot, remaining - 1u64, scope_symbol, stack, resolved)
-            },
-            false -> {}
-        }
+            };
+            enqueue_dispatch_patterns(source, tables, arm.patterns, arm_scope, stack, resolved);
+        },
+        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
     }
 
     machine enqueue_dispatch_patterns(
@@ -1451,7 +1505,9 @@ machine drain_worklist(
                             item.kind == WORK_TYPE -> process_type_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
                             item.kind == WORK_EXPR -> process_expr_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
                             item.kind == WORK_STMT -> process_stmt_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
-                            item.kind == WORK_BIND_LOCAL -> process_bind_local_item(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                            item.kind == WORK_BIND_LOCAL -> process_bind_local_item(source, tables, item.handle, item.scope_symbol, resolved),
+                            item.kind == WORK_MATCH_ARM -> process_match_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
+                            item.kind == WORK_DISPATCH_ARM -> process_dispatch_arm(source, tables, item.handle, item.scope_symbol, stack, resolved),
                             _ -> {}
                         };
                         step(source, tables, stack, fuel - 1u64, resolved)
@@ -1666,7 +1722,7 @@ machine drain_worklist(
                                 enqueue_handle_slice(@tables.statements.block_statements[..], value.statements, WORK_STMT, block_scope, stack, resolved);
                             },
                             |exprs|::ExpressionNode::Match { value } -> {
-                                enqueue_match_subjects_and_arms(source, tables, value.subjects, value.arms, scope_symbol, stack, resolved);
+                                enqueue_match_subjects_and_arms(tables, value.subjects, value.arms, scope_symbol, stack, resolved);
                             },
                             |exprs|::ExpressionNode::Membership { expression } -> {
                                 push_work(stack, WORK_EXPR, expression.value, scope_symbol, resolved);
@@ -1721,7 +1777,7 @@ machine drain_worklist(
                                 };
                             },
                             |flow|::StatementNode::Dispatch { handle } -> {
-                                enqueue_dispatch(source, tables, handle, scope_symbol, stack, resolved);
+                                enqueue_dispatch(tables, handle, scope_symbol, stack, resolved);
                             },
                             |flow|::StatementNode::ProofOutputBindingStatement { value } -> {
                                 push_work(stack, WORK_EXPR, value.call, scope_symbol, resolved);
@@ -1738,7 +1794,6 @@ machine drain_worklist(
         tables: @|trees|::SyntaxTreeTables,
         handle: |rel|::PageHandle,
         scope_symbol: u32,
-        stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     ) {
         transition handle.arena_index > 0u32 {
@@ -1749,23 +1804,20 @@ machine drain_worklist(
                         let stmt: |flow|::StatementNode = tables.statements.statements[slot];
                         match stmt {
                             |flow|::StatementNode::LocalData { value } -> {
-                                let name_id: u32 = intern_identifier(source, @tables.statements.generated_names, value.name, resolved);
-                                match name_id != 0u32 && is_ok(resolved) {
-                                    true -> {
-                                        _ = insert_symbol_raw(
-                                            resolved,
+                                // A record-pattern marker precedes one runtime local per projection.
+                                match |semantics|::local_role_is_runtime_binding(value.role) {
+                                    true ->
+                                        bind_runtime_name(
+                                            source,
+                                            @tables.statements.generated_names,
+                                            value.name,
                                             KIND_LOCAL,
                                             scope_symbol,
-                                            name_id,
-                                            false,
                                             slot as u32,
-                                            value.name.source_span.span.start,
-                                            value.name.source_span.span.end
-                                        );
-                                    },
+                                            resolved
+                                        ),
                                     false -> {}
                                 };
-                                enqueue_pattern_fields(source, tables, value.pattern_fields, scope_symbol, stack, resolved);
                             },
                             _ -> {}
                         };
@@ -1989,24 +2041,16 @@ machine resolve_single_machine_body(
             true -> {
                 let param: |machines|::StateParameterNode = parameters.items[start_slot + offset];
                 _ = resolve_type_reference(source, tables, param.type_reference, machine_sym, resolved);
-                let name_id: u32 = intern_identifier(source, @tables.type_references.generated_names, param.name, resolved);
-                transition name_id != 0u32 && is_ok(resolved) {
-                    true -> {
-                        _ = insert_unique_symbol(
-                            resolved,
-                            KIND_PARAMETER,
-                            machine_sym,
-                            name_id,
-                            NS_VALUE,
-                            false,
-                            (start_slot + offset) as u32,
-                            param.name.source_span.span.start,
-                            param.name.source_span.span.end
-                        );
-                        walk_params(source, tables, parameters, start_slot, offset + 1u64, count, machine_sym, resolved)
-                    },
-                    false -> {}
-                }
+                bind_runtime_name(
+                    source,
+                    @tables.type_references.generated_names,
+                    param.name,
+                    KIND_PARAMETER,
+                    machine_sym,
+                    (start_slot + offset) as u32,
+                    resolved
+                );
+                walk_params(source, tables, parameters, start_slot, offset + 1u64, count, machine_sym, resolved)
             },
             false -> {}
         }

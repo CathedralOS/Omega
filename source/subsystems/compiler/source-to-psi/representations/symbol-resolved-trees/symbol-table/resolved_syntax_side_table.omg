@@ -34,6 +34,8 @@ public const KIND_VARIANT: u8 = 15u8;
 public const KIND_FIELD: u8 = 16u8;
 public const KIND_LIFETIME_PARAM: u8 = 17u8;
 public const KIND_BLOCK_SCOPE: u8 = 18u8;
+// These declarations refer to pattern syntax, never a local statement slot.
+public const KIND_PATTERN_BINDING: u8 = 19u8;
 
 // Lookup namespace masks.
 public const NS_TYPE: u32 = 1u32;
@@ -49,6 +51,8 @@ public const REFUSAL_AMBIGUOUS_NAME: u8 = 4u8;
 public const REFUSAL_CAPACITY: u8 = 5u8;
 public const REFUSAL_INVALID_HANDLE: u8 = 6u8;
 public const REFUSAL_DEPTH_LIMIT: u8 = 7u8;
+public const REFUSAL_BINDING_NAME_CONFLICT: u8 = 8u8;
+public const REFUSAL_DUPLICATE_PARAMETER: u8 = 9u8;
 
 public data NamePool {
     bytes: [u8; MAX_NAME_BYTES];
@@ -270,8 +274,8 @@ public machine kind_in_namespace(
 ) -> bool {
     let is_type: bool = kind == KIND_DATA || kind == KIND_TRAIT || kind == KIND_BUILTIN_TYPE || kind == KIND_TYPE_ALIAS || kind == KIND_CAPABILITY
         || kind == KIND_GENERIC_PARAM;
-    let is_value: bool = kind == KIND_MACHINE || kind == KIND_STATE || kind == KIND_CONSTANT || kind == KIND_PARAMETER || kind == KIND_LOCAL || kind == KIND_VARIANT
-        || kind == KIND_GENERIC_PARAM || kind == KIND_DATA;
+    let is_value: bool = kind == KIND_MACHINE || kind == KIND_STATE || kind == KIND_CONSTANT || kind == KIND_PARAMETER || kind == KIND_LOCAL || kind == KIND_PATTERN_BINDING
+        || kind == KIND_VARIANT || kind == KIND_GENERIC_PARAM || kind == KIND_DATA;
     let is_domain: bool = kind == KIND_DOMAIN;
     ((namespace_mask & NS_TYPE) != 0u32 && is_type) || ((namespace_mask & NS_VALUE) != 0u32 && is_value) || ((namespace_mask & NS_DOMAIN) != 0u32 && is_domain)
 }
@@ -348,6 +352,47 @@ public machine find_latest_child_in_namespace(
                 }
             },
             false -> SYMBOL_NONE
+        }
+    }
+}
+
+// The symbol table is append-only. A block follows all the bindings visible
+// at entry. Scan back to its scope row, then continue at its parent. This
+// skips siblings and stops at the current state, even for nested machines.
+public machine live_binding(
+    resolved: @ResolvedSyntaxSideTable,
+    scope: u32,
+    name_id: u32
+) -> u32 {
+    let count: u64 = resolved.symbol_count as u64;
+    transition count <= MAX_SYMBOLS && scope != SYMBOL_NONE && scope <= resolved.symbol_count {
+        true -> scan(resolved, scope, name_id, count),
+        false -> SYMBOL_NONE
+    }
+
+    machine scan(
+        resolved: @ResolvedSyntaxSideTable,
+        scope: u32,
+        name_id: u32,
+        remaining: u64
+    ) -> u32
+        requires remaining <= MAX_SYMBOLS
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            false -> SYMBOL_NONE,
+            true -> {
+                let slot: u64 = remaining - 1u64;
+                let kind: u8 = resolved.symbol_kind[slot];
+                let parent: u32 = resolved.symbol_parent[slot];
+                transition {
+                    remaining == (scope as u64) && kind == KIND_BLOCK_SCOPE -> scan(resolved, parent, name_id, slot),
+                    remaining == (scope as u64) -> SYMBOL_NONE,
+                    parent == scope && resolved.symbol_name[slot] == name_id && (kind == KIND_LOCAL || kind == KIND_PARAMETER || kind == KIND_PATTERN_BINDING) ->
+                        remaining as u32,
+                    _ -> scan(resolved, scope, name_id, slot)
+                }
+            }
         }
     }
 }
