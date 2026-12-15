@@ -1468,3 +1468,83 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     require_ok(!|cs|::predict_loses_chordality(@invalid_graph, 1u64, 2u64));
     require_ok(!|cs|::lift_quotient_hole(@invalid_graph, @bad_ids[..], 0u64, 1u64).valid);
 }
+
+// Frozen allocation_research/positive/structure/gaps.csv, dijkstra x64
+// machine 5. Each physical view owns four disjoint units, so replace
+// each quartet by one bit in CSV order. Preserve repeated conflict rows.
+public machine test_dijkstra_copy_gap()
+    satisfies HomeAssignmentTests::run
+    crashes? Trap
+{
+    mutable problem: |es|::SolverProblem;
+    problem.view_count = 15u64;
+    problem.domain_count = 11u64;
+    initialize(@mutable problem, 0u64);
+    problem.domain_masks[0] = 8u64;
+    problem.domain_masks[2] = 4u64;
+    problem.domain_masks[8] = 4u64;
+    problem.interference_len = 13u64;
+    problem.early_len = 0u64;
+    problem.copies_len = 7u64;
+    problem.interference[0] = |es|::SolverEdge { left_domain: 0u64, right_domain: 2u64 };
+    problem.interference[1] = |es|::SolverEdge { left_domain: 1u64, right_domain: 2u64 };
+    problem.interference[2] = |es|::SolverEdge { left_domain: 1u64, right_domain: 3u64 };
+    problem.interference[3] = |es|::SolverEdge { left_domain: 1u64, right_domain: 4u64 };
+    problem.interference[4] = |es|::SolverEdge { left_domain: 1u64, right_domain: 5u64 };
+    problem.interference[5] = |es|::SolverEdge { left_domain: 1u64, right_domain: 6u64 };
+    problem.interference[6] = |es|::SolverEdge { left_domain: 1u64, right_domain: 7u64 };
+    problem.interference[7] = |es|::SolverEdge { left_domain: 1u64, right_domain: 9u64 };
+    problem.interference[8] = |es|::SolverEdge { left_domain: 1u64, right_domain: 4u64 };
+    problem.interference[9] = |es|::SolverEdge { left_domain: 1u64, right_domain: 10u64 };
+    problem.interference[10] = |es|::SolverEdge { left_domain: 1u64, right_domain: 4u64 };
+    problem.interference[11] = |es|::SolverEdge { left_domain: 4u64, right_domain: 5u64 };
+    problem.interference[12] = |es|::SolverEdge { left_domain: 4u64, right_domain: 6u64 };
+    problem.copies[0] = |es|::SolverEdge { left_domain: 0u64, right_domain: 1u64 };
+    problem.copies[1] = |es|::SolverEdge { left_domain: 2u64, right_domain: 3u64 };
+    problem.copies[2] = |es|::SolverEdge { left_domain: 3u64, right_domain: 9u64 };
+    problem.copies[3] = |es|::SolverEdge { left_domain: 9u64, right_domain: 4u64 };
+    problem.copies[4] = |es|::SolverEdge { left_domain: 7u64, right_domain: 10u64 };
+    problem.copies[5] = |es|::SolverEdge { left_domain: 10u64, right_domain: 4u64 };
+    problem.copies[6] = |es|::SolverEdge { left_domain: 1u64, right_domain: 8u64 };
+    let baseline: [u64; 11] = [
+        3u64,
+        3u64,
+        2u64,
+        2u64,
+        0u64,
+        2u64,
+        2u64,
+        0u64,
+        2u64,
+        0u64,
+        0u64
+    ];
+    let before: |es|::ScoreResult = |es|::score_homes(@problem, @baseline[..]);
+    require_ok(before.valid && before.saved_count == 0u64 && before.broken_copies == 2u64);
+    mutable homes: [u64; 11];
+    require_ok(|production|::place_scalar_homes(@problem, @mutable homes[..]));
+    let after: |es|::ScoreResult = |es|::score_homes(@problem, @homes[..]);
+    require_ok(after.valid && after.saved_count == 0u64 && after.broken_copies == 1u64);
+
+    machine initialize(
+        problem: @mutable |es|::SolverProblem,
+        view: u64
+    )
+        requires view <= 15u64
+        terminates by 15u64 - view
+    {
+        transition view < 15u64 {
+            false -> {},
+            true -> {
+                let bit: u64 = 1u64 << view;
+                let saved: u64 = match view == 1u64 || (view >= 4u64 && view <= 6u64) || view >= 11u64 {
+                    true -> bit,
+                    false -> 0u64
+                };
+                problem.views[view] = |es|::ViewSpec { read_mask: bit, write_mask: bit, saved_mask: saved };
+                problem.domain_masks[view] = 32767u64;
+                initialize(problem, view + 1u64)
+            }
+        }
+    }
+}

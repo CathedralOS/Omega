@@ -9,6 +9,7 @@ data Placement {
     affinities: [|recolor|::WeightedAffinity; 256];
     aliases: [u64; 64];
     costs: [u8; 64];
+    volatile_views: u64;
     homes: [u16; 32];
     exchange: |recolor|::ExchangeWorkspace;
 }
@@ -30,6 +31,12 @@ machine prepare_views(
                 true -> false,
                 false -> {
                     placement.aliases[view] = bit;
+                    match spec.saved_mask == 0u64 {
+                        true -> {
+                            placement.volatile_views = placement.volatile_views | bit;
+                        },
+                        false -> {}
+                    };
                     placement.costs[view] = match spec.saved_mask == 0u64 {
                         true -> 0u8,
                         false -> 1u8
@@ -157,7 +164,15 @@ machine place_domains(
                         affinities_start: copies as u32,
                         affinities_len: (copy_end - copies) as u32
                     };
-                    let view: u16 = first_view(available_views(placement, conflicts, conflict_end, mask), 0u64);
+                    let available: u64 = available_views(placement, conflicts, conflict_end, mask);
+                    let volatile: u64 = available & placement.volatile_views;
+                    let view: u16 = first_view(
+                        match volatile == 0u64 {
+                            true -> available,
+                            false -> volatile
+                        },
+                        0u64
+                    );
                     placement.homes[domain] = view;
                     let next_missing: u64 = match view == |recolor|::RECOLOR_VIEW_NONE {
                         true ->
@@ -204,6 +219,7 @@ public machine place_scalar_homes(
     homes: @mutable [u64]
 ) -> bool {
     mutable placement: Placement;
+    placement.volatile_views = 0u64;
     let count: u64 = problem.domain_count;
     transition count > 32u64 || homes.length != count || problem.early_len != 0u64 || problem.interference_len > 128u64 || problem.copies_len > 128u64
             || !|exact|::problem_is_valid(problem) || !prepare_views(problem, @mutable placement, 0u64) {
