@@ -25,6 +25,8 @@ public machine test_known_bits_algebra_and_shifts()
     satisfies CounterexampleTests::run
     crashes? Trap
 {
+    expect(|kb|::bit_not_u64(0u64) == 0xffffffffffffffffu64);
+
     // 8-bit values: a has bit 0 = 1, bit 7 = 1 (negative when signed); b is constant 0x0F.
     let a: |kb|::KnownBits = |kb|::KnownBits { mask: 129u64, value: 129u64, width: 8u32 };
     let b: |kb|::KnownBits = |kb|::kb_constant(8u32, 15u64);

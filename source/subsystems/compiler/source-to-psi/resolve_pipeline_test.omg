@@ -1358,6 +1358,26 @@ public machine test_parse_through_lower_to_flat_ssa()
     require_ok(workspace.lowered.insts[9].op == |envelope|::STAGE05_OP_CALL);
 }
 
+public machine test_early_refusals_revoke_previous_admission()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let valid: @[u8] = "machine main() {}";
+    let malformed: @[u8] = "machine main(";
+    let unresolved: @[u8] = "machine bad() -> u64 { unknown_name }";
+
+    require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.verdict.admitted);
+    require_ok(|envelope|::parse_through_check_text(malformed, @mutable workspace) in |envelope|::ParseThroughCheckResult::ParseFailed);
+    require_ok(!workspace.verdict.admitted);
+
+    require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.verdict.admitted);
+    require_ok(|envelope|::parse_through_check_text(unresolved, @mutable workspace) in |envelope|::ParseThroughCheckResult::ResolveRefused);
+    require_ok(!workspace.verdict.admitted);
+}
+
 public machine test_parse_through_check_verdict_admits_and_refuses()
     satisfies ResolvePipelineTests::run
     crashes? Trap

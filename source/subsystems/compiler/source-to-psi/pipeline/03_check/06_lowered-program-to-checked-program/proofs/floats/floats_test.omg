@@ -58,6 +58,7 @@ public machine test_ieee_f64_bit_level_literal_ordering()
     satisfies Stage06FloatsTests::run
     crashes? Trap
 {
+    expect(!|io|::is_f64_nan(F64_POS_ONE));
     expect(!|io|::is_f64_nan(F64_POS_ZERO));
     expect(|io|::is_f64_nan(F64_QNAN));
     expect(|io|::is_f64_zero(F64_POS_ZERO) && |io|::is_f64_zero(F64_NEG_ZERO));
