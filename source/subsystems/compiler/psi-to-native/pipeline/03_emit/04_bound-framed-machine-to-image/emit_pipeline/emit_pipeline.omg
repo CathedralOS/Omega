@@ -2172,7 +2172,7 @@ machine encode_x86_64_instruction(
                     },
                 false -> {
                     let imm_val: u64 = inst.immediate_value;
-                    let is_lea_mul: bool = !inst.writes_flags && lhs != 4u8 && (imm_val == 3u64 || imm_val == 5u64 || imm_val == 9u64);
+                    let is_lea_mul: bool = !inst.writes_flags && lhs != 4u8 && (imm_val == 2u64 || imm_val == 3u64 || imm_val == 5u64 || imm_val == 9u64);
                     let fits_imm8: bool = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
                     let fits_imm32: bool = imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64;
                     let rex: u8 = 72u8 | (
@@ -2188,9 +2188,25 @@ machine encode_x86_64_instruction(
                     );
                     let modrm: u8 = 192u8 | ((dst & 7u8) << 3u8) | (lhs & 7u8);
                     let next_len: u64 = match {
+                        !inst.writes_flags && imm_val == 0u64 -> append_x86_mov_imm64(dst, 0u64, cursor.text_len, workspace),
+                        !inst.writes_flags && imm_val == 1u64 -> append_x86_copy_i64(dst, lhs, cursor.text_len, workspace),
+                        !inst.writes_flags && imm_val == 2u64 && dst == lhs -> {
+                            // 1-cycle 3-byte `ADD dst, dst` (REX.W 0x01 /r).
+                            let add_rex: u8 = 72u8 | (
+                                match dst >= 8u8 {
+                                    true -> 5u8,
+                                    false -> 0u8
+                                }
+                            );
+                            let low: u8 = dst & 7u8;
+                            let add_modrm: u8 = 192u8 | (low << 3u8) | low;
+                            let seq: [u8; 3] = [add_rex, 1u8, add_modrm];
+                            append_text_slice(@seq[..], 3u64, cursor.text_len, @mutable workspace.text_bytes)
+                        },
                         is_lea_mul -> {
-                            // 1-cycle 3-operand `LEA dst, [lhs + lhs * scale]` for imm in {3, 5, 9} (scale in {2, 4, 8}).
+                            // 1-cycle 3-operand `LEA dst, [lhs + lhs * scale]` for imm in {2, 3, 5, 9} (scale in {1, 2, 4, 8}).
                             let lea_scale: u8 = match imm_val {
+                                2u64 -> 0u8,
                                 3u64 -> 1u8,
                                 5u64 -> 2u8,
                                 _ -> 3u8
@@ -2617,6 +2633,11 @@ machine encode_x86_64_instruction(
                             let seq: [u8; 7] = [65u8, 247u8, 192u8 | (lhs & 7u8), b0, b1, b2, b3];
                             append_text_slice(@seq[..], 7u64, cursor.text_len, @mutable workspace.text_bytes)
                         },
+                        imm_val >= 18446744071562067968u64 && lhs == 0u8 -> {
+                            // Compact 6-byte `TEST RAX, imm32` (REX.W 0xA9 imm32, sign-extended).
+                            let seq: [u8; 6] = [72u8, 169u8, b0, b1, b2, b3];
+                            append_text_slice(@seq[..], 6u64, cursor.text_len, @mutable workspace.text_bytes)
+                        },
                         imm_val >= 18446744071562067968u64 -> {
                             // `TEST r64, imm32` (7 bytes: REX.W 0xF7 /0 imm32, sign-extended)
                             let rex: u8 = 72u8 | (
@@ -2864,7 +2885,8 @@ machine encode_x86_64_instruction(
                     let lea_neg: bool = !lea_pos && neg_signed_offset <= 2147483647u64;
                     let is_and_mask_op: bool = (op == |selected_ir|::SEL_OP_AND_RI || op == |selected_ir|::SEL_OP_AND_MASK) && !inst.writes_flags;
                     let next_len: u64 = match {
-                        is_zero_identity -> append_x86_copy_i64(dst, lhs, cursor.text_len, workspace),
+                        is_zero_identity || (is_and_mask_op && imm_val == 18446744073709551615u64) -> append_x86_copy_i64(dst, lhs, cursor.text_len, workspace),
+                        is_and_mask_op && imm_val == 0u64 -> append_x86_mov_imm64(dst, 0u64, cursor.text_len, workspace),
                         is_and_mask_op && imm_val == 255u64 -> {
                             // 3-operand `MOVZX dst32, lhs8` (3B for low regs, 4B with REX for SPL/BPL/SIL/DIL/R8..R15).
                             let modrm: u8 = 192u8 | ((dst & 7u8) << 3u8) | (lhs & 7u8);

@@ -4192,3 +4192,89 @@ public machine test_emits_aarch64_csinc_csinv_csneg_and_refuses_invalid_variants
     );
     require_ok(!bad_x64.admitted && bad_x64.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
 }
+
+public machine test_emit_x86_64_mul_and_ri_identities_and_short_test_rax(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap
+{
+    // x86-64:
+    //   MUL_RI RAX, RDI, 0  -> XOR EAX, EAX = 31 C0 (2B)
+    //   MUL_RI RDI, RDI, 1  -> 0B (elided)
+    //   MUL_RI RDI, RDI, 2  -> ADD RDI, RDI = 48 01 FF (3B)
+    //   MUL_RI RAX, RDI, 2  -> LEA RAX, [RDI + RDI] = 48 8D 04 3F (4B)
+    //   AND_RI R8, RDI, 0   -> XOR R8D, R8D = 45 31 C0 (3B)
+    //   AND_RI RDI, RDI, !0 -> 0B (elided)
+    //   TEST_RI RAX, -2^31  -> TEST RAX, imm32 = 48 A9 00 00 00 80 (6B)
+    //   RET                 -> C3 (1B) => Total = 19B!
+    seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 7u64;
+    bufs.bound.blocks[0].instructions_len = 7u64;
+    bufs.bound.instructions[0] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        destination_preg: 0u8,
+        source_left_preg: 7u8,
+        immediate_value: 0u64,
+        ..
+    };
+    bufs.bound.instructions[1] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        destination_preg: 7u8,
+        source_left_preg: 7u8,
+        immediate_value: 1u64,
+        ..
+    };
+    bufs.bound.instructions[2] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        destination_preg: 7u8,
+        source_left_preg: 7u8,
+        immediate_value: 2u64,
+        ..
+    };
+    bufs.bound.instructions[3] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MUL_RI,
+        destination_preg: 0u8,
+        source_left_preg: 7u8,
+        immediate_value: 2u64,
+        ..
+    };
+    bufs.bound.instructions[4] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_RI,
+        destination_preg: 8u8,
+        source_left_preg: 7u8,
+        immediate_value: 0u64,
+        ..
+    };
+    bufs.bound.instructions[5] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_AND_RI,
+        destination_preg: 7u8,
+        source_left_preg: 7u8,
+        immediate_value: 18446744073709551615u64,
+        ..
+    };
+    bufs.bound.instructions[6] = |bound_ir|::BoundInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_TEST_RI,
+        source_left_preg: 0u8,
+        immediate_value: 18446744071562067968u64,
+        writes_flags: true,
+        ..
+    };
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_preg: 0u8,
+        ..
+    };
+    let x64_img: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_WINDOWS_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(x64_img.admitted && x64_img.text_byte_length == 19u64);
+    require_ok(bufs.workspace.text_bytes[0] == 49u8 && bufs.workspace.text_bytes[1] == 192u8);
+    require_ok(bufs.workspace.text_bytes[2] == 72u8 && bufs.workspace.text_bytes[3] == 1u8 && bufs.workspace.text_bytes[4] == 255u8);
+    require_ok(bufs.workspace.text_bytes[5] == 72u8 && bufs.workspace.text_bytes[6] == 141u8 && bufs.workspace.text_bytes[7] == 4u8 && bufs.workspace.text_bytes[8] == 63u8);
+    require_ok(bufs.workspace.text_bytes[9] == 69u8 && bufs.workspace.text_bytes[10] == 49u8 && bufs.workspace.text_bytes[11] == 192u8);
+    require_ok(bufs.workspace.text_bytes[12] == 72u8 && bufs.workspace.text_bytes[13] == 169u8 && bufs.workspace.text_bytes[17] == 128u8);
+}
