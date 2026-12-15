@@ -142,7 +142,7 @@ public machine verify_reused_capture(
     match same_source(prior, current) {
         false -> ReusedCaptureStatus::DifferentSource,
         true ->
-            match prior.capture_id == current.capture_id {
+            match prior.resolution_id == current.resolution_id && prior.capture_id == current.capture_id {
                 true -> ReusedCaptureStatus::Admitted,
                 false -> ReusedCaptureStatus::CaptureChanged
             }
@@ -344,6 +344,28 @@ machine binary_search_retained_sources_loop(
     }
 }
 
+machine entries_strictly_sorted_loop(
+    entries: @[SourceCoordinate],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= entries.length && index <= count
+    terminates by count - index
+{
+    match index >= count {
+        true -> true,
+        false ->
+            match index == 0u64 {
+                true -> entries_strictly_sorted_loop(entries, count, 1u64),
+                false ->
+                    match compare_source_key(entries[index - 1u64], entries[index]) == SOURCE_KEY_LESS {
+                        true -> entries_strictly_sorted_loop(entries, count, index + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
 public machine lookup_source(
     entries: @[SourceCoordinate],
     count: u64,
@@ -351,28 +373,32 @@ public machine lookup_source(
 ) -> RetainedSourceLookup
     requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
 {
-    match count == 0u64 {
-        true -> RetainedSourceLookup { found: false, slot_index: 0u64 },
-        false -> {
-            let last_slot: u64 = count - 1u64;
-            let last_cmp: u8 = compare_source_key(entries[last_slot], target);
-            match last_cmp == SOURCE_KEY_LESS {
-                true -> RetainedSourceLookup { found: false, slot_index: count },
-                false ->
-                    match last_cmp == SOURCE_KEY_EQUAL {
-                        true -> RetainedSourceLookup { found: true, slot_index: last_slot },
-                        false -> {
-                            let first_cmp: u8 = compare_source_key(entries[0], target);
-                            transition {
-                                first_cmp == SOURCE_KEY_GREATER -> RetainedSourceLookup { found: false, slot_index: 0 },
-                                first_cmp == SOURCE_KEY_EQUAL -> RetainedSourceLookup { found: true, slot_index: 0 },
-                                last_slot > 0 -> binary_search_retained_sources_loop(entries, target, 1, last_slot - 1),
-                                _ -> RetainedSourceLookup { found: false, slot_index: 0 }
+    match entries_strictly_sorted_loop(entries, count, 0u64) {
+        false -> RetainedSourceLookup { found: false, slot_index: count },
+        true ->
+            match count == 0u64 {
+                true -> RetainedSourceLookup { found: false, slot_index: 0u64 },
+                false -> {
+                    let last_slot: u64 = count - 1u64;
+                    let last_cmp: u8 = compare_source_key(entries[last_slot], target);
+                    match last_cmp == SOURCE_KEY_LESS {
+                        true -> RetainedSourceLookup { found: false, slot_index: count },
+                        false ->
+                            match last_cmp == SOURCE_KEY_EQUAL {
+                                true -> RetainedSourceLookup { found: true, slot_index: last_slot },
+                                false -> {
+                                    let first_cmp: u8 = compare_source_key(entries[0], target);
+                                    transition {
+                                        first_cmp == SOURCE_KEY_GREATER -> RetainedSourceLookup { found: false, slot_index: 0 },
+                                        first_cmp == SOURCE_KEY_EQUAL -> RetainedSourceLookup { found: true, slot_index: 0 },
+                                        last_slot > 0 -> binary_search_retained_sources_loop(entries, target, 1, last_slot - 1),
+                                        _ -> RetainedSourceLookup { found: false, slot_index: 0 }
+                                    }
+                                }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }
 
@@ -420,40 +446,49 @@ public machine retain_source(
     requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
     ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length
 {
-    let lookup: RetainedSourceLookup = lookup_source(entries, count, acquired);
-    match lookup.found && lookup.slot_index < count {
+    match entries_strictly_sorted_loop(entries, count, 0u64) {
+        false -> RetainedInsertOutcome {
+                status: RetentionStatus::ConflictingContent,
+                new_count: count,
+                slot_index: count
+            },
         true -> {
-            let existing: SourceCoordinate = entries[lookup.slot_index];
-            match exact_custody_match(existing, acquired) {
-                true -> RetainedInsertOutcome {
-                        status: RetentionStatus::ReusedMatching,
-                        new_count: count,
-                        slot_index: lookup.slot_index
-                    },
-                false -> RetainedInsertOutcome {
-                        status: RetentionStatus::ConflictingContent,
-                        new_count: count,
-                        slot_index: lookup.slot_index
+            let lookup: RetainedSourceLookup = lookup_source(entries, count, acquired);
+            match lookup.found && lookup.slot_index < count {
+                true -> {
+                    let existing: SourceCoordinate = entries[lookup.slot_index];
+                    match exact_custody_match(existing, acquired) {
+                        true -> RetainedInsertOutcome {
+                                status: RetentionStatus::ReusedMatching,
+                                new_count: count,
+                                slot_index: lookup.slot_index
+                            },
+                        false -> RetainedInsertOutcome {
+                                status: RetentionStatus::ConflictingContent,
+                                new_count: count,
+                                slot_index: lookup.slot_index
+                            }
+                    }
+                },
+                false ->
+                    match count >= MAX_CLOSURE_PACKAGES || count >= entries.length || lookup.slot_index > count {
+                        true -> RetainedInsertOutcome {
+                                status: RetentionStatus::PackageLimitExceeded,
+                                new_count: count,
+                                slot_index: count
+                            },
+                        false -> {
+                            shift_retained_sources_right_loop(entries, lookup.slot_index, count);
+                            entries[lookup.slot_index] = acquired;
+                            RetainedInsertOutcome {
+                                status: RetentionStatus::RetainedNew,
+                                new_count: count + 1u64,
+                                slot_index: lookup.slot_index
+                            }
+                        }
                     }
             }
-        },
-        false ->
-            match count >= MAX_CLOSURE_PACKAGES || count >= entries.length || lookup.slot_index > count {
-                true -> RetainedInsertOutcome {
-                        status: RetentionStatus::PackageLimitExceeded,
-                        new_count: count,
-                        slot_index: count
-                    },
-                false -> {
-                    shift_retained_sources_right_loop(entries, lookup.slot_index, count);
-                    entries[lookup.slot_index] = acquired;
-                    RetainedInsertOutcome {
-                        status: RetentionStatus::RetainedNew,
-                        new_count: count + 1u64,
-                        slot_index: lookup.slot_index
-                    }
-                }
-            }
+        }
     }
 }
 

@@ -364,3 +364,54 @@ public machine test_retained_source_table_crosses_old_closure_limit()
     assert_true(refused.status in |bsa|::RetentionStatus::PackageLimitExceeded && refused.new_count == 2048);
     assert_true(|bsa|::has_exact_custody(@entries[..], 2048, extra));
 }
+
+public machine test_fail_closed_unsorted_table_and_resolution_drift()
+    satisfies BuildSourceAcquisitionTests::run
+    crashes? Trap
+{
+    let a: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 1u64,
+        navigation_id: 0u64,
+        resolution_id: 10u64,
+        capture_id: 100u64
+    };
+    let a_new_resolution: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 1u64,
+        navigation_id: 0u64,
+        resolution_id: 11u64,
+        capture_id: 100u64
+    };
+    let b: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 2u64,
+        navigation_id: 0u64,
+        resolution_id: 20u64,
+        capture_id: 200u64
+    };
+    let c: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
+        lineage_id: 3u64,
+        navigation_id: 0u64,
+        resolution_id: 30u64,
+        capture_id: 300u64
+    };
+
+    // Resolution drift with identical capture_id must be rejected as CaptureChanged.
+    assert_true(|bsa|::verify_reused_capture(a, a_new_resolution) in |bsa|::ReusedCaptureStatus::CaptureChanged);
+
+    // Unsorted retained tables must fail closed on lookup, custody, issued requests, and retain_source without mutating entries.
+    mutable unsorted: [|bsa|::SourceCoordinate; 3] = [b, a, c];
+    let lookup_unsorted: |bsa|::RetainedSourceLookup = |bsa|::lookup_source(@unsorted[..], 2u64, a);
+    assert_true(!lookup_unsorted.found && lookup_unsorted.slot_index == 2u64);
+    assert_true(!|bsa|::has_exact_custody(@unsorted[..], 2u64, a));
+    assert_true(|bsa|::evaluate_issued_request(false, @unsorted[..2], a, 1u64, 1u64, 0u64) in |bsa|::IssuedRequestStatus::RequesterLacksCustody);
+
+    let insert_unsorted: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable unsorted[..], 2u64, c);
+    assert_true(insert_unsorted.status in |bsa|::RetentionStatus::ConflictingContent);
+    assert_true(insert_unsorted.new_count == 2u64 && insert_unsorted.slot_index == 2u64);
+    assert_true(|bsa|::exact_custody_match(unsorted[0u64], b) && |bsa|::exact_custody_match(unsorted[1u64], a));
+
+    // Duplicate source keys violate strict ordering and must fail closed too.
+    mutable duplicate: [|bsa|::SourceCoordinate; 3] = [a, a, c];
+    assert_true(!|bsa|::has_exact_custody(@duplicate[..], 2u64, a));
+    let insert_dup: |bsa|::RetainedInsertOutcome = |bsa|::retain_source(@mutable duplicate[..], 2u64, c);
+    assert_true(insert_dup.status in |bsa|::RetentionStatus::ConflictingContent && insert_dup.new_count == 2u64);
+}
