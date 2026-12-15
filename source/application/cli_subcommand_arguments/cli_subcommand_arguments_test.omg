@@ -419,3 +419,44 @@ public machine test_source_and_token_policies()
         }
     };
 }
+
+public machine test_run_target_and_rewrite_positionals_twins()
+    satisfies CliSubcommandArgumentsTests::run
+    crashes? Trap
+{
+    // Positive twins: valid target name, valid rewrite positional count (>= 2), positive decimal timeout.
+    match |args|::validate_run_target_name("linux_x86_64") {
+        |args|::RunTargetStatus::Valid -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |args|::validate_rewrite_positionals(2u64) {
+        |args|::SourceRewriteStatus::Valid -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|args|::is_positive_u64_decimal("5000"));
+
+    // Negative twins: --offline target rejected as OfflineUnsupported, empty/flag target rejected as EmptyOrFlag, <2 rewrite positionals rejected, zero timeout rejected.
+    match |args|::validate_run_target_name("--offline") {
+        |args|::RunTargetStatus::OfflineUnsupported -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |args|::validate_run_target_name("") {
+        |args|::RunTargetStatus::EmptyOrFlag -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |args|::validate_rewrite_positionals(0u64) {
+        |args|::SourceRewriteStatus::Usage -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(!|args|::is_positive_u64_decimal("0"));
+}

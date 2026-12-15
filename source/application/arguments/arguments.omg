@@ -282,6 +282,7 @@ data GrantParseState {
     has_peer: bool;
     has_max_datagram: bool;
     has_program_bindings: bool;
+    has_program_timeout: bool;
 }
 
 data PackagesAuditParseState {
@@ -1189,6 +1190,7 @@ machine validate_rewrite_rules_loop(
     cursor: u64,
     rule_count: u64,
     rule_mask: u8,
+    parsed_rules: @mutable [|tokens|::RewriteRuleName; 16],
     output: @mutable [u8]
 ) -> Invocation
     reaches |process|::ProcessArguments
@@ -1198,14 +1200,18 @@ machine validate_rewrite_rules_loop(
 {
     transition cursor == rule_count {
         true ->
-            Invocation::RewriteSource {
-                request: RewriteRequest {
-                    rule_mask: rule_mask,
-                    check: state.check,
-                    root_arg_index: state.positional_indices[rule_count],
-                    has_target: state.has_target,
-                    target_arg_index: state.target_arg_index
-                }
+            match |tokens|::validate_rewrite_rule_list(@parsed_rules[0u64..rule_count]) {
+                |tokens|::SourceRewriteStatus::Valid ->
+                    Invocation::RewriteSource {
+                        request: RewriteRequest {
+                            rule_mask: rule_mask,
+                            check: state.check,
+                            root_arg_index: state.positional_indices[rule_count],
+                            has_target: state.has_target,
+                            target_arg_index: state.target_arg_index
+                        }
+                    },
+                _ -> Invocation::RewriteUsage
             },
         false -> {
             let arg_index: u64 = state.positional_indices[cursor];
@@ -1222,7 +1228,10 @@ machine validate_rewrite_rules_loop(
                                 false -> {
                                     transition (rule_mask & bit) != 0u8 {
                                         true -> Invocation::RewriteDuplicateRule { length: length },
-                                        false -> validate_rewrite_rules_loop(state, cursor + 1u64, rule_count, rule_mask | bit, output)
+                                        false -> {
+                                            parsed_rules[cursor] = parsed_rule;
+                                            validate_rewrite_rules_loop(state, cursor + 1u64, rule_count, rule_mask | bit, parsed_rules, output)
+                                        }
                                     }
                                 }
                             }
@@ -1242,9 +1251,16 @@ machine finalize_rewrite(
     reaches |process|::ProcessArguments
 {
     let count: u64 = state.positional_count;
-    transition count < 2u64 || count > 16u64 {
+    let positionals_ok: bool = match |tokens|::validate_rewrite_positionals(count) {
+        |tokens|::SourceRewriteStatus::Valid -> true,
+        _ -> false
+    };
+    transition !positionals_ok || count < 2u64 || count > 16u64 {
         true -> Invocation::RewriteUsage,
-        false -> validate_rewrite_rules_loop(state, 0u64, count - 1u64, 0u8, output)
+        false -> {
+            mutable parsed_rules: [|tokens|::RewriteRuleName; 16];
+            validate_rewrite_rules_loop(state, 0u64, count - 1u64, 0u8, @mutable parsed_rules, output)
+        }
     }
 }
 
@@ -1674,31 +1690,70 @@ machine copy_bytes_loop(
     }
 }
 
+machine validate_guest_arguments_loop(
+    args: @mutable Arguments,
+    scratch: @mutable [u8]
+) -> bool
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    transition next_value(args, scratch) {
+        |argv|::ArgumentRead::End -> true,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= scratch.length {
+                false -> false,
+                true ->
+                    match |policies|::guest_argument_valid(@scratch[0u64..length]) {
+                        true -> validate_guest_arguments_loop(args, scratch),
+                        false -> false
+                    }
+            }
+        },
+        _ -> false
+    }
+}
+
 machine finalize_run(
     state: @RunParseState
 ) -> Invocation {
     transition {
         state.help -> Invocation::RunHelp,
         !state.has_root -> Invocation::RunUsage { reason: RunUsageReason::MissingRootPath },
-        state.has_max_bytes && !state.root_is_psi_ext -> Invocation::RunUsage { reason: RunUsageReason::MaxBytesRequiresPsi },
-        state.has_trusted_artifact && !state.root_is_psi_ext -> Invocation::RunUsage { reason: RunUsageReason::TrustedArtifactRequiresPsi },
-        !state.root_is_psi_ext ->
-            Invocation::RunSource {
-                length: state.root_len,
-                has_work_budget: state.has_work_budget,
-                work_budget: state.work_budget,
-                target_arg_index: state.target_arg_index
-            },
         _ ->
-            Invocation::RunArtifact {
-                length: state.root_len,
-                has_max_bytes: state.has_max_bytes,
-                max_bytes: state.max_bytes,
-                has_work_budget: state.has_work_budget,
-                work_budget: state.work_budget,
-                has_trusted_artifact: state.has_trusted_artifact,
-                trusted_arg_index: state.trusted_arg_index,
-                target_arg_index: state.target_arg_index
+            match |policies|::validate_run_flag_combinations(
+                    false,
+                    false,
+                    false,
+                    state.root_is_psi_ext,
+                    false,
+                    false,
+                    state.has_trusted_artifact,
+                    state.has_max_bytes
+                ) {
+                |policies|::RunFlagValidation::TrustedRequiresSavedPsi -> Invocation::RunUsage { reason: RunUsageReason::TrustedArtifactRequiresPsi },
+                |policies|::RunFlagValidation::MaxBytesRequiresSavedPsi -> Invocation::RunUsage { reason: RunUsageReason::MaxBytesRequiresPsi },
+                |policies|::RunFlagValidation::Valid ->
+                    match !state.root_is_psi_ext {
+                        true ->
+                            Invocation::RunSource {
+                                length: state.root_len,
+                                has_work_budget: state.has_work_budget,
+                                work_budget: state.work_budget,
+                                target_arg_index: state.target_arg_index
+                            },
+                        false ->
+                            Invocation::RunArtifact {
+                                length: state.root_len,
+                                has_max_bytes: state.has_max_bytes,
+                                max_bytes: state.max_bytes,
+                                has_work_budget: state.has_work_budget,
+                                work_budget: state.work_budget,
+                                has_trusted_artifact: state.has_trusted_artifact,
+                                trusted_arg_index: state.trusted_arg_index,
+                                target_arg_index: state.target_arg_index
+                            }
+                    },
+                _ -> Invocation::RunUsage { reason: RunUsageReason::UnknownFlag }
             }
     }
 }
@@ -1721,7 +1776,11 @@ machine parse_run_loop(
                 true -> {
                     let token: @[u8] = @scratch[0u64..length];
                     transition {
-                        |tokens|::bytes_equal(token, "--") -> finalize_run(state),
+                        |tokens|::bytes_equal(token, "--") ->
+                            match validate_guest_arguments_loop(args, scratch) {
+                                true -> finalize_run(state),
+                                false -> Invocation::ReadError
+                            },
                         |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> {
                             match state.help {
                                 true -> Invocation::RunUsage { reason: RunUsageReason::DuplicateHelp },
@@ -1767,8 +1826,9 @@ machine parse_run_loop(
                                             transition val_len <= scratch.length {
                                                 false -> Invocation::ReadError,
                                                 true -> {
-                                                    let parsed: |policies|::OptionalU64 = parse_u64_decimal(@scratch[0u64..val_len]);
-                                                    match parsed.found && parsed.value > 0u64 {
+                                                    let budget_slice: @[u8] = @scratch[0u64..val_len];
+                                                    let parsed: |policies|::OptionalU64 = parse_u64_decimal(budget_slice);
+                                                    match |tokens|::is_positive_u64_decimal(budget_slice) && parsed.found && parsed.value > 0u64 {
                                                         false -> Invocation::RunUsage { reason: RunUsageReason::InvalidWorkBudget },
                                                         true -> {
                                                             state.has_work_budget = true;
@@ -1815,10 +1875,21 @@ machine parse_run_loop(
                                 true -> Invocation::RunUsage { reason: RunUsageReason::DuplicateTarget },
                                 false -> {
                                     let val_index: u64 = args.index;
-                                    match take_inspect_value(args, scratch) {
-                                        |argv|::ArgumentRead::Ok { length as _ } -> {
-                                            state.target_arg_index = val_index;
-                                            parse_run_loop(args, output, scratch, state)
+                                    match next_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as target_len } -> {
+                                            transition target_len <= scratch.length {
+                                                false -> Invocation::ReadError,
+                                                true ->
+                                                    match |tokens|::validate_run_target_name(@scratch[0u64..target_len]) {
+                                                        |tokens|::RunTargetStatus::OfflineUnsupported ->
+                                                            Invocation::RunUsage { reason: RunUsageReason::OfflineUnsupported },
+                                                        |tokens|::RunTargetStatus::EmptyOrFlag -> Invocation::RunUsage { reason: RunUsageReason::MissingValue },
+                                                        |tokens|::RunTargetStatus::Valid -> {
+                                                            state.target_arg_index = val_index;
+                                                            parse_run_loop(args, output, scratch, state)
+                                                        }
+                                                    }
+                                            }
                                         },
                                         |argv|::ArgumentRead::End -> Invocation::RunUsage { reason: RunUsageReason::MissingValue },
                                         _ -> Invocation::ReadError
@@ -2122,6 +2193,7 @@ machine take_root_build_grant(
                     match take_inspect_value(args, @mutable value_scratch[..]) {
                         |argv|::ArgumentRead::Ok { length as _ } -> {
                             grants.has_program_bindings = true;
+                            grants.has_program_timeout = false;
                             GrantTakeOutcome::Consumed
                         },
                         |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: PackagesUsageReason::MissingValue },
@@ -2130,16 +2202,47 @@ machine take_root_build_grant(
                 |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: PackagesUsageReason::MissingValue },
                 _ -> GrantTakeOutcome::ReadError
             },
-        |tokens|::bytes_equal(token, "--program-read") || |tokens|::bytes_equal(token, "--program-write") || |tokens|::bytes_equal(token, "--program-timeout") ->
+        |tokens|::bytes_equal(token, "--program-read") || |tokens|::bytes_equal(token, "--program-write") || |tokens|::bytes_equal(token, "--program-timeout") -> {
+            let is_timeout: bool = |tokens|::bytes_equal(token, "--program-timeout");
             match !grants.has_program_bindings {
                 true -> GrantTakeOutcome::Usage { reason: PackagesUsageReason::InvalidGrantCombination },
                 false ->
                     match take_inspect_value(args, @mutable value_scratch[..]) {
-                        |argv|::ArgumentRead::Ok { length as _ } -> GrantTakeOutcome::Consumed,
+                        |argv|::ArgumentRead::Ok { length as value_len } -> {
+                            transition value_len <= value_scratch.length {
+                                false -> GrantTakeOutcome::ReadError,
+                                true -> {
+                                    let timeout_valid: bool = match is_timeout {
+                                        true -> |tokens|::is_positive_u64_decimal(@value_scratch[0u64..value_len]),
+                                        false -> true
+                                    };
+                                    match |tokens|::validate_program_modifier(
+                                            grants.has_program_bindings,
+                                            false,
+                                            false,
+                                            is_timeout,
+                                            grants.has_program_timeout,
+                                            timeout_valid
+                                        ) {
+                                        |tokens|::ProgramModifierStatus::Valid -> {
+                                            match is_timeout {
+                                                true -> {
+                                                    grants.has_program_timeout = true;
+                                                },
+                                                false -> {}
+                                            };
+                                            GrantTakeOutcome::Consumed
+                                        },
+                                        _ -> GrantTakeOutcome::Usage { reason: PackagesUsageReason::InvalidGrantCombination }
+                                    }
+                                }
+                            }
+                        },
                         |argv|::ArgumentRead::End -> GrantTakeOutcome::Usage { reason: PackagesUsageReason::MissingValue },
                         _ -> GrantTakeOutcome::ReadError
                     }
-            },
+            }
+        },
         _ -> GrantTakeOutcome::NotGrant
     }
 }
@@ -2394,7 +2497,8 @@ machine parse_packages_audit(
             allow_program_launch: false,
             has_peer: false,
             has_max_datagram: false,
-            has_program_bindings: false
+            has_program_bindings: false,
+            has_program_timeout: false
         }
     };
     parse_packages_audit_loop(args, output, @mutable scratch[..], @mutable state)
@@ -2689,7 +2793,8 @@ machine parse_packages_command(
             allow_program_launch: false,
             has_peer: false,
             has_max_datagram: false,
-            has_program_bindings: false
+            has_program_bindings: false,
+            has_program_timeout: false
         }
     };
     parse_packages_command_loop(args, output, @mutable scratch[..], @mutable state)

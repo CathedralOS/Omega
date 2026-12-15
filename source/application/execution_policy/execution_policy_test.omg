@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -78,4 +77,28 @@ public machine test_termination_classification_and_tsv_sanitization()
     assert_true(|ep|::sanitize_tsv_byte(10u8) == 32u8);
     assert_true(|ep|::sanitize_tsv_byte(13u8) == 32u8);
     assert_true(|ep|::sanitize_tsv_byte(65u8) == 65u8);
+}
+
+public machine test_work_budget_and_contained_admission_twins()
+    satisfies ExecutionPolicyTests::run
+    crashes? Trap
+{
+    // Positive twins: omitted budget or positive explicit budget admits execution.
+    assert_true(|ep|::validate_work_budget(false, 0u64));
+    assert_true(|ep|::validate_work_budget(true, 1u64));
+    assert_true(|ep|::admit_contained_execution(false, 0u64));
+    assert_true(|ep|::admit_contained_execution(true, 500000u64));
+
+    // Negative twins: explicit zero budget fails closed; inconsistent contained limits fail closed.
+    assert_true(!|ep|::validate_work_budget(true, 0u64));
+    assert_true(!|ep|::admit_contained_execution(true, 0u64));
+    let invalid_limits: |ep|::ContainedPolicyLimits = |ep|::ContainedPolicyLimits {
+        stdout_bytes: 16u64,
+        stderr_bytes: 16u64,
+        combined_bytes: 8u64,
+        live_storage_cells: 1u64,
+        live_payload_bytes: 1u64,
+        live_wait_nanoseconds: 1u64
+    };
+    assert_true(!|ep|::contained_limits_consistent(invalid_limits));
 }

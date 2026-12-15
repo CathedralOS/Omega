@@ -157,3 +157,38 @@ public machine test_saved_input_window_keeps_the_callers_limit_distinct()
     assert_true(equal.host_limited && equal.length == 8);
     assert_true(!larger.host_limited && larger.length == 8);
 }
+
+public machine test_saved_program_route_and_budget_limit_twins()
+    satisfies RunAndSavedProgramTests::run
+    crashes? Trap
+{
+    // Positive twins: zero-byte file fits zero-byte limit; trusted artifact selects Trusted route.
+    match |rsp|::check_artifact_read_size(true, 0u64, 0u64) {
+        |rsp|::ArtifactReadStatus::WithinLimit -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rsp|::select_saved_program_route(true) {
+        |rsp|::SavedProgramRoute::Trusted -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Negative twins: 1 byte exceeds zero-byte limit; untrusted artifact selects Contained route; non-unit completion fails with 200.
+    match |rsp|::check_artifact_read_size(true, 0u64, 1u64) {
+        |rsp|::ArtifactReadStatus::ExceedsLimit -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |rsp|::select_saved_program_route(false) {
+        |rsp|::SavedProgramRoute::Contained -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|rsp|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Completed, |rsp|::RunStatusKind::CompleteNonUnit, 0i32) == |rsp|::RUN_FAILURE_EXIT);
+    assert_true(|rsp|::present_terminal_exit_status(|rsp|::RunOutcomeKind::Completed, |rsp|::RunStatusKind::AwaitingEffect, 0i32) == |rsp|::RUN_FAILURE_EXIT);
+}

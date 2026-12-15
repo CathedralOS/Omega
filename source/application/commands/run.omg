@@ -8,6 +8,10 @@
 // default 8 MiB stack limit (`ulimit -s 8192`).
 
 use saved_program/input.omg as saved;
+use {compile_reporting_and_metrics}/compile_reporting_and_metrics.omg as report_metrics;
+use {execution_policy}/execution_policy.omg as exec_policy;
+use {inspection_and_diagnostics}/inspection_and_diagnostics.omg as diag_policy;
+use {run_and_saved_program}/run_and_saved_program.omg as run_policy;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/memory/extent.omg;
@@ -35,7 +39,7 @@ use commands/read_file.omg as input;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {omega_source}/source.omg as src;
 
-public const DEFAULT_PSI_WORK_BUDGET: u64 = 10000000u64;
+public const DEFAULT_PSI_WORK_BUDGET: u64 = |exec_policy|::DEFAULT_PSI_WORK_ALLOWANCE;
 const MAX_RUN_ARTIFACT_BYTES: u64 = 8388608u64;
 
 public domain RunScratch::RunMemory;
@@ -59,6 +63,27 @@ machine write_work_count(
     |err|::ErrorConsole::write(@decimal[..length]);
 }
 
+machine present_execution_exit(
+    succeeded: bool,
+    unavailable_before_guest_effects: bool,
+    exec_status: |exec_policy|::ExecutionStatusKind,
+    run_status: |run_policy|::RunStatusKind,
+    external_code: i32
+) -> i32 {
+    let outcome_kind: |exec_policy|::TerminalOutcomeKind = |exec_policy|::classify_terminal_outcome(succeeded, unavailable_before_guest_effects);
+    let termination_kind: |exec_policy|::PsiTerminationKind = |exec_policy|::classify_psi_termination(outcome_kind, exec_status);
+    let run_outcome: |run_policy|::RunOutcomeKind = match outcome_kind {
+        |exec_policy|::TerminalOutcomeKind::Completed -> |run_policy|::RunOutcomeKind::Completed,
+        |exec_policy|::TerminalOutcomeKind::Unavailable -> |run_policy|::RunOutcomeKind::Unavailable,
+        |exec_policy|::TerminalOutcomeKind::Failed -> |run_policy|::RunOutcomeKind::Failed
+    };
+    let exit_code: i32 = |run_policy|::present_terminal_exit_status(run_outcome, run_status, external_code);
+    match |exec_policy|::is_termination_complete(termination_kind) {
+        true -> exit_code,
+        false -> |run_policy|::RUN_FAILURE_EXIT
+    }
+}
+
 machine execution_result(
     ev: |engine|::RunEvent,
     target: u8
@@ -71,27 +96,31 @@ machine execution_result(
             |err|::ErrorConsole::write("  error: target `");
             |err|::ErrorConsole::write(|targets|::profile_target_name(target));
             |err|::ErrorConsole::write_line("` has no unique checked entry contract");
-            200i32
+            |run_policy|::compile_failure_exit_status(true, false)
         },
         |engine|::RunEvent::InvalidArtifact -> {
             |err|::ErrorConsole::write_line("compilation failed");
             |err|::ErrorConsole::write_line("  error: cannot inspect Psi artifact: invalid or rejected PSIART module");
-            200i32
+            |run_policy|::compile_failure_exit_status(true, false)
         },
         |engine|::RunEvent::ManifestMismatch -> {
             |err|::ErrorConsole::write_line("compilation failed");
             |err|::ErrorConsole::write_line("  error: saved Psi manifest differs from the artifact authorized by this host");
-            200i32
+            |run_policy|::compile_failure_exit_status(true, false)
         },
         |engine|::RunEvent::SynchronizationRefused -> {
             |err|::ErrorConsole::write_line("Psi synchronization admission refused: saved execution requires a closed synchronization-free module");
-            200i32
+            |run_policy|::compile_failure_exit_status(true, false)
         },
         // A host operation cannot be discharged by the neutral profile.
-        |engine|::RunEvent::WriteStdout { length as _ } -> 200i32,
-        |engine|::RunEvent::WriteStderr { length as _ } -> 200i32,
-        |engine|::RunEvent::CompleteUnit -> 0i32,
-        |engine|::RunEvent::ExternalExit { code as _ } -> 200i32,
+        |engine|::RunEvent::WriteStdout { length as _ } ->
+            present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32),
+        |engine|::RunEvent::WriteStderr { length as _ } ->
+            present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32),
+        |engine|::RunEvent::CompleteUnit ->
+            present_execution_exit(true, false, |exec_policy|::ExecutionStatusKind::CompleteUnit, |run_policy|::RunStatusKind::CompleteUnit, 0i32),
+        |engine|::RunEvent::ExternalExit { code as _ } ->
+            present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32),
         |engine|::RunEvent::Crashed { cause } -> {
             match cause == 2u8 {
                 true -> {
@@ -101,11 +130,11 @@ machine execution_result(
                     |err|::ErrorConsole::write_line("Psi crash: Trap");
                 }
             };
-            203i32
+            present_execution_exit(true, false, |exec_policy|::ExecutionStatusKind::Crashed, |run_policy|::RunStatusKind::Crashed, 0i32)
         },
         |engine|::RunEvent::CompleteNonUnit -> {
             |err|::ErrorConsole::write_line("Psi: program entry returned a non-process result");
-            200i32
+            present_execution_exit(true, false, |exec_policy|::ExecutionStatusKind::CompleteNonUnit, |run_policy|::RunStatusKind::CompleteNonUnit, 0i32)
         },
         |engine|::RunEvent::WorkExhausted { site as _, work_used, remaining_units, required_units, schedule_marker } -> {
             |err|::ErrorConsole::write("Psi: Work budget exhausted: ");
@@ -120,15 +149,21 @@ machine execution_result(
             |err|::ErrorConsole::write(" (schedule ");
             write_work_count(schedule_marker);
             |err|::ErrorConsole::write_line("); raise --psi-work-budget to permit more work");
-            200i32
+            present_execution_exit(true, false, |exec_policy|::ExecutionStatusKind::SponsorExhausted, |run_policy|::RunStatusKind::SponsorExhausted, 0i32)
         },
         |engine|::RunEvent::Unavailable -> {
             |err|::ErrorConsole::write_line("Psi: UNAVAILABLE (unsupported host operation or boundary)");
-            200i32
+            present_execution_exit(false, true, |exec_policy|::ExecutionStatusKind::AwaitingEffect, |run_policy|::RunStatusKind::AwaitingEffect, 0i32)
         },
         |engine|::RunEvent::Malformed { code as _ } -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: malformed or unsupported Psi execution state");
-            200i32
+            present_execution_exit(
+                false,
+                false,
+                |exec_policy|::ExecutionStatusKind::HostComputationPending,
+                |run_policy|::RunStatusKind::HostComputationPending,
+                0i32
+            )
         }
     }
 }
@@ -187,106 +222,128 @@ machine run_in_scratch(
     blocks?
     terminates?
 {
-    match blocks? |saved|::read_artifact(path, @mutable scratch.artifact_bytes[..], has_max_bytes, max_bytes) {
-        |saved|::Result::Failed { reason } -> {
-            |err|::ErrorConsole::write_line("compilation failed");
-            |err|::ErrorConsole::write("  error: cannot read Psi artifact ");
-            |err|::ErrorConsole::write(path);
-            |err|::ErrorConsole::write(": ");
-            |saved|::report(reason);
-            200i32
+    transition !|exec_policy|::validate_work_budget(has_work_budget, work_budget) {
+        true -> {
+            |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
+            |run_policy|::RUN_FAILURE_EXIT
         },
-        |saved|::Result::Ok { length } -> {
-            transition length <= MAX_RUN_ARTIFACT_BYTES {
-                false -> {
+        false ->
+            match blocks? |saved|::read_artifact(path, @mutable scratch.artifact_bytes[..], has_max_bytes, max_bytes) {
+                |saved|::Result::Failed { reason } -> {
                     |err|::ErrorConsole::write_line("compilation failed");
-                    |err|::ErrorConsole::write_line("  error: saved Psi exceeds workspace buffer capacity");
-                    200i32
+                    |err|::ErrorConsole::write("  error: cannot read Psi artifact ");
+                    |err|::ErrorConsole::write(path);
+                    |err|::ErrorConsole::write(": ");
+                    |saved|::report(reason);
+                    |run_policy|::compile_failure_exit_status(true, false)
                 },
-                true -> {
-                    let base_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
-                    let limits: |closed|::PsiLoadLimits = match has_max_bytes {
-                        true -> |closed|::PsiLoadLimits {
-                                has_max_input_bytes: true,
-                                max_input_bytes: max_bytes,
-                                work_units: base_limits.work_units
-                            },
-                        false -> base_limits
-                    };
-                    match |mi|::read(
-                            @scratch.artifact_bytes[0u64..length],
-                            limits,
-                            @mutable scratch.identities[..],
-                            @mutable scratch.dec_scratch[..],
-                            @mutable scratch.metadata,
-                            @mutable scratch.tables
-                        ) {
-                        |mi|::ModuleInspection::Module { summary } -> {
-                            let sem_start: u64 = summary.sections.semantic_start;
-                            let sem_len: u64 = summary.sections.semantic_len;
-                            transition summary.matched_seal_count == summary.seal_count && sem_start <= length && sem_len <= length - sem_start
-                                    && sem_start <= MAX_RUN_ARTIFACT_BYTES && sem_len <= MAX_RUN_ARTIFACT_BYTES - sem_start {
-                                false -> {
-                                    |err|::ErrorConsole::write_line("compilation failed");
-                                    |err|::ErrorConsole::write_line("  error: unmatched proof obligation seal or malformed semantic section");
-                                    200i32
-                                },
-                                true -> {
-                                    mutable hex: [u8; 128];
-                                    let manifest_len: u64 = match has_trusted_artifact {
-                                        false -> 0u64,
-                                        true ->
-                                            match |argv|::ProcessArgumentReader::read_argument(trusted_arg_index, @mutable hex[..]) {
-                                                |argv|::ArgumentRead::Ok { length as n } -> n,
-                                                _ -> 0u64
-                                            }
-                                    };
-                                    // Keep inspection and manifest errors ahead of target errors.
-                                    // The engine derives the installation again from the bytes.
-                                    transition {
-                                        manifest_len > 64u64 || (has_trusted_artifact && manifest_len != 64u64) ->
-                                            execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE),
-                                        manifest_len == 64u64 && !|engine|::verify_trusted_manifest(@scratch.artifact_bytes[..length], @summary, @hex[..64u64]) ->
-                                            execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE),
-                                        _ -> {
-                                            let budget: u64 = match has_work_budget {
-                                                true -> work_budget,
-                                                false -> DEFAULT_PSI_WORK_BUDGET
+                |saved|::Result::Ok { length } -> {
+                    let caller_size_ok: bool = |run_policy|::check_artifact_read_size(has_max_bytes, max_bytes, length) in |run_policy|::ArtifactReadStatus::WithinLimit;
+                    let buffer_size_ok: bool = |report_metrics|::artifact_bytes_within_limit(length, length, true, MAX_RUN_ARTIFACT_BYTES);
+                    transition caller_size_ok && buffer_size_ok && length <= MAX_RUN_ARTIFACT_BYTES {
+                        false -> {
+                            |err|::ErrorConsole::write_line("compilation failed");
+                            |err|::ErrorConsole::write_line("  error: saved Psi exceeds workspace buffer capacity");
+                            |run_policy|::compile_failure_exit_status(true, false)
+                        },
+                        true -> {
+                            let base_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+                            let limits: |closed|::PsiLoadLimits = match has_max_bytes {
+                                true -> |closed|::PsiLoadLimits {
+                                        has_max_input_bytes: true,
+                                        max_input_bytes: max_bytes,
+                                        work_units: base_limits.work_units
+                                    },
+                                false -> base_limits
+                            };
+                            match |mi|::read(
+                                    @scratch.artifact_bytes[0u64..length],
+                                    limits,
+                                    @mutable scratch.identities[..],
+                                    @mutable scratch.dec_scratch[..],
+                                    @mutable scratch.metadata,
+                                    @mutable scratch.tables
+                                ) {
+                                |mi|::ModuleInspection::Module { summary } -> {
+                                    let sem_start: u64 = summary.sections.semantic_start;
+                                    let sem_len: u64 = summary.sections.semantic_len;
+                                    transition |diag_policy|::validate_semantic_section_bounds(
+                                            summary.matched_seal_count,
+                                            summary.seal_count,
+                                            sem_start,
+                                            sem_len,
+                                            length,
+                                            MAX_RUN_ARTIFACT_BYTES
+                                        ) && sem_start <= MAX_RUN_ARTIFACT_BYTES && sem_len <= MAX_RUN_ARTIFACT_BYTES - sem_start {
+                                        false -> {
+                                            |err|::ErrorConsole::write_line("compilation failed");
+                                            |err|::ErrorConsole::write_line("  error: unmatched proof obligation seal or malformed semantic section");
+                                            |run_policy|::compile_failure_exit_status(true, false)
+                                        },
+                                        true -> {
+                                            let saved_route: |run_policy|::SavedProgramRoute = |run_policy|::select_saved_program_route(has_trusted_artifact);
+                                            mutable hex: [u8; 128];
+                                            let manifest_len: u64 = match saved_route {
+                                                |run_policy|::SavedProgramRoute::Contained -> 0u64,
+                                                |run_policy|::SavedProgramRoute::Trusted ->
+                                                    match |argv|::ProcessArgumentReader::read_argument(trusted_arg_index, @mutable hex[..]) {
+                                                        |argv|::ArgumentRead::Ok { length as read_length } -> read_length,
+                                                        _ -> 0u64
+                                                    }
                                             };
-                                            let target: u8 = run_target(target_arg_index);
-                                            transition target == |targets|::PROFILE_NONE {
-                                                true -> 200i32,
-                                                false -> {
-                                                    let event: |engine|::RunEvent = |engine|::execute_artifact(
-                                                        @scratch.artifact_bytes[..length],
-                                                        limits,
-                                                        @hex[..manifest_len],
-                                                        |targets|::profile_target_name(target),
-                                                        budget,
-                                                        @mutable scratch.identities[..],
-                                                        @mutable scratch.dec_scratch[..],
-                                                        @mutable scratch.metadata,
-                                                        @mutable scratch.tables,
-                                                        @mutable scratch.vm
-                                                    );
-                                                    execution_result(event, target)
+                                            let contained_admitted: bool = match saved_route {
+                                                |run_policy|::SavedProgramRoute::Trusted -> true,
+                                                |run_policy|::SavedProgramRoute::Contained ->
+                                                    |exec_policy|::admit_contained_execution(has_work_budget, work_budget)
+                                            };
+                                            // Keep inspection and manifest errors ahead of target errors.
+                                            // The engine derives the installation again from the bytes.
+                                            transition {
+                                                !contained_admitted -> {
+                                                    |err|::ErrorConsole::write_line("Psi execution FAILED: contained execution policy refused");
+                                                    |run_policy|::RUN_FAILURE_EXIT
+                                                },
+                                                manifest_len > 64u64 || (has_trusted_artifact && manifest_len != 64u64) ->
+                                                    execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE),
+                                                manifest_len == 64u64 && !|engine|::verify_trusted_manifest(@scratch.artifact_bytes[..length], @summary, @hex[..64u64]) ->
+                                                    execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE),
+                                                _ -> {
+                                                    let budget: u64 = |exec_policy|::resolve_run_work_budget(has_work_budget, work_budget, true);
+                                                    let target: u8 = run_target(target_arg_index);
+                                                    transition target == |targets|::PROFILE_NONE {
+                                                        true -> |run_policy|::compile_failure_exit_status(true, false),
+                                                        false -> {
+                                                            let event: |engine|::RunEvent = |engine|::execute_artifact(
+                                                                @scratch.artifact_bytes[..length],
+                                                                limits,
+                                                                @hex[..manifest_len],
+                                                                |targets|::profile_target_name(target),
+                                                                budget,
+                                                                @mutable scratch.identities[..],
+                                                                @mutable scratch.dec_scratch[..],
+                                                                @mutable scratch.metadata,
+                                                                @mutable scratch.tables,
+                                                                @mutable scratch.vm
+                                                            );
+                                                            execution_result(event, target)
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
+                                },
+                                refusal -> {
+                                    |err|::ErrorConsole::write_line("compilation failed");
+                                    |err|::ErrorConsole::write("  error: ");
+                                    |inspection_error|::report(refusal);
+                                    |run_policy|::compile_failure_exit_status(true, false)
                                 }
                             }
-                        },
-                        refusal -> {
-                            |err|::ErrorConsole::write_line("compilation failed");
-                            |err|::ErrorConsole::write("  error: ");
-                            |inspection_error|::report(refusal);
-                            200i32
                         }
                     }
                 }
             }
-        }
     }
 }
 
@@ -308,7 +365,7 @@ machine run_in_scratch_slots(
     transition slots.length > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: execution workspace initialization failed");
-            200i32
+            |run_policy|::RUN_FAILURE_EXIT
         },
         true ->
             blocks? run_in_scratch(
@@ -346,7 +403,7 @@ public machine run_artifact(
     transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: failed to size execution workspace");
-            |process_exit|::ProcessExit::exit_process(200);
+            |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
         true -> {
             transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
@@ -365,7 +422,7 @@ public machine run_artifact(
                     );
                     let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<RunScratch in RunScratch::RunMemory, RunScratch>(move storage);
                     |vmem|::VirtualMemoryHost::deallocate(move ext);
-                    match exit_code == 0i32 {
+                    match exit_code == |run_policy|::RUN_OK_EXIT {
                         true -> {},
                         false -> {
                             |process_exit|::ProcessExit::exit_process(exit_code);
@@ -374,7 +431,7 @@ public machine run_artifact(
                 },
                 |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
                     |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
-                    |process_exit|::ProcessExit::exit_process(200);
+                    |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
                 }
             }
         }
@@ -398,7 +455,7 @@ machine source_failure(
     |err|::ErrorConsole::write_line("Psi compile FAILED:");
     |err|::ErrorConsole::write("  error: ");
     |err|::ErrorConsole::write_line(reason);
-    200i32
+    |run_policy|::compile_failure_exit_status(true, false)
 }
 
 machine compile_and_run(
@@ -414,7 +471,7 @@ machine compile_and_run(
     crashes? Trap
 {
     transition !|project|::parse_source(display_path, source, @mutable scratch.frontend_workspace.parsed, @mutable scratch.manifest) {
-        true -> 200i32,
+        true -> |run_policy|::compile_failure_exit_status(true, false),
         false -> {
             |project|::select_target(@scratch.manifest, logical_path, target, |planner|::default_plan_request(), @mutable scratch.plan);
             let slot: |targets|::EntrySlotInfo = scratch.plan.default_main_slot;
@@ -515,39 +572,54 @@ public machine run_source(
     crashes? Trap
     crashes? Abort
 {
-    let raw_size: u64 = size_of::<SourceRunScratch>();
-    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
-    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
-        false -> {
-            |err|::ErrorConsole::write_line("Psi execution FAILED: failed to size execution workspace");
-            |process_exit|::ProcessExit::exit_process(200);
-        },
+    transition !|exec_policy|::validate_work_budget(has_work_budget, work_budget) {
         true -> {
-            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
-                |vmem|::VirtualMemoryResult::Ok { extent } -> {
-                    mutable storage: |run|::Run<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch> in |run|::Run::Live<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch> = |run|::Run::initialize_zeroed::<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch>(move extent);
-                    let budget: u64 = match has_work_budget {
-                        true -> work_budget,
-                        false -> DEFAULT_PSI_WORK_BUDGET
-                    };
-                    let exit_code: i32 = blocks? run_source_in_slots(
-                        path,
-                        run_target(target_arg_index),
-                        budget,
-                        |run|::Run::as_mut_slice::<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch>(@mutable storage)
-                    );
-                    let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch>(move storage);
-                    |vmem|::VirtualMemoryHost::deallocate(move ext);
-                    match exit_code == 0i32 {
-                        true -> {},
-                        false -> {
-                            |process_exit|::ProcessExit::exit_process(exit_code);
-                        }
-                    };
+            |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
+            |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
+        },
+        false -> {
+            let mode_valid: bool = |run_policy|::validate_compilation_mode_inputs(false, false, false) in |run_policy|::CompilationInputStatus::Valid
+                && |run_policy|::compiled_product_matches_request(|run_policy|::ExecutionProductKind::Runtime, |run_policy|::ExecutionProductKind::Runtime);
+            transition !mode_valid {
+                true -> {
+                    |err|::ErrorConsole::write_line("Psi execution FAILED: source execution policy rejected");
+                    |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
                 },
-                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
-                    |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
-                    |process_exit|::ProcessExit::exit_process(200);
+                false -> {
+                    let raw_size: u64 = size_of::<SourceRunScratch>();
+                    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
+                    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
+                        false -> {
+                            |err|::ErrorConsole::write_line("Psi execution FAILED: failed to size execution workspace");
+                            |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
+                        },
+                        true -> {
+                            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
+                                |vmem|::VirtualMemoryResult::Ok { extent } -> {
+                                    mutable storage: |run|::Run<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch> in |run|::Run::Live<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch> = |run|::Run::initialize_zeroed::<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch>(move extent);
+                                    let budget: u64 = |exec_policy|::resolve_run_work_budget(has_work_budget, work_budget, false);
+                                    let exit_code: i32 = blocks? run_source_in_slots(
+                                        path,
+                                        run_target(target_arg_index),
+                                        budget,
+                                        |run|::Run::as_mut_slice::<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch>(@mutable storage)
+                                    );
+                                    let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch>(move storage);
+                                    |vmem|::VirtualMemoryHost::deallocate(move ext);
+                                    match exit_code == |run_policy|::RUN_OK_EXIT {
+                                        true -> {},
+                                        false -> {
+                                            |process_exit|::ProcessExit::exit_process(exit_code);
+                                        }
+                                    };
+                                },
+                                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
+                                    |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
+                                    |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

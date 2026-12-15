@@ -1,3 +1,4 @@
+use {cli_command_policies}/cli_command_policies.omg as cmd_policies;
 use {project_build_and_compile_flags}/project_build_and_compile_flags.omg as compile;
 use arguments/arguments.omg as args;
 use arguments/usage.omg;
@@ -151,14 +152,14 @@ public machine run()
         |args|::Invocation::BuildUsage { reason } -> {
             build_usage_error(reason, @argument[..]);
             |usage|::help(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::Version -> {
             |out|::Console::write_line("omega 0.1.0-dev (unrecorded; hosted)");
         },
         |args|::Invocation::VersionUsage -> {
             |err|::ErrorConsole::write_line("omega --version takes no arguments");
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::SourceHelp -> {
             |usage|::source(false);
@@ -186,7 +187,7 @@ public machine run()
         |args|::Invocation::AnalyzeUsage { reason } -> {
             |err|::ErrorConsole::write_line(analyze_usage_message(reason));
             |usage|::analyze(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::AnalyzeArtifact { request } -> {
             blocks? |analyze_cmd|::run_artifact(request);
@@ -197,7 +198,7 @@ public machine run()
         |args|::Invocation::ComplexityUsage { reason } -> {
             |err|::ErrorConsole::write_line(complexity_usage_message(reason));
             |usage|::complexity(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::ComplexitySource { request } -> {
             let code: i32 = blocks? |source_command|::run_complexity(request);
@@ -251,7 +252,7 @@ public machine run()
         |args|::Invocation::MissingSource -> {
             |err|::ErrorConsole::write_line("missing source command");
             |usage|::source(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::UnknownSource { length } -> {
             |err|::ErrorConsole::write("unknown source command `");
@@ -263,7 +264,7 @@ public machine run()
             };
             |err|::ErrorConsole::write_line("`");
             |usage|::source(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::PsiHelp -> {
             |usage|::psi_inspect(false);
@@ -271,7 +272,7 @@ public machine run()
         |args|::Invocation::MissingPsi -> {
             |err|::ErrorConsole::write_line("missing psi command");
             |usage|::psi_inspect(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::UnknownPsi { length } -> {
             |err|::ErrorConsole::write("unknown psi command `");
@@ -283,7 +284,7 @@ public machine run()
             };
             |err|::ErrorConsole::write_line("`");
             |usage|::psi_inspect(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::InspectHelp -> {
             |usage|::psi_inspect(false);
@@ -291,7 +292,7 @@ public machine run()
         |args|::Invocation::InspectUsage { reason } -> {
             |err|::ErrorConsole::write_line(inspect_usage_message(reason));
             |usage|::psi_inspect(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::InspectArtifact { length, has_max_bytes, max_bytes, profile_kind, profile_arg_index } -> {
             transition length <= argument.length {
@@ -315,7 +316,7 @@ public machine run()
         |args|::Invocation::RunUsage { reason } -> {
             |err|::ErrorConsole::write_line(run_usage_message(reason));
             |usage|::run(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::RunSource { length, has_work_budget, work_budget, target_arg_index } -> {
             transition length <= argument.length {
@@ -361,7 +362,7 @@ public machine run()
         },
         |args|::Invocation::PackagesHelpUsage -> {
             |usage|::packages_help_usage(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::UnknownPackages { length } -> {
             |err|::ErrorConsole::write("unknown packages command `");
@@ -373,7 +374,7 @@ public machine run()
             };
             |err|::ErrorConsole::write_line("`");
             |usage|::packages_usage(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::PackagesInstallHelp -> {
             |usage|::packages_install(false);
@@ -387,17 +388,17 @@ public machine run()
         |args|::Invocation::PackagesInstallUsage { reason } -> {
             |err|::ErrorConsole::write_line(packages_usage_message(reason));
             |usage|::packages_install(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::PackagesUpdateUsage { reason } -> {
             |err|::ErrorConsole::write_line(packages_usage_message(reason));
             |usage|::packages_update(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::PackagesAuditUsage { reason } -> {
             |err|::ErrorConsole::write_line(packages_usage_message(reason));
             |usage|::packages_audit(true);
-            |process_exit|::ProcessExit::exit_process(64);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::PackagesAuditProject { has_project, project_length, details, offline as _ } -> {
             transition !has_project || project_length <= argument.length {

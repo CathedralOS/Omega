@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     match cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -121,90 +120,110 @@ public machine test_flag_combination_validators()
     crashes? Trap
 {
     match |cap|::validate_run_flag_combinations(true, true, true, false, false, false, false, false) {
-        |cap|::RunFlagValidation::ConflictingInputSources -> {
-        },
+        |cap|::RunFlagValidation::ConflictingInputSources -> {},
         _ -> {
             crash Trap;
         }
     };
     match |cap|::validate_run_flag_combinations(false, true, false, false, false, false, false, false) {
-        |cap|::RunFlagValidation::MissingOutputsForCases -> {
-        },
+        |cap|::RunFlagValidation::MissingOutputsForCases -> {},
         _ -> {
             crash Trap;
         }
     };
     match |cap|::validate_run_flag_combinations(false, false, false, false, false, false, true, false) {
-        |cap|::RunFlagValidation::TrustedRequiresSavedPsi -> {
-        },
+        |cap|::RunFlagValidation::TrustedRequiresSavedPsi -> {},
         _ -> {
             crash Trap;
         }
     };
     match |cap|::validate_run_flag_combinations(false, false, false, true, false, false, true, true) {
-        |cap|::RunFlagValidation::Valid -> {
-        },
+        |cap|::RunFlagValidation::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
 
     match |cap|::validate_audit_flag_combinations(true, true, true, false, false, true) {
-        |cap|::AuditFlagValidation::MixedLocatorAndProject -> {
-        },
+        |cap|::AuditFlagValidation::MixedLocatorAndProject -> {},
         _ -> {
             crash Trap;
         }
     };
     match |cap|::validate_audit_flag_combinations(false, true, true, true, true, true) {
-        |cap|::AuditFlagValidation::RevDisallowedForLocal -> {
-        },
+        |cap|::AuditFlagValidation::RevDisallowedForLocal -> {},
         _ -> {
             crash Trap;
         }
     };
     match |cap|::validate_audit_flag_combinations(false, true, true, false, true, true) {
-        |cap|::AuditFlagValidation::LocatorAudit -> {
-        },
+        |cap|::AuditFlagValidation::LocatorAudit -> {},
         _ -> {
             crash Trap;
         }
     };
 
     match |cap|::validate_program_network_grants(false, false, false, false, true) {
-        |cap|::GrantValidation::MaxDatagramRequiresPeer -> {
-        },
+        |cap|::GrantValidation::MaxDatagramRequiresPeer -> {},
         _ -> {
             crash Trap;
         }
     };
     match |cap|::validate_program_network_grants(true, false, false, false, false) {
-        |cap|::GrantValidation::BindingsRequireAllowProgramLaunch -> {
-        },
+        |cap|::GrantValidation::BindingsRequireAllowProgramLaunch -> {},
         _ -> {
             crash Trap;
         }
     };
     match |cap|::validate_program_network_grants(true, true, true, true, true) {
-        |cap|::GrantValidation::Valid -> {
-        },
+        |cap|::GrantValidation::Valid -> {},
         _ -> {
             crash Trap;
         }
     };
 
     match |cap|::validate_inspect_flag_combinations(false, true, true, false, false, false, false, true) {
-        |cap|::InspectFlagValidation::SourceModeGivenPsiFile -> {
-        },
+        |cap|::InspectFlagValidation::SourceModeGivenPsiFile -> {},
         _ -> {
             crash Trap;
         }
     };
     match |cap|::validate_inspect_flag_combinations(true, false, false, false, false, true, true, false) {
-        |cap|::InspectFlagValidation::ArtifactMode -> {
-        },
+        |cap|::InspectFlagValidation::ArtifactMode -> {},
         _ -> {
             crash Trap;
         }
     };
+}
+
+public machine test_run_policy_and_guest_argument_twins()
+    satisfies CliArgumentPoliciesTests::run
+    crashes? Trap
+{
+    // Positive twins: saved Psi accepts --trusted-artifact and --max-psi-input-bytes; UTF-8 guest args without NUL pass.
+    match |cap|::validate_run_flag_combinations(false, false, false, true, false, false, true, true) {
+        |cap|::RunFlagValidation::Valid -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let clean_guest: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 111u8];
+    assert_true(|cap|::guest_argument_valid(@clean_guest[..]));
+    assert_true(|cap|::CLI_USAGE_ERROR_EXIT == 64u8);
+
+    // Negative twins: source run rejects --max-psi-input-bytes and --trusted-artifact (trusted checked first); embedded NUL guest arg rejected.
+    match |cap|::validate_run_flag_combinations(false, false, false, false, false, false, true, true) {
+        |cap|::RunFlagValidation::TrustedRequiresSavedPsi -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |cap|::validate_run_flag_combinations(false, false, false, false, false, false, false, true) {
+        |cap|::RunFlagValidation::MaxBytesRequiresSavedPsi -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    let nul_guest: [u8; 4] = [97u8, 98u8, 0u8, 99u8];
+    assert_true(!|cap|::guest_argument_valid(@nul_guest[..]));
 }

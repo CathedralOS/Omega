@@ -7,6 +7,8 @@
 // runs cleanly under Linux's default 8 MiB stack limit (`ulimit -s 8192`).
 
 use saved_program/input.omg as saved;
+use {compile_reporting_and_metrics}/compile_reporting_and_metrics.omg as report_metrics;
+use {inspection_and_diagnostics}/inspection_and_diagnostics.omg as diag_policy;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
@@ -199,7 +201,7 @@ machine handle_profile_action(
                             );
                             transition res.ok && res.written <= OBS_BUF_BYTES {
                                 false -> {
-                                    |err|::ErrorConsole::write_line(profile_status_message(res.status));
+                                    |inspection_error|::report_safe_message("", profile_status_message(res.status));
                                     false
                                 },
                                 true -> {
@@ -257,7 +259,12 @@ machine handle_profile_action(
                                     false
                                 },
                                 |saved|::Result::Ok { length as prof_len } -> {
-                                    transition prof_len <= REPORT_BUF_BYTES {
+                                    transition |report_metrics|::artifact_bytes_within_limit(prof_len, prof_len, true, REPORT_BUF_BYTES) && |report_metrics|::artifact_bytes_within_limit(
+                                            prof_len,
+                                            prof_len,
+                                            has_max_bytes,
+                                            max_bytes
+                                        ) && prof_len <= REPORT_BUF_BYTES {
                                         false -> {
                                             |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: profile file exceeds buffer capacity");
                                             false
@@ -276,7 +283,7 @@ machine handle_profile_action(
                                             transition status == |mobs|::PROFILE_OK {
                                                 true -> true,
                                                 false -> {
-                                                    |err|::ErrorConsole::write_line(profile_status_message(status));
+                                                    |inspection_error|::report_safe_message("", profile_status_message(status));
                                                     false
                                                 }
                                             }
@@ -337,7 +344,12 @@ machine inspect_in_scratch(
             false
         },
         |saved|::Result::Ok { length } -> {
-            transition length <= MAX_ARTIFACT_INPUT_BYTES {
+            transition |report_metrics|::artifact_bytes_within_limit(length, length, has_max_bytes, max_bytes) && |report_metrics|::artifact_bytes_within_limit(
+                    length,
+                    length,
+                    true,
+                    MAX_ARTIFACT_INPUT_BYTES
+                ) && length <= MAX_ARTIFACT_INPUT_BYTES {
                 false -> {
                     |err|::ErrorConsole::write_line("cannot read Psi artifact: input exceeds buffer capacity");
                     false
@@ -364,8 +376,14 @@ machine inspect_in_scratch(
                         |mi|::ModuleInspection::Module { summary } -> {
                             let sem_start: u64 = summary.sections.semantic_start;
                             let sem_len: u64 = summary.sections.semantic_len;
-                            transition summary.matched_seal_count == summary.seal_count && sem_start <= length && sem_len <= length - sem_start
-                                    && sem_start <= MAX_ARTIFACT_INPUT_BYTES && sem_len <= MAX_ARTIFACT_INPUT_BYTES - sem_start {
+                            transition |diag_policy|::validate_semantic_section_bounds(
+                                    summary.matched_seal_count,
+                                    summary.seal_count,
+                                    sem_start,
+                                    sem_len,
+                                    length,
+                                    MAX_ARTIFACT_INPUT_BYTES
+                                ) && sem_start <= MAX_ARTIFACT_INPUT_BYTES && sem_len <= MAX_ARTIFACT_INPUT_BYTES - sem_start {
                                 false -> {
                                     |err|::ErrorConsole::write_line("cannot inspect Psi artifact: unmatched proof obligation seal or malformed semantic section");
                                     false
@@ -449,12 +467,16 @@ public machine run_artifact(
     crashes? Trap
     crashes? Abort
 {
+    let failure_exit: i32 = |inspection_error|::refusal_exit_status(
+        false,
+        |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Output))
+    );
     let raw_size: u64 = size_of::<InspectScratch>();
     let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
     transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("cannot inspect Psi artifact: failed to size inspection workspace");
-            |process_exit|::ProcessExit::exit_process(1);
+            |process_exit|::ProcessExit::exit_process(failure_exit);
         },
         true -> {
             transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
@@ -472,13 +494,13 @@ public machine run_artifact(
                     match ok {
                         true -> {},
                         false -> {
-                            |process_exit|::ProcessExit::exit_process(1);
+                            |process_exit|::ProcessExit::exit_process(failure_exit);
                         }
                     };
                 },
                 |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
                     |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
-                    |process_exit|::ProcessExit::exit_process(1);
+                    |process_exit|::ProcessExit::exit_process(failure_exit);
                 }
             }
         }
