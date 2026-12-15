@@ -6,7 +6,7 @@ pub use write_frames::{
     validate_write_frames,
 };
 
-use semantic_vocabulary::{BlockId, PlaceId, ValueId};
+use semantic_vocabulary::{BlockId, PlaceId, StructuralTypeId, ValueId};
 use terminal_psi::StructuralPathSegment;
 
 pub type Position = (BlockId, u32);
@@ -1033,6 +1033,13 @@ pub struct Projection {
 enum DescriptorPrefix {
     Open(Vec<StructuralPathSegment>),
     Closed(Vec<StructuralPathSegment>),
+    // The original descriptor remains known, but its element indices do
+    // not address the converted window. Keep both ends of the conversion.
+    Converted {
+        path: Vec<StructuralPathSegment>,
+        source: StructuralTypeId,
+        target: StructuralTypeId,
+    },
     Unknown,
 }
 
@@ -1241,7 +1248,7 @@ impl Projection {
 
     pub(crate) fn declared_reference_path(&self) -> Option<&[StructuralPathSegment]> {
         match &self.descriptor {
-            DescriptorPrefix::Closed(path) => Some(path),
+            DescriptorPrefix::Closed(path) | DescriptorPrefix::Converted { path, .. } => Some(path),
             _ => None,
         }
     }
@@ -2456,6 +2463,34 @@ impl Projection {
         }
     }
 
+    /// A shared WholeRepresentation formation keeps the lifetime of its
+    /// source. Its element change is independent of address precision.
+    pub(crate) fn convert_view(&mut self, source: StructuralTypeId, target: StructuralTypeId) {
+        self.forget_address();
+        if let DescriptorPrefix::Closed(path) = &mut self.descriptor {
+            self.descriptor = DescriptorPrefix::Converted {
+                path: std::mem::take(path),
+                source,
+                target,
+            };
+        }
+    }
+
+    pub fn converted_view_elements(&self) -> Option<(StructuralTypeId, StructuralTypeId)> {
+        let DescriptorPrefix::Converted { source, target, .. } = &self.descriptor else {
+            return None;
+        };
+        if self.upgraded_mutability
+            || self.native_enclosing_storage
+            || self.within_region_enclosing_storage
+            || self.resident_extent_view
+        {
+            return None;
+        }
+        self.original_descriptor_path()?;
+        Some((*source, *target))
+    }
+
     pub fn forget_address(&mut self) {
         self.close_descriptor();
         self.exact = false;
@@ -2470,7 +2505,7 @@ impl Projection {
             DescriptorPrefix::Open(path) if self.exact && *path == self.path && !self.indirect => {
                 Some(path)
             }
-            DescriptorPrefix::Closed(path)
+            DescriptorPrefix::Closed(path) | DescriptorPrefix::Converted { path, .. }
                 if !self.exact && *path == self.path && !self.indirect =>
             {
                 Some(path)
@@ -2750,11 +2785,41 @@ impl Projection {
             return DescriptorPrefix::Unknown;
         }
         if self.exact && suffix.exact {
-            DescriptorPrefix::Open(path.to_vec())
-        } else if self.exact || suffix.path.is_empty() {
-            DescriptorPrefix::Closed(path.to_vec())
-        } else {
-            DescriptorPrefix::Unknown
+            return DescriptorPrefix::Open(path.to_vec());
+        }
+        if !self.exact && !suffix.path.is_empty() {
+            return DescriptorPrefix::Unknown;
+        }
+        let conversion = match (
+            self.converted_view_elements(),
+            suffix.converted_view_elements(),
+        ) {
+            (Some((source, middle)), Some((next, target))) if middle == next => {
+                Some((source, target))
+            }
+            (None, Some(pair)) => Some(pair),
+            (Some(pair), None)
+                if suffix.address.as_deref().is_some_and(|steps| {
+                    steps.iter().all(|step| {
+                        matches!(
+                            step,
+                            AddressStep::Window { referent: None, .. }
+                                | AddressStep::ErasedWindow { .. }
+                        )
+                    })
+                }) =>
+            {
+                Some(pair)
+            }
+            _ => None,
+        };
+        match conversion {
+            Some((source, target)) => DescriptorPrefix::Converted {
+                path: path.to_vec(),
+                source,
+                target,
+            },
+            None => DescriptorPrefix::Closed(path.to_vec()),
         }
     }
 

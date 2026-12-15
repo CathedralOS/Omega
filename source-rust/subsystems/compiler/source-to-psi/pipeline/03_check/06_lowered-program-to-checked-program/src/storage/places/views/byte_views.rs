@@ -1151,7 +1151,19 @@ impl<'a> Storage<'a> {
         let position = u32::try_from(after - 1).map_err(|_| {
             self.foreign(concerns, "a subslice position exceeds its descriptor graph")
         })?;
-        let descriptor_matches = |shape: &StructuralTypeShape| -> Checked<bool> {
+        // A helper's checked conversion survives in that origin's summary.
+        // It can explain a change of element, never a change of access.
+        let converted_source = |projection: &terminal_semantics::borrowed_storage::Projection| {
+            let (original, target) = projection.converted_view_elements()?;
+            let matches = match element {
+                Some(expected) => expected == target,
+                None => is_plain_byte_element(self.declaration(target, concerns).ok()?),
+            };
+            (access == StructuralAccess::SharedBorrow && matches).then_some(original)
+        };
+        let descriptor_matches = |shape: &StructuralTypeShape,
+                                  converted: Option<semantic_vocabulary::StructuralTypeId>|
+         -> Checked<bool> {
             Ok(is_descriptor(shape)
                 || match shape {
                     StructuralTypeShape::ElementView {
@@ -1159,13 +1171,15 @@ impl<'a> Storage<'a> {
                         access: declared,
                     } if typed || access == StructuralAccess::SharedBorrow => {
                         declared.is_none_or(|available| access.admits_referent(available))
-                            && self.view_arrives_with_element(source, *element, concerns)?
+                            && (converted == Some(*element)
+                                || self.view_arrives_with_element(source, *element, concerns)?)
                     }
                     _ => false,
                 })
         };
         let array_matches = |backing_element: semantic_vocabulary::StructuralTypeId,
-                             length: &ArrayExtent|
+                             length: &ArrayExtent,
+                             converted: Option<semantic_vocabulary::StructuralTypeId>|
          -> Checked<bool> {
             // The view measured this array; const extents must belong here.
             let local_extent = match length {
@@ -1173,21 +1187,29 @@ impl<'a> Storage<'a> {
                 ArrayExtent::Parameter { owner, .. } => *owner == self.machine,
                 ArrayExtent::Application(_) => true,
             };
-            let matching_element = match element {
-                Some(element) => {
-                    backing_element == element
-                        || self.view_arrives_with_element(source, backing_element, concerns)?
-                }
-                None => {
-                    is_plain_byte_element(self.declaration(backing_element, concerns)?)
-                        || (access == StructuralAccess::SharedBorrow
-                            && self.view_arrives_with_element(source, backing_element, concerns)?)
-                }
-            };
+            let matching_element = converted == Some(backing_element)
+                || match element {
+                    Some(element) => {
+                        backing_element == element
+                            || self.view_arrives_with_element(source, backing_element, concerns)?
+                    }
+                    None => {
+                        is_plain_byte_element(self.declaration(backing_element, concerns)?)
+                            || (access == StructuralAccess::SharedBorrow
+                                && self.view_arrives_with_element(
+                                    source,
+                                    backing_element,
+                                    concerns,
+                                )?)
+                    }
+                };
             Ok(local_extent && matching_element)
         };
         let authenticate_backing_path = |backing: PlaceId,
-                                         raw_path: &[StructuralPathSegment]|
+                                         raw_path: &[StructuralPathSegment],
+                                         converted: Option<
+            semantic_vocabulary::StructuralTypeId,
+        >|
          -> Checked<bool> {
             let mut path = raw_path.to_vec();
             let root = self.root_type(backing, concerns)?;
@@ -1199,7 +1221,7 @@ impl<'a> Storage<'a> {
                     self.root_kind(backing, concerns)?,
                     StructuralPlaceKind::Parameter { .. }
                 ) && let Ok(shape) = self.byte_shape(backing, &path, concerns)
-                    && descriptor_matches(&shape)?
+                    && descriptor_matches(&shape, converted)?
                     && self.storage_access(backing, &path, concerns, access)?
                 {
                     return Ok(true);
@@ -1215,7 +1237,7 @@ impl<'a> Storage<'a> {
                         element: backing_element,
                         length,
                     }) => {
-                        return Ok(array_matches(*backing_element, length)?
+                        return Ok(array_matches(*backing_element, length, converted)?
                             && self.storage_access(backing, &path, concerns, access)?);
                     }
                     Some(StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {
@@ -1259,7 +1281,7 @@ impl<'a> Storage<'a> {
                             StructuralPlaceKind::Parameter { .. }
                         ) {
                             let shape = self.byte_shape(*backing, &projection.path, concerns)?;
-                            if descriptor_matches(&shape)?
+                            if descriptor_matches(&shape, converted_source(projection))?
                                 && self.storage_access(
                                     *backing,
                                     &projection.path,
@@ -1284,14 +1306,18 @@ impl<'a> Storage<'a> {
                                 },
                             )
                         {
-                            array_matches(backing_element, length)?
+                            array_matches(backing_element, length, converted_source(projection))?
                                 && self.storage_access(*backing, &[], concerns, access)?
                         } else {
                             let enclosing_path = projection
                                 .enclosing_storage()
                                 .map(|enclosing| enclosing.path)
                                 .unwrap_or_else(|| super::static_storage_prefix(projection));
-                            authenticate_backing_path(*backing, &enclosing_path)?
+                            authenticate_backing_path(
+                                *backing,
+                                &enclosing_path,
+                                converted_source(projection),
+                            )?
                         }
                     }
                     DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Literal {
@@ -1314,7 +1340,7 @@ impl<'a> Storage<'a> {
                         .and_then(|machine| machine.operation(*operation))
                         .and_then(|operation| operation.result.as_structural())
                         .and_then(|result| self.declaration(result.structural_type, concerns).ok())
-                        .map(|declaration| descriptor_matches(&declaration.shape))
+                        .map(|declaration| descriptor_matches(&declaration.shape, None))
                         .transpose()?
                         .unwrap_or(false),
                     DescriptorSourceOrigin::IncomingSlot(slot) => {
@@ -1325,7 +1351,7 @@ impl<'a> Storage<'a> {
                             .type_index
                             .descriptor_path(self.root_type(slot.root, concerns)?, &slot.path)
                         {
-                            authenticate_backing_path(slot.root, &path)?
+                            authenticate_backing_path(slot.root, &path, None)?
                         } else {
                             false
                         }
@@ -1342,7 +1368,11 @@ impl<'a> Storage<'a> {
                                 .descriptor_path(self.root_type(slot.root, concerns)?, &slot.path)
                         {
                             path.extend(super::static_storage_prefix(projection));
-                            authenticate_backing_path(slot.root, &path)?
+                            authenticate_backing_path(
+                                slot.root,
+                                &path,
+                                converted_source(projection),
+                            )?
                         } else if self.incoming_view_backing(&origin, concerns).is_ok() {
                             self.storage_access(query.root, &[], concerns, access)?
                         } else {
@@ -1384,7 +1414,7 @@ impl<'a> Storage<'a> {
                                                 },
                                             );
                                         match shape {
-                                            Some(shape) => descriptor_matches(&shape)?,
+                                            Some(shape) => descriptor_matches(&shape, None)?,
                                             None => false,
                                         }
                                     } else {
@@ -1425,7 +1455,7 @@ impl<'a> Storage<'a> {
                                                 })
                                             });
                                         match shape {
-                                            Some(shape) => descriptor_matches(&shape)?,
+                                            Some(shape) => descriptor_matches(&shape, None)?,
                                             None => false,
                                         }
                                     } else {

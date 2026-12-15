@@ -787,9 +787,22 @@ impl FlowAdapter<'_> {
             ));
         }
         if !preserves_coordinates {
-            backing_projection
-                .get_or_insert_with(|| Projection::new(&[]))
-                .forget_address();
+            let projection = backing_projection.get_or_insert_with(|| Projection::new(&[]));
+            if let OperationKind::EstablishElementView {
+                element,
+                region: terminal_psi::ElementViewRegion::WholeRepresentation { .. },
+                ..
+            } = &operation.kind
+                && source.access == StructuralAccess::SharedBorrow
+                && let Some(StructuralTypeShape::ElementView {
+                    element: original, ..
+                }) = crate::runtime_structural_path_tip(types, source_root_type, &source.path)
+                    .map(|declaration| &declaration.shape)
+            {
+                projection.convert_view(*original, *element);
+            } else {
+                projection.forget_address();
+            }
         }
         if let Some(projection) = backing_projection {
             self.graph

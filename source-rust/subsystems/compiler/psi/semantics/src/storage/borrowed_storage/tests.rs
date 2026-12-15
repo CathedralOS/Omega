@@ -2,6 +2,43 @@ use super::*;
 use terminal_psi::TerminalIdentityIndex;
 
 #[test]
+fn returned_view_conversion_tracks_elements_without_asserting_an_address() {
+    let word = StructuralTypeId::new(1).unwrap();
+    let half = StructuralTypeId::new(2).unwrap();
+    let byte = StructuralTypeId::new(3).unwrap();
+    let mut first = Projection::new(&[]);
+    first.convert_view(word, half);
+    let mut second = Projection::new(&[]);
+    second.convert_view(half, byte);
+    let window = Projection::window(
+        ValueId::new(1).unwrap(),
+        ValueId::new(2).unwrap(),
+        (BlockId::new(1).unwrap(), 0),
+    );
+    let returned = window
+        .then(&first)
+        .then(&second)
+        .then(&window)
+        .without_runtime_coordinates();
+    assert_eq!(returned.converted_view_elements(), Some((word, byte)));
+    assert!(!returned.exact);
+    assert!(returned.captured_storage_path().is_none());
+    assert_eq!(first.then(&first).converted_view_elements(), None);
+    assert_eq!(
+        first
+            .then(&Projection::upgraded())
+            .converted_view_elements(),
+        None
+    );
+    let child = Projection::new(&[StructuralPathSegment::Field(TerminalIdentityIndex(1))]);
+    assert_eq!(returned.then(&child).converted_view_elements(), None);
+    let mut unknown = Projection::new(&[]);
+    unknown.forget_address();
+    assert_eq!(unknown.converted_view_elements(), None);
+    assert_eq!(first.then(&unknown).converted_view_elements(), None);
+}
+
+#[test]
 fn case_write_addresses_remain_exact_without_narrowing_alias_bounds() {
     let root = Some(PlaceId::new(1).unwrap());
     let path = |case| {

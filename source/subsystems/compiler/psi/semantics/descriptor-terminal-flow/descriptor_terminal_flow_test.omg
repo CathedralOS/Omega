@@ -621,7 +621,10 @@ public machine test_operations_authority_reference_capture_and_array_shapes()
         |operation_flow|::COLLECTION_STORAGE_INLINE,
         false,
         true,
-        true
+        true,
+        false,
+        0u64,
+        1u64
     );
     require_true(inline_view.captures_storage && inline_view.records_storage_derivation && !inline_view.sets_view_reborrow && !inline_view.forgets_address);
 
@@ -631,10 +634,56 @@ public machine test_operations_authority_reference_capture_and_array_shapes()
         |operation_flow|::COLLECTION_STORAGE_BORROWED,
         true,
         true,
-        false
+        false,
+        true,
+        1u64,
+        2u64
     );
     require_true(!reborrowed_mutable_view.captures_storage && !reborrowed_mutable_view.records_storage_derivation && reborrowed_mutable_view.sets_view_reborrow
         && reborrowed_mutable_view.view_reborrow_access == |storage_writes|::ACCESS_MUTABLE_BORROW && reborrowed_mutable_view.forgets_address);
+
+    require_true(reborrowed_mutable_view.conversion.source_element == 0u64);
+    let halves: |operation_flow|::ReferenceCaptureFlowDecision = |operation_flow|::classify_reference_capture_storage(
+        true,
+        false,
+        |operation_flow|::COLLECTION_STORAGE_BORROWED,
+        true,
+        true,
+        false,
+        true,
+        1u64,
+        2u64
+    );
+    let bytes: |operation_flow|::ReferenceCaptureFlowDecision = |operation_flow|::classify_reference_capture_storage(
+        true,
+        false,
+        |operation_flow|::COLLECTION_STORAGE_NONE,
+        true,
+        false,
+        false,
+        true,
+        2u64,
+        3u64
+    );
+    let other: |operation_flow|::ReferenceCaptureFlowDecision = |operation_flow|::classify_reference_capture_storage(
+        true,
+        false,
+        |operation_flow|::COLLECTION_STORAGE_BORROWED,
+        true,
+        true,
+        false,
+        false,
+        1u64,
+        2u64
+    );
+    require_true(halves.forgets_address && halves.conversion.source_element == 1u64 && halves.conversion.target_element == 2u64);
+    require_true(other.forgets_address && other.conversion.source_element == 0u64);
+    let chain: |operation_flow|::ViewConversion = |operation_flow|::compose_view_conversion(halves.conversion, bytes.conversion, true, false);
+    let window: |operation_flow|::ViewConversion = |operation_flow|::compose_view_conversion(chain, inline_view.conversion, true, true);
+    require_true(window.source_element == 1u64 && window.target_element == 3u64);
+    require_true(|operation_flow|::compose_view_conversion(halves.conversion, halves.conversion, true, false).source_element == 0u64);
+    require_true(|operation_flow|::compose_view_conversion(chain, inline_view.conversion, false, true).source_element == 0u64);
+    require_true(|operation_flow|::compose_view_conversion(chain, other.conversion, true, false).source_element == 0u64);
 
     // 4. Structural array constructor classification.
     let shared_view_array: |operation_flow|::StructuralArrayConstructorDecision = |operation_flow|::classify_structural_array_constructor(
