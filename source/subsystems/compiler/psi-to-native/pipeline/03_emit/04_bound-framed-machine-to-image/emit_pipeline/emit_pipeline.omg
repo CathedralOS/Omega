@@ -7,6 +7,7 @@
 
 use {omega}/language/core/cryptography/sha256.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
+use {selected_instruction_operations}/aarch64_logical_immediate.omg as a64_imm;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {backend_isa_x86_64}/scalar_and_float_forms.omg as x86_scalar;
@@ -66,6 +67,9 @@ const ARM64_OPC_LDRB_OFF: u32 = 960495616u32; // 0x3940_0000 (LDRB Wd, [Xn, #uim
 const ARM64_OPC_STRB_OFF: u32 = 956301312u32; // 0x3900_0000 (STRB Wt, [Xn, #uimm])
 const ARM64_OPC_ADD_X_IMM: u32 = 2432696320u32; // 0x9100_0000
 const ARM64_OPC_SUB_X_IMM: u32 = 3506438144u32; // 0xD100_0000
+const ARM64_OPC_AND_X_IMM: u32 = 2449473536u32; // 0x9200_0000
+const ARM64_OPC_ORR_X_IMM: u32 = 2986344448u32; // 0xB200_0000
+const ARM64_OPC_EOR_X_IMM: u32 = 3523215360u32; // 0xD200_0000
 const ARM64_OPC_SBFM_X: u32 = 2470445056u32; // 0x9340_0000
 const ARM64_OPC_LSLV_X: u32 = 2596282368u32; // 0x9AC0_2000
 const ARM64_OPC_LSRV_X: u32 = 2596283392u32; // 0x9AC0_2400
@@ -2501,8 +2505,13 @@ machine encode_aarch64_mov_imm64(
             false -> 0u32
         }
     );
-    match ones_chunks > zero_chunks {
-        true -> {
+    let log_enc: |a64_imm|::OptionalU32 = match zero_chunks < 3u32 && ones_chunks < 3u32 {
+        true -> |a64_imm|::aarch64_logical_immediate_encoding(imm),
+        false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
+    };
+    match {
+        log_enc.present -> append_u32_le_text(ARM64_OPC_ORR_X_IMM | (log_enc.value <<% 10u32) | (31u32 <<% 5u32) | rd, text_len, text),
+        ones_chunks > zero_chunks -> {
             // Use MOVN on the first non-0xFFFF chunk (or chunk 0 with #0 for -1), then MOVK for remaining non-0xFFFF chunks.
             let first_shift: u32 = match {
                 hw0 != 65535u32 -> 0u32,
@@ -2532,7 +2541,7 @@ machine encode_aarch64_mov_imm64(
                 false -> len3
             }
         },
-        false -> {
+        _ -> {
             // Use MOVZ on the first non-zero chunk (or chunk 0 with #0 for 0), then MOVK for remaining non-zero chunks.
             let first_shift: u32 = match {
                 hw0 != 0u32 -> 0u32,
@@ -2958,6 +2967,10 @@ machine encode_aarch64_instruction(
                     let is_add_sub: bool = op == |selected_ir|::SEL_OP_ADD_RI || op == |selected_ir|::SEL_OP_SUB_RI;
                     let can_imm12: bool = is_add_sub && imm_val <= 4095u64;
                     let can_imm12_sh: bool = is_add_sub && (imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64;
+                    let log_enc: |a64_imm|::OptionalU32 = match !is_add_sub {
+                        true -> |a64_imm|::aarch64_logical_immediate_encoding(imm_val),
+                        false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
+                    };
                     let next_len: u64 = match {
                         can_imm12 -> {
                             let base_opc: u32 = match op == |selected_ir|::SEL_OP_ADD_RI {
@@ -2973,6 +2986,16 @@ machine encode_aarch64_instruction(
                                 false -> ARM64_OPC_SUB_X_IMM
                             };
                             let word: u32 = base_opc | ARM64_IMM12_SHIFT_12 | (((imm_val >> 12u64) as u32) <<% 10u32) | ((lhs as u32) <<% 5u32) | (dst as u32);
+                            append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
+                        },
+                        log_enc.present -> {
+                            let log_base: u32 = match op {
+                                |selected_ir|::SEL_OP_AND_RI -> ARM64_OPC_AND_X_IMM,
+                                |selected_ir|::SEL_OP_AND_MASK -> ARM64_OPC_AND_X_IMM,
+                                |selected_ir|::SEL_OP_OR_RI -> ARM64_OPC_ORR_X_IMM,
+                                _ -> ARM64_OPC_EOR_X_IMM
+                            };
+                            let word: u32 = log_base | (log_enc.value <<% 10u32) | ((lhs as u32) <<% 5u32) | (dst as u32);
                             append_u32_le_text(word, cursor.text_len, @mutable workspace.text_bytes)
                         },
                         _ -> {
