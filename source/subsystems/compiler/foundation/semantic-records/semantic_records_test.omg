@@ -2471,3 +2471,51 @@ public machine test_packed_operations_and_scalar_address_models(
     check_packed_float_and_bit_ops(bufs);
     check_scalar_address_models();
 }
+
+machine test_storage_records_atomic_cell_fail_closed(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+{
+    let bounded_ok: |str|::AtomicCellType = |str|::AtomicCellType {
+        kind: |str|::ATOMIC_CELL_BOUNDED_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_SIGNED,
+        int_bits: 32u16,
+        bounded_min: -10i64,
+        bounded_max: 10i64
+    };
+    require_true(|str|::atomic_cell_is_supported(bounded_ok));
+
+    let bounded_bad_sign: |str|::AtomicCellType = |str|::AtomicCellType {
+        kind: |str|::ATOMIC_CELL_BOUNDED_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: 99u8,
+        int_bits: 32u16,
+        bounded_min: 0i64,
+        bounded_max: 10i64
+    };
+    require_true(!|str|::atomic_cell_is_supported(bounded_bad_sign));
+
+    let bounded_inverted: |str|::AtomicCellType = |str|::AtomicCellType {
+        kind: |str|::ATOMIC_CELL_BOUNDED_INTEGER,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_SIGNED,
+        int_bits: 32u16,
+        bounded_min: 10i64,
+        bounded_max: -10i64
+    };
+    require_true(!|str|::atomic_cell_is_supported(bounded_inverted));
+
+    let unknown_kind: |str|::AtomicCellType = |str|::AtomicCellType {
+        kind: 99u8,
+        int_carrier: |sc|::INT_CARRIER_FIXED,
+        int_sign: |ic|::SIGN_UNSIGNED,
+        int_bits: 32u16,
+        bounded_min: 0i64,
+        bounded_max: 10i64
+    };
+    require_true(!|str|::atomic_cell_is_supported(unknown_kind));
+    require_true(|str|::atomic_cell_scalar_type(unknown_kind).kind == 0u8);
+}
