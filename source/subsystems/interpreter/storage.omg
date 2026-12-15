@@ -65,6 +65,9 @@ public data ScalarViewLayout [copy] {
     record_bytes: u64;
     // Maximum field and array segments below one collection element.
     path_depth: u8;
+    // Nonzero for an aggregate target. The array and record fields above
+    // still describe the original backing, even after a second conversion.
+    projected_size: u64;
     byte_origin: u64;
     writable: bool;
     backing_bytes: u8;
@@ -81,6 +84,7 @@ public machine plain_layout(
         record_start: 0u64,
         record_bytes: 0u64,
         path_depth: 0u8,
+        projected_size: 0u64,
         byte_origin: 0u64,
         writable: false,
         backing_bytes: 0u8,
@@ -88,6 +92,19 @@ public machine plain_layout(
         tag: 0u8,
         sub_tag: 0u8
     }
+}
+
+public machine scalar_layout(
+    tag: u8,
+    sub_tag: u8,
+    width: u8
+) -> ScalarViewLayout {
+    mutable layout: ScalarViewLayout = plain_layout();
+    layout.tag = tag;
+    layout.sub_tag = sub_tag;
+    layout.backing_bytes = width;
+    layout.element_bytes = width;
+    layout
 }
 
 public data PlaceBinding [copy] {
@@ -1368,7 +1385,7 @@ public machine register_field_map(
     field_id: u64,
     identity: u32,
     target_type: u64,
-    width: u64
+    layout: ScalarViewLayout
 ) -> bool {
     let cnt: u64 = vm.field_map_count;
     transition cnt < MAX_FIELD_MAP {
@@ -1378,8 +1395,8 @@ public machine register_field_map(
             vm.field_ids[cnt] = field_id;
             vm.field_identities[cnt] = identity;
             vm.field_target_types[cnt] = target_type;
-            vm.field_widths[cnt] = width;
-            vm.field_layouts[cnt] = plain_layout();
+            vm.field_widths[cnt] = layout.element_bytes as u64;
+            vm.field_layouts[cnt] = layout;
             vm.field_map_count = cnt + 1u64;
             true
         }
@@ -1768,6 +1785,128 @@ machine representation_lane(
             bytes.len = width;
             bytes.cap = width;
             PlaceLookupResult { found: true, binding: bytes }
+        }
+    }
+}
+
+data Projection [copy] {
+    layout: ScalarViewLayout;
+    offset: u64;
+    size: u64;
+}
+
+machine no_projection(
+) -> Projection {
+    Projection { layout: plain_layout(), offset: 0u64, size: 0u64 }
+}
+
+machine project_field(
+    vm: @InterpreterState,
+    identity: u64,
+    idx: u64,
+    offset: u64,
+    remaining: u64
+) -> Projection
+    terminates by remaining
+{
+    transition {
+        idx >= MAX_FIELD_MAP || idx >= vm.field_map_count || remaining == 0u64 -> no_projection(),
+        _ -> {
+            let width: u64 = vm.field_widths[idx];
+            transition {
+                width == 0u64 || width > remaining || offset > |bs_store|::U64_MAX_VALUE - width -> no_projection(),
+                vm.field_identities[idx] as u64 == identity -> Projection { layout: vm.field_layouts[idx], offset: offset, size: width },
+                _ -> project_field(vm, identity, idx + 1u64, offset + width, remaining - width)
+            }
+        }
+    }
+}
+
+// Descend the target independently of the backing. Only paths ending at
+// an exact scalar leaf may be used as byte positions in the source.
+machine project_leaf(
+    vm: @InterpreterState,
+    path: PathKey,
+    step: u64,
+    current: Projection
+) -> Projection
+    requires step <= MAX_PATH_DEPTH
+    terminates by MAX_PATH_DEPTH - step
+{
+    let layout: ScalarViewLayout = current.layout;
+    transition {
+        current.size == 0u64 -> no_projection(),
+        step == path.len as u64 ->
+            match layout.array_type == 0u64 && layout.record_bytes == 0u64 {
+                true -> current,
+                false -> no_projection()
+            },
+        step >= MAX_PATH_DEPTH -> no_projection(),
+        _ -> {
+            let tag: u8 = path_tag(path.tags, step);
+            let id: u64 = path.ids[step];
+            transition {
+                layout.array_type != 0u64 -> {
+                    let shape: ArrayShape = lookup_array_shape(vm, layout.array_type);
+                    transition tag != SEG_KIND_INDEX || shape.extent == 0u64 || id >= shape.extent || current.size % shape.extent != 0u64 {
+                        true -> no_projection(),
+                        false -> {
+                            let stride: u64 = current.size / shape.extent;
+                            // The checked array extent bounds the product by current.size.
+                            let delta: u64 = |vals|::wmul64(id, stride);
+                            mutable child: ScalarViewLayout = layout;
+                            child.array_type = match lookup_array_shape(vm, shape.element).element == 0u64 {
+                                true -> 0u64,
+                                false -> shape.element
+                            };
+                            transition current.offset <= |bs_store|::U64_MAX_VALUE - delta {
+                                false -> no_projection(),
+                                true -> project_leaf(vm, path, step + 1u64, Projection { layout: child, offset: current.offset + delta, size: stride })
+                            }
+                        }
+                    }
+                },
+                tag == SEG_KIND_FIELD && layout.record_bytes == current.size -> {
+                    let field: Projection = project_field(vm, id, layout.record_start, current.offset, current.size);
+                    project_leaf(vm, path, step + 1u64, field)
+                },
+                _ -> no_projection()
+            }
+        }
+    }
+}
+
+public machine read_projected_scalar(
+    semantic: @[u8],
+    vm: @InterpreterState,
+    binding: PlaceBinding,
+    position: u64,
+    target: ScalarViewLayout,
+    path: PathKey,
+    expected: |places|::ScalarTypeWire
+) -> ScalarLookupResult {
+    let stride: u64 = binding.layout.projected_size;
+    let leaf: Projection = project_leaf(vm, path, 0u64, Projection { layout: target, offset: 0u64, size: stride });
+    let missing: ScalarLookupResult = ScalarLookupResult { found: false, val: |vals|::zero_val() };
+    transition {
+        stride == 0u64 || position >= |bs_store|::U64_MAX_VALUE / stride -> missing,
+        leaf.size == 0u64 || leaf.size > 8u64 || leaf.size != leaf.layout.element_bytes as u64 -> missing,
+        leaf.offset > stride || leaf.size > stride - leaf.offset -> missing,
+        leaf.layout.tag != expected.tag || leaf.layout.sub_tag != expected.sub_tag -> missing,
+        expected.tag == |places|::SCALAR_INTEGER && expected.width_bits as u64 != leaf.size * 8u64 -> missing,
+        _ -> {
+            mutable bytes: PlaceBinding = binding;
+            bytes.offset = |vals|::wadd64(|vals|::wmul64(position, stride), leaf.offset);
+            bytes.len = leaf.size;
+            bytes.cap = leaf.size;
+            bytes.layout.projected_size = 0u64;
+            bytes.layout.element_bytes = 1u8;
+            bytes.layout.tag = |places|::SCALAR_INTEGER;
+            bytes.layout.sub_tag = |places|::INT_WIRE_UNSIGNED;
+            transition bytes.len <= 8u64 {
+                true -> read_le_bytes_loop(semantic, vm, bytes, 0u64, expected, bytes.len, 0u64),
+                false -> missing
+            }
         }
     }
 }

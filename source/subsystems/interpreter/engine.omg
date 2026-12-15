@@ -442,23 +442,33 @@ machine scalar_representation_width(
     |representation|::rep_scalar_width(kind, scalar.width_bits as u64, false)
 }
 
-machine field_representation_width(
+machine scalar_layout(
+    scalar: |places|::ScalarTypeWire
+) -> |st|::ScalarViewLayout {
+    let width: u64 = scalar_representation_width(scalar);
+    transition width > 8u64 {
+        true -> |st|::plain_layout(),
+        false -> |st|::scalar_layout(scalar.tag, scalar.sub_tag, width as u8)
+    }
+}
+
+machine field_representation_layout(
     field: @|sfield|::FieldDeclaration
-) -> u64 {
+) -> |st|::ScalarViewLayout {
     // An optional inline carrier presents the same field as a place.
     // Its presence does not change the field's storage.
     match field.header.relevance == |sfield|::TAG_RELEVANCE_RELEVANT {
-        false -> 0u64,
+        false -> |st|::plain_layout(),
         true ->
             match field.field_type {
-                |sfield|::FieldType::Scalar { value } -> scalar_representation_width(value),
+                |sfield|::FieldType::Scalar { value } -> scalar_layout(value),
                 |sfield|::FieldType::IeeeFloat { format } ->
                     match format {
-                        |places|::FLOAT_BINARY32 -> 4u64,
-                        |places|::FLOAT_BINARY64 -> 8u64,
-                        _ -> 0u64
+                        |places|::FLOAT_BINARY32 -> |st|::scalar_layout(|places|::SCALAR_IEEE_FLOAT, format, 4u8),
+                        |places|::FLOAT_BINARY64 -> |st|::scalar_layout(|places|::SCALAR_IEEE_FLOAT, format, 8u8),
+                        _ -> |st|::plain_layout()
                     },
-                _ -> 0u64
+                _ -> |st|::plain_layout()
             }
     }
 }
@@ -485,7 +495,7 @@ machine index_field_list_loop(
                         _ -> 0u64
                     };
                     reader.offset = f.end;
-                    match |st|::register_field_map(vm, owner_type_id, f.header.field_id, f.header.identity, target_ty, field_representation_width(@f)) {
+                    match |st|::register_field_map(vm, owner_type_id, f.header.field_id, f.header.identity, target_ty, field_representation_layout(@f)) {
                         false -> INIT_ERR_CAPACITY,
                         true -> index_field_list_loop(reader, semantic, owner_type_id, vm, remaining - 1u64)
                     }
@@ -1128,9 +1138,13 @@ machine eval_structural_path(
     start_type: u64
 ) -> PathRead {
     let cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
-    match cnt.status != |codec|::CODEC_OK {
-        true -> PathRead {
-                status: cnt.status,
+    match cnt.status != |codec|::CODEC_OK || cnt.value as u64 > |st|::MAX_PATH_DEPTH {
+        true ->
+            PathRead {
+                status: match cnt.status == |codec|::CODEC_OK {
+                    true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    false -> cnt.status
+                },
                 path: |st|::empty_path(),
                 type_id: start_type
             },
@@ -3486,6 +3500,24 @@ machine exec_elem_view_read(
             let indexed: |elem_views|::IndexedResult = |elem_views|::element_view_indexed_position(view_meta, true, idx_val.val.lo);
             transition {
                 !indexed.ok -> yield_op(RunEvent::Malformed { code: 196u8 }),
+                source_read.binding.layout.projected_size != 0u64 -> {
+                    let element: u64 = source_read.binding.type_id;
+                    let target: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, element, element, 1u64, |st|::MAX_PATH_DEPTH);
+                    let scalar: |st|::ScalarLookupResult = |st|::read_projected_scalar(
+                        semantic,
+                        vm,
+                        source_read.binding,
+                        indexed.position,
+                        target,
+                        inner_path.path,
+                        sres_ty
+                    );
+                    transition {
+                        !scalar.found -> yield_op(RunEvent::Malformed { code: 197u8 }),
+                        |st|::frame_set_scalar(vm, sres_id, scalar.val) -> cont_op(),
+                        _ -> yield_op(RunEvent::Malformed { code: 198u8 })
+                    }
+                },
                 source_read.binding.layout.backing_bytes != 0u8 -> {
                     let layout: |st|::ScalarViewLayout = source_read.binding.layout;
                     let scalar: |st|::ScalarLookupResult = |st|::read_view_scalar(semantic, vm, source_read.binding, indexed.position);
@@ -4318,24 +4350,9 @@ machine scalar_view_layout(
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: stypes[row.index].header.shape.offset };
             let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
-            let scalar: |places|::ScalarTypeWire = decoded.value;
-            let width: u64 = scalar_representation_width(scalar);
-            transition {
-                decoded.status != |codec|::CODEC_OK || width > 8u64 -> |st|::plain_layout(),
-                _ ->
-                    |st|::ScalarViewLayout {
-                        array_type: 0u64,
-                        cells_per_element: 1u64,
-                        record_start: 0u64,
-                        record_bytes: 0u64,
-                        path_depth: 0u8,
-                        byte_origin: 0u64,
-                        writable: false,
-                        backing_bytes: width as u8,
-                        element_bytes: width as u8,
-                        tag: scalar.tag,
-                        sub_tag: scalar.sub_tag
-                    }
+            match decoded.status == |codec|::CODEC_OK {
+                true -> scalar_layout(decoded.value),
+                false -> |st|::plain_layout()
             }
         }
     }
@@ -4468,6 +4485,34 @@ machine resolve_field_layouts(
     }
 }
 
+machine resolved_view_layout(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    element: u64,
+    remaining: u64
+) -> |st|::ScalarViewLayout {
+    let initial: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, element, element, 1u64, remaining);
+    match initial.tag == 0u8 && initial.record_bytes == 0u64 && !vm.fields_resolved {
+        false -> initial,
+        true -> {
+            resolve_field_layouts(semantic, stypes, vm, |st|::MAX_PATH_DEPTH);
+            vm.fields_resolved = true;
+            representation_backing_layout(semantic, stypes, vm, element, element, 1u64, remaining)
+        }
+    }
+}
+
+machine representation_stride(
+    layout: |st|::ScalarViewLayout
+) -> |representation|::CheckedMulRep {
+    let size: u64 = match layout.record_bytes != 0u64 {
+        true -> layout.record_bytes,
+        false -> layout.element_bytes as u64
+    };
+    |representation|::whole_rep_view_length(true, layout.cells_per_element, size, 1u64)
+}
+
 machine bind_whole_representation(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
@@ -4480,55 +4525,64 @@ machine bind_whole_representation(
         true -> lookup_elem_target_type(stypes, source.type_id),
         false -> source.type_id
     };
-    let target: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, whole.type_id);
+    let target: |st|::ScalarViewLayout = resolved_view_layout(semantic, stypes, vm, whole.type_id, |st|::MAX_PATH_DEPTH);
     let depth: u64 = source.path.len as u64;
+    let converted: bool = source.layout.backing_bytes != 0u8;
     let original: |st|::ScalarViewLayout = match {
-        source.layout.backing_bytes != 0u8 -> source.layout,
-        target.tag == 0u8 || depth >= |st|::MAX_PATH_DEPTH -> |st|::plain_layout(),
-        _ -> {
-            let remaining: u64 = |vals|::wsub64(|st|::MAX_PATH_DEPTH, depth);
-            let initial: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, source_element, source_element, 1u64, remaining);
-            match initial.tag == 0u8 && initial.record_bytes == 0u64 && !vm.fields_resolved {
-                false -> initial,
-                true -> {
-                    resolve_field_layouts(semantic, stypes, vm, |st|::MAX_PATH_DEPTH);
-                    vm.fields_resolved = true;
-                    representation_backing_layout(semantic, stypes, vm, source_element, source_element, 1u64, remaining)
-                }
-            }
-        }
+        converted -> source.layout,
+        depth >= |st|::MAX_PATH_DEPTH -> |st|::plain_layout(),
+        _ -> resolved_view_layout(semantic, stypes, vm, source_element, |vals|::wsub64(|st|::MAX_PATH_DEPTH, depth))
     };
     let source_width: u64 = original.element_bytes as u64;
     let target_width: u64 = target.element_bytes as u64;
     transition {
-        // An identity view of an aggregate has no scalar lanes to select.
-        source_element == whole.type_id && original.tag == 0u8 ->
+        // An aggregate identity view can keep its native structural paths.
+        !converted && source_element == whole.type_id && (target.tag == 0u8 || target.array_type != 0u64) ->
             match |st|::frame_set_place(vm, destination, whole) {
                 true -> cont_op(),
                 false -> yield_op(RunEvent::Malformed { code: 145u8 })
             },
         source.kind != |st|::PLACE_HOME && source.kind != |st|::PLACE_ELEM_VIEW -> yield_op(RunEvent::Unavailable),
-        (original.tag == 0u8 && original.record_bytes == 0u64) || target.tag == 0u8 -> yield_op(RunEvent::Unavailable),
+        (!converted && original.tag == 0u8 && original.record_bytes == 0u64) || (target.tag == 0u8 && target.record_bytes == 0u64) ->
+            yield_op(RunEvent::Unavailable),
         // Packed records use their maximum field alignment. A scalar uses its own width.
         target_width == 0u64 || source_width % target_width != 0u64 -> yield_op(RunEvent::Malformed { code: 144u8 }),
         _ -> {
-            // A converted view already counts scalar elements.
-            let cells: u64 = match source.layout.backing_bytes == 0u8 {
-                true -> original.cells_per_element,
-                false -> 1u64
+            // A converted view counts target elements. Its saved array and
+            // record metadata still describes the original backing.
+            let stride: |representation|::CheckedMulRep = match converted {
+                false -> representation_stride(original),
+                true ->
+                    |representation|::CheckedMulRep {
+                        ok: true,
+                        value: match original.projected_size != 0u64 {
+                            true -> original.projected_size,
+                            false -> source_width
+                        }
+                    }
             };
-            let size: u64 = match source.layout.backing_bytes == 0u8 && original.record_bytes != 0u64 {
-                true -> original.record_bytes,
-                false -> source_width
-            };
-            let stride: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(true, cells, size, 1u64);
-            let count: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(stride.ok, whole.len, stride.value, target_width);
-            let start: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(stride.ok, whole.offset, stride.value, target_width);
+            let target_stride: |representation|::CheckedMulRep = representation_stride(target);
+            let count: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(
+                stride.ok && target_stride.ok,
+                whole.len,
+                stride.value,
+                target_stride.value
+            );
+            let start: |representation|::CheckedMulRep = |representation|::whole_rep_view_length(
+                stride.ok && target_stride.ok,
+                whole.offset,
+                stride.value,
+                target_stride.value
+            );
             transition {
                 !count.ok || !start.ok || start.value > |elem_views|::U64_MAX_EV - count.value -> yield_op(RunEvent::Malformed { code: 144u8 }),
                 _ -> {
                     mutable view: |st|::PlaceBinding = whole;
                     view.layout = target;
+                    view.layout.projected_size = match target.record_bytes != 0u64 || target.array_type != 0u64 {
+                        true -> target_stride.value,
+                        false -> 0u64
+                    };
                     view.layout.backing_bytes = original.backing_bytes;
                     view.layout.byte_origin = original.byte_origin;
                     view.layout.array_type = original.array_type;
@@ -4688,16 +4742,24 @@ machine exec_struct_leaf_copy(
         false -> yield_op(RunEvent::Malformed { code: 147u8 }),
         true -> {
             let copy_view: bool = pr.path.len == 0u8 && pl.binding.kind != |st|::PLACE_HOME;
-            match copy_view {
-                true -> {
+            transition {
+                // A projected element has no physical subtree at the target
+                // path. Copying backing cells would silently fabricate fields.
+                !copy_view && pl.binding.layout.projected_size != 0u64 -> yield_op(RunEvent::Unavailable),
+                copy_view -> {
                     mutable vb: |st|::PlaceBinding = pl.binding;
-                    vb.type_id = pres_ty;
+                    match vb.layout.projected_size == 0u64 {
+                        true -> {
+                            vb.type_id = pres_ty;
+                        },
+                        false -> {}
+                    };
                     match |st|::frame_set_place(vm, pres_id, vb) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 148u8 })
                     }
                 },
-                false -> {
+                _ -> {
                     let src_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
                     let rid: u64 = |st|::fresh_root_id(vm);
                     let ext: u64 = |st|::lookup_array_extent(vm, pres_ty);

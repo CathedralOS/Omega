@@ -2051,6 +2051,7 @@ data WordSource [copy] {
     case ArrayField;
     case RecordField;
     case CyclicField;
+    case Projected(array: bool, member: u32, copy_element: bool);
 }
 
 // Reinterpret a word pair, its second word or two pairs. Install the
@@ -2077,7 +2078,15 @@ machine run_scalar_representation(
         WordSource::Records -> true,
         _ -> false
     };
-    let nested: bool = wrapped || match source {
+    let copy_element: bool = match source {
+        WordSource::Projected { array as _, member as _, copy_element as requested } -> requested,
+        _ -> false
+    };
+    let projected: bool = match source {
+        WordSource::Projected { array as _, member as _, copy_element as _ } -> true,
+        _ -> false
+    };
+    let nested: bool = wrapped || projected || match source {
         WordSource::Records -> true,
         WordSource::Nested -> true,
         _ -> false
@@ -2087,6 +2096,28 @@ machine run_scalar_representation(
         _ -> false
     };
     write_scalar_types(bufs, @mutable writer, scalar_u32_type(), target, 2u64);
+    match source {
+        WordSource::Projected { array, member as _, copy_element as _ } -> {
+            bufs.tables.structural_types[1u64].header.shape.offset = writer.offset;
+            match array {
+                true -> {
+                    bufs.tables.structural_types[1u64].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
+                    bufs.tables.structural_types[1u64].target_type = 34u64;
+                    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 34u64);
+                    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
+                    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 2u64);
+                },
+                false -> {
+                    bufs.tables.structural_types[1u64].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+                    bufs.tables.structural_types[1u64].target_type = 0u64;
+                    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
+                    write_word_field(@mutable writer, @mutable bufs.semantic[..], 91u64, 9u32, 0u64);
+                    write_word_field(@mutable writer, @mutable bufs.semantic[..], 77u64, 2u32, 0u64);
+                }
+            }
+        },
+        _ -> {}
+    };
     match records {
         true -> {
             bufs.tables.structural_types[2u64].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
@@ -2139,6 +2170,7 @@ machine run_scalar_representation(
         10u64,
         match {
             wrapped -> 13u32,
+            copy_element -> 12u32,
             suffix || nested -> 11u32,
             _ -> 9u32
         }
@@ -2219,12 +2251,47 @@ machine run_scalar_representation(
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 112u8);
     write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 4u64, 2u8);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    match copy_element {
+        true -> {
+            write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 614u64, 7u64, 35u64);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 84u8);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 4u64);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 2u8);
+            _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], index);
+            write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+        },
+        false -> {}
+    };
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 610u64, 7u64, result_type);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 81u8);
+    _ = |wire|::write_u8(
+        @mutable writer,
+        @mutable bufs.semantic[..],
+        match projected {
+            true -> 92u8,
+            false -> 81u8
+        }
+    );
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 4u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 5u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 6u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 983u64);
+    match source {
+        WordSource::Projected { array, member, copy_element as _ } -> {
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
+            match array {
+                true -> {
+                    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 2u8);
+                    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], member as u64);
+                },
+                false -> {
+                    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1u8);
+                    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], member);
+                }
+            }
+        },
+        _ -> {}
+    };
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 611u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
@@ -2239,6 +2306,34 @@ machine run_scalar_representation(
             _ -> 3u64
         }
     )
+}
+
+public machine test_projected_representation(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    let field: WordSource = WordSource::Projected { array: false, member: 2u32, copy_element: false };
+    let item: WordSource = WordSource::Projected { array: true, member: 1u32, copy_element: false };
+    let absent: WordSource = WordSource::Projected { array: false, member: 7u32, copy_element: false };
+    let past_end: WordSource = WordSource::Projected { array: true, member: 2u32, copy_element: false };
+    require_ok(is_complete_unit(run_scalar_representation(bufs, field, scalar_u32_type(), 1u64, scalar_u32_type())));
+    require_ok(bufs.vm.scalar_vals[5u64].lo == 2u64 && bufs.vm.scalar_vals[6u64].lo == 0x89abcdefu64);
+    require_ok(is_complete_unit(run_scalar_representation(bufs, item, scalar_u32_type(), 0u64, scalar_u32_type())));
+    require_ok(bufs.vm.scalar_vals[6u64].lo == 0x01234567u64);
+    require_ok(is_malformed(run_scalar_representation(bufs, field, scalar_u32_type(), 1u64, scalar_i32_type())));
+    require_ok(is_malformed(run_scalar_representation(bufs, absent, scalar_u32_type(), 1u64, scalar_u32_type())));
+    require_ok(is_malformed(run_scalar_representation(bufs, past_end, scalar_u32_type(), 0u64, scalar_u32_type())));
+    let copied: WordSource = WordSource::Projected { array: false, member: 2u32, copy_element: true };
+    let event: |eng|::RunEvent = run_scalar_representation(bufs, copied, scalar_u32_type(), 1u64, scalar_u32_type());
+    require_ok(
+        match event {
+            |eng|::RunEvent::Unavailable -> true,
+            _ -> false
+        }
+    );
 }
 
 public machine test_nested_field_representation(
@@ -2272,9 +2367,30 @@ public machine test_packed_record_layout(
     bufs.vm.field_map_count = 0u64;
     bufs.vm.cell_count = 0u64;
     // u8, u8, u16 has no padding and permits a u16 spanning two fields.
-    require_ok(|st|::register_field_map(@mutable bufs.vm, 31u64, 91u64, 9u32, 0u64, 1u64));
-    require_ok(|st|::register_field_map(@mutable bufs.vm, 31u64, 77u64, 2u32, 0u64, 1u64));
-    require_ok(|st|::register_field_map(@mutable bufs.vm, 31u64, 65u64, 5u32, 0u64, 2u64));
+    require_ok(|st|::register_field_map(
+        @mutable bufs.vm,
+        31u64,
+        91u64,
+        9u32,
+        0u64,
+        |st|::scalar_layout(|places|::SCALAR_INTEGER, |places|::INT_WIRE_UNSIGNED, 1u8)
+    ));
+    require_ok(|st|::register_field_map(
+        @mutable bufs.vm,
+        31u64,
+        77u64,
+        2u32,
+        0u64,
+        |st|::scalar_layout(|places|::SCALAR_INTEGER, |places|::INT_WIRE_UNSIGNED, 1u8)
+    ));
+    require_ok(|st|::register_field_map(
+        @mutable bufs.vm,
+        31u64,
+        65u64,
+        5u32,
+        0u64,
+        |st|::scalar_layout(|places|::SCALAR_INTEGER, |places|::INT_WIRE_UNSIGNED, 2u8)
+    ));
     mutable view: |st|::PlaceBinding = |st|::empty_place();
     view.kind = |st|::PLACE_ELEM_VIEW;
     view.root_id = 1u64;
