@@ -1,7 +1,7 @@
 use crate::contracts::effects::EffectRow;
 use crate::errors::parse_error::ParseError;
 use crate::expressions::parse::{
-    parse_expression_handle_without_struct_literals_or_membership, parse_ranking_list,
+    ListKind, parse_expression_handle_without_struct_literals_or_membership, parse_ranking_list,
 };
 use crate::parameters::callable::parse_optional_return_type;
 use crate::parameters::requirements::parse_machine_parameter_contracts;
@@ -617,18 +617,12 @@ fn parse_ranked_subjects<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, RankedSubjects> {
-    let (ranking_subjects, mut rest) = if input.at_punctuation(PunctuationKind::LeftParen) {
-        parse_ranking_list(syntax_trees, input)?
+    let kind = if input.at_punctuation(PunctuationKind::LeftParen) {
+        ListKind::Tuple
     } else {
-        let (subject, rest) =
-            parse_expression_handle_without_struct_literals_or_membership(syntax_trees, input)?;
-        (
-            syntax_trees
-                .expressions
-                .insert_expression_handles([subject]),
-            rest,
-        )
+        ListKind::Subject
     };
+    let (ranking_subjects, mut rest) = parse_ranking_list(syntax_trees, input, kind)?;
     let mut ranking_view = HandleSpan::empty();
     let mut ranking_view_arguments = HandleSpan::empty();
 
@@ -641,7 +635,8 @@ fn parse_ranked_subjects<'tokens, 'source>(
         rest = next;
 
         if rest.at_punctuation(PunctuationKind::LeftParen) {
-            (ranking_view_arguments, rest) = parse_ranking_list(syntax_trees, rest)?;
+            (ranking_view_arguments, rest) =
+                parse_ranking_list(syntax_trees, rest, ListKind::Tuple)?;
         }
     }
 

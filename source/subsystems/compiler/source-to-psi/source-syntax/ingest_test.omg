@@ -873,7 +873,7 @@ public machine test_computed_measure_keeps_signature_and_expression()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "measure Counter::Rank(x: u64) -> u64 { next(x, 1) }";
+    let source: @[u8] = "measure Counter::Rank(value: u64) -> u64 { next(value, 1) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 1 && file.roots.parameters.used == 1);
     match file.roots.items[0] {
@@ -889,7 +889,7 @@ public machine test_computed_measure_keeps_signature_and_expression()
         }
     };
     // The resolver owns missing result and wrong arity diagnostics.
-    check(|syntax|::parse_text("measure Rank(x: u64, y: u64) { x }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("measure Rank(lower: u64, upper: u64) { lower }", @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.items[0] {
         |parser|::Root::Measure { declaration } -> check(declaration.parameter.arena_index == 0 && declaration.return_type.arena_index == 0),
         _ -> {
@@ -903,18 +903,28 @@ public machine test_lexicographic_measure_publishes_only_its_components()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "use m.omg; measure |m|::Counter::Rank lexicographic { x, f(a, b), g(c), } measure Empty lexicographic {}";
+    let source: @[u8] = "use metrics.omg; measure |metrics|::Counter::Rank lexicographic { remaining, distance(lower, upper), size(items), } measure Empty lexicographic {} measure Depth lexicographic { depth, limit }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 3 && file.roots.qualifiers.used == 1);
+    check(file.roots.count == 4 && file.roots.qualifiers.used == 1);
     match file.roots.items[1] {
         |parser|::Root::Measure { declaration } -> {
             check(declaration.lexicographic && declaration.name.count == 2);
             check(declaration.parameter.arena_index == 0 && declaration.return_type.arena_index == 0);
             check(declaration.body.start.arena_index == 4 && declaration.body.count == 3);
-            check(file.roots.tables.expressions.handle_count == 6);
+            check(file.roots.tables.expressions.handle_count == 8);
             check(file.roots.tables.expressions.expression_handles[3].arena_index == 1);
             check(file.roots.tables.expressions.expression_handles[4].arena_index < file.roots.tables.expressions.expression_handles[5].arena_index);
-            check((file.roots.tables.expressions.expression_handles[5].arena_index as u64) == file.roots.tables.expressions.count);
+            check((file.roots.tables.expressions.expression_handles[5].arena_index as u64) < file.roots.tables.expressions.count);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.items[3] {
+        |parser|::Root::Measure { declaration } -> {
+            check(declaration.lexicographic && declaration.body.start.arena_index == 7 && declaration.body.count == 2);
+            check(file.roots.tables.expressions.expression_handles[5].arena_index < file.roots.tables.expressions.expression_handles[6].arena_index);
+            check((file.roots.tables.expressions.expression_handles[7].arena_index as u64) == file.roots.tables.expressions.count);
         },
         _ -> {
             crash Trap;
@@ -933,12 +943,13 @@ public machine test_measure_errors_rewind_the_file()
     crashes? Trap
 {
     mutable file: |syntax|::ParsedText;
-    check_parse_diagnostic(@mutable file, "measure L lexicographic {x y}", 27, 28, "expected `}`, found identifier `y`");
-    check_parse_diagnostic(@mutable file, "measure M() -> u64 { 1, }", 22, 23, "expected `}`, found punctuation `,`");
-    check_parse_diagnostic(@mutable file, "public measure L lexicographic {}", 33, 33, "`public` is not yet supported on this declaration kind");
-    check(|syntax|::parse_text("measure A(x: u64) { x } measure B lexicographic { f(x),, }", @mutable file) in |syntax|::ParseResult::Parse);
+    check_parse_diagnostic(@mutable file, "measure Order lexicographic { remaining limit }", 40, 45, "expected `}`, found identifier `limit`");
+    check_parse_diagnostic(@mutable file, "measure Rank() -> u64 { 1, }", 25, 26, "expected `}`, found punctuation `,`");
+    check_parse_diagnostic(@mutable file, "public measure Order lexicographic {}", 37, 37, "`public` is not yet supported on this declaration kind");
+    check(|syntax|::parse_text("measure Rank() -> u64 {}", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("measure Count(value: u64) { value } measure Order lexicographic { size(items),, }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.parameters.used == 0);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0 && file.roots.tables.expressions.path_count == 0);
-    check(|syntax|::parse_text("measure A lexicographic { x, }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text("measure Order lexicographic { remaining, }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.count == 1 && file.roots.tables.expressions.handle_count == 1);
 }

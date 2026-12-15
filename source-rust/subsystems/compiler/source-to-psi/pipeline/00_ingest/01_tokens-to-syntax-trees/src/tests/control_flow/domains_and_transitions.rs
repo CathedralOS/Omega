@@ -315,6 +315,70 @@ fn ranking_lists_keep_nested_calls_in_source_order() {
 }
 
 #[test]
+fn measure_bodies_keep_nested_arguments_out_of_the_component_span() {
+    let source = "use metrics.omg; measure |metrics|::Counter::Rank lexicographic { remaining, distance(lower, upper), size(items), } measure Empty lexicographic {} measure Depth lexicographic { depth, limit }";
+    let parsed = crate::tests::parse_source(source);
+    let mut declarations = parsed.root_items().skip(1);
+    for (start, components) in [
+        (
+            4,
+            &["remaining", "distance(lower, upper)", "size(items)"][..],
+        ),
+        (0, &[][..]),
+        (7, &["depth", "limit"][..]),
+    ] {
+        let Some(Item::Measure(measure)) = declarations.next() else {
+            panic!("expected a lexicographic measure");
+        };
+        assert!(measure.lexicographic);
+        assert!(!measure.parameter.is_valid() && !measure.return_type.is_valid());
+        assert_eq!(measure.body.start().arena_index(), start);
+        let handles = parsed.expressions.expression_handles(measure.body);
+        assert_eq!(handles.len(), components.len());
+        for (handle, expected) in handles.iter().zip(components) {
+            let span = parsed.expressions.source_span(*handle).span;
+            assert_eq!(&source[span.start..span.end], *expected);
+        }
+    }
+    assert!(declarations.next().is_none());
+}
+
+#[test]
+fn computed_measure_keeps_its_body_after_nested_arguments() {
+    let source = "measure Counter::Rank(value: u64) -> u64 { next(value, 1) } measure Rank(lower: u64, upper: u64) { lower }";
+    let parsed = crate::tests::parse_source(source);
+    let mut declarations = parsed.root_items();
+    let Some(Item::Measure(counter)) = declarations.next() else {
+        panic!("expected a computed measure");
+    };
+    assert!(
+        !counter.lexicographic && counter.parameter.is_valid() && counter.return_type.is_valid()
+    );
+    assert_eq!(counter.body.start().arena_index(), 3);
+    let [body] = parsed.expressions.expression_handles(counter.body) else {
+        panic!("expected a single expression");
+    };
+    let span = parsed.expressions.source_span(*body).span;
+    assert_eq!(&source[span.start..span.end], "next(value, 1)");
+    let Some(Item::Measure(unresolved)) = declarations.next() else {
+        panic!("expected a measure with unresolved signature");
+    };
+    assert!(!unresolved.parameter.is_valid() && !unresolved.return_type.is_valid());
+}
+
+#[test]
+fn measure_bodies_reject_missing_operands_and_computed_lists() {
+    for source in [
+        "measure Rank() -> u64 {}",
+        "measure Rank() -> u64 { 1, }",
+        "measure Order lexicographic { remaining limit }",
+        "measure Order lexicographic { size(items),, }",
+    ] {
+        crate::tests::parse_error(source);
+    }
+}
+
+#[test]
 fn ranking_lists_accept_more_than_128_subjects() {
     let subjects = ["remaining"; 129].join(", ");
     let source = format!("machine walk() terminates by ({subjects}) {{}}");
