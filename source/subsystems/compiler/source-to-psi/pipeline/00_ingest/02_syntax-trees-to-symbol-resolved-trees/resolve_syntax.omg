@@ -2015,16 +2015,21 @@ machine foundation_member(
     let span: |rel|::SyntaxSpan = leaf.source_span.span;
     transition {
         leaf.kind != |ids|::IDENT_KIND_SOURCE_BACKED || span.start >= span.end || span.end > source.length || resolved.first_fixed_core == 0 -> SYMBOL_NONE,
-        _ -> {
-            let decl: u8 = |builtin|::core_decl_from_foundation_member(@source[span.start..span.end]);
-            let ordinal: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(decl);
-            let symbol: u64 = (resolved.first_fixed_core as u64) +| ordinal.ordinal;
-            transition ordinal.found && symbol > 0 && symbol <= resolved.symbol_count as u64 {
-                true -> verify_slot(resolved, symbol - 1),
-                false -> SYMBOL_NONE
-            }
-        }
+        _ -> fixed_member(resolved, |builtin|::core_decl_from_foundation_member(@source[span.start..span.end]))
     }
+}
+
+machine fixed_member(
+    resolved: @ResolvedSyntaxSideTable,
+    decl: u8
+) -> u32 {
+    let ordinal: |builtin|::OrdinalResult = |builtin|::core_decl_ordinal(decl);
+    let symbol: u64 = (resolved.first_fixed_core as u64) +| ordinal.ordinal;
+    transition resolved.first_fixed_core != 0 && ordinal.found && symbol > 0 && symbol <= resolved.symbol_count as u64 {
+        true -> verify_slot(resolved, symbol - 1),
+        false -> SYMBOL_NONE
+    }
+
     machine verify_slot(
         resolved: @ResolvedSyntaxSideTable,
         slot: u64
@@ -2242,6 +2247,7 @@ data PathRole [copy] {
     case Constructor;
     case StaticType;
     case AccessPolicy;
+    case FoundationCall;
 }
 
 // Resolve the file prefix on the normalized path once. A static type
@@ -2253,7 +2259,10 @@ machine resolve_named_path(
     source_id: u64,
     role: PathRole
 ) -> u32 {
-    let direct: u32 = lookup_lexical(resolved, scope, name, path_namespace(role));
+    let direct: u32 = match role in PathRole::FoundationCall {
+        true -> SYMBOL_NONE,
+        false -> lookup_lexical(resolved, scope, name, path_namespace(role))
+    };
     transition {
         direct != SYMBOL_NONE || name == 0 || name > resolved.names.count || (name as u64) > MAX_NAMES -> direct,
         _ -> {
@@ -2277,6 +2286,7 @@ machine resolve_named_path(
         match role {
             PathRole::Constructor -> NS_TYPE | NS_VALUE,
             PathRole::StaticType -> NS_TYPE,
+            PathRole::FoundationCall -> |rside|::NS_MATHEMATICAL,
             PathRole::AccessPolicy -> |rside|::NS_CONFORMANCE
         }
     }
@@ -2326,6 +2336,17 @@ machine resolve_named_path(
                 let selected: |rside|::FileAlias = imported_scope(resolved, source_id, alias, 0);
                 transition {
                     selected.scope == SYMBOL_NONE -> SYMBOL_NONE,
+                    // source_symbols/table/lookup.rs: only the installed
+                    // foundation supplies the fixed declarations. The parser
+                    // has already normalized the file-qualified spelling.
+                    role in PathRole::FoundationCall -> {
+                        let owner: u64 = selected.scope as u64;
+                        let decl: u8 = |builtin|::core_decl_from_foundation_member(@spelling[pos + 2..]);
+                        transition owner > 0 && owner <= resolved.module_is_foundation.length && resolved.module_is_foundation[owner - 1] && decl == |builtin|::CORE_IDENTITY {
+                            true -> fixed_member(resolved, decl),
+                            false -> SYMBOL_NONE
+                        }
+                    },
                     role in PathRole::Constructor -> qualified(resolved, scope, source_id, spelling, role, selected, pos + 2, pos + 2),
                     _ -> visible_symbol(resolved, selected, lookup_name_id(@resolved.names, @spelling[pos + 2..]), path_namespace(role))
                 }
@@ -2439,6 +2460,45 @@ machine record_call(
         true -> |rside|::CALL_PUBLIC_ONLY,
         false -> |rside|::CALL_ORDINARY
     };
+}
+
+// names/clauses/contracts.rs resolves the call before assigning the
+// written static operands. Leave arity and proof position to typing.
+machine resolve_foundation_call(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    call: |exprs|::TableCallExpression,
+    slot: u64,
+    generation: u32,
+    scope: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> bool
+    requires slot < MAX_EXPR_SYMS
+{
+    let span: |rel|::SyntaxSpan = call.target.source_span.span;
+    let at: u64 = call.callee.arena_index as u64;
+    transition {
+        !call.target_is_static || call.receiver.arena_index != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 -> false,
+        span.start >= span.end || span.end > source.length || source[span.start] != 124u8 -> false,
+        _ -> {
+            let name: u32 = intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
+            let fixed: u32 = resolve_named_path(resolved, scope, name, call.target.source_span.source_id, PathRole::FoundationCall);
+            transition {
+                fixed == SYMBOL_NONE -> false,
+                at == 0 || at > tables.expressions.count || at > MAX_EXPR_SYMS || call.callee.generation != generation || (call.machine_arguments.count != 0 && call.machine_arguments.start.generation != generation) -> {
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0);
+                    true
+                },
+                _ -> {
+                    record_call(resolved, slot, Candidate { symbol: fixed,.. });
+                    resolved.expr_syms[at - 1] = fixed;
+                    enqueue_rows(stack, call.machine_arguments, tables.expressions.static_count, WORK_STATIC_TYPE, scope, resolved);
+                    true
+                }
+            }
+        }
+    }
 }
 
 // A static qualifier is a path, not a runtime argument. Only a bound
@@ -3693,6 +3753,7 @@ machine drain_worklist(
                             |exprs|::ExpressionNode::Call { value } -> {
                                 enqueue_handle_slice(@tables.expressions.expression_handles[..], value.arguments, WORK_EXPR, scope_symbol, stack, resolved);
                                 match {
+                                    resolve_foundation_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
                                     resolve_namespace_call(source, tables, value, slot, resolved) -> {},
                                     value.receiver.arena_index != 0u32 -> push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved),
                                     _ -> {
