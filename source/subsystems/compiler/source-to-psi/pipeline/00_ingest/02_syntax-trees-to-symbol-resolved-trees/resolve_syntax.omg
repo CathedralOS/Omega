@@ -402,6 +402,15 @@ machine index_generic_parameters(
     owner_symbol: u32,
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
+    match owner_symbol > 0 && (owner_symbol as u64) <= MAX_SYMBOLS {
+        true -> {
+            resolved.generic_binders[(owner_symbol - 1) as u64] = |rside|::GenericBinders {
+                plain_types: true,
+                lifetimes: generics.lifetime_parameters.count
+            };
+        },
+        false -> {}
+    };
     let type_span: |rel|::PageHandleSpan = generics.type_parameters;
     transition type_span.count > 0u32 && type_span.start.arena_index > 0u32 {
         true -> {
@@ -438,6 +447,12 @@ machine index_generic_parameters(
         transition offset < count && is_ok(resolved) {
             true -> {
                 let param: |decl|::TypeParameter = tables.generics.types[start_slot + offset];
+                match owner_symbol > 0 && (owner_symbol as u64) <= MAX_SYMBOLS && (!(param.kind in |decl|::TypeParameterKind::Type) || param.bounds.multiplicity != |semantics|::MULTIPLICITY_AFFINE) {
+                    true -> {
+                        resolved.generic_binders[(owner_symbol - 1) as u64].plain_types = false;
+                    },
+                    false -> {}
+                };
                 let name_id: u32 = match param.kind in |decl|::TypeParameterKind::Type || param.kind in |decl|::TypeParameterKind::SomeType {
                     true -> intern_type_binder(source, @tables.type_references.generated_names, param.name, resolved),
                     false -> intern_identifier(source, @tables.type_references.generated_names, param.name, resolved)
@@ -1215,6 +1230,12 @@ public machine index_trait_declaration(
             transition trait_sym != SYMBOL_NONE && is_ok(resolved) {
                 false -> SYMBOL_NONE,
                 true -> {
+                    match trait_sym > 0 && (trait_sym as u64) <= MAX_SYMBOLS {
+                        true -> {
+                            resolved.symbol_is_boundary_trait[(trait_sym - 1) as u64] = declaration.is_boundary;
+                        },
+                        false -> {}
+                    };
                     index_generic_parameters(source, tables, declaration.generics, trait_sym, resolved);
                     requirements(source, tables, signatures, members, trait_sym, declaration.machines, 0, resolved);
                     trait_sym
@@ -2482,6 +2503,7 @@ machine resolve_requirement_call(
     slot: u64,
     generation: u32,
     scope: u32,
+    stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
 ) -> bool
     requires slot < MAX_EXPR_SYMS
@@ -2491,8 +2513,16 @@ machine resolve_requirement_call(
     transition {
         !call.target_is_static || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 -> false,
         receiver == 0 || receiver > tables.expressions.count || receiver > tables.expressions.nodes.length || receiver > MAX_EXPR_SYMS -> false,
-        callee == 0 || callee > tables.expressions.count || callee > MAX_EXPR_SYMS || call.callee.generation != generation || call.receiver.generation != generation ->
-            false,
+        call.receiver.generation != generation -> false,
+        callee == 0 ->
+            match tables.expressions.nodes[receiver - 1] {
+                |exprs|::ExpressionNode::TypeExpression { type_reference } -> {
+                    resolve_applied_requirement(source, tables, call, slot, receiver, type_reference, scope, stack, resolved);
+                    true
+                },
+                _ -> false
+            },
+        callee > tables.expressions.count || callee > MAX_EXPR_SYMS || call.callee.generation != generation -> false,
         _ ->
             match tables.expressions.nodes[receiver - 1] {
                 |exprs|::ExpressionNode::Name { name, members, application } -> {
@@ -2525,6 +2555,71 @@ machine resolve_requirement_call(
                     }
                 },
                 _ -> false
+            }
+    }
+}
+
+// build_applied_requirement retains Trait::<T> as a type expression.
+// The call has no callee expression. Select only a direct requirement of
+// that trait and resolve its arguments in the caller's lexical scope.
+machine resolve_applied_requirement(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    call: |exprs|::TableCallExpression,
+    slot: u64,
+    receiver: u64,
+    reference: |rel|::PageHandle,
+    scope: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+)
+    requires slot < MAX_EXPR_SYMS && receiver > 0 && receiver <= MAX_EXPR_SYMS
+{
+    let at: u64 = reference.arena_index as u64;
+    let span: |rel|::SyntaxSpan = call.target.source_span.span;
+    transition {
+        reference.generation != call.receiver.generation || at == 0 || at > tables.type_references.count || at > tables.type_references.nodes.length || at > MAX_TYPE_SYMS ->
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, 0, 0),
+        _ ->
+            match tables.type_references.nodes[at - 1] {
+                |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
+                    let owner: u32 = resolve_static_name(source, tables, base_name, scope, NS_TYPE, resolved);
+                    let id: u64 = owner as u64;
+                    let start: u64 = arguments.start.arena_index as u64;
+                    let count: u64 = arguments.count as u64;
+                    let used: u64 = tables.type_references.argument_count;
+                    let base: u64 = match start > 0 {
+                        true -> start - 1,
+                        false -> 0u64
+                    };
+                    transition {
+                        !is_ok(resolved) -> {},
+                        id == 0 || id > MAX_SYMBOLS || id >(resolved.symbol_count as u64) || resolved.symbol_kind[id - 1] != |rside|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[id - 1] ->
+                            record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, owner, 0),
+                        start == 0 || arguments.start.generation != reference.generation || used > tables.type_references.arguments.length || base > used || count > used - base ->
+                            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+                        base_name.path.count != 1 || lifetime_arguments.count != 0 || resolved.generic_binders[id - 1].lifetimes != 0 || !resolved.generic_binders[id - 1].plain_types || count == 0 || resolved.type_parameters[id - 1].count != arguments.count ->
+                            record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, owner, 0),
+                        _ -> {
+                            let leaf: u32 = intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
+                            let member: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, leaf, |rside|::KIND_STATE);
+                            let target: u64 = member as u64;
+                            transition {
+                                target == 0 || target > MAX_SYMBOLS || |rside|::overloaded(resolved, member) ->
+                                    record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0),
+                                resolved.type_parameters[target -1].count != 0 || resolved.generic_binders[target -1].lifetimes != 0 ->
+                                    record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, member, 0),
+                                _ -> {
+                                    resolved.type_syms[at - 1] = owner;
+                                    resolved.expr_syms[receiver - 1] = owner;
+                                    record_call(resolved, slot, Candidate { symbol: member,.. });
+                                    enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope, stack, resolved);
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, 0, 0)
             }
     }
 }
@@ -3732,7 +3827,7 @@ machine drain_worklist(
                                 match {
                                     resolve_foundation_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
                                     resolve_namespace_call(source, tables, value, slot, resolved) -> {},
-                                    resolve_requirement_call(source, tables, value, slot, handle.generation, scope_symbol, resolved) -> {},
+                                    resolve_requirement_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
                                     value.receiver.arena_index != 0u32 -> push_work(stack, WORK_EXPR, value.receiver, scope_symbol, resolved),
                                     _ -> {
                                         let choice: Candidate = direct_call_group(source, tables, value, scope_symbol, resolved);
