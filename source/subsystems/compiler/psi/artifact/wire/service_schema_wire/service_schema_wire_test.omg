@@ -1,6 +1,8 @@
 use entry_contract.omg as contract;
 use receiver.omg;
 use service_method.omg as method;
+use method_body.omg as body;
+use {psi_declaration_encoding}/error.omg as codec;
 use schema_header.omg as schema;
 use service_schema_wire.omg as ssw;
 
@@ -321,4 +323,35 @@ public machine service_method_signature()
     buf[18] = 255;
     assert_true(|method|::decode_header(@buf[..], 4).code == |ssw|::ERR_INVALID_UTF8);
     assert_true(|method|::encode_header(@mutable buf[..], 4, @read.value, "enter", "\xFF", @ids[..]).code == |ssw|::ERR_INVALID_UTF8);
+}
+
+public machine service_method_body()
+    satisfies ServiceSchemaWireTests::run
+    crashes? Trap
+{
+    // Complete Console::write_line from Rust --emit-psi for codegen_heavy.
+    let fixture: [u8; 165] = "\0\x0A\0\0\0write_line\x07\0\0\0Console\x01\xB2\x1Eu\x13P\xBC<;\x0A\xB0\xF1N\xB1Q|3\xDF`\xEE{\xE0D:~\x88bN\x9A\x8A<(~\x01\0\0\0\x01\0\0\0\x01\0\0\0\x02\0\0\0\xCA\xD5f\xFAR\x90%\xAFF\xE9\x82R5\xA7\x8E\xA7\xFC\x12\x16\x92E\x81\x1205\xE6\x8F\xB7a\x993\xD3\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x0E\0\0\0StandardOutput\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0";
+    let read: |body|::Decoded = |body|::decode(@fixture[..], 0);
+    assert_true(read.status == |codec|::CODEC_OK && read.offset == 165 && read.header.offset == 107);
+    assert_true(read.header.value.has_owner_package && !read.has_result && read.result_type == 0);
+    assert_true(read.service_reach.start == 124 && read.service_reach.end == 146);
+    assert_true(!read.may_suspend && !read.may_block && read.admitted_same_stack_bytes == 0 && read.terminates_guarantee);
+    mutable ids: [u32; 1];
+    mutable output: [u8; 168];
+    let written: |body|::Written = |body|::reencode(@mutable output[..], 3, @fixture[..], 0, @mutable ids[..]);
+    assert_true(written.status == |codec|::CODEC_OK && written.offset == 168 && same_bytes(@fixture[..], @output[3..168], 0));
+    assert_true(|body|::decode(@output[..167], 3).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+    mutable target: [u8; 168];
+    target [1] = 42;
+    let short: |body|::Written = |body|::reencode(@mutable target [..165], 1, @output[..], 3, @mutable ids[..]);
+    assert_true(short.status == |codec|::CODEC_ERR_UNEXPECTED_END && short.offset == 1 && target [1] == 42);
+    assert_true(|body|::reencode(@mutable target [..], 1, @output[..], 3, @mutable ids[..0]).status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
+    output[153] = 2;
+    let invalid: |body|::Written = |body|::reencode(@mutable target [..], 1, @output[..], 3, @mutable ids[..]);
+    assert_true(invalid.status == |codec|::CODEC_ERR_INVALID_BOOLEAN && invalid.offset == 1 && target [1] == 42);
+    output[135] = 255;
+    assert_true(|body|::reencode(@mutable target [..], 1, @output[..], 3, @mutable ids[..]).status == |codec|::CODEC_ERR_INVALID_UTF8);
+    _ = |ssw|::write_u32_le(@mutable output[..], 110, 4294967295);
+    assert_true(|body|::reencode(@mutable target [..], 1, @output[..], 3, @mutable ids[..]).status == |codec|::CODEC_ERR_UNEXPECTED_END);
+    assert_true(target [1] == 42);
 }
