@@ -1614,8 +1614,7 @@ machine append_unique_origins(
                 true -> {
                     _ = insertion_sort_origins(dst, dst_count, 1u64);
                 },
-                _ -> {
-                }
+                _ -> {}
             };
             dst_count
         },
@@ -1629,7 +1628,7 @@ machine append_unique_origins(
                             dst[dst_count] = cand;
                             append_unique_origins(dst, dst_count + 1u64, incoming, inc_count, idx + 1u64, true)
                         },
-                        _ -> append_unique_origins(dst, dst_count, incoming, inc_count, idx + 1u64, added)
+                        _ -> MAX_SOURCES_PER_KEY + 1u64
                     }
             }
         }
@@ -1691,15 +1690,24 @@ machine merge_arrivals_loop(
                                         true -> {
                                             mutable buf: [BorrowedOrigin; 8] = left_slots[idx].sources;
                                             let new_count: u64 = append_unique_origins(@mutable buf, lc, @right.slots[ridx].sources, rc, 0u64, false);
-                                            left_slots[idx].sources = buf;
-                                            left_slots[idx].source_count = new_count;
+                                            match new_count <= MAX_SOURCES_PER_KEY {
+                                                true -> {
+                                                    left_slots[idx].sources = buf;
+                                                    left_slots[idx].source_count = new_count;
+                                                },
+                                                _ -> {
+                                                    left_slots[idx].has_sources = false;
+                                                    left_slots[idx].source_count = 0u64;
+                                                }
+                                            };
                                         },
                                         _ -> {
+                                            left_slots[idx].has_sources = false;
+                                            left_slots[idx].source_count = 0u64;
                                         }
                                     };
                                 },
-                                _ -> {
-                                }
+                                _ -> {}
                             }
                     }
             };
@@ -1723,6 +1731,7 @@ public machine merge_borrowed_arrivals(
         true -> false,
         _ -> {
             _ = merge_arrivals_loop(@mutable left.slots, lcount, right, 0u64);
+            left.identity_tag = 0u64;
             true
         }
     }

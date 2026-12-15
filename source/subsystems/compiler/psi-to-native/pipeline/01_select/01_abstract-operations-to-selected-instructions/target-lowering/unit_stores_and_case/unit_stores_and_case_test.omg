@@ -499,9 +499,49 @@ public machine test_stores_case_and_borrowed_arrivals()
     right.count = 1u64;
 
     require_true(|usc|::merge_borrowed_arrivals(@mutable left, @right));
+    require_true(left.identity_tag == 0u64);
     require_true(left.slots[0u64].has_sources);
     require_true(left.slots[0u64].source_count == 2u64);
     require_true(left.slots[0u64].sources[0u64].root_id == 2u64);
     require_true(left.slots[0u64].sources[1u64].root_id == 9u64);
     require_true(!left.slots[1u64].has_sources);
+
+    // After mutation, identity_tag is cleared so merging with the old snapshot is not skipped.
+    require_true(|usc|::merge_borrowed_arrivals(@mutable left, @same));
+
+    // Origin union exceeding MAX_SOURCES_PER_KEY (8) degrades conservatively to unknown (has_sources = false).
+    mutable full_left: |usc|::BorrowedArrivalTable;
+    full_left.count = 1u64;
+    full_left.slots[0u64].place = 200u64;
+    full_left.slots[0u64].has_sources = true;
+    full_left.slots[0u64].source_count = 8u64;
+    full_left.slots[0u64].sources[0u64] = |usc|::BorrowedOrigin { root_id: 1u64, access: |usc|::ACCESS_SHARED_BORROW };
+    full_left.slots[0u64].sources[1u64] = |usc|::BorrowedOrigin { root_id: 2u64, access: |usc|::ACCESS_SHARED_BORROW };
+    full_left.slots[0u64].sources[2u64] = |usc|::BorrowedOrigin { root_id: 3u64, access: |usc|::ACCESS_SHARED_BORROW };
+    full_left.slots[0u64].sources[3u64] = |usc|::BorrowedOrigin { root_id: 4u64, access: |usc|::ACCESS_SHARED_BORROW };
+    full_left.slots[0u64].sources[4u64] = |usc|::BorrowedOrigin { root_id: 5u64, access: |usc|::ACCESS_SHARED_BORROW };
+    full_left.slots[0u64].sources[5u64] = |usc|::BorrowedOrigin { root_id: 6u64, access: |usc|::ACCESS_SHARED_BORROW };
+    full_left.slots[0u64].sources[6u64] = |usc|::BorrowedOrigin { root_id: 7u64, access: |usc|::ACCESS_SHARED_BORROW };
+    full_left.slots[0u64].sources[7u64] = |usc|::BorrowedOrigin { root_id: 8u64, access: |usc|::ACCESS_SHARED_BORROW };
+
+    mutable ninth_right: |usc|::BorrowedArrivalTable;
+    ninth_right.count = 1u64;
+    ninth_right.slots[0u64].place = 200u64;
+    ninth_right.slots[0u64].has_sources = true;
+    ninth_right.slots[0u64].source_count = 1u64;
+    ninth_right.slots[0u64].sources[0u64] = |usc|::BorrowedOrigin { root_id: 9u64, access: |usc|::ACCESS_SHARED_BORROW };
+
+    require_true(|usc|::merge_borrowed_arrivals(@mutable full_left, @ninth_right));
+    require_true(!full_left.slots[0u64].has_sources);
+    require_true(full_left.slots[0u64].source_count == 0u64);
+
+    // Out-of-range source_count on right also degrades conservatively to unknown.
+    mutable bad_right: |usc|::BorrowedArrivalTable;
+    bad_right.count = 1u64;
+    bad_right.slots[0u64].place = 100u64;
+    bad_right.slots[0u64].has_sources = true;
+    bad_right.slots[0u64].source_count = 99u64;
+    require_true(|usc|::merge_borrowed_arrivals(@mutable left, @bad_right));
+    require_true(!left.slots[0u64].has_sources);
+    require_true(left.slots[0u64].source_count == 0u64);
 }
