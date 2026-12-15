@@ -411,12 +411,55 @@ pub fn local_storage_overlays(
     color(slots, &spans)
 }
 
+/// Equal-geometry homes are interchangeable. In start order a new home
+/// is necessary exactly when every existing home is still live. Thus the
+/// number of homes equals peak occupancy, even for adversarial slot IDs.
+fn color_intervals(mut candidates: Vec<usize>, spans: &[Lifetime]) -> Vec<Option<usize>> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+
+    let start_key = |&index: &usize| (spans[index].occupied[0].0, index);
+    if !candidates.is_sorted_by_key(start_key) {
+        candidates.sort_unstable_by_key(start_key);
+    }
+    let mut homes = BinaryHeap::<Reverse<(usize, usize)>>::new();
+    let mut backing = Vec::new();
+    for index in candidates {
+        let (start, end) = spans[index].occupied[0];
+        // Both endpoints are occupied, including the instruction of a dead store.
+        if let Some(mut earliest) = homes.peek_mut() {
+            let Reverse((last_use, home)) = *earliest;
+            if last_use < start {
+                if backing.is_empty() {
+                    backing.resize(spans.len(), None);
+                }
+                backing[index] = Some(home);
+                *earliest = Reverse((end, home));
+                continue;
+            }
+        }
+        homes.push(Reverse((end, index)));
+    }
+    backing
+}
+
 fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<usize>> {
     let mut candidates: Vec<_> = (0..slots.len())
         .filter(|&slot_index| !spans[slot_index].pinned && !spans[slot_index].occupied.is_empty())
         .collect();
     if candidates.len() < 2 {
         return Vec::new();
+    }
+    // Include private slots in the geometry check so changing the order
+    // of physical homes cannot introduce padding around a different slot.
+    if slots
+        .iter()
+        .all(|slot| slot.byte_size == slots[0].byte_size && slot.alignment == slots[0].alignment)
+        && candidates
+            .iter()
+            .all(|&index| spans[index].occupied.len() == 1)
+    {
+        return color_intervals(candidates, spans);
     }
     let candidate_key = |&slot_index: &usize| {
         (
@@ -522,6 +565,83 @@ mod tests {
         let b = span(&[(2, 4, 0, 8, true)], &cfg);
         assert!(!a.pinned);
         assert!(!a.disjoint(&b));
+    }
+
+    fn uniform_slots(count: u32) -> Vec<selected_instructions::SelectedLocalStorageSlot> {
+        use selected_instructions::{
+            LocalStorageSlotId, SelectedLocalStorageSlot, VirtualRegisterId,
+        };
+
+        (0..count)
+            .map(|index| SelectedLocalStorageSlot {
+                id: LocalStorageSlotId::Spill {
+                    register: VirtualRegisterId(index),
+                },
+                byte_size: 64,
+                alignment: 16,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn uniform_storage_respects_pins_and_later_live_ranges() {
+        let slots = uniform_slots(3);
+        let cfg = [vec![]];
+        let mut spans = [
+            span(&[(0, 0, 0, 8, true), (0, 5, 0, 8, true)], &cfg),
+            span(&[(0, 4, 0, 8, true), (0, 6, 0, 8, false)], &cfg),
+            span(&[(0, 2, 0, 8, true)], &cfg),
+        ];
+        spans[2].pinned = true;
+        assert!(super::color(&slots, &spans).is_empty());
+        spans[0] = span(&[(0, 0, 0, 8, true)], &cfg);
+        assert_eq!(super::color(&slots, &spans), vec![None, Some(0), None]);
+    }
+
+    #[test]
+    fn uniform_intervals_use_exactly_peak_storage() {
+        let slots = uniform_slots(4);
+        // All 10,000 ordered choices of four closed intervals over four
+        // instructions. In particular [1,1], [1,2], [3,3], [2,3] requires
+        // only two homes, while first fit in slot order allocated three.
+        let intervals: Vec<_> = (0..4)
+            .flat_map(|start| (start..4).map(move |end| (start, end)))
+            .collect();
+        for mut choice in 0..intervals.len().pow(4) {
+            let spans: Vec<_> = slots
+                .iter()
+                .map(|_| {
+                    let range = intervals[choice % intervals.len()];
+                    choice /= intervals.len();
+                    Lifetime {
+                        occupied: vec![range],
+                        ..Default::default()
+                    }
+                })
+                .collect();
+            let peak = (0..4)
+                .map(|point| {
+                    spans
+                        .iter()
+                        .filter(|span| {
+                            let (start, end) = span.occupied[0];
+                            start <= point && point <= end
+                        })
+                        .count()
+                })
+                .max()
+                .unwrap();
+            let backing = super::color(&slots, &spans);
+            let home = |index: usize| backing.get(index).copied().flatten().unwrap_or(index);
+            assert_eq!(slots.len() - backing.iter().flatten().count(), peak);
+            for index in 0..slots.len() {
+                assert!(home(index) < slots.len());
+                assert_eq!(home(home(index)), home(index));
+                for other in 0..index {
+                    assert!(home(index) != home(other) || spans[index].disjoint(&spans[other]));
+                }
+            }
+        }
     }
 
     #[test]
