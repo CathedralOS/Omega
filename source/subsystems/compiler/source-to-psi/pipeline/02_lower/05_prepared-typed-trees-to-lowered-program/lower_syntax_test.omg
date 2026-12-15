@@ -35,7 +35,7 @@ machine require_ok(
 machine make_handle(
     slot: u64
 ) -> |rel|::PageHandle
-    requires slot < 4096u64
+    requires slot < |exprs|::EXPRESSION_CAPACITY
 {
     |rel|::PageHandle { arena_index: (slot + 1u64) as u32, generation: 1u32 }
 }
@@ -82,7 +82,8 @@ public machine test_lower_add_machine_to_ssa()
     params.items[1] = |machines|::StateParameterNode { .. };
     params.used = 2u32;
 
-    // Expr 0: Name(a), Expr 1: Name(b), Expr 2: Binary(a + b)
+    // The result of a + b occupies the last syntax row.
+    let last: u64 = tables.expressions.nodes.length - 1;
     tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
         name: |ids|::ident_missing(),
         members: |rel|::PageHandleSpan { .. },
@@ -93,7 +94,7 @@ public machine test_lower_add_machine_to_ssa()
         members: |rel|::PageHandleSpan { .. },
         application: |exprs|::StaticSymbolApplication { .. }
     };
-    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+    tables.expressions.nodes[last] = |exprs|::ExpressionNode::Binary {
         expression: |exprs|::TableBinaryExpression {
             left: make_handle(0u64),
             operator: |exprs|::BinaryOperator::Add,
@@ -102,14 +103,14 @@ public machine test_lower_add_machine_to_ssa()
             negation: false
         }
     };
-    tables.expressions.count = 3u64;
+    tables.expressions.count = tables.expressions.nodes.length;
     resolved.expr_syms[0] = a_sym;
     resolved.expr_syms[1] = b_sym;
     typed.expr_types[0] = |tside|::TYPE_U64;
     typed.expr_types[1] = |tside|::TYPE_U64;
-    typed.expr_types[2] = |tside|::TYPE_U64;
+    typed.expr_types[last] = |tside|::TYPE_U64;
 
-    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2u64) };
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(last) };
     tables.statements.handles[0] = make_handle(0u64);
     tables.statements.count = 1u32;
     tables.statements.handle_count = 1u32;

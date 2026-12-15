@@ -45,7 +45,8 @@ use {stage04_specialization_index}/specialization_index.omg as spec_idx;
 use {stage04_template_copy_validation}/template_copy_validation.omg as copy_val;
 
 const WORKLIST_CAP: u64 = 512u64;
-const WORKLIST_FUEL: u64 = 8192u64;
+// Expand and finish each expression, and visit each statement once.
+const WORKLIST_FUEL: u64 = |exprs|::EXPRESSION_CAPACITY * 2u64 + |flow|::STATEMENT_CAPACITY;
 const MAX_U64: u64 = 18446744073709551615u64;
 const MAX_U32_U64: u64 = 4294967295u64;
 const MIN_I64_MAGNITUDE: u64 = 9223372036854775808u64;

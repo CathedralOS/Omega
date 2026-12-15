@@ -40,7 +40,7 @@ machine require_ok(
 machine make_handle(
     slot: u64
 ) -> |rel|::PageHandle
-    requires slot < 4096u64
+    requires slot < |exprs|::EXPRESSION_CAPACITY
 {
     |rel|::PageHandle { arena_index: (slot + 1u64) as u32, generation: 1u32 }
 }
@@ -134,6 +134,65 @@ public machine test_const_eval_arithmetic_and_chaining()
 
     let value_beta: |pside|::ConstValue = |pside|::get_sym_const(@prepared, sym_beta);
     require_ok(value_beta.kind == |pside|::CONST_UINT && value_beta.u64_val == 42u64);
+}
+
+public machine test_const_fold_visits_the_full_expression_page()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "SUM");
+    let symbol: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, name, true, 0, 0, 3);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    // Slot zero is a separate literal. Slots 1 through the last form a
+    // balanced sum, keeping the pending stack shallow while visiting every leaf.
+    tables.expressions.nodes[0] = make_uint_node(0);
+    fill(@mutable tables.expressions, 1);
+    tables.expressions.count = tables.expressions.nodes.length;
+    let last: u64 = tables.expressions.count - 1;
+    let declaration: |decl|::ConstSyntax = |decl|::ConstSyntax { initializer: make_handle(1), .. };
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_const_declaration(@tables, @resolved, @typed, declaration, symbol, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::get_sym_const(@prepared, symbol).u64_val == tables.expressions.count / 2);
+    require_ok(|pside|::get_call_route_kind(@prepared, last) == 0);
+    |pside|::set_call_route_kind(@mutable prepared, last, 1);
+    require_ok(|pside|::get_call_route_kind(@prepared, last) == 1);
+    |prep|::init_prepared_side_table(@mutable prepared);
+    require_ok(|pside|::get_call_route_kind(@prepared, last) == 0);
+
+    machine fill(
+        page: @mutable |exprs|::ExpressionTable,
+        slot: u64
+    )
+        requires slot <= page.nodes.length
+        terminates by page.nodes.length - slot
+    {
+        transition slot < page.nodes.length {
+            false -> {},
+            true -> {
+                page.nodes[slot] = match slot < page.nodes.length / 2 {
+                    false -> make_uint_node(1),
+                    true ->
+                        |exprs|::ExpressionNode::Binary {
+                            expression: |exprs|::TableBinaryExpression {
+                                left: make_handle(slot * 2),
+                                right: make_handle(slot * 2 + 1),
+                                operator: |exprs|::BinaryOperator::Add,
+                                policy: |numeric|::ARITH_EXACT,
+                                negation: false
+                            }
+                        }
+                };
+                fill(page, slot + 1)
+            }
+        }
+    }
 }
 
 public machine test_const_eval_refuses_div_by_zero_and_overflow()
