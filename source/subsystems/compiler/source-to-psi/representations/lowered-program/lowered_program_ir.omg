@@ -211,6 +211,9 @@ public data LoweredCrashRoute [copy] {
 public const MAX_FIELD_BOUNDS: u64 = 128;
 public data FieldBound [copy] {
     owner: u32;
+    // A depth-zero obligation can hold on a particular case alone.
+    // This evidence establishes a default. It never authorizes a write.
+    sufficient_case: u32;
     offsets: [u32; 16];
     depth: u64;
     lower: bool;

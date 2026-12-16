@@ -38,8 +38,8 @@ public machine retain_default(
     }
 }
 
-// Each unsupported clause leaves a depth-zero obligation. A child or
-// inactive payload cannot establish a constraint on this record's field.
+// Every retained clause must hold on the initial value. The first case
+// can satisfy a case guard, but never a constraint on an inactive field.
 machine zero_satisfies_bounds(
     program: @|ir|::LoweredProgram,
     pool: @|types|::TypePool,
@@ -50,7 +50,39 @@ machine zero_satisfies_bounds(
     transition |ir|::record_for(program, owner) {
         |ir|::SourceRecord::Fields { first, count } ->
             start < end && end <= program.field_bounds.length && holds(program, pool, owner, first as u64, count as u64, start, end),
+        |ir|::SourceRecord::Cases { first, count } -> {
+            let slot: u64 = first as u64;
+            start < end && end <= program.field_bounds.length && count > 0 && slot < program.case_count && slot < program.cases.length && guarded(
+                program,
+                owner,
+                program.cases[slot].symbol,
+                start,
+                end
+            )
+        },
         _ -> false
+    }
+
+    machine guarded(
+        program: @|ir|::LoweredProgram,
+        owner: u32,
+        active: u32,
+        index: u64,
+        end: u64
+    ) -> bool
+        requires index <= end && end <= program.field_bounds.length
+        terminates by end - index
+    {
+        transition index < end {
+            false -> true,
+            true -> {
+                let bound: |ir|::FieldBound = program.field_bounds[index];
+                transition active != 0 && bound.owner == owner && bound.depth == 0 && bound.sufficient_case == active {
+                    true -> guarded(program, owner, active, index + 1, end),
+                    false -> false
+                }
+            }
+        }
     }
 
     machine holds(

@@ -230,6 +230,27 @@ public machine test_default_dependencies_follow_the_active_payload()
     check(!(|envelope|::parse_through_check_text(qualified, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_first_case_can_establish_a_guarded_default()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let guarded: @[u8] = "data Place [copy] requires (self in Place::Parameter) || false { case Parameter(index: u64); case Field(index: u64, count: u64); } machine fresh() -> Place { let x: Place; x }";
+    check(|envelope|::parse_through_check_text(guarded, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted && work.lowered.field_bound_count == 1);
+    check(work.lowered.field_bounds[0].depth == 0 && work.lowered.field_bounds[0].sufficient_case != 0);
+    check(work.lowered.field_bounds[0].sufficient_case == work.lowered.cases[0].symbol);
+    let direct: @[u8] = "data Table [copy] { rows: [Place; 2]; } data Place [copy] requires self in Place::Parameter { case Parameter(index: u64); case Field; } machine fresh() -> Table { let x: Table; x }";
+    check(|envelope|::parse_through_check_text(direct, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted);
+    let other: @[u8] = "data Place [copy] requires (self in Place::Field) || false { case Parameter(index: u64); case Field; } machine fresh() -> Place { let x: Place; x }";
+    check(!(|envelope|::parse_through_check_text(other, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let extra: @[u8] = "data Place [copy] requires self in Place::Parameter, self in Place::Field { case Parameter(index: u64); case Field; } machine fresh() -> Place { let x: Place; x }";
+    check(!(|envelope|::parse_through_check_text(extra, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let residual: @[u8] = "data Place [copy] requires (self in Place::Parameter) && false { case Parameter(index: u64); case Field; } machine fresh() -> Place { let x: Place; x }";
+    check(!(|envelope|::parse_through_check_text(residual, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_default_bounds_and_restoration_agree()
     satisfies LowerSourceBatchTests::run
     crashes? Trap

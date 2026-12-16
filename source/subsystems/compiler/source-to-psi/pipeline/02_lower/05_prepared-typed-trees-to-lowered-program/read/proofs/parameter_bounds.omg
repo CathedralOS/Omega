@@ -370,6 +370,11 @@ machine collect(
                             pending[b - 1] = true;
                             true
                         },
+                        expression.operator in |exprs|::BinaryOperator::Or ->
+                            match target {
+                                Target::Record { symbol, subject } -> |data_bounds|::retain_case(tables, resolved, typed, a - 1, symbol, subject, program),
+                                _ -> false
+                            },
                         _ -> {
                             let lhs: u64 = a - 1;
                             let rhs: u64 = b - 1;
@@ -388,6 +393,11 @@ machine collect(
                         }
                     }
                 },
+                |exprs|::ExpressionNode::Membership { .. } ->
+                    match target {
+                        Target::Record { symbol, subject } -> |data_bounds|::retain_case(tables, resolved, typed, id - 1, symbol, subject, program),
+                        _ -> false
+                    },
                 _ -> false
             }
         }
