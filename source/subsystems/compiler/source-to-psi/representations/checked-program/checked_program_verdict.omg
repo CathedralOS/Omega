@@ -77,6 +77,14 @@ public machine unsigned_interval(
     }
 }
 
+// One-based lowered machine IDs at a rank-compared direct call. Only an
+// edge in a proved recursive component receives a nonzero component ID.
+public data ProgressCall [copy] {
+    caller: u8;
+    callee: u8;
+    component: u16;
+}
+
 // At this instruction the dominating edges establish lower <= upper.
 // Both IDs name the operands at the use, including stable local reloads.
 // Zero IDs denote no relation.
@@ -125,6 +133,7 @@ public data CheckedProgramVerdict {
     payload_case: [u32; MAX_CHECKED_VALUES];
     // The exact domain proved at this literal qualification, zero otherwise.
     literal_domain: [u32; MAX_CHECKED_VALUES];
+    progress_calls: [ProgressCall; MAX_CHECKED_VALUES];
     refusal: CheckRefusal;
 }
 
@@ -185,6 +194,7 @@ public machine init_checked_verdict(
     verdict.moved_into_local = zero_value::<[u32; MAX_CHECKED_VALUES]>();
     verdict.payload_case = zero_value::<[u32; MAX_CHECKED_VALUES]>();
     verdict.literal_domain = zero_value::<[u32; MAX_CHECKED_VALUES]>();
+    verdict.progress_calls = zero_value::<[ProgressCall; MAX_CHECKED_VALUES]>();
     verdict.refusal = CheckRefusal {
         kind: CHECK_REFUSAL_NONE,
         machine_index: 0u32,

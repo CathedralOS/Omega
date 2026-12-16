@@ -92,6 +92,70 @@ public machine preserves_entry_and_local_call_graph()
     check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
 }
 
+public machine recursive_site_follows_the_ordinary_call()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    prepare(
+        @mutable storage,
+        "machine step() {} machine fill(remaining: u64) terminates by remaining { step(); transition remaining > 0 { true -> fill(remaining - 1), false -> {} } }"
+    );
+    let symbol: u32 = storage.source.lowered.machines[1].sym_id;
+    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    // One component, zero conditions, member 3 and call 3[1] -> 3.
+    let expected: [u8; 8] = [1, 0, 1, 3, 1, 3, 1, 3];
+    |verify|::verify_progress(@mutable storage.application.publication, @mutable storage.bytes[..], @expected[..]);
+
+    // Reusing local component IDs must still yield distinct components.
+    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    check(storage.application.publication.input.recursion.component_count == 2 && storage.application.publication.input.recursion.call_count == 2);
+    // A stale callee cannot certify another body.
+    change_target(@mutable storage, 0);
+    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
+    check(storage.application.publication.input.recursion.component_count == 0 && storage.application.publication.input.machine_count == 0);
+
+    machine change_target(
+        storage: @mutable Storage,
+        slot: u64
+    )
+        requires slot <= storage.source.verdict.progress_calls.length
+        terminates by storage.source.verdict.progress_calls.length - slot
+        crashes? Trap
+    {
+        transition {
+            slot == storage.source.verdict.progress_calls.length -> {
+                crash Trap;
+            },
+            storage.source.verdict.progress_calls[slot].component != 0 -> {
+                storage.source.verdict.progress_calls[slot].callee = 1;
+            },
+            _ -> change_target(storage, slot + 1)
+        }
+    }
+}
+
+public machine preserves_mutual_progress_and_clears_opt_out()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    prepare(
+        @mutable storage,
+        "machine first(count: u64) -> u64 terminates by count { second(count) } machine second(count: u64) -> u64 terminates by count { transition count > 0 { true -> first(count - 1), false -> 0 } }"
+    );
+    let symbol: u32 = storage.source.lowered.machines[1].sym_id;
+    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    // The preserving and decreasing edges belong to one component.
+    let expected: [u8; 12] = [1, 0, 2, 2, 3, 2, 2, 0, 3, 3, 0, 2];
+    |verify|::verify_progress(@mutable storage.application.publication, @mutable storage.bytes[..], @expected[..]);
+    prepare(@mutable storage, "machine first() terminates? { second(); } machine second() terminates? { first(); }");
+    let second: u32 = storage.source.lowered.machines[1].sym_id;
+    check(append(@mutable storage, 2, second) in |stage|::RetainedCallable::Appended);
+    let empty: [u8; 2] = [0, 0];
+    |verify|::verify_progress(@mutable storage.application.publication, @mutable storage.bytes[..], @empty[..]);
+}
+
 public machine preserves_structural_call_target()
     satisfies RetainedProgramTests::run
     crashes? Trap

@@ -13,6 +13,7 @@ use {wire}/codec_bytes.omg;
 use integer_evidence.omg as evidence;
 use {psi_artifact_wire}/verification/operation_evidence.omg as proofs;
 use publication/program_interfaces.omg as interfaces;
+use publication/recursive_calls.omg;
 use publication/entry_signatures.omg;
 use {psi_wire_service_schema_wire}/service_schema_wire.omg as entry_wire;
 use publication/calling_policy_requests.omg as policies;
@@ -588,6 +589,7 @@ public machine push_contract_ensure(
 }
 
 public data CanonicalPublishInput {
+    recursion: |recursive_calls|::Scope;
     guarantees: [|bounds|::UnsignedBound; CANONICAL_MAX_MACHINES];
     interfaces: |interfaces|::ProgramInterfaces;
     blocks: |scalar|::ScalarBlocks;
@@ -1880,6 +1882,7 @@ public machine reset_publish_input(
     input: @mutable CanonicalPublishInput
 ) {
     input.entry = |prefix|::CallableEntry::None;
+    |recursive_calls|::reset(@mutable input.recursion);
     |policies|::clear(@mutable input.interfaces.calling);
     input.interfaces.schema_count = 0;
     input.interfaces.entry_count = 0;
@@ -2531,6 +2534,22 @@ machine direct_call_callee(
             }
         },
         _ -> 0u64
+    }
+}
+
+// Tie the checked edge to the just-emitted direct call. Structural and
+// scalar calls share the exact target selection used by the summary.
+public machine record_progress(
+    input: @mutable CanonicalPublishInput,
+    component: u64,
+    caller: u64,
+    ordinal: u64,
+    callee: u64
+) -> bool {
+    let end: u64 = input.op_count;
+    transition end == 0 || end > input.ops.length || direct_call_callee(input, input.ops[end - 1]) != callee {
+        true -> false,
+        false -> |recursive_calls|::record(@mutable input.recursion, component, caller, ordinal, callee)
     }
 }
 
@@ -10996,7 +11015,7 @@ machine encode_semantic_module(
             _ -> w7
         };
         let w8a: |codec_bytes|::WriteResult = match w8.ok {
-            true -> write_zero_u32s(@mutable scratch.semantic_bytes[..], w8.next_pos, 2u64),
+            true -> |recursive_calls|::write(@input.recursion, @mutable scratch.semantic_bytes[..], w8.next_pos, input.machine_count),
             _ -> w8
         };
         let w8b: |codec_bytes|::WriteResult = match w8a.ok {
