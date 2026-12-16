@@ -2187,6 +2187,21 @@ public machine test_applied_case_payload_uses_the_owner_arguments()
     require_ok(|envelope|::parse_resolve_and_type_text(nested, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
 }
 
+public machine test_applied_arguments_keep_their_static_types()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    let open: @[u8] = "data Item<T> { value: T; } machine take<T>(x: Item<T>) {} machine f(x: Item<u8>) { take(x); }";
+    let nested: @[u8] = "data Item<T> { value: T; } machine f(x: Item<Item<u8>>) -> Item<Item<u16>> { x }";
+    let local: @[u8] = "data Pair<A, B> { a: A; b: B; } machine f<T>(x: Pair<T, u8>) { let y: Pair<T, u16> = x; }";
+    let argument: @[u8] = "data Item<T> { value: T; } machine take(x: Item<u8>) {} machine f(x: Item<u16>) { take(x); }";
+    require_ok(|envelope|::parse_resolve_and_type_text(open, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    require_ok(|envelope|::parse_resolve_and_type_text(nested, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    require_ok(|envelope|::parse_resolve_and_type_text(local, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    require_ok(|envelope|::parse_resolve_and_type_text(argument, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+}
+
 public machine test_applied_record_arguments_reach_fields_and_members()
     satisfies ResolvePipelineTests::run
     crashes? Trap
