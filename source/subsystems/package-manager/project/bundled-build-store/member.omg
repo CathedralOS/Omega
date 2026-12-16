@@ -23,6 +23,14 @@ public data Limits [copy] {
     depth: u64;
 }
 
+// AcquiredBuildSource::entry_path. Keep both path and body from the
+// member itself. Acquisition can succeed without an executable entry.
+public data EntryPath [copy] {
+    case Missing;
+    case Build(file: Entry);
+    case Main(file: Entry);
+}
+
 // Member paths are spans in the original pool with the directory removed.
 // Scratch rows are consumable only on Acquired and only below count.
 public data Result [copy] {
@@ -31,7 +39,7 @@ public data Result [copy] {
     case MissingPackage;
     case MissingDirectory;
     case Capacity;
-    case Acquired(directory: u64, count: u64, byte_count: u64, content: [u8; 32]);
+    case Acquired(directory: u64, count: u64, byte_count: u64, content: [u8; 32], entry: EntryPath);
 }
 
 machine equal(
@@ -204,8 +212,9 @@ machine finish(
     used: u64
 ) -> Result {
     mutable member: |tree|::TreeIdentity;
+    mutable entry: EntryPath = EntryPath::Missing;
     |tree|::begin(@mutable member, entries.length);
-    transition feed(bytes, entries, @mutable member, 0) {
+    transition feed(bytes, entries, @mutable member, @mutable entry, 0) {
         false -> Result::InvalidLibrary,
         true -> {
             let identity: [u8; 32] = |tree|::finish(@member);
@@ -218,7 +227,8 @@ machine finish(
                 directory: root,
                 count: entries.length,
                 byte_count: used,
-                content: |digest|::dde_finish(@encoder)
+                content: |digest|::dde_finish(@encoder),
+                entry: entry
             }
         }
     }
@@ -227,6 +237,7 @@ machine finish(
         bytes: @[u8],
         entries: @[Entry],
         state: @mutable |tree|::TreeIdentity,
+        selected: @mutable EntryPath,
         index: u64
     ) -> bool
         requires index <= entries.length
@@ -235,7 +246,21 @@ machine finish(
         transition {
             index == entries.length -> true,
             !observe(entries[index], bytes, state) -> false,
-            _ -> feed(bytes, entries, state, index + 1)
+            _ -> {
+                let row: Entry = entries[index];
+                // Only member-relative root files can become the entry.
+                let path: |views|::FieldSpan = |views|::FieldSpan { offset: row.start, length: row.end -| row.start };
+                match {
+                    !row.directory && |views|::view_bytes_equal(bytes, path, "build.omg") -> {
+                        $selected = EntryPath::Build { file: row };
+                    },
+                    !row.directory && |views|::view_bytes_equal(bytes, path, "main.omg") && !($selected in EntryPath::Build) -> {
+                        $selected = EntryPath::Main { file: row };
+                    },
+                    _ -> {}
+                };
+                feed(bytes, entries, state, selected, index + 1)
+            }
         }
     }
 }
