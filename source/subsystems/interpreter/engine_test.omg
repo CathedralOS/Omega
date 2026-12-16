@@ -2283,12 +2283,11 @@ public machine test_view_path_segment_tags(
     require_ok(!|st|::cell_get(@bufs.vm, 1u64, other).found);
 }
 
-machine write_scalar_types(
+machine write_scalar_pair(
     bufs: @mutable EngineTestBufs,
     writer: @mutable |wire|::WireWriter,
     source: |places|::ScalarTypeWire,
-    target: |places|::ScalarTypeWire,
-    length: u64
+    target: |places|::ScalarTypeWire
 ) {
     bufs.tables.structural_types[0u64].header.type_id = 34u64;
     bufs.tables.structural_types[0u64].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
@@ -2298,6 +2297,16 @@ machine write_scalar_types(
     bufs.tables.structural_types[1u64].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
     bufs.tables.structural_types[1u64].header.shape.offset = writer.offset;
     _ = |places|::encode_scalar_type_wire(writer, @mutable bufs.semantic[..], target);
+}
+
+machine write_scalar_types(
+    bufs: @mutable EngineTestBufs,
+    writer: @mutable |wire|::WireWriter,
+    source: |places|::ScalarTypeWire,
+    target: |places|::ScalarTypeWire,
+    length: u64
+) {
+    write_scalar_pair(bufs, writer, source, target);
     bufs.tables.structural_types[2u64].header.type_id = 31u64;
     bufs.tables.structural_types[2u64].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
     bufs.tables.structural_types[2u64].header.shape.offset = writer.offset;
@@ -2305,6 +2314,83 @@ machine write_scalar_types(
     _ = |wire|::write_id(writer, @mutable bufs.semantic[..], 34u64);
     _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
     _ = |wire|::write_u64(writer, @mutable bufs.semantic[..], length);
+}
+
+machine run_stored_reference(
+    bufs: @mutable EngineTestBufs,
+    stored: |places|::ScalarTypeWire,
+    target: |places|::ScalarTypeWire,
+    result: |places|::ScalarTypeWire,
+    offset: u64,
+    segment: u8
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    write_scalar_pair(bufs, @mutable writer, scalar_i64_type(), target);
+    bufs.tables.structural_types[2].header.type_id = 36;
+    bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_REFERENCE;
+    bufs.tables.structural_types[2].header.shape.offset = writer.offset;
+    bufs.tables.structural_types[2].target_type = 35;
+    bufs.tables.structural_types[2].target_access = |tags|::ACCESS_SHARED_BORROW;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 35);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW);
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 6);
+    let ones: u64 = 18446744073709551615u64;
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 1, 1, scalar_i64_type(), ones, ones);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 2, 2, scalar_u64_type(), offset, 0);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 3, 1, 34);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 117);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable bufs.semantic[..], false, 0);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_structural_result(@mutable writer, @mutable bufs.semantic[..], 4, 2, 36, |tags|::MULTIPLICITY_AFFINE);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 111);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], stored);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 5, 3, result);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 89);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: segment, field_index: 1,.. });
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 6, 4, scalar_i64_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 62);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 9);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    run_module_with_types(bufs, writer.offset, 0, 0, 3)
+}
+
+public machine test_stored_scalar_reference_preserves_the_original_signed_cell(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    let signed: |places|::ScalarTypeWire = scalar_i64_type();
+    let unsigned: |places|::ScalarTypeWire = scalar_u64_type();
+    let referent: u8 = |places|::SEG_REFERENT;
+    require_ok(is_complete_unit(run_stored_reference(bufs, signed, unsigned, unsigned, 0, referent)));
+    let bits: |vals|::ScalarVal = bufs.vm.scalar_vals[2];
+    let original: |vals|::ScalarVal = bufs.vm.scalar_vals[3];
+    require_ok(bits.sign == |places|::INT_WIRE_UNSIGNED && bits.lo == 18446744073709551615u64 && bits.hi == 0);
+    require_ok(original.sign == |places|::INT_WIRE_SIGNED && original.lo == bits.lo && original.hi == bits.lo);
+    require_ok(is_complete_unit(run_stored_reference(bufs, signed, scalar_f64_type(), scalar_f64_type(), 0, referent)));
+    require_ok(bufs.vm.scalar_vals[2].tag == |vals|::VAL_FLOAT64 && bufs.vm.scalar_vals[2].lo == bits.lo);
+    require_ok(is_malformed(run_stored_reference(bufs, unsigned, unsigned, unsigned, 0, referent)));
+    require_ok(is_malformed(run_stored_reference(bufs, signed, scalar_u32_type(), scalar_u32_type(), 0, referent)));
+    require_ok(is_malformed(run_stored_reference(bufs, signed, unsigned, signed, 0, referent)));
+    require_ok(is_malformed(run_stored_reference(bufs, signed, unsigned, unsigned, 0, |places|::SEG_FIELD)));
+    require_ok(run_stored_reference(bufs, signed, unsigned, unsigned, 1, referent) in |eng|::RunEvent::Unavailable);
 }
 
 machine write_word_suffix(
