@@ -36,7 +36,7 @@ machine append_vex_sequence(
     }
 }
 
-// Mirrors `width_changes::saturating_f32x4_to_i32x4_insns(dst_xmm)` (11 VEX instructions).
+// Mirrors `width_changes::saturating_f32x4_to_i32x4_insns(dst_xmm)` (6 VEX instructions, #19154).
 public machine encode_saturating_f32x4_to_i32x4(
     destination_xmm: u8,
     output: @mutable [u8]
@@ -46,31 +46,21 @@ public machine encode_saturating_f32x4_to_i32x4(
     transition destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
-            let specs: [|ps|::VexSpec; 11] = [
+            let specs: [|ps|::VexSpec; 6] = [
                 // 0: vcvttps2dq xmm1, xmm0
                 |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_F3, false, 91u8, 1u8, 0u8, 0u8),
                 // 1: vcmpps xmm2, xmm0, xmm0, 0 (EQ_OQ: non-NaN mask)
                 |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 194u8, 2u8, 0u8, 0u8, 0u8),
                 // 2: vpand xmm1, xmm1, xmm2
                 |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 1u8, 1u8, 2u8),
-                // 3: vpcmpeqd xmm2, xmm2, xmm2 (all ones)
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 118u8, 2u8, 2u8, 2u8),
-                // 4: vpsrld xmm3, xmm2, 30
-                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 2u8, 3u8, 2u8, 30u8),
-                // 5: vpslld xmm3, xmm3, 28
-                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 6u8, 3u8, 3u8, 28u8),
-                // 6: vpsrld xmm2, xmm2, 25
-                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 2u8, 2u8, 2u8, 25u8),
-                // 7: vpslld xmm2, xmm2, 24
-                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 6u8, 2u8, 2u8, 24u8),
-                // 8: vpsubd xmm2, xmm2, xmm3 (0x4f00_0000 = 2^31 as f32)
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 250u8, 2u8, 2u8, 3u8),
-                // 9: vcmpps xmm2, xmm2, xmm0, 2 (LE_OS: >= 2^31 mask)
-                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 194u8, 2u8, 2u8, 0u8, 2u8),
-                // 10: vpxor dst, xmm1, xmm2
+                // 3: vpandn xmm2, xmm0, xmm1 (positive overflow: nonnegative input, negative INT_MIN result)
+                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 2u8, 0u8, 1u8),
+                // 4: vpsrad xmm2, xmm2, 31 (broadcast positive-overflow sign bit to all 32 bits)
+                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 114u8, 4u8, 2u8, 2u8, 31u8),
+                // 5: vpxor dst, xmm1, xmm2 (flip INT_MIN -> INT_MAX on positive overflow only)
                 |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 239u8, destination_xmm, 1u8, 2u8)
             ];
-            append_vex_sequence(output, 0u64, @specs[..], 0u64, 11u64)
+            append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
         }
     }
 }
