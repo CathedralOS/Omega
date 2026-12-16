@@ -246,3 +246,13 @@ public machine publishes_nested_field_store_application()
     check(|frontend|::parse_through_check_text(nested_store_src, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
     check(|frontend|::publish_checked_application("main", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
 }
+
+public machine publishes_bounded_multi_field_record_and_zero_field_marker()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    let bounded_src: @[u8] = "data Known {} data Cell [copy] { value: i32; } data Counter [copy] requires self.cell.value <= 60 && self.peer <= 60 { cell: Cell; peer: i32; } machine produce(v: i32) -> Counter requires v <= 60 { mutable c: Counter = Counter { cell: Cell { value: 0 }, peer: 13 }; c.cell.value = 61; c.cell.value = v; c } machine main() crashes? Trap { let c: Counter = produce(40); transition c.cell.value == 40 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+    check(|frontend|::parse_through_check_text(bounded_src, @mutable storage.source) in |frontend|::ParseThroughCheckResult::Complete);
+    check(|frontend|::publish_checked_application("main", 3, @storage.source, @mutable storage.application, @mutable storage.bytes[..]).ok);
+}

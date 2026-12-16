@@ -617,13 +617,22 @@ machine direct_case_storage(
     let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DATA);
     match item {
         |records|::DataItem::Definition { definition } -> {
-            let layout: bool = match |lpir|::record_for(program, owner) {
+            let no_generics: bool = definition.generics.type_parameters.count == 0u32 && definition.generics.lifetime_parameters.count == 0u32;
+            match |lpir|::record_for(program, owner) {
                 |lpir|::SourceRecord::Cases { first, count } ->
-                    count == definition.members.count && (first as u64) + (count as u64) <= program.case_count && program.case_count <= program.cases.length,
+                    no_generics && count == definition.members.count && (first as u64) + (count as u64) <= program.case_count && program.case_count <= program.cases.length
+                        && definition.requires_facts.count > 0u32 && program.field_bound_count <= program.field_bounds.length && has_case_field_bounds(
+                        program,
+                        owner,
+                        0u64,
+                        false
+                    ),
+                |lpir|::SourceRecord::Fields { first, count } ->
+                    no_generics && count == definition.members.count && (first as u64) + (count as u64) <= program.field_count && program.field_count <= program.fields.length
+                        && ((count == 0u32 && definition.requires_facts.count == 0u32) || (definition.requires_facts.count > 0u32 && program.field_bound_count <= program.field_bounds.length
+                        && has_case_field_bounds(program, owner, 0u64, false))),
                 _ -> false
-            };
-            layout && definition.generics.type_parameters.count == 0u32 && definition.generics.lifetime_parameters.count == 0u32 && definition.requires_facts.count > 0u32
-                && program.field_bound_count <= program.field_bounds.length && has_case_field_bounds(program, owner, 0u64, false)
+            }
         },
         _ -> false
     }
@@ -918,6 +927,22 @@ machine direct_field(
     }
 }
 
+machine writable_scalar_deref(
+    workspace: @Stage06Workspace,
+    operand: u64,
+    type_id: u32
+) -> bool {
+    transition operand > 0u64 && operand <= workspace.typed.expr_types.length {
+        false -> false,
+        true -> {
+            let ref_ty: u32 = workspace.typed.expr_types[operand - 1u64];
+            let access: u32 = |tside|::type_data_b(@workspace.typed.pool, ref_ty);
+            |tside|::type_kind(@workspace.typed.pool, ref_ty) == |tside|::TY_KIND_REFERENCE && (access == |tside|::REF_ACCESS_MUTABLE || access == (|semantics|::REF_WRITE_ONLY as u32))
+                && |tside|::type_data_a(@workspace.typed.pool, ref_ty) == type_id && (scalar_value(type_id) || float_scalar(@workspace.typed, type_id))
+        }
+    }
+}
+
 // Stage 06 checks initialization, write permission and loans. Stage 07
 // remaps scalar stores and replaces a record at its existing destination.
 machine supported_local_store(
@@ -948,6 +973,12 @@ machine supported_local_store(
                         type_id
                     )
                 },
+                |values|::ExpressionNode::Unary { expression } ->
+                    expression.operator in |values|::UnaryOperator::Dereference && writable_scalar_deref(
+                        workspace,
+                        expression.operand.arena_index as u64,
+                        type_id
+                    ),
                 _ -> false
             }
         }
