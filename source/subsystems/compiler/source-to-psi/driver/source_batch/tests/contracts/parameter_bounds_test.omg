@@ -295,6 +295,14 @@ public machine test_discharge_direct_parameter_identities()
     mutable workspace: |pipeline|::Stage06Workspace;
     identity_case("machine f(z: u64, x: u64, y: u64) requires x == y { } machine g() { f(9u64, 3u64, 3u64); }", 1, false, true, @mutable workspace);
     identity_case("machine f(x: u64, y: u64) requires x == y { } machine g() { f(3u64, 4u64); }", 1, false, false, @mutable workspace);
+    // Loading one argument twice does not require a singleton interval.
+    identity_case(
+        "machine f(x: u64, y: u64) requires x == y { } machine g(a: u64, b: u64) requires a < 4u64 requires b < 4u64 { f(a, a); }",
+        1,
+        false,
+        true,
+        @mutable workspace
+    );
     identity_case(
         "machine f(x: u64, y: u64) requires x == y { } machine g(a: u64, b: u64) requires a < 4u64 requires b < 4u64 { f(a, b); }",
         1,
