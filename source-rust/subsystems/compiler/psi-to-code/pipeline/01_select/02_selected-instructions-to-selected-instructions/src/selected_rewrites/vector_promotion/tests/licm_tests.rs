@@ -3507,3 +3507,561 @@ fn licm_refuses_hoisting_shared_borrow_across_unrostered_external_write() {
         "PackedLoad128 must stay inside the loop body across an unrostered external write"
     );
 }
+
+#[test]
+fn def_accounting_guards_entry_and_edge_parameters_across_passes() {
+    use selected_instructions::{
+        SelectedBlocks, SelectedCaseDispatchSource, SelectedCasePayloadBinding,
+        SelectedCasePayloadTransport, SelectedStructuralCaseEdge, SelectedSuccessor,
+        SelectedSuccessorRole, SelectedValueBinding,
+    };
+    use semantic_vocabulary::{
+        ClosedScalarType, IntegerValue, PlaceId, StructuralCaseId, StructuralFieldId,
+    };
+    use target_vocabulary::{LegalizedStructuralCasePayload, LegalizedValueDefinition};
+
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let mat_key = keys.materialize_i64;
+    let mul_key = keys.multiply_i64;
+    let cmp_key = keys.compare_i64;
+    let cmp0_key = keys.compare_i64_zero;
+    let mat_bool_key = keys.materialize_boolean;
+    let sel_key = keys.select_i64.unwrap();
+    let jump_key = keys.jump;
+    let br_key = keys.conditional_branch;
+    let ret_key = keys.return_unit;
+
+    let mat_row = env.constraint(mat_key).unwrap();
+    let mul_row = env.constraint(mul_key).unwrap();
+    let cmp_row = env.constraint(cmp_key).unwrap();
+    let cmp0_row = env.constraint(cmp0_key).unwrap();
+    let mat_bool_row = env.constraint(mat_bool_key).unwrap();
+    let sel_row = env.constraint(sel_key).unwrap();
+    let br_row = env.constraint(br_key).unwrap();
+    let gpr_class = mat_row.operands[0].class;
+    let vec_class = env
+        .constraint(keys.packed_load_128.unwrap())
+        .unwrap()
+        .operands[1]
+        .class;
+    let fixed_gpr = env.physical().model().class(gpr_class).unwrap().views[0];
+
+    let mk_vreg = |id: u32,
+                   origin: VirtualRegisterOrigin,
+                   entry_fixed_view: Option<register_model::RegisterViewId>| {
+        VirtualRegister {
+            id: VirtualRegisterId(id),
+            class: gpr_class,
+            scalar_type: i64_ty(),
+            origin,
+            definition_site: None,
+            entry_fixed_view,
+        }
+    };
+    let mk_inst = |id: u32,
+                   kind: SelectedInstructionKind,
+                   key: register_model::RegisterConstraintKey,
+                   row: &RegisterInstructionConstraint,
+                   ops: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint: key,
+        operands: ops
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| op_from(row, i, v))
+            .collect(),
+        implicit_uses: row.implicit_uses.clone(),
+        implicit_defs: row.implicit_defs.clone(),
+        clobbers: row.clobbers.clone(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+    let mk_jump = |id: u32,
+                   target: u32,
+                   src_blk: u64,
+                   edge: u64,
+                   bindings: Vec<SelectedValueBinding>,
+                   structural_case: Option<SelectedStructuralCaseEdge>| {
+        SelectedTerminator::Jump {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind: SelectedInstructionKind::Jump,
+                constraint: jump_key,
+                operands: vec![],
+                implicit_uses: vec![],
+                implicit_defs: vec![],
+                clobbers: vec![],
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            successor: SelectedSuccessor {
+                block: SelectedBlockId(target),
+                role: SelectedSuccessorRole::Semantic,
+                source_target: BlockId::new(src_blk).unwrap(),
+                psi_edge: Some(EdgeId::new(edge).unwrap()),
+                structural_case,
+                bindings,
+                structural_bindings: vec![],
+                work: vec![],
+            },
+        }
+    };
+    let mk_ret = |id: u32, edge: u64| SelectedTerminator::Return {
+        instruction: SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind: SelectedInstructionKind::ReturnUnit,
+            constraint: ret_key,
+            operands: vec![],
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        psi_return_edge: EdgeId::new(edge).unwrap(),
+    };
+    let mk_case_edge = |ptr: VirtualRegisterId, transport: SelectedCasePayloadTransport| {
+        SelectedStructuralCaseEdge {
+            source: SelectedCaseDispatchSource::Borrowed {
+                place: PlaceId::new(1).unwrap(),
+                pointer: ptr,
+                byte_size: 8,
+            },
+            case: StructuralCaseId::new(1).unwrap(),
+            case_tag: 0,
+            payloads: vec![SelectedCasePayloadBinding {
+                semantic: LegalizedStructuralCasePayload {
+                    field: StructuralFieldId::new(1).unwrap(),
+                    field_byte_offset: 0,
+                    parameter: LegalizedValueDefinition {
+                        value: ValueId::new(3).unwrap(),
+                        scalar_type: ClosedScalarType::Boolean,
+                        definition_site: ValueDefinitionSite::BlockParameter {
+                            block: BlockId::new(2).unwrap(),
+                            position: 0,
+                        },
+                    },
+                },
+                transport,
+            }],
+            cleanup_actions: vec![],
+        }
+    };
+
+    // 1. `collect_multi_def_vregs`: ActivationOwner, entry_fixed_view, and CaseParameter
+    //    redefined by instructions must be multi-def; a pure multi-predecessor BlockParameter
+    //    must remain single-def.
+    {
+        let v_act = VirtualRegisterId(0);
+        let v_fixed = VirtualRegisterId(1);
+        let v_case_dst = VirtualRegisterId(2);
+        let v_loop_phi = VirtualRegisterId(3);
+        let v_arg = VirtualRegisterId(4);
+        let vregs = vec![
+            mk_vreg(0, VirtualRegisterOrigin::ActivationOwner, None),
+            mk_vreg(
+                1,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(11),
+                    operand: 0,
+                },
+                Some(fixed_gpr),
+            ),
+            mk_vreg(
+                2,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(12),
+                    operand: 0,
+                },
+                None,
+            ),
+            mk_vreg(
+                3,
+                VirtualRegisterOrigin::BlockParameter {
+                    block: SelectedBlockId(1),
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 0,
+                },
+                None,
+            ),
+            mk_vreg(
+                4,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                None,
+            ),
+        ];
+        let phi_binding = SelectedValueBinding {
+            semantic: operation_operands::values::ValueBinding {
+                parameter: ValueId::new(2).unwrap(),
+                argument: ValueId::new(1).unwrap(),
+                scalar_type: i64_ty(),
+            },
+            transport: SelectedValueTransport::Registers {
+                argument: v_arg,
+                parameter: v_loop_phi,
+            },
+        };
+        let case_edge = mk_case_edge(
+            v_arg,
+            SelectedCasePayloadTransport::Registers {
+                argument: v_arg,
+                parameter: v_case_dst,
+            },
+        );
+        let mut func = base_function(vec![], vregs, vec![], SelectedInstructionId(99), ret_key);
+        func.blocks = SelectedBlocks::from(vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    mk_inst(
+                        10,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(1),
+                        },
+                        mat_key,
+                        mat_row,
+                        &[v_act],
+                    ),
+                    mk_inst(
+                        11,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(2),
+                        },
+                        mat_key,
+                        mat_row,
+                        &[v_fixed],
+                    ),
+                    mk_inst(
+                        12,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(3),
+                        },
+                        mat_key,
+                        mat_row,
+                        &[v_case_dst],
+                    ),
+                ],
+                terminator: mk_jump(1, 1, 2, 1, vec![phi_binding.clone()], Some(case_edge)),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![],
+                terminator: mk_jump(2, 1, 2, 2, vec![phi_binding], None),
+            },
+        ]);
+        let multi = super::slot_analysis::collect_multi_def_vregs(&func);
+        assert!(
+            multi.contains(&v_act),
+            "redefined ActivationOwner must be multi-def"
+        );
+        assert!(
+            multi.contains(&v_fixed),
+            "redefined entry_fixed_view must be multi-def"
+        );
+        assert!(
+            multi.contains(&v_case_dst),
+            "redefined CaseParameter must be multi-def"
+        );
+        assert!(
+            !multi.contains(&v_loop_phi),
+            "pure multi-predecessor BlockParameter must stay single-def"
+        );
+    }
+
+    // 2. `strength_reduce_constant_multiplies`: a constant MaterializeI64 into a pure vreg
+    //    is strength-reduced, while one into a CaseParameter vreg must not be reduced.
+    for is_case_param in [false, true] {
+        let v_x = VirtualRegisterId(0);
+        let v_stride = VirtualRegisterId(1);
+        let v_dst = VirtualRegisterId(2);
+        let vregs = vec![
+            mk_vreg(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                None,
+            ),
+            mk_vreg(
+                1,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(10),
+                    operand: 0,
+                },
+                None,
+            ),
+            mk_vreg(
+                2,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(11),
+                    operand: 2,
+                },
+                None,
+            ),
+        ];
+        let case_edge = is_case_param.then(|| {
+            mk_case_edge(
+                v_x,
+                SelectedCasePayloadTransport::Registers {
+                    argument: v_x,
+                    parameter: v_stride,
+                },
+            )
+        });
+        let mut func = base_function(vec![], vregs, vec![], SelectedInstructionId(99), ret_key);
+        func.blocks = SelectedBlocks::from(vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![mk_inst(
+                    10,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(3),
+                    },
+                    mat_key,
+                    mat_row,
+                    &[v_stride],
+                )],
+                terminator: mk_jump(1, 1, 2, 1, vec![], case_edge),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![mk_inst(
+                    11,
+                    SelectedInstructionKind::WrappingMultiplyI64,
+                    mul_key,
+                    mul_row,
+                    &[v_x, v_stride, v_dst],
+                )],
+                terminator: mk_ret(2, 2),
+            },
+        ]);
+        let changed = super::strength_reduce::strength_reduce_constant_multiplies(
+            &mut func, &env, &keys, gpr_class,
+        );
+        if is_case_param {
+            assert!(
+                !changed,
+                "CaseParameter redefined by MaterializeI64 must not be strength-reduced as constant"
+            );
+        } else {
+            assert!(
+                changed,
+                "single-def MaterializeI64(3) multiply must be strength-reduced"
+            );
+        }
+    }
+
+    // 3. `licm::hoist_loop_invariants`: MaterializeI64 into a pure vreg hoists to the preheader,
+    //    while one writing an ActivationOwner vreg must stay inside the loop.
+    for is_activation_owner in [false, true] {
+        let v_inv = VirtualRegisterId(0);
+        let origin = if is_activation_owner {
+            VirtualRegisterOrigin::ActivationOwner
+        } else {
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(10),
+                operand: 0,
+            }
+        };
+        let vregs = vec![mk_vreg(0, origin, None)];
+        let mut func = base_function(vec![], vregs, vec![], SelectedInstructionId(99), ret_key);
+        func.blocks = SelectedBlocks::from(vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![],
+                terminator: mk_jump(1, 1, 2, 1, vec![], None),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![],
+                terminator: SelectedTerminator::ConditionalBranch {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                        constraint: br_key,
+                        operands: vec![],
+                        implicit_uses: br_row.implicit_uses.clone(),
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    when_nonzero: SelectedSuccessor {
+                        block: SelectedBlockId(2),
+                        role: SelectedSuccessorRole::Semantic,
+                        source_target: BlockId::new(3).unwrap(),
+                        psi_edge: Some(EdgeId::new(2).unwrap()),
+                        structural_case: None,
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        work: vec![],
+                    },
+                    when_zero: SelectedSuccessor {
+                        block: SelectedBlockId(3),
+                        role: SelectedSuccessorRole::Semantic,
+                        source_target: BlockId::new(4).unwrap(),
+                        psi_edge: Some(EdgeId::new(3).unwrap()),
+                        structural_case: None,
+                        bindings: vec![],
+                        structural_bindings: vec![],
+                        work: vec![],
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(2),
+                origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                instructions: vec![mk_inst(
+                    10,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(42),
+                    },
+                    mat_key,
+                    mat_row,
+                    &[v_inv],
+                )],
+                terminator: mk_jump(3, 1, 2, 4, vec![], None),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(3),
+                origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                instructions: vec![],
+                terminator: mk_ret(4, 5),
+            },
+        ]);
+        let hoisted =
+            super::licm::hoist_loop_invariants(&mut func, &env, vec_class, |_| 0, |_| false);
+        if is_activation_owner {
+            assert!(
+                !hoisted,
+                "LICM must not hoist an instruction writing an ActivationOwner vreg"
+            );
+        } else {
+            assert!(
+                hoisted,
+                "LICM must hoist a pure loop-invariant MaterializeI64 to the preheader"
+            );
+        }
+    }
+
+    // 4. `flag_reuse`: a boolean also defined by an `Unmaterialized` case payload parameter
+    //    must be treated as multi-def so dead-code cleanup does not delete `MaterializeBooleanEqual`.
+    for is_case_param in [false, true] {
+        let v_a = VirtualRegisterId(0);
+        let v_b = VirtualRegisterId(1);
+        let v_bool = VirtualRegisterId(2);
+        let v_sel = VirtualRegisterId(3);
+        let vregs = vec![
+            mk_vreg(
+                0,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(1).unwrap(),
+                    parameter_index: 0,
+                },
+                None,
+            ),
+            mk_vreg(
+                1,
+                VirtualRegisterOrigin::EntryParameter {
+                    source_value: ValueId::new(2).unwrap(),
+                    parameter_index: 1,
+                },
+                None,
+            ),
+            mk_vreg(
+                2,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(11),
+                    operand: 0,
+                },
+                None,
+            ),
+            mk_vreg(
+                3,
+                VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(13),
+                    operand: 2,
+                },
+                None,
+            ),
+        ];
+        let case_edge = is_case_param.then(|| {
+            mk_case_edge(
+                v_a,
+                SelectedCasePayloadTransport::Unmaterialized { parameter: v_bool },
+            )
+        });
+        let mut func = base_function(vec![], vregs, vec![], SelectedInstructionId(99), ret_key);
+        func.blocks = SelectedBlocks::from(vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    mk_inst(
+                        10,
+                        SelectedInstructionKind::CompareI64,
+                        cmp_key,
+                        cmp_row,
+                        &[v_a, v_b],
+                    ),
+                    mk_inst(
+                        11,
+                        SelectedInstructionKind::MaterializeBooleanEqual,
+                        mat_bool_key,
+                        mat_bool_row,
+                        &[v_bool],
+                    ),
+                    mk_inst(
+                        12,
+                        SelectedInstructionKind::CompareI64Zero,
+                        cmp0_key,
+                        cmp0_row,
+                        &[v_bool],
+                    ),
+                    mk_inst(
+                        13,
+                        SelectedInstructionKind::SelectI64 {
+                            condition: selected_instructions::SelectI64Condition::NotEqual,
+                        },
+                        sel_key,
+                        sel_row,
+                        &[v_a, v_b, v_sel],
+                    ),
+                ],
+                terminator: mk_jump(1, 1, 2, 1, vec![], case_edge),
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                instructions: vec![],
+                terminator: mk_ret(2, 2),
+            },
+        ]);
+        super::if_convert::fold_select_flag_reuse(&mut func, &env, &keys);
+        let has_mat_bool = func.blocks[0]
+            .instructions
+            .iter()
+            .any(|i| matches!(i.kind, SelectedInstructionKind::MaterializeBooleanEqual));
+        if is_case_param {
+            assert!(
+                has_mat_bool,
+                "MaterializeBooleanEqual targeting a CaseParameter vreg must not be deleted as dead"
+            );
+        } else {
+            assert!(
+                !has_mat_bool,
+                "MaterializeBooleanEqual with no remaining uses should be eliminated after flag reuse"
+            );
+        }
+    }
+}

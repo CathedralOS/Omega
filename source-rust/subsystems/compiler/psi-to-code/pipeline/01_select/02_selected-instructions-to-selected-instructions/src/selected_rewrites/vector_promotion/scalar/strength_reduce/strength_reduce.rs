@@ -280,17 +280,25 @@ fn collect_single_def_constants(function: &SelectedFunction) -> Vec<Option<u64>>
     let len = max_vreg + 1;
     let mut def_counts = vec![0u8; len];
     for reg in &function.virtual_registers {
-        if matches!(
-            reg.origin,
-            VirtualRegisterOrigin::EntryParameter { .. }
-                | VirtualRegisterOrigin::StructuralParameter { .. }
-                | VirtualRegisterOrigin::BlockParameter { .. }
-        ) {
+        if reg.origin.is_entry_defined()
+            || reg.entry_fixed_view.is_some()
+            || matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
+        {
             let idx = reg.id.0 as usize;
             def_counts[idx] = def_counts[idx].saturating_add(1);
         }
     }
     for block in &function.blocks {
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, register| {
+                if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
+                    let idx = register.0 as usize;
+                    if idx < len {
+                        def_counts[idx] = def_counts[idx].saturating_add(1);
+                    }
+                }
+            });
+        }
         for inst in block
             .instructions
             .iter()

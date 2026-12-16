@@ -1,8 +1,9 @@
 use super::*;
-use selected_instructions::scratch::StampMap;
+use selected_instructions::scratch::{StampMap, StampSet};
 
 pub(super) fn collect_multi_def_vregs(function: &SelectedFunction) -> VregSet {
     let mut def_counts: StampMap<usize> = StampMap::new();
+    let mut block_entry_param_seen = StampSet::new();
     let mut multi = VregSet::new();
     let mut record = |id: VirtualRegisterId| {
         let count = def_counts.get_or_insert_with(id.0, || 0);
@@ -12,22 +13,32 @@ pub(super) fn collect_multi_def_vregs(function: &SelectedFunction) -> VregSet {
         }
     };
     for reg in &function.virtual_registers {
-        if matches!(
-            reg.origin,
-            VirtualRegisterOrigin::EntryParameter { .. }
-                | VirtualRegisterOrigin::StructuralParameter { .. }
-                | VirtualRegisterOrigin::BlockParameter { .. }
-        ) {
+        if reg.origin.is_entry_defined()
+            || reg.entry_fixed_view.is_some()
+            || (matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
+                && block_entry_param_seen.insert(reg.id.0))
+        {
             record(reg.id);
         }
     }
-    for inst in function.blocks.iter().flat_map(block_instructions) {
-        for op in &inst.operands {
-            if matches!(
-                op.access,
-                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-            ) {
-                record(op.virtual_register);
+    for block in &function.blocks {
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, register| {
+                if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
+                    && block_entry_param_seen.insert(register.0)
+                {
+                    record(register);
+                }
+            });
+        }
+        for inst in block_instructions(block) {
+            for op in &inst.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    record(op.virtual_register);
+                }
             }
         }
     }
