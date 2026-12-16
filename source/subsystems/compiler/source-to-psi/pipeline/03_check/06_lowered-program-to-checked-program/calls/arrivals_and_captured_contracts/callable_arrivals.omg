@@ -174,16 +174,16 @@ public machine check_witness(
 }
 
 machine check_all_loop(
-    witnesses: @[ArrivalWitnessSpec; 4],
+    witnesses: @[ArrivalWitnessSpec],
     count: u64,
     idx: u64,
     acc_unproved: u64,
     first_err: u64
 ) -> WitnessCheckOutcome
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= witnesses.length
+    terminates by witnesses.length - idx
 {
-    match (idx < count) && (idx < 4u64) {
+    match (idx < count) && (idx < witnesses.length) {
         false ->
             match first_err != 0u64 {
                 true -> WitnessCheckOutcome { status: first_err, unproved_total: 0u64 },
@@ -200,23 +200,16 @@ machine check_all_loop(
                 true -> saturating_add_u64(acc_unproved, res.unproved_total),
                 false -> acc_unproved
             };
-            match idx < 3u64 {
-                true -> check_all_loop(witnesses, count, idx + 1u64, next_acc, next_err),
-                false ->
-                    match next_err != 0u64 {
-                        true -> WitnessCheckOutcome { status: next_err, unproved_total: 0u64 },
-                        false -> WitnessCheckOutcome { status: 0u64, unproved_total: next_acc }
-                    }
-            }
+            check_all_loop(witnesses, count, idx + 1u64, next_acc, next_err)
         }
     }
 }
 
 public machine check_all_witnesses(
-    witnesses: @[ArrivalWitnessSpec; 4],
+    witnesses: @[ArrivalWitnessSpec],
     count: u64
 ) -> WitnessCheckOutcome {
-    match count > 4u64 {
+    match count > witnesses.length {
         true -> WitnessCheckOutcome { status: 1u64, unproved_total: 0u64 },
         false ->
             match count == 0u64 {

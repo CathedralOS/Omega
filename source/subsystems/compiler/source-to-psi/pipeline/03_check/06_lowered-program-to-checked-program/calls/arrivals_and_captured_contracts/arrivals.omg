@@ -108,13 +108,14 @@ machine edges_eq_in_order(
 }
 
 machine insert_u64_down(
-    arr: @mutable [u64; 8],
+    arr: @mutable [u64],
     key: u64,
     pos: u64
 ) -> bool
+    requires arr.length > 0u64 && pos < arr.length
     terminates by pos
 {
-    match (pos > 0u64) && (pos < 8u64) {
+    match pos > 0u64 {
         false -> {
             arr[0u64] = key;
             true
@@ -137,53 +138,47 @@ machine insert_u64_down(
 }
 
 machine sort_u64_loop(
-    arr: @mutable [u64; 8],
+    arr: @mutable [u64],
     len: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= arr.length
+    terminates by arr.length - idx
 {
-    match (idx < len) && (idx < 8u64) {
+    match (idx < len) && (idx < arr.length) {
         false -> true,
         true -> {
             let k: u64 = arr[idx];
             _ = insert_u64_down(arr, k, idx);
-            match idx < 7u64 {
-                true -> sort_u64_loop(arr, len, idx + 1u64),
-                false -> true
-            }
+            sort_u64_loop(arr, len, idx + 1u64)
         }
     }
 }
 
 machine copy_arrival_edges(
     spec: @InvariantSpec,
-    out: @mutable [u64; 8],
+    out: @mutable [u64],
     idx: u64
 ) -> bool
-    requires idx <= 8u64
+    requires idx <= 8u64 && idx <= out.length
     terminates by 8u64 - idx
 {
-    match (idx < spec.arrival_count) && (idx < 8u64) {
+    match (idx < spec.arrival_count) && (idx < 8u64) && (idx < out.length) {
         false -> true,
         true -> {
             out[idx] = spec.arrivals[idx].edge_id;
-            match idx < 7u64 {
-                true -> copy_arrival_edges(spec, out, idx + 1u64),
-                false -> true
-            }
+            copy_arrival_edges(spec, out, idx + 1u64)
         }
     }
 }
 
 machine partition_point_u64(
-    arr: @[u64; 8],
+    arr: @[u64],
     target: u64,
     lo: u64,
     hi: u64
 ) -> u64
-    requires lo <= hi && hi <= 8u64
+    requires lo <= hi && hi <= arr.length
     terminates by hi - lo
 {
     match lo >= hi {
@@ -192,7 +187,7 @@ machine partition_point_u64(
             let diff: u64 = hi - lo;
             let mid: u64 = lo + (diff / 2u64);
             let next_lo: u64 = mid + 1u64;
-            match (lo <= mid) && (mid < hi) && (mid < 8u64) && (next_lo <= hi) && (hi - next_lo < hi - lo) && (mid - lo < hi - lo) {
+            match (lo <= mid) && (mid < hi) && (mid < arr.length) && (next_lo <= hi) && (hi - next_lo < hi - lo) && (mid - lo < hi - lo) {
                 false -> lo,
                 true ->
                     match arr[mid] < target {
@@ -206,11 +201,11 @@ machine partition_point_u64(
 
 machine verify_incoming_exact_once(
     spec: @InvariantSpec,
-    sorted: @[u64; 8],
+    sorted: @[u64],
     sorted_len: u64,
     idx: u64
 ) -> bool
-    requires sorted_len <= 8u64 && idx <= 8u64
+    requires sorted_len <= sorted.length && idx <= 8u64
     terminates by 8u64 - idx
 {
     match (idx < spec.incoming_count) && (idx < 8u64) {
@@ -218,8 +213,8 @@ machine verify_incoming_exact_once(
         true -> {
             let edge: u64 = spec.incoming_edges[idx];
             let start: u64 = partition_point_u64(sorted, edge, 0u64, sorted_len);
-            let has_first: bool = (start < sorted_len) && (start < 8u64) && (sorted[start] == edge);
-            let has_dup: bool = (start < 7u64) && (start + 1u64 < sorted_len) && (sorted[start + 1u64] == edge);
+            let has_first: bool = (start < sorted_len) && (start < sorted.length) && (sorted[start] == edge);
+            let has_dup: bool = (start < sorted_len) && (start + 1u64 < sorted_len) && (start + 1u64 < sorted.length) && (sorted[start + 1u64] == edge);
             match has_first && !has_dup {
                 false -> false,
                 true ->
@@ -280,9 +275,9 @@ public machine admit_invariant(
                                         true -> AdmitOutcome { status: 3u64, did_sort: false },
                                         false -> {
                                             mutable sorted: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-                                            _ = copy_arrival_edges(spec, @mutable sorted, 0u64);
-                                            _ = sort_u64_loop(@mutable sorted, spec.arrival_count, 1u64);
-                                            match verify_incoming_exact_once(spec, @sorted, spec.arrival_count, 0u64) {
+                                            _ = copy_arrival_edges(spec, @mutable sorted[..], 0u64);
+                                            _ = sort_u64_loop(@mutable sorted[..], spec.arrival_count, 1u64);
+                                            match verify_incoming_exact_once(spec, @sorted[..], spec.arrival_count, 0u64) {
                                                 false -> AdmitOutcome { status: 3u64, did_sort: true },
                                                 true ->
                                                     match verify_arrival_rows(spec, 0u64) {

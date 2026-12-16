@@ -363,13 +363,13 @@ machine check_app_arg_refinement(
 }
 
 machine zero_app_visited(
-    bm: @mutable [u64; 16],
+    bm: @mutable [u64],
     idx: u64
 )
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires idx <= bm.length
+    terminates by bm.length - idx
 {
-    match idx == 16u64 {
+    match idx == bm.length {
         true -> {},
         false -> {
             bm[idx] = 0u64;
@@ -386,7 +386,7 @@ machine validate_app_stack_loop(
     params: @[StaticReachParamRow],
     param_count: u64,
     pending: @mutable [u64],
-    visited: @mutable [u64; 16],
+    visited: @mutable [u64],
     rem_unvisited: u64,
     sp: u64
 ) -> u64
@@ -394,6 +394,7 @@ machine validate_app_stack_loop(
     requires conformance_count <= conformances.length
     requires param_count <= params.length
     requires pending.length <= 1048576u64
+    requires visited.length >= 16u64
     requires sp <= pending.length
     requires rem_unvisited <= 1024u64
     terminates by 1048577u64 * rem_unvisited + sp
@@ -501,7 +502,7 @@ machine validate_root_apps_loop(
                 false -> STATIC_REACH_REFINEMENT_MISMATCH,
                 true -> {
                     mutable visited: [u64; 16];
-                    zero_app_visited(@mutable visited, 0u64);
+                    zero_app_visited(@mutable visited[..], 0u64);
                     pending[0u64] = root_indices[index];
                     let status: u64 = validate_app_stack_loop(
                         args,
@@ -511,7 +512,7 @@ machine validate_root_apps_loop(
                         params,
                         param_count,
                         pending,
-                        @mutable visited,
+                        @mutable visited[..],
                         1024u64,
                         1u64
                     );
