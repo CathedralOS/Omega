@@ -3,6 +3,7 @@
 // mirroring `proof.rs`, `construction.rs`, `unoptimized.rs`, and
 // `structural_places.rs` in `optimization-unit`.
 
+use {function_identity}/function_identity.omg as fi;
 use {wire}/hashes/digest_encoder.omg as de;
 
 public const OWNER_OPERATION: u8 = 0u8;
@@ -27,14 +28,9 @@ public const UNOPT_DETACHED_FROM_PLAN: u8 = 2u8;
 
 public const MAX_FACTS: u64 = 64u64;
 
-public data TerminalPsiIdentity [copy] {
-    vocab_marker: u16;
-    program_fp: [u8; 32];
-}
-
 public data AcceptedObligationFactRecord [copy] {
     identity: [u8; 32];
-    psi: TerminalPsiIdentity;
+    psi: |fi|::TerminalPsiIdentity;
     proof_bundle_fp: [u8; 32];
     machine: u64;
     owner_kind: u8;
@@ -110,36 +106,11 @@ public data DescentResult [copy] {
     id_or_case_idx: u64;
 }
 
-machine bytes32_eq_loop(
-    a: [u8; 32],
-    b: [u8; 32],
-    i: u64
-) -> bool
-    requires i <= 32u64
-    terminates by 32u64 - i
-{
-    transition i < 32u64 {
-        true ->
-            match a[i] != b[i] {
-                true -> false,
-                _ -> bytes32_eq_loop(a, b, i + 1u64)
-            },
-        _ -> true
-    }
-}
-
 public machine bytes32_eq(
     a: [u8; 32],
     b: [u8; 32]
 ) -> bool {
-    bytes32_eq_loop(a, b, 0u64)
-}
-
-public machine psi_identity_eq(
-    a: TerminalPsiIdentity,
-    b: TerminalPsiIdentity
-) -> bool {
-    a.vocab_marker == b.vocab_marker && bytes32_eq(a.program_fp, b.program_fp)
+    |fi|::bytes_equal(@a[..], @b[..])
 }
 
 // Streamed canonical BLAKE3 digest for `AcceptedObligationFactIdentity`,
@@ -147,7 +118,7 @@ public machine psi_identity_eq(
 // byte-for-byte with zero intermediate buffer allocation.
 public machine accepted_obligation_fact_identity(
     enc: @mutable |de|::DomainDigestEncoder,
-    psi: TerminalPsiIdentity,
+    psi: |fi|::TerminalPsiIdentity,
     proof_bundle_fp: [u8; 32],
     machine_id: u64,
     owner_kind: u8,
@@ -173,9 +144,9 @@ public machine accepted_obligation_fact_identity(
     |de|::dde_init(enc, @outer_domain[..]);
     |de|::dde_u64(enc, canonical_len);
     |de|::dde_raw(enc, @fact_domain[..]);
-    let prog_fp: [u8; 32] = psi.program_fp;
+    let prog_fp: [u8; 32] = psi.program_fingerprint;
     |de|::dde_raw(enc, @prog_fp[..]);
-    |de|::dde_u16(enc, psi.vocab_marker);
+    |de|::dde_u16(enc, psi.vocabulary_marker);
     |de|::dde_raw(enc, @proof_bundle_fp[..]);
     |de|::dde_u64(enc, machine_id);
     |de|::dde_byte(enc, owner_kind);
@@ -269,7 +240,7 @@ public machine retained_fact(
 
 machine validate_and_copy_facts(
     enc: @mutable |de|::DomainDigestEncoder,
-    unit_psi: TerminalPsiIdentity,
+    unit_psi: |fi|::TerminalPsiIdentity,
     facts: @[AcceptedObligationFactRecord],
     prop_arena: @[u8],
     recv_arena: @[u8],
@@ -283,7 +254,7 @@ machine validate_and_copy_facts(
     transition i < n {
         true -> {
             let f: AcceptedObligationFactRecord = facts[i];
-            match !psi_identity_eq(f.psi, unit_psi) {
+            match !|fi|::terminal_identity_equals(f.psi, unit_psi) {
                 true -> ATTACH_PSI_MISMATCH,
                 _ ->
                     match f.owner_kind > OWNER_TERMINATOR {
@@ -475,7 +446,7 @@ machine check_dup_facts(
 public machine attach_accepted_obligation_facts(
     enc: @mutable |de|::DomainDigestEncoder,
     already_attached: bool,
-    unit_psi: TerminalPsiIdentity,
+    unit_psi: |fi|::TerminalPsiIdentity,
     facts: @[AcceptedObligationFactRecord],
     prop_arena: @[u8],
     recv_arena: @[u8],
@@ -560,11 +531,11 @@ machine check_cleanup_order(
 // Verifies strict ascending order on `(machine, edge, action_ordinal)` for
 // verified source-owned cleanup custody (`proof.rs::validate_owned_cleanup_evidence`).
 public machine cleanup_catalog_valid(
-    catalog_psi: TerminalPsiIdentity,
-    unit_psi: TerminalPsiIdentity,
+    catalog_psi: |fi|::TerminalPsiIdentity,
+    unit_psi: |fi|::TerminalPsiIdentity,
     rows: @[SourceOwnedCleanupRow]
 ) -> bool {
-    match !psi_identity_eq(catalog_psi, unit_psi) {
+    match !|fi|::terminal_identity_equals(catalog_psi, unit_psi) {
         true -> false,
         _ ->
             match rows.length <= 1u64 {
@@ -702,15 +673,15 @@ public machine validate_unit_seed_order(
 // Mirrors `unoptimized.rs::OptimizedAbstractProgram::unoptimized`.
 public machine validate_unoptimized_admission(
     psi_phase_selection_count: u64,
-    unit_psi: TerminalPsiIdentity,
-    plan_psi: TerminalPsiIdentity,
+    unit_psi: |fi|::TerminalPsiIdentity,
+    plan_psi: |fi|::TerminalPsiIdentity,
     unit_entry: u64,
     plan_entry: u64
 ) -> u8 {
     match psi_phase_selection_count > 0u64 {
         true -> UNOPT_UNCONSUMED_PSI_PHASE,
         _ ->
-            match !psi_identity_eq(unit_psi, plan_psi) || unit_entry != plan_entry {
+            match !|fi|::terminal_identity_equals(unit_psi, plan_psi) || unit_entry != plan_entry {
                 true -> UNOPT_DETACHED_FROM_PLAN,
                 _ -> UNOPT_OK
             }
