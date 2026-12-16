@@ -6,10 +6,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "application_source_to_native" };
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/representations/bound-framed-machine" })
-    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/source" }));
     _ = Build::dependency(
         builder,

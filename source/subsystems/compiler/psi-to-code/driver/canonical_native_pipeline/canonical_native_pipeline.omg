@@ -32,6 +32,24 @@ public data CanonicalNativeWorkspace {
     emit_workspace: |stage04_emit|::EmitPipelineWorkspace;
 }
 
+// After a successful emission the caller can inspect the completed
+// allocation without taking a dependency on the bound machine representation.
+public data AllocationSummary [copy] {
+    admitted: bool;
+    function_count: u64;
+    allocated_vreg_count: u64;
+}
+
+public machine allocation_summary(
+    workspace: @CanonicalNativeWorkspace
+) -> AllocationSummary {
+    AllocationSummary {
+        admitted: workspace.bound_program.admitted,
+        function_count: workspace.bound_program.function_count,
+        allocated_vreg_count: workspace.bound_program.allocated_vreg_count
+    }
+}
+
 public data CanonicalNativeResult [copy] {
     admitted: bool;
     failed_stage: u8;
