@@ -1,3 +1,4 @@
+use selection.omg as sel;
 use bindings_inventory.omg as bi;
 use execution_scheduling.omg as es;
 use file_observations.omg as fo;
@@ -14,15 +15,44 @@ public machine test_group_selection_requires_each_positive_filter_and_applies_ex
     satisfies FileObservationsTests::run
     crashes? Trap
 {
-    let requested: |pw|::TestSelectorMasks = |pw|::TestSelectorMasks { groups: 3u32, tags: 12u32, excluded_tags: 48u32 };
-    let admitted: |pw|::TestSelectorMasks = |pw|::TestSelectorMasks { groups: 2u32, tags: 4u32, excluded_tags: 0u32 };
-    let excluded: |pw|::TestSelectorMasks = |pw|::TestSelectorMasks { groups: 2u32, tags: 4u32, excluded_tags: 32u32 };
-    let group_only: |pw|::TestSelectorMasks = |pw|::TestSelectorMasks { groups: 1u32, tags: 0u32, excluded_tags: 0u32 };
-    require_true(|pw|::test_group_selected(requested, admitted));
-    require_true(!|pw|::test_group_selected(requested, excluded));
-    require_true(!|pw|::test_group_selected(requested, group_only));
-    let unknown: |pw|::TestSelectorMasks = |pw|::unknown_test_selectors(requested, excluded);
-    require_true(unknown.groups == 1u32 && unknown.tags == 8u32 && unknown.excluded_tags == 16u32);
+    let text: @[u8] = "A::runB::runC::runfastslowFastA::run";
+    let a: |sel|::Text = |sel|::Text { start: 0, end: 6 };
+    let b: |sel|::Text = |sel|::Text { start: 6, end: 12 };
+    let c: |sel|::Text = |sel|::Text { start: 12, end: 18 };
+    let fast: |sel|::Text = |sel|::Text { start: 18, end: 22 };
+    let slow: |sel|::Text = |sel|::Text { start: 22, end: 26 };
+    let tags: [|sel|::Text; 3] = [fast, slow, fast];
+    mutable groups: [|sel|::Group; 3] = [
+        |sel|::Group { name: a, first_tag: 0, tag_end: 1 },
+        |sel|::Group { name: b, first_tag: 1, tag_end: 3 },
+        |sel|::Group { name: c, first_tag: 3, tag_end: 3 }
+    ];
+    mutable operands: [|sel|::Selector; 5] = [
+        |sel|::Selector::GroupName { value: |sel|::Text { start: 30, end: 36 } },
+        |sel|::Selector::GroupName { value: b },
+        |sel|::Selector::GroupName { value: c },
+        |sel|::Selector::Tag { value: fast },
+        |sel|::Selector::ExcludeTag { value: slow }
+    ];
+    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..], 0) in |sel|::Selection::Selected);
+    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..], 1) in |sel|::Selection::Skipped);
+    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..], 2) in |sel|::Selection::Skipped);
+    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..4], 1) in |sel|::Selection::Selected);
+    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..0], 2) in |sel|::Selection::Selected);
+    require_true(|sel|::select_group(text, @groups[..0], @tags[..], @operands[..0], 0) in |sel|::Selection::Skipped);
+    require_true(|sel|::select_group(text, @groups[..0], @tags[..], @operands[..], 0) in |sel|::Selection::Unknown);
+    operands[4] = |sel|::Selector::ExcludeTag { value: |sel|::Text { start: 26, end: 30 } };
+    let unknown: |sel|::Selection = |sel|::select_group(text, @groups[..], @tags[..], @operands[..], 0);
+    require_true(
+        match unknown {
+            |sel|::Selection::Unknown { operand } -> operand == 4,
+            _ -> false
+        }
+    );
+    operands[4] = |sel|::Selector::Tag { value: |sel|::Text { start: 18, end: 21 } };
+    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..], 0) in |sel|::Selection::Unknown);
+    groups[2].tag_end = 4;
+    require_true(|sel|::select_group(text, @groups[..], @tags[..], @operands[..0], 0) in |sel|::Selection::InvalidRegistration);
 }
 
 machine require_true(
