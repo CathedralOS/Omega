@@ -288,7 +288,7 @@ machine prepare_array(
     let array: u64 = |canonical_publish|::scalar_storage_type(@mutable bufs.publish_input, word, true, 257);
     require_ok(array == 2);
     require_ok(|canonical_publish|::push_zeroed_storage(@mutable bufs.publish_input, 1, array) == 1);
-    require_ok(|canonical_publish|::push_fixed_scalar_read(@mutable bufs.publish_input, 2, 1, 256, value));
+    require_ok(|canonical_publish|::push_indexed_scalar_read(@mutable bufs.publish_input, 2, 1, |canonical_publish|::ArrayIndex::Fixed { offset: 256 }, value));
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
     bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
         id: 1,

@@ -17,7 +17,8 @@ use {psi_artifact_codec}/publication/canonical_publish.omg;
 use production/storage_types.omg as storage;
 use {psi_wire_storage_operations}/storage_operations.omg as stores;
 use production/field_projection.omg as projection;
-use production/division.omg;
+use production/integer_evidence.omg as evidence;
+use {psi_artifact_codec}/integer_evidence.omg as facts;
 use production/build_entry.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
 use {psi_artifact_codec}/publication/closed_module.omg;
@@ -117,6 +118,7 @@ data MachineBlockState [copy] {
     pending_views: u64;
     machine_id: u64;
     next_obligation_id: u64;
+    first_op: u64;
     error_code: u8;
     next_op_id: u64;
     next_value_id: u64;
@@ -545,11 +547,13 @@ machine emit_integer_site(
     let rhs: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_b);
     let shift: bool = primitive == |structural|::TRAPPING_SHIFT_LEFT || primitive == |structural|::TRAPPING_SHIFT_RIGHT;
     let ty: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+    let lhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_a, left, @workspace.input, state.first_op);
+    let rhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_b, right, @workspace.input, state.first_op);
     transition {
         target >= |canonical_publish|::CANONICAL_MAX_OPS || index >= |canonical_publish|::CANONICAL_MAX_STRUCT_OPS -> block_state_error(CANONICAL_PUB_CAPACITY),
         left == 0 || right == 0 || !is_local_integer(value) || !is_local_integer(rhs) || !|scalar_body|::same_type(value, ty) || (!shift && !|scalar_body|::same_type(value, rhs)) ->
             block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-        safety != 0 && !|canonical_publish|::canonical_push_safety_int_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, safety, left, right, value, rhs, |division|::fact(program, verdict, instruction.arg_a), |division|::fact(program, verdict, instruction.arg_b)) ->
+        safety != 0 && !|canonical_publish|::canonical_push_safety_int_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, safety, left, right, value, rhs, lhs_fact, rhs_fact) ->
             block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
         _ -> {
             workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {
@@ -1031,14 +1035,81 @@ machine establishes_storage(
     op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || op == |lowered_ir|::OP_CASE_INIT || op == |lowered_ir|::OP_STRUCT_INIT || op == |lowered_ir|::OP_ARRAY_INIT
 }
 
+// A literal selects a fixed path. Every other selector keeps its SSA
+// identity and names the seal for this read, even for a singleton range.
+machine emit_index_read(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
+{
+    let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+    let a: u64 = inst.arg_a as u64;
+    let b: u64 = inst.arg_b as u64;
+    let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
+    transition {
+        a == 0 || a > slot || b == 0 || b > slot -> invalid,
+        _ -> {
+            let collection: u32 = program.insts[a - 1].type_id;
+            let index: |lowered_ir|::LoweredInst = program.insts[b - 1];
+            let place: u64 = |projection|::whole(workspace.value_places[a - 1]);
+            let extent: u64 = match |typed_table|::array_length(@typed.pool, collection) {
+                |typed_table|::FixedArrayLength::Literal { value } -> value,
+                _ -> 0
+            };
+            let fixed: bool = index.op == |lowered_ir|::OP_CONST_UINT || index.op == |lowered_ir|::OP_CONST_INT || index.op == |lowered_ir|::OP_CONST_INTEGER128;
+            let selector: u64 = workspace.val_remap[b - 1];
+            let ty: |scalar_body|::ScalarType = workspace.val_types[b - 1];
+            let fact: |facts|::OperandFact = |evidence|::fact(verdict, inst.arg_b, selector, @workspace.input, state.first_op);
+            let path: |canonical_publish|::ArrayIndex = match fixed {
+                true -> |canonical_publish|::ArrayIndex::Fixed { offset: index.imm_u64 },
+                false -> |canonical_publish|::ArrayIndex::Runtime { value: selector, obligation: state.next_obligation_id }
+            };
+            let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                id: state.next_value_id,
+                scalar_type: |storage|::scalar_type_for_type_id(typed, inst.type_id)
+            };
+            transition {
+                place == 0 || extent == 0 || inst.type_id == |typed_table|::TYPE_NONE || fixed_scalar_element(typed, collection) != inst.type_id -> invalid,
+                selector == 0 || !is_local_integer(ty) || (fixed && index.imm_u64 >= extent) -> invalid,
+                index.op == |lowered_ir|::OP_CONST_INTEGER128 && (index.arg_a != 0 || index.arg_b != 0) -> invalid,
+                !fixed && !|canonical_publish|::canonical_push_runtime_index_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, selector, ty, extent, fact) ->
+                    invalid,
+                !|canonical_publish|::push_indexed_scalar_read(@mutable workspace.input, state.next_op_id, place, path, result) ->
+                    block_state_error(CANONICAL_PUB_CAPACITY),
+                _ -> {
+                    workspace.val_remap[slot] = result.id;
+                    workspace.val_types[slot] = result.scalar_type;
+                    mutable next: MachineBlockState = block_state_with_op_and_value(
+                        state,
+                        increment_u64_clamped(state.next_op_id),
+                        increment_u64_clamped(state.next_value_id)
+                    );
+                    match !fixed {
+                        true -> {
+                            next.next_obligation_id = increment_u64_clamped(state.next_obligation_id);
+                        },
+                        false -> {}
+                    };
+                    next
+                }
+            }
+        }
+    }
+}
+
 // Structural inputs and constructed arrays use places. A local alias
 // can reuse a place only without a move or write.
 machine emit_place(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @|typed_table|::TypedSyntaxSideTable,
+    verdict: @|checked_verdict|::CheckedProgramVerdict,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
-    transfer: u32,
     local_start: u64,
     local_count: u64,
     state: MachineBlockState,
@@ -1047,6 +1118,7 @@ machine emit_place(
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS
 {
     let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+    let transfer: u32 = verdict.moved_into_argument[slot];
     let a: u64 = inst.arg_a as u64;
     let b: u64 = inst.arg_b as u64;
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
@@ -1185,39 +1257,7 @@ machine emit_place(
                     }
             }
         },
-        inst.op == |lowered_ir|::OP_INDEX_READ -> {
-            transition {
-                a == 0 || a > slot || b == 0 || b > slot -> invalid,
-                _ -> {
-                    let collection: u32 = program.insts[a - 1].type_id;
-                    let index: |lowered_ir|::LoweredInst = program.insts[b - 1];
-                    let place: u64 = |projection|::whole(workspace.value_places[a - 1]);
-                    let in_bounds: bool = match |typed_table|::array_length(@typed.pool, collection) {
-                        |typed_table|::FixedArrayLength::Literal { value } -> index.imm_u64 < value,
-                        _ -> false
-                    };
-                    transition {
-                        place == 0 || !in_bounds || inst.type_id == |typed_table|::TYPE_NONE || fixed_scalar_element(typed, collection) != inst.type_id ->
-                            invalid,
-                        index.op != |lowered_ir|::OP_CONST_UINT && index.op != |lowered_ir|::OP_CONST_INT -> block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
-                        _ -> {
-                            let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
-                                id: state.next_value_id,
-                                scalar_type: |storage|::scalar_type_for_type_id(typed, inst.type_id)
-                            };
-                            transition |canonical_publish|::push_fixed_scalar_read(@mutable workspace.input, state.next_op_id, place, index.imm_u64, result) {
-                                false -> block_state_error(CANONICAL_PUB_CAPACITY),
-                                true -> {
-                                    workspace.val_remap[slot] = result.id;
-                                    workspace.val_types[slot] = result.scalar_type;
-                                    block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), increment_u64_clamped(state.next_value_id))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
+        inst.op == |lowered_ir|::OP_INDEX_READ -> emit_index_read(typed, verdict, program, slot, state, workspace),
         a == 0 || a > program.locals.length || a - 1 < local_start || a - 1 - local_start >= local_count -> invalid,
         _ -> {
             let local: |lowered_ir|::LoweredLocal = program.locals[a - 1];
@@ -1594,6 +1634,7 @@ machine publish_selected(
                                                             next_obligation_id: 1,
                                                             error_code: CANONICAL_PUB_OK,
                                                             next_op_id: 1u64,
+                                                            first_op: workspace.input.op_count,
                                                             next_value_id: scalars +| 1u64,
                                                             next_edge_id: 1u64,
                                                             crash_mask: 0u8,
@@ -2158,7 +2199,7 @@ machine publish_selected(
                 let inst_slot: u64 = inst_base + offset;
                 let instruction: |lowered_ir|::LoweredInst = program.insts[inst_slot];
                 let opcode: u8 = instruction.op;
-                let safety: u8 = |division|::operation(instruction);
+                let safety: u8 = |evidence|::division_operation(instruction);
                 let trapping: u8 = match instruction.imm_u64 == 3 {
                     true -> trapping_primitive(opcode),
                     false -> 0u8
@@ -2167,17 +2208,7 @@ machine publish_selected(
                     opcode == |lowered_ir|::OP_FIELD_READ && instruction.imm_u64 != 0 && (verdict.payload_case[inst_slot] as u64) != instruction.imm_u64 ->
                         block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                     establishes_storage(opcode) || opcode == |lowered_ir|::OP_COLLECTION_WINDOW || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || projects_place(opcode) || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
-                        let next: MachineBlockState = emit_place(
-                            resolved,
-                            typed,
-                            program,
-                            inst_slot,
-                            verdict.moved_into_argument[inst_slot],
-                            local_start,
-                            local_count,
-                            state,
-                            workspace
-                        );
+                        let next: MachineBlockState = emit_place(resolved, typed, verdict, program, inst_slot, local_start, local_count, state, workspace);
                         transition next.error_code == CANONICAL_PUB_OK {
                             true ->
                                 emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace),

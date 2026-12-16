@@ -189,8 +189,15 @@ public machine exact_shift_count_goal_shape(
                             }
                         },
                         false -> {
-                            let has_lower: bool = count_ty.sign == SIGN_SIGNED;
-                            canonical_pair_shape(has_lower, true)
+                            // The SSA count contributes an upper comparison only
+                            // when width - 1 is strictly below its carrier maximum.
+                            let bounds: FixedBounds = fixed_bounds(count_ty);
+                            transition {
+                                value_ty.bits == 0 || count_ty.bits == 0 -> PROP_ERR,
+                                count_ty.bits > 64 -> canonical_pair_shape(count_ty.sign == SIGN_SIGNED, true),
+                                !bounds.valid -> PROP_ERR,
+                                _ -> canonical_pair_shape(count_ty.sign == SIGN_SIGNED, (value_ty.bits as i128) <= bounds.maximum)
+                            }
                         }
                     }
                 }
@@ -246,23 +253,24 @@ public machine exact_division_defined_goal_shape(
 
 // Fixed scalar goals use SSA values in the original carrier. A clause
 // has one endpoint, or two for the signed MIN / -1 exclusion.
-public data DivisionBound [copy] {
-    dividend: bool;
+public data ScalarBound [copy] {
+    left: bool;
+    strict: bool;
     upper: bool;
     limit: i128;
 }
 
-public data DivisionClause [copy] {
-    first: DivisionBound;
-    second: DivisionBound;
+public data ScalarClause [copy] {
+    first: ScalarBound;
+    second: ScalarBound;
     pair: bool;
 }
 
 public data DivisionGoal [copy] {
     alternatives: u32;
-    first: DivisionClause;
-    positive: DivisionClause;
-    exceptional: DivisionClause;
+    first: ScalarClause;
+    positive: ScalarClause;
+    exceptional: ScalarClause;
     minimum: i128;
     maximum: i128;
 }
@@ -309,17 +317,17 @@ public machine fixed_division_goal(
         true -> {
             let minimum: i128 = bounds.minimum;
             let maximum: i128 = bounds.maximum;
-            let negative: DivisionClause = DivisionClause { first: DivisionBound { upper: true, limit: -1,.. }, .. };
-            let positive: DivisionClause = DivisionClause { first: DivisionBound { limit: 1,.. }, .. };
-            let exceptional: DivisionClause = DivisionClause {
+            let negative: ScalarClause = ScalarClause { first: ScalarBound { upper: true, limit: -1,.. }, .. };
+            let positive: ScalarClause = ScalarClause { first: ScalarBound { limit: 1,.. }, .. };
+            let exceptional: ScalarClause = ScalarClause {
                 first: negative.first,
-                second: DivisionBound { dividend: true, limit: minimum +% 1, .. },
+                second: ScalarBound { left: true, limit: minimum +% 1, .. },
                 pair: true
             };
-            let first: DivisionClause = match {
+            let first: ScalarClause = match {
                 shape == PROP_LOWER_ONLY -> positive,
                 shape == PROP_SIGNED_DIV_ONE_BIT -> exceptional,
-                shape == PROP_SIGNED_DIV_THREE_WAY -> DivisionClause { first: DivisionBound { upper: true, limit: -2,.. }, .. },
+                shape == PROP_SIGNED_DIV_THREE_WAY -> ScalarClause { first: ScalarBound { upper: true, limit: -2,.. }, .. },
                 _ -> negative
             };
             DivisionGoal {

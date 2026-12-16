@@ -121,6 +121,15 @@ machine test_canonical_goal_shift_and_division_shapes()
     assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, u64_ty, true, true, 64u64) == |cg|::PROP_FALSEHOOD);
     assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, u64_ty, false, false, 0u64) == |cg|::PROP_UPPER_ONLY);
     assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, i32_ty, false, false, 0u64) == |cg|::PROP_BOTH_BOUNDS);
+    mutable count: |cg|::IntegerTypeMeta = u64_ty;
+    count.bits = 6;
+    assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, count, false, false, 0) == |cg|::PROP_TRUTH);
+    count.bits = 7;
+    assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, count, false, false, 0) == |cg|::PROP_UPPER_ONLY);
+    count.sign = |cg|::SIGN_SIGNED;
+    assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, count, false, false, 0) == |cg|::PROP_LOWER_ONLY);
+    count.bits = 8;
+    assert_true(|cg|::exact_shift_count_goal_shape(u64_ty, count, false, false, 0) == |cg|::PROP_BOTH_BOUNDS);
 
     // Nonzero divisor and exact division defined shapes.
     assert_true(|cg|::nonzero_divisor_goal_shape(u64_ty) == |cg|::PROP_LOWER_ONLY);
