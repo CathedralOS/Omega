@@ -1088,6 +1088,165 @@ machine eval_mul_interval(
     }
 }
 
+machine eval_shift_left_interval(
+    left: ScalarInterval,
+    right: ScalarInterval,
+    ty: |scalar|::ScalarType
+) -> ScalarInterval {
+    let range: |evidence|::CarrierRange = |evidence|::scalar_carrier_range(ty);
+    let fallback: ScalarInterval = ScalarInterval {
+        valid: range.valid,
+        lo: range.minimum,
+        hi: range.maximum,
+        ty: ty
+    };
+    transition {
+        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) -> fallback,
+        ty.signed || ty.width == 0u16 || ty.width > 64u16 -> fallback,
+        left.lo < 0i128 || left.hi < left.lo || left.hi > range.maximum || range.maximum < 0i128 || range.maximum > 18446744073709551615i128 || left.hi > 18446744073709551615i128 ->
+            fallback,
+        right.lo < 0i128 || right.hi < right.lo || right.hi >= (ty.width as i128) -> fallback,
+        _ -> {
+            let max_u: u64 = range.maximum as u64;
+            let lo_u: u64 = left.lo as u64;
+            let hi_u: u64 = left.hi as u64;
+            let s_lo: u64 = (right.lo as u64) & 63u64;
+            let s_hi: u64 = (right.hi as u64) & 63u64;
+            transition hi_u <= (max_u >> s_hi) {
+                true -> ScalarInterval {
+                        valid: true,
+                        lo: (lo_u <<% s_lo) as i128,
+                        hi: (hi_u <<% s_hi) as i128,
+                        ty: ty
+                    },
+                false -> fallback
+            }
+        }
+    }
+}
+
+machine eval_shift_right_interval(
+    left: ScalarInterval,
+    right: ScalarInterval,
+    ty: |scalar|::ScalarType
+) -> ScalarInterval {
+    let range: |evidence|::CarrierRange = |evidence|::scalar_carrier_range(ty);
+    let fallback: ScalarInterval = ScalarInterval {
+        valid: range.valid,
+        lo: range.minimum,
+        hi: range.maximum,
+        ty: ty
+    };
+    transition {
+        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) -> fallback,
+        ty.width == 0u16 || ty.width > 64u16 -> fallback,
+        left.lo < 0i128 || left.hi < left.lo || left.hi > range.maximum || left.hi > 18446744073709551615i128 -> fallback,
+        right.lo < 0i128 || right.hi < right.lo || right.hi >= (ty.width as i128) -> fallback,
+        _ -> {
+            let lo_u: u64 = left.lo as u64;
+            let hi_u: u64 = left.hi as u64;
+            let s_lo: u64 = (right.lo as u64) & 63u64;
+            let s_hi: u64 = (right.hi as u64) & 63u64;
+            ScalarInterval {
+                valid: true,
+                lo: (lo_u >> s_hi) as i128,
+                hi: (hi_u >> s_lo) as i128,
+                ty: ty
+            }
+        }
+    }
+}
+
+machine eval_div_interval(
+    left: ScalarInterval,
+    right: ScalarInterval,
+    ty: |scalar|::ScalarType
+) -> ScalarInterval {
+    let range: |evidence|::CarrierRange = |evidence|::scalar_carrier_range(ty);
+    let fallback: ScalarInterval = ScalarInterval {
+        valid: range.valid,
+        lo: range.minimum,
+        hi: range.maximum,
+        ty: ty
+    };
+    transition {
+        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> fallback,
+        left.lo < 0i128 || left.hi < left.lo || left.hi > range.maximum || left.hi > 18446744073709551615i128 -> fallback,
+        right.lo <= 0i128 || right.hi < right.lo || right.hi > range.maximum || right.hi > 18446744073709551615i128 -> fallback,
+        _ -> {
+            let lo_u: u64 = left.lo as u64;
+            let hi_u: u64 = left.hi as u64;
+            let d_lo: u64 = right.lo as u64;
+            let d_hi: u64 = right.hi as u64;
+            ScalarInterval {
+                valid: true,
+                lo: (lo_u / d_hi) as i128,
+                hi: (hi_u / d_lo) as i128,
+                ty: ty
+            }
+        }
+    }
+}
+
+machine eval_rem_interval(
+    left: ScalarInterval,
+    right: ScalarInterval,
+    ty: |scalar|::ScalarType
+) -> ScalarInterval {
+    let range: |evidence|::CarrierRange = |evidence|::scalar_carrier_range(ty);
+    let fallback: ScalarInterval = ScalarInterval {
+        valid: range.valid,
+        lo: range.minimum,
+        hi: range.maximum,
+        ty: ty
+    };
+    transition {
+        !range.valid || !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> fallback,
+        left.lo < 0i128 || left.hi < left.lo || left.hi > range.maximum -> fallback,
+        right.lo <= 0i128 || right.hi < right.lo || right.hi > range.maximum || right.hi > SAFE_ADD_BOUND -> fallback,
+        _ -> ScalarInterval {
+                valid: true,
+                lo: 0i128,
+                hi: interval_min(left.hi, right.hi - 1i128),
+                ty: ty
+            }
+    }
+}
+
+machine eval_trapping_interval(
+    sub_tag: u8,
+    left: ScalarInterval,
+    right: ScalarInterval,
+    ty: |scalar|::ScalarType
+) -> ScalarInterval {
+    let range: |evidence|::CarrierRange = |evidence|::scalar_carrier_range(ty);
+    let fallback: ScalarInterval = ScalarInterval {
+        valid: range.valid,
+        lo: range.minimum,
+        hi: range.maximum,
+        ty: ty
+    };
+    transition {
+        !range.valid -> fallback,
+        sub_tag == |sop_enc|::TRAPPING_ADD -> eval_add_interval(left, right, ty, true),
+        sub_tag == |sop_enc|::TRAPPING_SUBTRACT -> eval_sub_interval(left, right, ty, true),
+        sub_tag == |sop_enc|::TRAPPING_MULTIPLY -> eval_mul_interval(left, right, ty, true),
+        sub_tag == |sop_enc|::TRAPPING_DIVIDE -> eval_div_interval(left, right, ty),
+        sub_tag == |sop_enc|::TRAPPING_REMAINDER -> eval_rem_interval(left, right, ty),
+        sub_tag == |sop_enc|::TRAPPING_SHIFT_LEFT -> eval_shift_left_interval(left, right, ty),
+        sub_tag == |sop_enc|::TRAPPING_SHIFT_RIGHT -> eval_shift_right_interval(left, right, ty),
+        sub_tag == |sop_enc|::TRAPPING_CONVERT && left.valid -> {
+            let lo: i128 = interval_max(left.lo, range.minimum);
+            let hi: i128 = interval_min(left.hi, range.maximum);
+            transition lo <= hi {
+                true -> ScalarInterval { valid: true, lo: lo, hi: hi, ty: ty },
+                false -> fallback
+            }
+        },
+        _ -> fallback
+    }
+}
+
 machine find_machine_index_by_id(
     input: @CanonicalPublishInput,
     target_id: u64,
@@ -1444,6 +1603,8 @@ machine eval_block_ops_intervals(
                         op.kind == |scalar|::SATURATING_INTEGER_SUBTRACT -> eval_sub_interval(left_iv, right_iv, res_ty, true),
                         op.kind == |scalar|::WRAPPING_INTEGER_MULTIPLY -> eval_mul_interval(left_iv, right_iv, res_ty, false),
                         op.kind == |scalar|::SATURATING_INTEGER_MULTIPLY -> eval_mul_interval(left_iv, right_iv, res_ty, true),
+                        op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_LEFT -> eval_shift_left_interval(left_iv, right_iv, res_ty),
+                        op.kind == |scalar|::WRAPPING_INTEGER_SHIFT_RIGHT -> eval_shift_right_interval(left_iv, right_iv, res_ty),
                         op.kind == |scalar|::INTEGER_BITWISE_AND && !res_ty.signed && left_iv.valid && right_iv.valid ->
                             ScalarInterval {
                                 valid: true,
@@ -1467,6 +1628,13 @@ machine eval_block_ops_intervals(
                                 sop.op_tag == |sop_enc|::OP_EXACT_INTEGER_ADD -> eval_add_interval(a_iv, b_iv, res_ty, false),
                                 sop.op_tag == |sop_enc|::OP_EXACT_INTEGER_SUBTRACT -> eval_sub_interval(a_iv, b_iv, res_ty, false),
                                 sop.op_tag == |sop_enc|::OP_EXACT_INTEGER_MULTIPLY -> eval_mul_interval(a_iv, b_iv, res_ty, false),
+                                sop.op_tag == |sop_enc|::OP_EXACT_INTEGER_SHIFT_LEFT -> eval_shift_left_interval(a_iv, b_iv, res_ty),
+                                sop.op_tag == |sop_enc|::OP_EXACT_INTEGER_SHIFT_RIGHT -> eval_shift_right_interval(a_iv, b_iv, res_ty),
+                                sop.op_tag == |sop_enc|::OP_EXACT_INTEGER_DIVIDE || sop.op_tag == |sop_enc|::OP_WRAPPING_INTEGER_DIVIDE || sop.op_tag == |sop_enc|::OP_SATURATING_INTEGER_DIVIDE ->
+                                    eval_div_interval(a_iv, b_iv, res_ty),
+                                sop.op_tag == |sop_enc|::OP_EXACT_INTEGER_REMAINDER || sop.op_tag == |sop_enc|::OP_WRAPPING_INTEGER_REMAINDER || sop.op_tag == |sop_enc|::OP_SATURATING_INTEGER_REMAINDER ->
+                                    eval_rem_interval(a_iv, b_iv, res_ty),
+                                sop.op_tag == |sop_enc|::OP_TRAPPING_INTEGER -> eval_trapping_interval(sop.sub_tag, a_iv, b_iv, res_ty),
                                 sop.op_tag == |sop_enc|::OP_INTEGER_EXACT_CAST && a_iv.valid && a_iv.lo >= res_range.minimum && a_iv.hi <= res_range.maximum ->
                                     ScalarInterval { valid: true, lo: a_iv.lo, hi: a_iv.hi, ty: res_ty },
                                 _ -> full
@@ -3875,19 +4043,23 @@ public data NominalSequence [copy] {
     case Array(length: u64);
     case Slice;
     case SharedView;
+    case MutableView;
 }
 
-// All three shapes depend on the same complete element declaration.
+// All four shapes depend on the same complete element declaration.
 public machine nominal_sequence_type(
     input: @mutable CanonicalPublishInput,
     element: u64,
     sequence: NominalSequence
 ) -> u64 {
     let shared: bool = sequence in NominalSequence::SharedView;
-    let slice: bool = shared || sequence in NominalSequence::Slice;
+    let mutable_view: bool = sequence in NominalSequence::MutableView;
+    let borrowed_view: bool = shared || mutable_view;
+    let slice: bool = borrowed_view || sequence in NominalSequence::Slice;
     let length: u64 = match sequence {
         NominalSequence::Slice -> 0,
         NominalSequence::SharedView -> 0,
+        NominalSequence::MutableView -> 0,
         NominalSequence::Array { length } -> length
     };
     let slot: u64 = input.structural_type_count;
@@ -3902,16 +4074,17 @@ public machine nominal_sequence_type(
             let start: u64 = row.name_start;
             let size: u64 = row.name_len;
             transition {
-                row.id != element || (!primitive && row.shape_tag != |stype|::TAG_RECORD_PACKED && row.shape_tag != |stype|::TAG_SUM && (slice || row.shape_tag != |stype|::TAG_FIXED_ARRAY)) ->
+                row.id != element || (!primitive && row.shape_tag != |stype|::TAG_RECORD_PACKED && row.shape_tag != |stype|::TAG_SUM && row.shape_tag != |stype|::TAG_FIXED_ARRAY) ->
                     0,
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
                     mutable text: [u8; CANONICAL_MAX_NAMES];
                     mutable writer: |identity|::Writer = |identity|::start();
                     let wrap_named: bool = !primitive && !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
-                    match shared {
-                        true -> |identity|::append(@mutable text[..], @mutable writer, "ref("),
-                        false -> {}
+                    match {
+                        shared -> |identity|::append(@mutable text[..], @mutable writer, "ref("),
+                        mutable_view -> |identity|::append(@mutable text[..], @mutable writer, "ref-mut("),
+                        _ -> {}
                     };
                     match slice {
                         true -> |identity|::append(@mutable text[..], @mutable writer, "slice("),
@@ -3935,7 +4108,7 @@ public machine nominal_sequence_type(
                         }
                     };
                     |identity|::append(@mutable text[..], @mutable writer, ")");
-                    match shared {
+                    match borrowed_view {
                         true -> |identity|::append(@mutable text[..], @mutable writer, ",elided-region)"),
                         false -> {}
                     };
@@ -3951,17 +4124,19 @@ public machine nominal_sequence_type(
                                         id: slot + 1,
                                         name_start: name,
                                         name_len: used,
-                                        has_target_access: shared,
-                                        target_access: match shared {
-                                            true -> |sfield|::TAG_ACCESS_SHARED_BORROW,
-                                            false -> 0
+                                        has_target_access: borrowed_view,
+                                        target_access: match {
+                                            shared -> |sfield|::TAG_ACCESS_SHARED_BORROW,
+                                            mutable_view -> |sfield|::TAG_ACCESS_MUTABLE_BORROW,
+                                            _ -> 0
                                         },
-                                        multiplicity: match shared {
-                                            true -> |decl_tags|::MULTIPLICITY_UNRESTRICTED,
-                                            false -> row.multiplicity
+                                        multiplicity: match {
+                                            shared -> |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                                            mutable_view -> |decl_tags|::MULTIPLICITY_AFFINE,
+                                            _ -> row.multiplicity
                                         },
-                                        no_code_affine_cleanup: shared || row.no_code_affine_cleanup,
-                                        descriptor_cleanup: shared || row.descriptor_cleanup,
+                                        no_code_affine_cleanup: borrowed_view || row.no_code_affine_cleanup,
+                                        descriptor_cleanup: borrowed_view || row.descriptor_cleanup,
                                         has_type_coordinate: true,
                                         shape_tag: match slice {
                                             true -> |stype|::TAG_ELEMENT_VIEW,
@@ -4606,19 +4781,23 @@ public machine mutable_reference_type(
             let row: PublishedStructuralTypeSpec = input.structural_types[target -1];
             let start: u64 = row.name_start;
             let size: u64 = row.name_len;
+            let valid_target: bool = row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR || row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM
+                || row.shape_tag == |stype|::TAG_FIXED_ARRAY;
             transition {
-                row.id != target || row.shape_tag != |stype|::TAG_RECORD_PACKED -> 0,
+                row.id != target || !valid_target -> 0,
+                row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && scalar_cell_width(input, target) == 0 -> 0,
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
                     mutable text: [u8; CANONICAL_MAX_NAMES];
                     mutable writer: |identity|::Writer = |identity|::start();
-                    let prefix: @[u8] = match row.has_type_coordinate {
-                        true -> "ref-mut(",
-                        false -> "ref-mut(named(name("
+                    let wrap_named: bool = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY && row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR;
+                    let prefix: @[u8] = match wrap_named {
+                        false -> "ref-mut(",
+                        true -> "ref-mut(named(name("
                     };
-                    let suffix: @[u8] = match row.has_type_coordinate {
-                        true -> ")",
-                        false -> ")))"
+                    let suffix: @[u8] = match wrap_named {
+                        false -> ")",
+                        true -> ")))"
                     };
                     |identity|::append(@mutable text[..], @mutable writer, prefix);
                     |identity|::append(@mutable text[..], @mutable writer, @input.name_pool[start..start + size]);
@@ -4674,14 +4853,16 @@ public machine shared_reference_type(
             let row: PublishedStructuralTypeSpec = input.structural_types[target -1];
             let start: u64 = row.name_start;
             let size: u64 = row.name_len;
-            let valid_target: bool = row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM || row.shape_tag == |stype|::TAG_FIXED_ARRAY;
+            let valid_target: bool = row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR || row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM
+                || row.shape_tag == |stype|::TAG_FIXED_ARRAY;
             transition {
                 row.id != target || !valid_target -> 0,
+                row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && scalar_cell_width(input, target) == 0 -> 0,
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
                     mutable text: [u8; CANONICAL_MAX_NAMES];
                     mutable writer: |identity|::Writer = |identity|::start();
-                    let wrap_named: bool = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
+                    let wrap_named: bool = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY && row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR;
                     let prefix: @[u8] = match wrap_named {
                         false -> "ref(",
                         true -> "ref(named(name("
