@@ -1031,6 +1031,59 @@ fn lower_machine_signature_inner(
             {
                 qualification.policy = Some(policy);
             }
+            let is_slice_or_ref_record = matches!(
+                return_type,
+                Some(crate::body::ValueType::Record(rec_id, _, _))
+                    if matches!(
+                        context.records.get(rec_id).map(|rec| &rec.shape),
+                        Some(
+                            StorageShape::ByteSequence(
+                                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                            ) | StorageShape::ElementView { .. }
+                                | StorageShape::Reference { .. }
+                        )
+                    )
+            );
+            let syntax_return_ref_access = match context
+                .syntax
+                .type_references
+                .type_reference(state.return_type)
+            {
+                syntax_trees::types::TypeReferenceNode::Reference {
+                    access, referee, ..
+                } if !matches!(
+                    context.syntax.type_references.type_reference(*referee),
+                    syntax_trees::types::TypeReferenceNode::Slice { .. }
+                ) =>
+                {
+                    Some(*access)
+                }
+                _ => None,
+            };
+            if !is_slice_or_ref_record
+                && let Some(referent_ty) = return_type
+                && let Some(ref_access) =
+                    syntax_return_ref_access.or_else(|| context.reference_access(concrete))
+            {
+                let structural_access = match ref_access {
+                    language_core::ReferenceAccess::Shared => {
+                        terminal_psi::StructuralAccess::SharedBorrow
+                    }
+                    language_core::ReferenceAccess::Mutable => {
+                        terminal_psi::StructuralAccess::MutableBorrow
+                    }
+                    language_core::ReferenceAccess::WriteOnly => {
+                        terminal_psi::StructuralAccess::WriteOnlyBorrow
+                    }
+                };
+                let ref_record_id =
+                    context.intern_reference_record(machine_id, referent_ty, structural_access)?;
+                return_type = Some(crate::body::ValueType::Record(
+                    ref_record_id,
+                    referent_ty.qualification(),
+                    Regions::NONE,
+                ));
+            }
             return_type
         } else {
             None

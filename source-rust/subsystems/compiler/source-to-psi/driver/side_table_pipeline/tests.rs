@@ -1524,6 +1524,76 @@ machine main() -> u64 {
 }
 
 #[test]
+fn returned_references_slice_views_and_shared_rvalue_borrows_foreign_identity_fixes() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+
+    // Returned non-slice references (`-> @'storage mutable T`, `-> @write T`) and returned
+    // mutable slice views (`-> @'samples mutable [f64]`, `-> @'storage mutable [u8]`) publish
+    // through Stage 05 without `ForeignIdentity`.
+    let positive_samples = [
+        "samples/spec/language/may_write_choice/local/main.omg",
+        "samples/spec/language/may_write_choice/main.omg",
+        "samples/spec/language/may_write_named_state/local/main.omg",
+        "samples/spec/language/may_write_named_state/main.omg",
+        "samples/spec/language/may_write_nested_helper/local/main.omg",
+        "samples/spec/language/may_write_nested_helper/main.omg",
+        "samples/spec/language/returned_write_destination/local/main.omg",
+        "samples/spec/language/returned_write_destination/main.omg",
+    ];
+    for sample in positive_samples {
+        let artifact = publish_sample_entry_with_imports(&root, sample, &library_root)
+            .unwrap_or_else(|err| {
+                panic!("expected `{sample}` to publish via side tables: {err:?}")
+            });
+        assert!(
+            artifact.semantic_bytes().starts_with(b"PSITERM\0"),
+            "`{sample}` must seal canonical PSITERM"
+        );
+    }
+
+    // Shared rvalue borrows (`@42`, `@[7, 9]`) lower via `OwnedTemporary` and publish cleanly.
+    let shared_rvalue_borrow_source = "\
+machine read_scalar(value: @u64) -> u64 { $value }
+machine read_first(bytes: @[u8; 2]) -> u8 { bytes[0] }
+machine main() -> bool {
+    let first: u64 = read_scalar(@42);
+    let second: u8 = read_first(@[7, 9]);
+    first == 42 && second == 7
+}
+";
+    let rvalue_artifact = publish_additive_portable(shared_rvalue_borrow_source, false)
+        .expect("shared rvalue borrow must publish via OwnedTemporary");
+    assert!(
+        rvalue_artifact.semantic_bytes().starts_with(b"PSITERM\0"),
+        "shared rvalue borrow artifact must seal canonical PSITERM"
+    );
+
+    // Fail-closed negative twins: mutable and write-only borrows of rvalue literals must stay refused.
+    let invalid_mutable_rvalue = "\
+machine overwrite(slot: @mutable u64) { $slot = 9; }
+machine main() { overwrite(@mutable 0); }
+";
+    assert!(
+        publish_additive_portable(invalid_mutable_rvalue, false).is_err(),
+        "mutable borrow of an rvalue literal must fail closed"
+    );
+
+    let invalid_write_from_shared = "\
+machine escalate(slot: @i32) -> @write i32 { slot }
+machine main() {
+    let value: i32 = 7;
+    let destination: @write i32 = escalate(@value);
+    $destination = 42;
+}
+";
+    assert!(
+        publish_additive_portable(invalid_write_from_shared, false).is_err(),
+        "returning @write from a shared @i32 parameter must fail closed"
+    );
+}
+
+#[test]
 #[ignore]
 fn full_samples_standalone_side_table_sweep() {
     let root = repo_root();

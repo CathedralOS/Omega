@@ -380,20 +380,25 @@ fn lower_single_machine(
     let borrowed_local_names =
         collect_borrowed_local_names(context.syntax, &scratch.statement_handles);
 
-    let return_reference_access = if state.return_type.is_valid()
-        && let syntax_trees::types::TypeReferenceNode::Reference {
-            access, referee, ..
-        } = context
-            .syntax
-            .type_references
-            .type_reference(state.return_type)
-        && !matches!(
-            context.syntax.type_references.type_reference(*referee),
-            syntax_trees::types::TypeReferenceNode::Slice { .. }
-        ) {
-        Some(*access)
-    } else {
-        None
+    let return_reference_access = match signature.result {
+        Some(ValueType::Record(rec_id, _, _)) => {
+            match context.records.get(rec_id).map(|r| &r.shape) {
+                Some(StorageShape::Reference { access, .. }) => match access {
+                    terminal_psi::StructuralAccess::SharedBorrow => {
+                        Some(language_core::ReferenceAccess::Shared)
+                    }
+                    terminal_psi::StructuralAccess::MutableBorrow => {
+                        Some(language_core::ReferenceAccess::Mutable)
+                    }
+                    terminal_psi::StructuralAccess::WriteOnlyBorrow => {
+                        Some(language_core::ReferenceAccess::WriteOnly)
+                    }
+                    terminal_psi::StructuralAccess::Owned => None,
+                },
+                _ => None,
+            }
+        }
+        _ => None,
     };
 
     let mut lowerer = BodyLowerer {
@@ -872,6 +877,43 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     expr.result = Some(target_ty);
                 }
             }
+            (ExpressionNode::Borrow(borrow), _) => {
+                if let ExpressionKind::Borrow { place, home, .. } = &mut expr.kind {
+                    let target_handle = borrow.target;
+                    match &mut place.kind {
+                        ExpressionKind::OwnedTemporary {
+                            value, scalar_home, ..
+                        } => {
+                            if value.result != Some(target_ty) {
+                                self.coerce_literal_expression(target_handle, value, target_ty);
+                            }
+                            if value.result == Some(target_ty) {
+                                *scalar_home = match target_ty {
+                                    ValueType::Scalar(scalar, qual) => Some(
+                                        self.context.intern_scalar_element_record(scalar, qual),
+                                    ),
+                                    _ => None,
+                                };
+                                place.result = Some(target_ty);
+                                expr.result = Some(target_ty);
+                            }
+                        }
+                        _ => {
+                            if place.result != Some(target_ty) {
+                                self.coerce_literal_expression(target_handle, place, target_ty);
+                            }
+                            if place.result == Some(target_ty) {
+                                if matches!(place.kind, ExpressionKind::Slot(_))
+                                    && let ValueType::Scalar(scalar, _) = target_ty
+                                {
+                                    *home = Some(format!("{scalar:?}"));
+                                }
+                                expr.result = Some(target_ty);
+                            }
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -894,17 +936,39 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .find_map(|&(pos, acc)| (pos == position).then_some(acc))
                 && !matches!(arg_expr.kind, ExpressionKind::Borrow { .. })
             {
-                let arg_result = arg_expr.result;
                 let arg_source = arg_expr.source;
-                let home = match arg_result {
-                    Some(ValueType::Scalar(scalar, _)) => Some(format!("{scalar:?}")),
-                    _ => None,
+                let is_ref_descriptor = matches!(
+                    arg_expr.result,
+                    Some(ValueType::Record(rec_id, _, _))
+                        if matches!(
+                            self.context.records.get(rec_id).map(|rec| &rec.shape),
+                            Some(StorageShape::Reference { .. })
+                        )
+                );
+                let place_expr = if is_ref_descriptor {
+                    let referent_ty = params.get(position).copied().or(arg_expr.result);
+                    Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Referent(Box::new(arg_expr)),
+                        result: referent_ty,
+                        source: arg_source,
+                    }
+                } else {
+                    arg_expr
+                };
+                let arg_result = place_expr.result;
+                let home = if matches!(place_expr.kind, ExpressionKind::Slot(_))
+                    && let Some(ValueType::Scalar(scalar, _)) = arg_result
+                {
+                    Some(format!("{scalar:?}"))
+                } else {
+                    None
                 };
                 return Expression {
                     call_context: None,
                     kind: ExpressionKind::Borrow {
                         access,
-                        place: Box::new(arg_expr),
+                        place: Box::new(place_expr),
                         home,
                         window: None,
                     },
@@ -940,36 +1004,73 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         arg_expr
     }
 
-    fn wrap_returned_reference(&self, expr: Expression) -> Expression {
-        let Some(access) = self.return_reference_access else {
-            return expr;
-        };
-        if matches!(
-            expr.kind,
-            ExpressionKind::Borrow { .. }
-                | ExpressionKind::CollectionView { .. }
-                | ExpressionKind::CollectionSubslice { .. }
-                | ExpressionKind::Call { .. }
-        ) {
-            return expr;
+    fn wrap_returned_reference(&self, mut expr: Expression) -> Expression {
+        if let Some(access) = self.return_reference_access {
+            if matches!(
+                expr.kind,
+                ExpressionKind::CollectionView { .. }
+                    | ExpressionKind::CollectionSubslice { .. }
+                    | ExpressionKind::Call { .. }
+            ) {
+                return expr;
+            }
+            if matches!(expr.kind, ExpressionKind::Borrow { .. }) {
+                if let Some(ret_ty) = self.result_type {
+                    expr.result = Some(ret_ty);
+                }
+                return expr;
+            }
+            let expr_source = expr.source;
+            let home = if matches!(expr.kind, ExpressionKind::Slot(_))
+                && let Some(ValueType::Scalar(scalar, _)) = expr.result
+            {
+                Some(format!("{scalar:?}"))
+            } else {
+                None
+            };
+            let ret_result = self.result_type.or(expr.result);
+            return Expression {
+                call_context: None,
+                kind: ExpressionKind::Borrow {
+                    access,
+                    place: Box::new(expr),
+                    home,
+                    window: None,
+                },
+                result: ret_result,
+                source: expr_source,
+            };
         }
-        let expr_result = expr.result;
-        let expr_source = expr.source;
-        let home = match expr_result {
-            Some(ValueType::Scalar(scalar, _)) => Some(format!("{scalar:?}")),
-            _ => None,
-        };
-        Expression {
-            call_context: None,
-            kind: ExpressionKind::Borrow {
-                access,
-                place: Box::new(expr),
-                home,
-                window: None,
-            },
-            result: expr_result,
-            source: expr_source,
+        // When returning a borrowed slice (`@mutable [T]` / `@[T]`), unwrap a
+        // call-argument `Borrow` wrapper around `CollectionView`/`CollectionSubslice`
+        // so persistent return lowering locates the slice descriptor directly.
+        let returns_slice_view = matches!(
+            self.result_type,
+            Some(ValueType::Record(rec_id, _, _))
+                if matches!(
+                    self.context.records.get(rec_id).map(|rec| &rec.shape),
+                    Some(
+                        StorageShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                        ) | StorageShape::ElementView { .. }
+                    )
+                )
+        );
+        if returns_slice_view
+            && matches!(
+                expr.kind,
+                ExpressionKind::Borrow { ref place, .. }
+                    if matches!(
+                        place.kind,
+                        ExpressionKind::CollectionView { .. }
+                            | ExpressionKind::CollectionSubslice { .. }
+                    )
+            )
+            && let ExpressionKind::Borrow { place, .. } = expr.kind
+        {
+            return *place;
         }
+        expr
     }
 
     fn lower_statement(
@@ -1085,6 +1186,40 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
                 if local.initial_value.is_valid() {
                     let mut init_expr = self.lower_expression(local.initial_value)?;
+                    let init_is_ref_descriptor = matches!(
+                        init_expr.result,
+                        Some(ValueType::Record(rec_id, _, _))
+                            if matches!(
+                                self.context.records.get(rec_id).map(|rec| &rec.shape),
+                                Some(StorageShape::Reference { .. })
+                            )
+                    );
+                    let is_slice_view_local = matches!(
+                        value_type,
+                        ValueType::Record(rec_id, _, _)
+                            if matches!(
+                                self.context.records.get(rec_id).map(|rec| &rec.shape),
+                                Some(
+                                    StorageShape::ByteSequence(
+                                        terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                                    ) | StorageShape::ElementView { .. }
+                                )
+                            )
+                    );
+                    if is_slice_view_local
+                        && matches!(
+                            init_expr.kind,
+                            ExpressionKind::Borrow { ref place, .. }
+                                if matches!(
+                                    place.kind,
+                                    ExpressionKind::CollectionView { .. }
+                                        | ExpressionKind::CollectionSubslice { .. }
+                                )
+                        )
+                        && let ExpressionKind::Borrow { place, .. } = init_expr.kind
+                    {
+                        init_expr = *place;
+                    }
                     if !is_ref && init_expr.result != Some(value_type) {
                         self.coerce_literal_expression(
                             local.initial_value,
@@ -1096,6 +1231,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         out.push(Statement::Witness {
                             slot,
                             term: init_expr,
+                        });
+                    } else if is_ref && !is_recast_init && init_is_ref_descriptor {
+                        if let Some(ref_ty) = init_expr.result {
+                            self.scope.slots[slot] = ref_ty;
+                        }
+                        self.scope.borrowed_slots[slot] = None;
+                        out.push(Statement::Bind {
+                            slot,
+                            value: init_expr,
                         });
                     } else if is_ref
                         && !is_recast_init
@@ -1854,7 +1998,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 {
                     Ok(Target::Unit)
                 } else {
-                    Ok(Target::Value(expr))
+                    Ok(Target::Value(self.wrap_returned_reference(expr)))
                 }
             }
         }
@@ -4343,6 +4487,40 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         });
                     }
                     return Ok(place);
+                }
+                let is_existing_place = matches!(
+                    place.kind,
+                    ExpressionKind::Slot(_)
+                        | ExpressionKind::Field { .. }
+                        | ExpressionKind::Index { .. }
+                        | ExpressionKind::ByteElement { .. }
+                        | ExpressionKind::Payload { .. }
+                        | ExpressionKind::SavedSubject(_)
+                        | ExpressionKind::Referent(_)
+                        | ExpressionKind::OwnedTemporary { .. }
+                        | ExpressionKind::Requalify(_)
+                        | ExpressionKind::Establish { .. }
+                        | ExpressionKind::RequireValueIndices { .. }
+                );
+                if !is_existing_place && borrow.access == language_core::ReferenceAccess::Shared {
+                    let temp_result = place.result;
+                    let scalar_home = match temp_result {
+                        Some(ValueType::Scalar(scalar, qual)) => {
+                            Some(self.context.intern_scalar_element_record(scalar, qual))
+                        }
+                        _ => None,
+                    };
+                    place = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::OwnedTemporary {
+                            occurrence: crate::source_state::expression::ExpressionHandle::default(
+                            ),
+                            value: Box::new(place),
+                            scalar_home,
+                        },
+                        result: temp_result,
+                        source,
+                    };
                 }
                 let place_result = place.result;
                 let home = if matches!(place.kind, ExpressionKind::Slot(_))
