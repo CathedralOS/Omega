@@ -7,9 +7,13 @@
 
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use layout_plans::LayoutTargetFacts;
-use prepared_source::side_table::PreparedSideTable;
+use numeric_literals::EvaluatedConstant;
+use prepared_source::side_table::{
+    ConstEvalState, ConstValueId, PreparedConstValue, PreparedSideTable, SpecId,
+};
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+use terminal_interpreter::TerminalScalarValue;
 use typed_trees::side_table::TypedSideTable;
 
 use super::calls::side_table::{SideTablePlannedInvocation, plan_calls_from_side_tables};
@@ -17,12 +21,16 @@ use super::constants::side_table::{
     SideTableEvaluatedConstant, evaluate_constants_from_side_tables,
 };
 use super::domain_access_plans::side_table::{
-    SideTableDomainAccessDemand, discover_domain_access_plans_from_side_tables,
+    SideTableDomainAccessDemand, SideTableDomainAccessPlan,
+    discover_domain_access_plans_from_side_tables,
 };
 use super::fixed_layouts::side_table::{
-    SideTableLayoutDemand, discover_fixed_layouts_from_side_tables,
+    LayoutSchema, SideTableEvaluatedLayout, SideTableLayoutDemand,
+    build_schema_argument_from_side_tables, discover_fixed_layouts_from_side_tables,
 };
+use crate::compile_time_invocations::BuildTimeValue;
 
+pub use super::calls::side_table::execute_side_table_invocation as execute_invocation_from_side_tables;
 pub use super::calls::side_table::lower_side_table_invocation as lower_invocation_from_side_tables;
 pub use super::domain_access_plans::side_table::decode_returned_access_plan_from_side_tables as decode_access_plan_from_side_tables;
 pub use super::fixed_layouts::side_table::validate_returned_layout_from_side_tables as validate_layout_from_side_tables;
@@ -78,6 +86,257 @@ pub fn evaluate_demanded_values_from_side_tables(
         domain_access_plans,
         planned_calls,
     })
+}
+
+/// One pure compile-time execution demand to settle through
+/// `lower_invocation_from_side_tables` -> Stage 06 `judge_publication` ->
+/// Stage 07 `publish_checked_program` -> `terminal_interpreter`.
+pub enum SideTableExecutionRequest {
+    /// Pure non-foldable constant initializer machine whose result is installed
+    /// back into [`PreparedSideTable::symbol_consts`].
+    Constant {
+        symbol_id: u32,
+        entry_specialization: SpecId,
+        scalar_arguments: Vec<TerminalScalarValue>,
+        prerequisites: Vec<u32>,
+    },
+    /// Fixed-layout policy machine receiving its reflected `Schema` argument and
+    /// validated through [`validate_layout_from_side_tables`].
+    FixedLayout {
+        data_symbol_id: u32,
+        policy_specialization: SpecId,
+        schema: LayoutSchema,
+        field_names: Vec<String>,
+        prerequisites: Vec<u32>,
+    },
+    /// Domain access-policy machine receiving its subject schema argument and
+    /// decoded through [`decode_access_plan_from_side_tables`].
+    DomainAccessPlan {
+        domain_symbol_id: u32,
+        policy_specialization: SpecId,
+        schema_argument: BuildTimeValue,
+        prerequisites: Vec<u32>,
+    },
+}
+
+impl SideTableExecutionRequest {
+    fn holder_symbol(&self) -> u32 {
+        match self {
+            Self::Constant { symbol_id, .. } => *symbol_id,
+            Self::FixedLayout { data_symbol_id, .. } => *data_symbol_id,
+            Self::DomainAccessPlan {
+                domain_symbol_id, ..
+            } => *domain_symbol_id,
+        }
+    }
+
+    fn prerequisites(&self) -> &[u32] {
+        match self {
+            Self::Constant { prerequisites, .. }
+            | Self::FixedLayout { prerequisites, .. }
+            | Self::DomainAccessPlan { prerequisites, .. } => prerequisites,
+        }
+    }
+}
+
+/// Results settled by [`settle_side_table_demands`] across demand-ordered rounds.
+#[derive(Debug, Default)]
+pub struct SideTableSettledValues {
+    pub evaluated_constants: Vec<(u32, ConstValueId, BuildTimeValue)>,
+    pub evaluated_layouts: Vec<(u32, SideTableEvaluatedLayout)>,
+    pub evaluated_access_plans: Vec<SideTableDomainAccessPlan>,
+}
+
+/// Converts a materialized [`BuildTimeValue`] into a [`PreparedConstValue`] and
+/// interns it into `prepared`.
+pub fn build_time_value_to_prepared_const(
+    prepared: &mut PreparedSideTable,
+    value: &BuildTimeValue,
+) -> Option<ConstValueId> {
+    match value {
+        BuildTimeValue::Int(signed_value) => {
+            Some(prepared.push_const_value(PreparedConstValue::Int(*signed_value)))
+        }
+        BuildTimeValue::Bool(flag) => {
+            Some(prepared.push_const_value(PreparedConstValue::Bool(*flag)))
+        }
+        BuildTimeValue::Text(bytes) => {
+            let encoded = match core::str::from_utf8(bytes) {
+                Ok(text) => format!("string:{text}"),
+                Err(_) => {
+                    let mut hex = String::with_capacity("bytes:".len() + bytes.len() * 2);
+                    hex.push_str("bytes:");
+                    for byte in bytes {
+                        use core::fmt::Write;
+                        let _ = write!(&mut hex, "{byte:02x}");
+                    }
+                    hex
+                }
+            };
+            Some(prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded)))
+        }
+        _ => None,
+    }
+}
+
+/// Executes pure compile-time demands (constants, fixed-layout policies, domain
+/// access policies) in topological dependency rounds through Stage 05 -> Stage 06
+/// -> Stage 07 -> `terminal_interpreter` and installs evaluated constants back
+/// into `prepared`.
+///
+/// Fails closed if any demand cycle prevents progress.
+pub fn settle_side_table_demands(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+    requests: &[SideTableExecutionRequest],
+) -> Result<SideTableSettledValues, Vec<Diagnostic>> {
+    let mut settled_flags = vec![false; requests.len()];
+    let mut settled_holders: Vec<u32> = Vec::with_capacity(requests.len());
+    let mut all_holders: Vec<u32> = requests
+        .iter()
+        .map(SideTableExecutionRequest::holder_symbol)
+        .collect();
+    all_holders.sort_unstable();
+    all_holders.dedup();
+
+    let mut settled = SideTableSettledValues::default();
+    let mut remaining = requests.len();
+
+    while remaining > 0 {
+        let mut ready_indices = Vec::new();
+        for (index, request) in requests.iter().enumerate() {
+            if settled_flags[index] {
+                continue;
+            }
+            let dependencies_ready = request.prerequisites().iter().all(|prereq| {
+                // Only wait on prerequisites that are produced by another request in this batch.
+                all_holders.binary_search(prereq).is_err()
+                    || settled_holders.binary_search(prereq).is_ok()
+            });
+            if dependencies_ready {
+                ready_indices.push(index);
+            }
+        }
+
+        if ready_indices.is_empty() {
+            return Err(vec![
+                Diagnostic::error(
+                    "compile-time side-table demand cycle prevents evaluating remaining values",
+                )
+                .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+            ]);
+        }
+
+        // Execute all ready demands in this round against the current immutable `prepared`.
+        let mut round_const_results: Vec<(u32, BuildTimeValue)> = Vec::new();
+        for &index in &ready_indices {
+            let context = SideTableContext {
+                syntax,
+                dense_index,
+                resolved,
+                typed,
+                prepared,
+            };
+            match &requests[index] {
+                SideTableExecutionRequest::Constant {
+                    symbol_id,
+                    entry_specialization,
+                    scalar_arguments,
+                    ..
+                } => {
+                    let value = execute_invocation_from_side_tables(
+                        &context,
+                        *entry_specialization,
+                        scalar_arguments,
+                        &[],
+                    )?;
+                    round_const_results.push((*symbol_id, value));
+                }
+                SideTableExecutionRequest::FixedLayout {
+                    data_symbol_id,
+                    policy_specialization,
+                    schema,
+                    field_names,
+                    ..
+                } => {
+                    let schema_argument =
+                        build_schema_argument_from_side_tables(schema).map_err(|reason| {
+                            vec![
+                                Diagnostic::error(reason)
+                                    .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+                            ]
+                        })?;
+                    let returned = execute_invocation_from_side_tables(
+                        &context,
+                        *policy_specialization,
+                        &[],
+                        &[schema_argument],
+                    )?;
+                    let evaluated =
+                        validate_layout_from_side_tables(schema, field_names, &returned).map_err(
+                            |reason| {
+                                vec![
+                                    Diagnostic::error(reason).with_refusal_kind(
+                                        DriverRefusalKind::FixedLayoutScopeInvalid,
+                                    ),
+                                ]
+                            },
+                        )?;
+                    settled.evaluated_layouts.push((*data_symbol_id, evaluated));
+                }
+                SideTableExecutionRequest::DomainAccessPlan {
+                    domain_symbol_id,
+                    policy_specialization,
+                    schema_argument,
+                    ..
+                } => {
+                    let returned = execute_invocation_from_side_tables(
+                        &context,
+                        *policy_specialization,
+                        &[],
+                        std::slice::from_ref(schema_argument),
+                    )?;
+                    let decoded = decode_access_plan_from_side_tables(*domain_symbol_id, &returned)
+                        .map_err(|reason| {
+                            vec![
+                                Diagnostic::error(reason)
+                                    .with_refusal_kind(DriverRefusalKind::DomainAccessPlanInvalid),
+                            ]
+                        })?;
+                    settled.evaluated_access_plans.push(decoded);
+                }
+            }
+            settled_flags[index] = true;
+            remaining -= 1;
+            let holder = requests[index].holder_symbol();
+            if let Err(insert_at) = settled_holders.binary_search(&holder) {
+                settled_holders.insert(insert_at, holder);
+            }
+        }
+
+        // Install newly evaluated constants back into `prepared` before the next round.
+        for (symbol_id, value) in round_const_results {
+            let value_id =
+                build_time_value_to_prepared_const(prepared, &value).ok_or_else(|| {
+                    vec![
+                        Diagnostic::error(
+                            "evaluated compile-time constant has no side-table constant encoding",
+                        )
+                        .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+                    ]
+                })?;
+            prepared.record_symbol_const(symbol_id, value_id);
+            prepared.set_const_eval_state(symbol_id, ConstEvalState::Evaluated);
+            settled
+                .evaluated_constants
+                .push((symbol_id, value_id, value));
+        }
+    }
+
+    Ok(settled)
 }
 
 #[cfg(test)]
@@ -402,5 +661,73 @@ mod tests {
         );
         assert_eq!(validated_layout.byte_size, 16);
         assert_eq!(decoded_plan.domain_symbol_id, sym_domain.raw());
+    }
+
+    #[test]
+    fn executes_pure_compile_time_machine_through_stage_06_and_interpreter_and_installs_const() {
+        let source_text = "\
+machine compute_extent() -> i64 {
+    let base: i64 = 6;
+    let factor: i64 = 7;
+    base *% factor
+}
+";
+        let tokens = crate::test_support::frontend_fixture::Lexer::new(source_text)
+            .tokenize()
+            .expect("lex fixture");
+        let mut syntax = SyntaxTrees::new(SourceId(99));
+        source_parser::parse_with_origin(
+            &mut syntax,
+            SourceId(99),
+            std::sync::Arc::from(source_text),
+            None,
+            &tokens,
+        )
+        .expect("parse fixture");
+        let resolved_program = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest {
+                syntax,
+                sources: None,
+                top_level_bindings: Vec::new(),
+                retained_base: None,
+            },
+        );
+        assert!(resolved_program.is_ok());
+        let typed_program =
+            symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved_program);
+        assert!(typed_program.is_ok());
+
+        let mut prepared = prepare_syntax_side_table(
+            &typed_program.ast,
+            &typed_program.dense_index,
+            &typed_program.resolved,
+            &typed_program.typed,
+        );
+        assert!(prepared.is_ok());
+        assert_eq!(prepared.specs.len(), 1);
+        let entry_spec = prepared_source::side_table::SpecId::from_zero_based(0);
+        let const_symbol_id = 777u32;
+
+        let settled = settle_side_table_demands(
+            &typed_program.ast,
+            &typed_program.dense_index,
+            &typed_program.resolved,
+            &typed_program.typed,
+            &mut prepared,
+            &[SideTableExecutionRequest::Constant {
+                symbol_id: const_symbol_id,
+                entry_specialization: entry_spec,
+                scalar_arguments: Vec::new(),
+                prerequisites: Vec::new(),
+            }],
+        )
+        .unwrap();
+
+        assert_eq!(settled.evaluated_constants.len(), 1);
+        assert_eq!(settled.evaluated_constants[0].2, BuildTimeValue::Int(42));
+        assert_eq!(
+            prepared.symbol_const_value(const_symbol_id),
+            Some(PreparedConstValue::Int(42))
+        );
     }
 }

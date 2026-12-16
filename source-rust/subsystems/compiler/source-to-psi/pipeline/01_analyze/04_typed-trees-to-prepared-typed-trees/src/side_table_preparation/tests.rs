@@ -14,7 +14,8 @@ use syntax_trees::expression::{
 };
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
-    CapabilityDefinition, ConstDefinition, ConstSyntax, Item, Machine, State, TypeParameter,
+    CapabilityDefinition, ConformanceItem, ConformanceMember, ConstDefinition, ConstSyntax,
+    DomainDefinition, Item, Machine, ProofFact, State, TypeParameter,
 };
 use syntax_trees::statement::StatementNode;
 use typed_trees::side_table::{
@@ -816,4 +817,193 @@ fn explicit_provider_binding_closes_provider_machine_and_substitutes_compound_re
         prepared.specialized_type(impl_spec, impl_local),
         Some(ref_u32.raw())
     );
+}
+
+#[test]
+fn indexes_conformance_methods_dispatches_by_receiver_and_prepares_domain_predicates() {
+    let mut syntax = SyntaxTrees::new(SourceId(6));
+
+    // Conformance for `u32` implementing `score` with a body expression `10 + 5`.
+    let lit_10 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(10)));
+    let lit_5 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(5)));
+    let method_add = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: lit_10,
+            operator: BinaryOperator::Add,
+            right: lit_5,
+            policy: ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let method_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(method_add));
+    let method_stmt_handle = syntax.items.append_statement_handle(method_stmt);
+    let method_state = syntax.items.insert_state(&State {
+        name: Identifier::generated("entry"),
+        statements: HandleSpan::from_parts(method_stmt_handle, 1),
+        ..Default::default()
+    });
+    let method_state_handle = syntax.items.append_state_handle(method_state);
+    let conformance_member = syntax
+        .items
+        .append_conformance_member(ConformanceMember::Machine(Machine {
+            name: Identifier::generated("score"),
+            states: HandleSpan::from_parts(method_state_handle, 1),
+            ..Default::default()
+        }));
+    let u32_arg_ref = syntax.type_references.insert_unit();
+    let trait_args = syntax
+        .type_references
+        .insert_type_reference_handles([u32_arg_ref]);
+    let conformance_item = syntax.push_root_item(Item::Conformance(ConformanceItem {
+        is_public: true,
+        trait_name: Identifier::generated("Scorable"),
+        trait_arguments: trait_args,
+        members: HandleSpan::from_parts(conformance_member, 1),
+        ..Default::default()
+    }));
+
+    // Caller `main` calls `receiver.score()` where `receiver: u32`.
+    let receiver_expr = syntax.expressions.insert(ExpressionNode::Name {
+        members: Default::default(),
+        application: None,
+    });
+    let method_call =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: ExpressionHandle::invalid(),
+                receiver: receiver_expr,
+                target: Identifier::generated("score"),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: HandleSpan::empty(),
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let call_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(method_call));
+    let call_stmt_handle = syntax.items.append_statement_handle(call_stmt);
+    let main_state = syntax.items.insert_state(&State {
+        name: Identifier::generated("entry"),
+        statements: HandleSpan::from_parts(call_stmt_handle, 1),
+        ..Default::default()
+    });
+    let main_state_handle = syntax.items.append_state_handle(main_state);
+    let main_item = syntax.push_root_item(Item::Machine(Machine {
+        name: Identifier::generated("main"),
+        states: HandleSpan::from_parts(main_state_handle, 1),
+        ..Default::default()
+    }));
+
+    // Domain `Bounded::u32` with predicate `self > (2 + 3)`.
+    let domain_carrier_ref = syntax.type_references.insert_unit();
+    let self_ref = syntax.expressions.insert(ExpressionNode::Name {
+        members: Default::default(),
+        application: None,
+    });
+    let lit_2 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(2)));
+    let lit_3 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
+    let bound_add = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: lit_2,
+            operator: BinaryOperator::Add,
+            right: lit_3,
+            policy: ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let pred_cmp = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: self_ref,
+            operator: BinaryOperator::Greater,
+            right: bound_add,
+            policy: ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let fact_handle = syntax
+        .items
+        .append_proof_fact(ProofFact::Expression(pred_cmp));
+    let domain_item = syntax.push_root_item(Item::Domain(DomainDefinition {
+        name: Identifier::generated("Bounded"),
+        target_type: domain_carrier_ref,
+        facts: HandleSpan::from_parts(fact_handle, 1),
+        ..Default::default()
+    }));
+
+    let dense_index = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
+    let sym_conformance = SymbolId::from_zero_based(40);
+    let sym_main = SymbolId::from_zero_based(41);
+    let sym_req = SymbolId::from_zero_based(42);
+    let sym_domain = SymbolId::from_zero_based(43);
+
+    resolved.bind_item_symbol(&dense_index, conformance_item, sym_conformance);
+    resolved.bind_item_symbol(&dense_index, main_item, sym_main);
+    resolved.bind_item_symbol(&dense_index, domain_item, sym_domain);
+    resolved.bind_expression_symbol(&dense_index, method_call, sym_req);
+
+    let mut typed = build_typed_side_table(&syntax, 50);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(u32_arg_ref).unwrap(),
+        TypeId::U32,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(domain_carrier_ref).unwrap(),
+        TypeId::U32,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(receiver_expr).unwrap(),
+        TypeId::U32,
+    );
+
+    let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
+    assert!(prepared.is_ok());
+
+    // 1. Conformance method call closed to the synthesized conformance machine specialization
+    //    and its body expression `10 + 5` folded to 15.
+    let main_spec = prepared
+        .find_monomorphic_specialization(sym_main.raw())
+        .expect("main registered");
+    let call_local = prepared
+        .local_expression_index(main_spec, dense_index.expression_slot(method_call).unwrap())
+        .unwrap();
+    let Some(PreparedCallTarget::Machine {
+        spec_id: method_spec,
+    }) = prepared.closed_call_target(main_spec, call_local)
+    else {
+        panic!("expected conformance method call to close to a machine specialization");
+    };
+    let add_local = prepared
+        .local_expression_index(
+            method_spec,
+            dense_index.expression_slot(method_add).unwrap(),
+        )
+        .unwrap();
+    let folded_id = prepared
+        .specialized_const_id(method_spec, add_local)
+        .expect("conformance method body const folded");
+    assert_eq!(
+        prepared.const_value(folded_id),
+        Some(PreparedConstValue::Uint(15))
+    );
+
+    // 2. Domain predicate constant subexpression `2 + 3` folded to 5.
+    assert_eq!(
+        prepared.expression_const_value(dense_index.expression_slot(bound_add).unwrap()),
+        Some(PreparedConstValue::Uint(5))
+    );
+    assert!(prepared.metrics.domain_checks_count >= 2);
 }
