@@ -3269,3 +3269,109 @@ public machine test_immutable_alias_inherits_branch_narrowing_and_mutable_refuse
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
+
+public machine test_signed_field_bound_restoration_admits_negative_and_refuses_violation()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let rec_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 20u32, 0u32, 0u32);
+    let write_rec_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, rec_ty, 2u32, 0u32);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let p_rec: u32 = |lpir|::append_local(@mutable program, 2u32, write_rec_ty, true, false);
+    let p_val: u32 = |lpir|::append_local(@mutable program, 3u32, |tside|::TYPE_I32, true, false);
+    let blk: u32 = |lpir|::append_block(@mutable program);
+    let ld_rec1: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_LOAD_LOCAL, write_rec_ty, p_rec, 0u32, 0u64);
+    let bad_c: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_INT, |tside|::TYPE_I32, 0u32, 0u32, 61u64);
+    let _w1: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_FIELD_WRITE, |tside|::TYPE_UNIT, ld_rec1, bad_c, 0u64);
+    let ld_rec2: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_LOAD_LOCAL, write_rec_ty, p_rec, 0u32, 0u64);
+    let ld_val: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_I32, p_val, 0u32, 0u64);
+    let _w2: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_FIELD_WRITE, |tside|::TYPE_UNIT, ld_rec2, ld_val, 0u64);
+    |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 2u32,
+        local_count: 2u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: blk,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+    program.field_bounds[0] = |lpir|::FieldBound { owner: 20u32, depth: 1u64, upper: true, endpoint: 60u64, .. };
+    program.field_bound_count = 1u64;
+    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: -2147483648i128, maximum: 60i128 };
+
+    // Positive: signed `i32` in `[-2147483648, 60]` restores `self.field <= 60` after writing `61`.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: `[-2147483648, 61]` fails to restore `<= 60` and must fail closed.
+    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: -2147483648i128, maximum: 61i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+
+    // Negative twin 2: adding `lower: true` (`>= 0`) rejects `[-1, 60]` fail-closed.
+    program.locals[1].entry_range = |lpir|::EntryRange::Bounded { minimum: -1i128, maximum: 60i128 };
+    program.field_bounds[0] = |lpir|::FieldBound { owner: 20u32, depth: 1u64, lower: true, endpoint: 0u64, .. };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+}
+
+public machine test_deref_store_through_immutable_write_ref_local_and_refusals()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let write_i32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_I32, 2u32, 0u32);
+    let shared_i32: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_I32, |tside|::REF_ACCESS_SHARED, 0u32);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let val_l: u32 = |lpir|::append_local(@mutable program, 2u32, |tside|::TYPE_I32, false, true);
+    let dst_ref: u32 = |lpir|::append_local(@mutable program, 3u32, write_i32, false, false);
+    let blk: u32 = |lpir|::append_block(@mutable program);
+    let init_v: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_INT, |tside|::TYPE_I32, 0u32, 0u32, 7u64);
+    let _st_v: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_I32, val_l, init_v, 0u64);
+    let ld_v: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_I32, val_l, 0u32, 0u64);
+    let w_ref: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_BORROW, write_i32, ld_v, 2u32, 0u64);
+    let _init_dst: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_STORE_LOCAL, write_i32, dst_ref, w_ref, 0u64);
+    let val_c: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_INT, |tside|::TYPE_I32, 0u32, 0u32, 42u64);
+    let _deref_st: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_I32, dst_ref, val_c, 0u64);
+    |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, 0u32, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        local_count: 2u32,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: blk,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    // Positive: `$dst = 42` through initialized `let dst: @write i32` is admitted.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: rebinding `let dst: @write i32` to another reference is refused.
+    program.insts[6].type_id = write_i32;
+    program.insts[6].arg_b = w_ref;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
+
+    // Negative twin 2: deref store through `@shared i32` is strictly refused.
+    program.locals[1].type_id = shared_i32;
+    program.insts[3].type_id = shared_i32;
+    program.insts[3].arg_b = |tside|::REF_ACCESS_SHARED;
+    program.insts[4].type_id = shared_i32;
+    program.insts[6].type_id = |tside|::TYPE_I32;
+    program.insts[6].arg_b = val_c;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
+}

@@ -3088,7 +3088,10 @@ machine check_instruction(
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a),
                         false -> {
                             let local_slot: u64 = (inst.arg_a - 1u32) as u64;
-                            match states.initialized[local_slot] && !program.locals[local_slot].is_mutable {
+                            let local_ty: u32 = program.locals[local_slot].type_id;
+                            let is_deref_ref_write: bool = states.initialized[local_slot] && |tside|::type_kind(@typed.pool, local_ty) == |tside|::TY_KIND_REFERENCE
+                                && reference_allows_write(typed, local_ty) && inst.type_id == |tside|::type_data_a(@typed.pool, local_ty);
+                            match states.initialized[local_slot] && !program.locals[local_slot].is_mutable && !is_deref_ref_write {
                                 true ->
                                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE, machine_idx, block_idx, inst_id, inst.arg_a),
                                 false -> {
