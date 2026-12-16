@@ -108,6 +108,8 @@ public data Activation {
     committed: u64;
     catalog: |reflection|::Catalog;
     services: [|options|::IssuedServiceRow; 128];
+    options: [|options|::IssuedOptionRow; 512];
+    option_count: u64;
     service_count: u64;
     // Product policy, kept separate from the running Build's services.
     enabled_unsafe_atoms: |vocabulary|::UnsafeAtomSet;
@@ -155,6 +157,7 @@ public machine begin(
     host.catalog.parent_count = 0;
     host.service_count = 0;
     host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
+    host.option_count = 0;
     host.provider_count = 0;
     host.provider_sites = 0;
     host.group_sites = 0;
@@ -579,6 +582,7 @@ public machine finish(
             host.committed = 0;
             host.service_count = 0;
             host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
+            host.option_count = 0;
             host.provider_count = 0;
             host.group_count = 0;
             Completion::Refused
