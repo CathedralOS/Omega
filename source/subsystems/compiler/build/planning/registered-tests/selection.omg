@@ -1,0 +1,214 @@
+// The caller retains one registration table for the selected root and target.
+// Text spans refer to the same immutable pool, including CLI operands.
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {build_planning}/registered_tests.omg as observations;
+
+public data Text [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data Group [copy] {
+    name: Text;
+    first_tag: u64;
+    tag_end: u64;
+}
+
+public data Selector [copy] {
+    case GroupName(value: Text);
+    case Tag(value: Text);
+    case ExcludeTag(value: Text);
+}
+
+public data Selection [copy] {
+    case Selected;
+    case Skipped;
+    case InvalidRegistration;
+    case Unknown(operand: u64);
+}
+
+machine valid(
+    text: @[u8],
+    span: Text
+) -> bool {
+    match span.start < span.end && span.end <= text.length {
+        false -> false,
+        true -> |bytes|::valid_utf8(@text[span.start..span.end]) && |bytes|::no_nul(@text[span.start..span.end])
+    }
+}
+
+machine same(
+    text: @[u8],
+    a: Text,
+    b: Text
+) -> bool {
+    match a.start < a.end && a.end <= text.length && b.start < b.end && b.end <= text.length {
+        false -> false,
+        true -> !|observations|::first_byte_difference(@text[a.start..a.end], @text[b.start..b.end]).differs
+    }
+}
+
+machine valid_tags(
+    text: @[u8],
+    tags: @[Text],
+    i: u64
+) -> bool
+    requires i <= tags.length
+    terminates by tags.length - i
+{
+    match i < tags.length {
+        false -> true,
+        true ->
+            match valid(text, tags[i]) {
+                false -> false,
+                true -> valid_tags(text, tags, i + 1)
+            }
+    }
+}
+
+machine valid_groups(
+    text: @[u8],
+    groups: @[Group],
+    tags: @[Text],
+    i: u64
+) -> bool
+    requires i <= groups.length
+    terminates by groups.length - i
+{
+    match i < groups.length {
+        false -> true,
+        true -> {
+            let g: Group = groups[i];
+            match g.first_tag <= g.tag_end && g.tag_end <= tags.length {
+                false -> false,
+                true ->
+                    match valid(text, g.name) && valid_tags(text, @tags[g.first_tag..g.tag_end], 0) {
+                        false -> false,
+                        true -> valid_groups(text, groups, tags, i + 1)
+                    }
+            }
+        }
+    }
+}
+
+machine has_tag(
+    text: @[u8],
+    tags: @[Text],
+    operand: Text,
+    i: u64
+) -> bool
+    requires i <= tags.length
+    terminates by tags.length - i
+{
+    match i < tags.length {
+        false -> false,
+        true ->
+            match same(text, tags[i], operand) {
+                true -> true,
+                false -> has_tag(text, tags, operand, i + 1)
+            }
+    }
+}
+
+machine matches_group(
+    text: @[u8],
+    g: Group,
+    tags: @[Text],
+    filter: Selector
+) -> bool {
+    match g.first_tag <= g.tag_end && g.tag_end <= tags.length {
+        false -> false,
+        true ->
+            match filter {
+                Selector::GroupName { value } -> same(text, g.name, value),
+                Selector::Tag { value } -> has_tag(text, @tags[g.first_tag..g.tag_end], value, 0),
+                Selector::ExcludeTag { value } -> has_tag(text, @tags[g.first_tag..g.tag_end], value, 0)
+            }
+    }
+}
+
+machine registered(
+    text: @[u8],
+    groups: @[Group],
+    tags: @[Text],
+    filter: Selector,
+    i: u64
+) -> bool
+    requires i <= groups.length
+    terminates by groups.length - i
+{
+    match i < groups.length {
+        false -> false,
+        true ->
+            match matches_group(text, groups[i], tags, filter) {
+                true -> true,
+                false -> registered(text, groups, tags, filter, i + 1)
+            }
+    }
+}
+
+// Validate even operands after a successful match or exclusion. A later
+// unknown selector invalidates the entire run before the first test root.
+public machine select_group(
+    text: @[u8],
+    groups: @[Group],
+    tags: @[Text],
+    selectors: @[Selector],
+    index: u64
+) -> Selection {
+    match {
+        (index >= groups.length && (index != 0 || groups.length != 0)) || !valid_groups(text, groups, tags, 0) -> Selection::InvalidRegistration,
+        _ -> scan(text, groups, tags, selectors, index, 0, false, false, false, false, false)
+    }
+
+    machine scan(
+        text: @[u8],
+        groups: @[Group],
+        tags: @[Text],
+        selectors: @[Selector],
+        index: u64,
+        i: u64,
+        names: bool,
+        name_match: bool,
+        includes: bool,
+        tag_match: bool,
+        excluded: bool
+    ) -> Selection
+        requires i <=
+        selectors.length
+        terminates by
+        selectors.length - i
+    {
+        match i < selectors.length {
+            false ->
+                match index < groups.length && (!names || name_match) && (!includes || tag_match) && !excluded {
+                    true -> Selection::Selected,
+                    false -> Selection::Skipped
+                },
+            true -> {
+                let filter: Selector = selectors[i];
+                match registered(text, groups, tags, filter, 0) && index < groups.length {
+                    false -> Selection::Unknown { operand: i },
+                    true -> {
+                        let hit: bool = matches_group(text, groups[index], tags, filter);
+                        let name: bool = filter in Selector::GroupName;
+                        let include: bool = filter in Selector::Tag;
+                        scan(
+                            text,
+                            groups,
+                            tags,
+                            selectors,
+                            index,
+                            i + 1,
+                            names || name,
+                            name_match || (hit && name),
+                            includes || include,
+                            tag_match || (hit && include),
+                            excluded || (hit && (filter in Selector::ExcludeTag))
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

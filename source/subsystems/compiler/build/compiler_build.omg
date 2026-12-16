@@ -21,6 +21,7 @@ use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {build_package_review}/authority_review.omg as authority;
 use {build_package_review}/declaration_and_contract_closure.omg as pkg_closure;
 use {build_planning_package_review_provider_review}/provider_closure_and_lifetimes.omg as prov_closure;
+use {build_registered_tests_observations}/selection.omg as roster;
 use {build_registered_tests_observations}/orchestration_contracts.omg as test_orch;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
 use {compiler_project_build_driver}/driver.omg as project_build_driver;
@@ -190,7 +191,10 @@ public machine run_project_build_driver(
     typed: @|types|::TypedSyntaxSideTable,
     selection: @|sources|::SourceSelection,
     evaluation_request: @|project_build_driver|::EvaluationPhaseRequest,
-    test_group_tag: @[u8],
+    test_text: @[u8],
+    test_groups: @[|roster|::Group],
+    test_tags: @[|roster|::Text],
+    test_selectors: @[|roster|::Selector],
     wasi_private_relative_path: @[u8],
     project_build_request: @|project_build_driver|::ProjectBuildPhaseRequest,
     workspace_root_path: @[u8],
@@ -235,7 +239,10 @@ public machine run_project_build_driver(
                 plan.authored_entry,
                 @build_machines[..count],
                 evaluation_request,
-                test_group_tag,
+                test_text,
+                test_groups,
+                test_tags,
+                test_selectors,
                 wasi_private_relative_path,
                 project_build_request,
                 workspace_root_path,
