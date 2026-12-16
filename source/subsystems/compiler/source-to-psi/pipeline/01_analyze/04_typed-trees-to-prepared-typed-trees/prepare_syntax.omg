@@ -2263,7 +2263,7 @@ machine finish_prep_expr(
                             // A record domain addition needs its establishment and custody
                             // proofs. Do not prepare it as a transparent carrier cast.
                             match {
-                                |semantics|::cast_form_has_entry(expression.form) && |tside|::type_kind(@typed.pool, typed.expr_types[expr_slot]) == |tside|::TY_KIND_DATA ->
+                                |semantics|::cast_form_has_entry(expression.form) && (|tside|::type_kind(@typed.pool, typed.expr_types[expr_slot]) == |tside|::TY_KIND_DATA || (expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD && expression.semantic_domain.arguments.count > 0u32)) ->
                                     |pside|::record_refusal(
                                         prepared,
                                         |pside|::PREP_REFUSAL_DOMAIN_APPLICATION,
