@@ -6034,6 +6034,26 @@ machine check_instruction(
                         true -> {
                             finish_call_borrow(program, typed, inst, inst_id, block_idx, first, states, workspace);
                             check_boundary_crash(typed, inst.arg_a, inst_id, machine_idx, block_idx, workspace, verdict);
+                            let app_slot: u64 = (inst.arg_a as u64) -| 1u64;
+                            match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && app_slot < typed.boundary_applications.length && carrier.known {
+                                true -> {
+                                    let member: u32 = typed.boundary_applications[app_slot].symbol;
+                                    match |lpir|::lookup_boundary_result_range(program, member) {
+                                        |lpir|::EntryRange::Bounded { minimum, maximum } ->
+                                            match minimum <= maximum && minimum >= carrier.minimum && maximum <= carrier.maximum {
+                                                true ->
+                                                    |cverdict|::set_value_range(
+                                                        verdict,
+                                                        inst_id,
+                                                        |cverdict|::Interval { known: true, minimum: minimum, maximum: maximum }
+                                                    ),
+                                                false -> {}
+                                            },
+                                        _ -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
                         },
                         false -> {}
                     }
