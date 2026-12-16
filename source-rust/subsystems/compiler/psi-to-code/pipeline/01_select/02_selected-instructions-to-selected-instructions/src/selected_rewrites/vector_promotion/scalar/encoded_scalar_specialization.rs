@@ -266,13 +266,9 @@ fn analyze_function(
     let mut def_count: StampMap<u32> = StampMap::with_capacity(function.virtual_registers.len());
     let mut has_encoded_scalar = false;
     for reg in &function.virtual_registers {
-        if reg.entry_fixed_view.is_some()
-            || matches!(
-                reg.origin,
-                VirtualRegisterOrigin::EntryParameter { .. }
-                    | VirtualRegisterOrigin::StructuralParameter { .. }
-                    | VirtualRegisterOrigin::BlockParameter { .. }
-            )
+        if reg.origin.is_entry_defined()
+            || reg.entry_fixed_view.is_some()
+            || matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
         {
             let next = def_count.get(reg.id.0).copied().unwrap_or(0) + 1;
             def_count.insert(reg.id.0, next);
@@ -296,6 +292,27 @@ fn analyze_function(
                     def_count.insert(op.virtual_register.0, next);
                 }
             }
+        }
+        for op in &selected_instructions::terminator_instruction(&block.terminator).operands {
+            if matches!(
+                op.access,
+                RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+            ) {
+                let next = def_count.get(op.virtual_register.0).copied().unwrap_or(0) + 1;
+                def_count.insert(op.virtual_register.0, next);
+            }
+        }
+        for succ in selected_instructions::terminator_successors(&block.terminator) {
+            selected_instructions::compaction::successor_registers(succ, |role, reg| {
+                if matches!(
+                    role,
+                    selected_instructions::compaction::EdgeRegister::Parameter
+                        | selected_instructions::compaction::EdgeRegister::CaseParameter
+                ) {
+                    let next = def_count.get(reg.0).copied().unwrap_or(0) + 1;
+                    def_count.insert(reg.0, next);
+                }
+            });
         }
     }
     let is_ssa = |v: VirtualRegisterId| def_count.get(v.0).copied().unwrap_or(0) <= 1;
@@ -2830,6 +2847,264 @@ mod view_mutation_worklist_tests {
         assert!(
             !analysis.local_escaped_mutably.contains(&slot_clean),
             "control local slot without escaping pointer stays unescaped"
+        );
+    }
+
+    #[test]
+    fn analyze_function_counts_activation_owner_terminator_and_edge_parameter_defs() {
+        use operation_evidence::provenance::ValueDefinitionSite;
+        use register_environment::baseline_target_register_environment;
+        use register_model::{RegisterConstraintKey, RegisterOperandAccess};
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedCaseDispatchSource,
+            SelectedCasePayloadBinding, SelectedCasePayloadTransport, SelectedFunction,
+            SelectedFunctionContracts, SelectedInstruction, SelectedInstructionId,
+            SelectedInstructionKind, SelectedInstructionProvenance, SelectedOperand,
+            SelectedStructuralCaseEdge, SelectedSuccessor, SelectedSuccessorRole,
+            SelectedTerminator, SelectedValueBinding, SelectedValueTransport, VirtualRegister,
+            VirtualRegisterOrigin,
+        };
+        use semantic_vocabulary::{
+            BlockId, ClosedScalarType, EdgeId, MachineId, PlaceId, ScalarType, StructuralCaseId,
+            StructuralFieldId, ValueId,
+        };
+        use target::NativeTarget;
+        use target_vocabulary::{LegalizedStructuralCasePayload, LegalizedValueDefinition};
+
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let keys = env.selected_keys();
+        let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+        let mat_key = keys.materialize_i64;
+        let jump_key = keys.jump;
+
+        let u64_ty = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+
+        let def_op = |vreg: u32| SelectedOperand {
+            operand: 0,
+            virtual_register: VirtualRegisterId(vreg),
+            access: RegisterOperandAccess::Def,
+            class: gpr_class,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id: u32,
+                       key: RegisterConstraintKey,
+                       kind: SelectedInstructionKind,
+                       operands: Vec<SelectedOperand>| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands,
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let mk_vreg = |id: u32, origin: VirtualRegisterOrigin| VirtualRegister {
+            id: VirtualRegisterId(id),
+            scalar_type: u64_ty,
+            class: gpr_class,
+            origin,
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+        // v0: true single-def constant (positive twin)
+        // v1: ActivationOwner also written by MaterializeI64 (negative twin)
+        // v2: written by MaterializeI64 and also by terminator Def (negative twin)
+        // v3: written by MaterializeI64 and also by successor edge Parameter (negative twin)
+        // v4: written by MaterializeI64 and also by structural CaseParameter (negative twin)
+        let b0 = SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions: vec![
+                mk_inst(
+                    0,
+                    mat_key,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(10),
+                    },
+                    vec![def_op(0)],
+                ),
+                mk_inst(
+                    1,
+                    mat_key,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(11),
+                    },
+                    vec![def_op(1)],
+                ),
+                mk_inst(
+                    2,
+                    mat_key,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(12),
+                    },
+                    vec![def_op(2)],
+                ),
+                mk_inst(
+                    3,
+                    mat_key,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(13),
+                    },
+                    vec![def_op(3)],
+                ),
+                mk_inst(
+                    4,
+                    mat_key,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: semantic_vocabulary::IntegerValue::Unsigned(14),
+                    },
+                    vec![def_op(4)],
+                ),
+            ],
+            terminator: SelectedTerminator::Jump {
+                instruction: mk_inst(5, jump_key, SelectedInstructionKind::Jump, vec![def_op(2)]),
+                successor: SelectedSuccessor {
+                    block: SelectedBlockId(1),
+                    psi_edge: Some(EdgeId::new(1).unwrap()),
+                    source_target: BlockId::new(2).unwrap(),
+                    role: SelectedSuccessorRole::Semantic,
+                    bindings: vec![SelectedValueBinding {
+                        semantic: operation_operands::values::ValueBinding {
+                            argument: ValueId::new(1).unwrap(),
+                            parameter: ValueId::new(2).unwrap(),
+                            scalar_type: u64_ty,
+                        },
+                        transport: SelectedValueTransport::Registers {
+                            argument: VirtualRegisterId(0),
+                            parameter: VirtualRegisterId(3),
+                        },
+                    }],
+                    structural_bindings: vec![],
+                    structural_case: Some(SelectedStructuralCaseEdge {
+                        source: SelectedCaseDispatchSource::Borrowed {
+                            place: PlaceId::new(1).unwrap(),
+                            pointer: VirtualRegisterId(0),
+                            byte_size: 8,
+                        },
+                        case: StructuralCaseId::new(1).unwrap(),
+                        case_tag: 0,
+                        payloads: vec![SelectedCasePayloadBinding {
+                            semantic: LegalizedStructuralCasePayload {
+                                field: StructuralFieldId::new(1).unwrap(),
+                                field_byte_offset: 0,
+                                parameter: LegalizedValueDefinition {
+                                    value: ValueId::new(3).unwrap(),
+                                    scalar_type: ClosedScalarType::Boolean,
+                                    definition_site: ValueDefinitionSite::BlockParameter {
+                                        block: BlockId::new(2).unwrap(),
+                                        position: 0,
+                                    },
+                                },
+                            },
+                            transport: SelectedCasePayloadTransport::Registers {
+                                argument: VirtualRegisterId(0),
+                                parameter: VirtualRegisterId(4),
+                            },
+                        }],
+                        cleanup_actions: vec![],
+                    }),
+                    work: vec![],
+                },
+            },
+        };
+        let b1 = SelectedBlock {
+            id: SelectedBlockId(1),
+            origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+            instructions: vec![],
+            terminator: SelectedTerminator::Return {
+                instruction: mk_inst(
+                    6,
+                    keys.return_unit,
+                    SelectedInstructionKind::ReturnUnit,
+                    vec![],
+                ),
+                psi_return_edge: EdgeId::new(2).unwrap(),
+            },
+        };
+
+        let func = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: vec![],
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance {
+                    operations: vec![],
+                    edges: vec![],
+                },
+                structural: None,
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers: vec![
+                    mk_vreg(
+                        0,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(0),
+                            operand: 0,
+                        },
+                    ),
+                    mk_vreg(1, VirtualRegisterOrigin::ActivationOwner),
+                    mk_vreg(
+                        2,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(2),
+                            operand: 0,
+                        },
+                    ),
+                    mk_vreg(
+                        3,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(3),
+                            operand: 0,
+                        },
+                    ),
+                    mk_vreg(
+                        4,
+                        VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(4),
+                            operand: 0,
+                        },
+                    ),
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![b0, b1].into(),
+        };
+
+        let analysis = super::analyze_function(&func, &FlatMap::new());
+        assert_eq!(
+            analysis.const_gpr.get(&VirtualRegisterId(0)).copied(),
+            Some(10),
+            "true single-def constant must remain available"
+        );
+        assert_eq!(
+            analysis.const_gpr.get(&VirtualRegisterId(1)).copied(),
+            None,
+            "ActivationOwner redefined by an instruction must not be treated as SSA"
+        );
+        assert_eq!(
+            analysis.const_gpr.get(&VirtualRegisterId(2)).copied(),
+            None,
+            "vreg redefined by terminator Def must not be treated as SSA"
+        );
+        assert_eq!(
+            analysis.const_gpr.get(&VirtualRegisterId(3)).copied(),
+            None,
+            "vreg redefined by edge Parameter must not be treated as SSA"
+        );
+        assert_eq!(
+            analysis.const_gpr.get(&VirtualRegisterId(4)).copied(),
+            None,
+            "vreg redefined by structural CaseParameter must not be treated as SSA"
         );
     }
 }

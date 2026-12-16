@@ -223,13 +223,9 @@ fn optimize_graph_body(
         let idx = vr.id.0 as usize;
         is_gpr64[idx] = vr.class == gpr64_class;
         is_vec128[idx] = vec128_class.is_some_and(|vc| vr.class == vc);
-        if vr.entry_fixed_view.is_some()
-            || matches!(
-                vr.origin,
-                VirtualRegisterOrigin::EntryParameter { .. }
-                    | VirtualRegisterOrigin::StructuralParameter { .. }
-                    | VirtualRegisterOrigin::BlockParameter { .. }
-            )
+        if vr.origin.is_entry_defined()
+            || vr.entry_fixed_view.is_some()
+            || matches!(vr.origin, VirtualRegisterOrigin::BlockParameter { .. })
         {
             def_count[idx] = def_count[idx].saturating_add(1);
         }
