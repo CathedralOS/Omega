@@ -1102,6 +1102,108 @@ machine ror_64_imm(
     };
 }
 
+// Bitfield extract (`UBFX` / `SBFX`): extract `width` bits starting at `lsb`
+// from R7 (1 <= lsb <= 63, 1 <= width <= 64 - lsb), zero- or sign-extending.
+machine bitfield_extract(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    op: @|bound|::BoundInstructionEntry,
+    signed: bool
+) -> bool {
+    let lsb: u8 = op.shift_amount;
+    let width: u64 = op.immediate_value;
+    transition {
+        op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
+        lsb < 1u8 || lsb > 63u8 || width < 1u64 || width > 64u64 - (lsb as u64) -> false,
+        _ -> {
+            |tape|::immediate(t, out, 6, lsb as u64);
+            shift_64(t, out, 1u8);
+            reduce(t, out, 7, width as u16, signed)
+        }
+    }
+}
+
+// Shifted/extended ALU (`SEL_OP_SHIFTED_ALU_RR`): `lhs <op> (rhs <shift/ext>)`.
+// `aux`: 1=ADD, 2=SUB, 3=AND, 4=OR, 5=XOR, 6=BIC, 7=ORN, 8=EON, 9=ADD_EXT, 10=SUB_EXT.
+machine shifted_alu_rr(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    aux: u8,
+    shift_amount: u8
+) -> bool {
+    let is_ext: bool = aux == 9u8 || aux == 10u8;
+    let shift_kind: u8 = (shift_amount >> 6u8) & 3u8;
+    let sh_amt: u8 = shift_amount & 63u8;
+    let ext_opt: u8 = (shift_amount >> 3u8) & 7u8;
+    let ext_imm3: u8 = shift_amount & 7u8;
+    let ext_invalid: bool = is_ext && (shift_amount >= 64u8 || ext_opt == 3u8 || ext_opt == 7u8 || ext_imm3 > 4u8);
+    transition {
+        aux < 1u8 || aux > 10u8 || ext_invalid || (!is_ext && shift_kind == 3u8 && aux < 3u8) -> false,
+        _ -> {
+            |tape|::pair(t, out, |tape|::MOV, 11, 5);
+            |tape|::pair(t, out, |tape|::MOV, 5, 6);
+            |tape|::pair(t, out, |tape|::MOV, 7, 6);
+            let rhs_ok: bool = match is_ext {
+                true -> {
+                    let ext_width: u16 = match ext_opt & 3u8 {
+                        0u8 -> 8u16,
+                        1u8 -> 16u16,
+                        _ -> 32u16
+                    };
+                    let ext_signed: bool = ext_opt >= 4u8;
+                    match reduce(t, out, 7, ext_width, ext_signed) {
+                        false -> false,
+                        true -> {
+                            match ext_imm3 > 0u8 {
+                                true -> {
+                                    |tape|::immediate(t, out, 6, ext_imm3 as u64);
+                                    shift_64(t, out, 0u8);
+                                },
+                                false -> {}
+                            };
+                            true
+                        }
+                    }
+                },
+                false -> {
+                    |tape|::immediate(t, out, 6, sh_amt as u64);
+                    match shift_kind {
+                        0u8 -> shift_64(t, out, 0u8),
+                        1u8 -> shift_64(t, out, 1u8),
+                        2u8 -> shift_64(t, out, 2u8),
+                        _ -> ror_64_imm(t, out, sh_amt)
+                    };
+                    true
+                }
+            };
+            transition rhs_ok {
+                false -> false,
+                true -> {
+                    match aux >= 6u8 && aux <= 8u8 {
+                        true -> {
+                            |tape|::immediate(t, out, 3, 18446744073709551615u64);
+                            |tape|::pair(t, out, |tape|::SUB, 3, 7);
+                            |tape|::pair(t, out, |tape|::MOV, 7, 3);
+                        },
+                        false -> {}
+                    };
+                    |tape|::pair(t, out, |tape|::MOV, 6, 7);
+                    |tape|::pair(t, out, |tape|::MOV, 5, 11);
+                    |tape|::pair(t, out, |tape|::MOV, 7, 11);
+                    match {
+                        aux == 1u8 || aux == 9u8 -> |tape|::pair(t, out, |tape|::ADD, 7, 6),
+                        aux == 2u8 || aux == 10u8 -> |tape|::pair(t, out, |tape|::SUB, 7, 6),
+                        aux == 3u8 || aux == 6u8 -> bitwise_64(t, out, 0u8),
+                        aux == 4u8 || aux == 7u8 -> bitwise_64(t, out, 1u8),
+                        _ -> bitwise_64(t, out, 2u8)
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
 machine calculate(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -1134,6 +1236,18 @@ machine calculate(
                     let form: |arithmetic|::IntegerWordExtension = |selected|::extension(code, op.word_extension);
                     form.bits < 64 && reduce(t, out, 7, form.bits as u16, form.signed)
                 },
+                code == |selected|::SEL_OP_UBFX || code == |selected|::SEL_OP_SBFX -> bitfield_extract(t, out, op, code == |selected|::SEL_OP_SBFX),
+                code == |selected|::SEL_OP_MUL_ADD_SHIFTED ->
+                    match op.source_right_preg == |bound|::PHYS_REG_NONE && op.source_right_spill_slot == |bound|::SPILL_SLOT_NONE && op.auxiliary_kind >= 1u8
+                            && op.auxiliary_kind <= 63u8 && op.shift_amount <= 63u8 {
+                        false -> false,
+                        true -> {
+                            let factor: u64 = (1u64 +% (1u64 <<% (op.auxiliary_kind as u64))) <<% (op.shift_amount as u64);
+                            |tape|::immediate(t, out, 6, factor);
+                            |tape|::pair(t, out, |tape|::MUL, 7, 6);
+                            true
+                        }
+                    },
                 _ -> {
                     let trap_unary: bool = code == |selected|::SEL_OP_TRAPPING_INTEGER && (op.trapping.form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED
                         || op.trapping.form.operation == |arithmetic|::TRAP_OP_CONVERT_UNSIGNED);
@@ -1196,6 +1310,7 @@ machine calculate(
                             |tape|::pair(t, out, |tape|::MOV, 7, 3);
                             true
                         },
+                        code == |selected|::SEL_OP_SHIFTED_ALU_RR -> shifted_alu_rr(t, out, op.auxiliary_kind, op.shift_amount),
                         op.auxiliary_kind != |selected|::SEL_ARITH_WRAPPING -> false,
                         _ -> {
                             let opcode: u8 = match {
