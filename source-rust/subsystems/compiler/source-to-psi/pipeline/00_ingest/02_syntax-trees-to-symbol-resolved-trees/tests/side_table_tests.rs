@@ -659,3 +659,65 @@ fn side_table_resolves_toolchain_proof_foundation_fixed_core_declarations() {
         program.side_table.refusals()
     );
 }
+
+#[test]
+fn side_table_resolves_conformance_nested_states_open_const_impls_and_generic_value_args() {
+    let source = "
+        data Configuration [copy] { minimum: u64; }
+        const SEVEN: Configuration = Configuration { minimum: 7 };
+        data Token<const Setting: Configuration> [copy] { marker: u8; }
+        data Index<Limit: u32> [copy] requires value < Limit { value: u32; }
+
+        trait Reading<const Minimum: u64> {
+            machine read() -> u64 ensures result >= Minimum;
+        }
+        Selected<const Value: u64> satisfies Reading<Value> {
+            machine read() -> u64 ensures result == Value {
+                transition Value > 0 {
+                    true -> done(),
+                    false -> fallback()
+                }
+                machine done() -> u64 { Value }
+                machine fallback() -> u64 { 0 }
+            }
+        }
+
+        trait StepContract {
+            machine step(value: u64) -> u64;
+        }
+        data Nondecreasing = machine(value: u64) -> u64;
+
+        machine forward<const F: Nondecreasing>(x: u64) -> u64
+        ensures F::ensures(x, result)
+        { F(x) }
+
+        machine walk<const Step: StepContract::step>(value: u64) -> u64 { Step(value) }
+
+        machine selected<const Minimum: u64, const Implementation: Reading<Minimum>>() -> u64 {
+            Implementation::read()
+        }
+
+        data Cell [copy] { value: u64; }
+        domain Cell::Ready requires self.value >= 73u64;
+
+        data Main { cell32: AtomicU32; }
+        machine probe(limit: u32, cell: @Cell, m: @mutable Main) -> u64 reaches MachineControl {
+            let _tok: Token<SEVEN> = Token { marker: 1 };
+            let _idx: Index<limit> = Index { value: 0 };
+            m.cell32.store(1, GlobalOrder);
+            let _sz: u64 = size_of::<Main>();
+            let _sel: u64 = selected::<3, Selected<3>>();
+            match cell {
+                Cell::Ready -> cell.value,
+                _ -> 0u64
+            }
+        }
+    ";
+
+    let program = resolve_to_side_table(source_request(source));
+    assert!(
+        program.is_ok(),
+        "conformance nested states, open const impls, generic value/const args, F::ensures, StepContract::step, domain match arms, atomics, and size_of should resolve cleanly: {:?}",
+        program.side_table.refusals()
+    );
+}

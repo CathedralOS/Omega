@@ -168,9 +168,52 @@ pub(crate) struct SideTableSymbolIndex {
 }
 
 const STANDARD_BUILTIN_TYPES: &[&str] = &[
-    "bool", "char", "str", "address", "usize", "isize", "u8", "u16", "u32", "u64", "u128", "i8",
-    "i16", "i32", "i64", "i128", "f32", "f64", "Never", "Unit",
+    "bool",
+    "char",
+    "str",
+    "address",
+    "usize",
+    "isize",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "u128",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "i128",
+    "f32",
+    "f64",
+    "Never",
+    "Unit",
+    "AtomicBool",
+    "AtomicU8",
+    "AtomicU16",
+    "AtomicU32",
+    "AtomicU64",
+    "AtomicU128",
+    "AtomicI8",
+    "AtomicI16",
+    "AtomicI32",
+    "AtomicI64",
+    "AtomicI128",
+    "AtomicAddress",
+    "AtomicUsize",
+    "AtomicIsize",
+    "MachineControl",
 ];
+
+const STANDARD_BUILTIN_ORDERINGS: &[&str] = &[
+    "GlobalOrder",
+    "NoOrdering",
+    "ReceivePublish",
+    "Publish",
+    "Receive",
+];
+
+const EXTRA_BUILTIN_FUNCTIONS: &[&str] = &["size_of", "align_of"];
 
 impl SideTableSymbolIndex {
     pub(crate) fn new() -> Self {
@@ -207,6 +250,39 @@ impl SideTableSymbolIndex {
             let name_id = index.names.intern(builtin_function_name.as_str());
             index.insert_symbol(
                 SideTableSymbolKind::BuiltinFunction,
+                Some(SymbolId::ROOT),
+                name_id,
+                SourceId(0),
+                true,
+                None,
+            );
+        }
+
+        for &extra_fn in EXTRA_BUILTIN_FUNCTIONS {
+            let name_id = index.names.intern(extra_fn);
+            if index
+                .find_direct_child_by_name_and_kind(
+                    SymbolId::ROOT,
+                    name_id,
+                    SideTableSymbolKind::BuiltinFunction,
+                )
+                .is_none()
+            {
+                index.insert_symbol(
+                    SideTableSymbolKind::BuiltinFunction,
+                    Some(SymbolId::ROOT),
+                    name_id,
+                    SourceId(0),
+                    true,
+                    None,
+                );
+            }
+        }
+
+        for &ordering in STANDARD_BUILTIN_ORDERINGS {
+            let name_id = index.names.intern(ordering);
+            index.insert_symbol(
+                SideTableSymbolKind::Constant,
                 Some(SymbolId::ROOT),
                 name_id,
                 SourceId(0),
@@ -577,26 +653,58 @@ impl SideTableSymbolIndex {
             return QualifiedNameLookup::NotFound;
         };
 
-        // Follow type alias target if walking into a variant/member (e.g. `SumAlias::Present`).
+        // Follow type alias / const-parameter target if walking into a variant/member
+        // (e.g. `SumAlias::Present`, `Implementation::read`).
         for (segment_index, &segment) in segments[1..].iter().enumerate() {
             let is_last = segment_index + 1 == segments.len() - 1;
+            let lookup_parent = self.follow_alias_target(current);
             let mask = if is_last {
-                final_namespace_mask
+                if final_namespace_mask == NS_TYPE
+                    && self.record(lookup_parent).is_some_and(|record| {
+                        matches!(
+                            record.kind,
+                            SideTableSymbolKind::Trait | SideTableSymbolKind::Conformance
+                        )
+                    })
+                {
+                    NS_TYPE | NS_VALUE
+                } else {
+                    final_namespace_mask
+                }
             } else {
                 NS_TYPE | NS_VALUE | NS_CONFORMANCE
             };
-            let lookup_parent = self.follow_alias_target(current);
-            let Some(segment_name_id) = self.names.lookup(segment) else {
-                return QualifiedNameLookup::UnknownMember {
-                    parent: lookup_parent,
-                };
-            };
-            let Some(member) =
+            let resolved_member = self.names.lookup(segment).and_then(|segment_name_id| {
                 self.find_direct_child_in_namespace(lookup_parent, segment_name_id, mask)
-            else {
-                // Carrier-qualified domain names such as `u16::Small` index `Small` in
-                // the module's `NS_DOMAIN` namespace; allow resolving them through the
-                // carrier prefix when looking up a domain.
+            });
+            let Some(member) = resolved_member else {
+                // Callable-contract and proof predicates (`F::ensures(...)`, `F::requires(...)`,
+                // `Proof::holds(...)`) project a contract predicate from a callable/proof binder.
+                if is_last
+                    && matches!(segment, "ensures" | "requires" | "holds")
+                    && self.record(current).is_some_and(|record| {
+                        matches!(
+                            record.kind,
+                            SideTableSymbolKind::GenericConstParam
+                                | SideTableSymbolKind::GenericParam
+                                | SideTableSymbolKind::Parameter
+                                | SideTableSymbolKind::Local
+                                | SideTableSymbolKind::Machine
+                                | SideTableSymbolKind::State
+                                | SideTableSymbolKind::TypeAlias
+                                | SideTableSymbolKind::Trait
+                                | SideTableSymbolKind::Conformance
+                        )
+                    })
+                {
+                    return QualifiedNameLookup::Resolved {
+                        symbol: current,
+                        public_only: false,
+                    };
+                }
+                // Carrier-qualified domain names such as `u16::Small` or `f64::Marked` index
+                // `Small`/`Marked` in the module's `NS_DOMAIN` namespace; allow resolving them
+                // through the carrier prefix when looking up a domain.
                 if is_last
                     && segments.len() == 2
                     && (final_namespace_mask & NS_DOMAIN) != 0
@@ -688,8 +796,10 @@ impl SideTableSymbolIndex {
             let Some(record) = self.record(symbol) else {
                 break;
             };
-            if record.kind == SideTableSymbolKind::TypeAlias
-                && let Some(target) = record.alias_target_symbol
+            if matches!(
+                record.kind,
+                SideTableSymbolKind::TypeAlias | SideTableSymbolKind::GenericConstParam
+            ) && let Some(target) = record.alias_target_symbol
             {
                 symbol = target;
                 continue;
