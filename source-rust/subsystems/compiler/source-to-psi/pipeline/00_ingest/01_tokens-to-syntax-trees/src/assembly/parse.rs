@@ -79,7 +79,6 @@ pub(crate) fn parse_asm_block_statement_handles<'tokens, 'source>(
         blocks.push(AuthoredAssemblyBlock {
             parent: None,
             adjacent,
-            clobbers: None,
             label,
             requires: requires.into(),
             ensures: ensures.into(),
@@ -134,7 +133,6 @@ fn store(
             source_span,
             requires: contract.requires.into(),
             ensures: contract.ensures.into(),
-            clobbers: contract.clobbers.map(Into::into),
             registers: contract.registers.into(),
             blocks: blocks.into(),
         });
@@ -222,7 +220,6 @@ fn parse_machine_block<'tokens, 'source>(
         requires: contract.requires.into(),
         ensures: contract.ensures.into(),
         ranking: contract.ranking,
-        clobbers: contract.clobbers.map(Into::into),
         instructions: instructions.into(),
     });
     while input.at_contextual("asm") {
@@ -327,7 +324,6 @@ fn refuse_root_ranking(
 struct ParsedAsmContract {
     requires: Vec<ExpressionHandle>,
     ensures: Vec<ExpressionHandle>,
-    clobbers: Option<Vec<Identifier>>,
     registers: Vec<(Identifier, ExpressionHandle)>,
     ranking: Option<ExpressionHandle>,
 }
@@ -444,63 +440,22 @@ fn parse_asm_contract<'tokens, 'source>(
                 continue;
             }
             Some("clobbers") => {
-                if contract.clobbers.is_some() {
-                    return Err(input.error_here_with_kind(
-                        diagnostics::ParseRefusalKind::InvalidAssembly,
-                        "an asm block may declare `clobbers` only once",
-                    ));
-                }
-                input = input.take_contextual("clobbers")?;
-                let clobber_list_site = input;
-                let mut declared = Vec::new();
-                if input.at_contextual("none") {
-                    input = input.take_contextual("none")?;
-                } else {
-                    while !matches!(
-                        input.first_punctuation(),
-                        Some(PunctuationKind::LeftBrace | PunctuationKind::Semicolon)
-                    ) && !matches!(
-                        input.current_word_spelling(),
-                        Some("requires" | "ensures" | "clobbers" | "registers" | "terminates")
-                    ) {
-                        let (register, rest) = input.take_identifier()?;
-                        declared.push(register);
-                        input = rest;
-                        if input.at_punctuation(PunctuationKind::Comma) {
-                            input = input.take_punctuation(PunctuationKind::Comma, ",")?;
-                        }
-                    }
-                    if declared.is_empty() {
-                        return Err(clobber_list_site.error_here_with_kind(
-                            diagnostics::ParseRefusalKind::InvalidAssembly,
-                            "an empty asm clobber contract must be explicit: spell `clobbers none`",
-                        ));
-                    }
-                }
-                contract.clobbers = Some(declared);
-                if input.at_punctuation(PunctuationKind::Semicolon) {
-                    input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-                }
-                continue;
+                return Err(input.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    "assembly clobbers are inferred from the instructions and register bindings; remove the `clobbers` clause",
+                ));
             }
             _ => {
                 return Err(input.expected_one_of_here(if allow_registers {
                     &[
                         "`registers <reg> = <expr>`",
-                        "`clobbers <registers>`",
                         "`requires`",
                         "`ensures`",
                         "`terminates by`",
                         "`{`",
                     ]
                 } else {
-                    &[
-                        "`clobbers <registers>`",
-                        "`requires`",
-                        "`ensures`",
-                        "`terminates by`",
-                        "`{`",
-                    ]
+                    &["`requires`", "`ensures`", "`terminates by`", "`{`"]
                 }));
             }
         }

@@ -279,7 +279,7 @@ machine send(port: u16, byte: u8) reaches |assembly|::PortIo {
     }
 }
 public machine acknowledge() reaches |assembly|::PortIo {
-    asm clobbers r10, r11, r15, rax, rdx {
+    asm {
         out 0x00a0u16, 0x31u8
     }
     send(0x0020u16, 0x20u8);
@@ -496,7 +496,7 @@ fn inline_assembly_cfg_carries_working_registers_and_zero_flag_branches() {
     let positive = r#"
 machine countdown(seed: u32) -> u32 requires seed == 2 ensures result == 0 terminates? {
     mutable output: u32 = 99;
-    asm clobbers rax, rflags {
+    asm {
     entry:
         mov eax, seed;
         jmp loop;
@@ -540,7 +540,7 @@ data Counted [copy] requires length == 7 { length: u64; }
 machine main() crashes? Trap {
     let selected: Counted = Counted { length: 7 };
     mutable output: u64 = 99;
-    asm clobbers none {
+    asm {
         mov output, selected.length;
         transition -> done;
 

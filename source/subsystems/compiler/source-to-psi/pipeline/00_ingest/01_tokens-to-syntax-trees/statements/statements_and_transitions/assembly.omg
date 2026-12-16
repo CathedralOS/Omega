@@ -24,8 +24,7 @@ public data Issue [copy] {
     case RankView;
     case ExpectedBy;
     case Separator;
-    case DuplicateClobbers;
-    case EmptyClobbers;
+    case RetiredClobbers;
     case Registers;
     case DuplicateRegisters;
     case Clause;
@@ -221,22 +220,7 @@ machine read_contract(
                 _ -> parsed
             }
         },
-        clause == |rules|::ASSEMBLY_CLAUSE_CLOBBERS && contract.has_clobbers -> Result::Invalid { issue: Issue::DuplicateClobbers, site: cursor },
-        clause == |rules|::ASSEMBLY_CLAUSE_CLOBBERS -> {
-            let first: u32 = table.statements.assembly.used.clobbers;
-            let result: Result = match |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, after.pos)), "none") {
-                true -> Result::Parsed { rest: |input|::cursor_advance(stream, after) },
-                false -> clobbers(source, stream, after, generation, @mutable table.statements.assembly, first, |tokens|::COMPACT_MAX_TOKENS)
-            };
-            transition result {
-                Result::Parsed { rest } -> {
-                    contract.has_clobbers = true;
-                    contract.clobbers = rows(first, table.statements.assembly.used.clobbers, generation);
-                    read_contract(source, stream, skip_semicolon(stream, rest), generation, table, contract, owner, remaining - 1)
-                },
-                _ -> result
-            }
-        },
+        clause == |rules|::ASSEMBLY_CLAUSE_CLOBBERS -> Result::Invalid { issue: Issue::RetiredClobbers, site: cursor },
         owner in ContractOwner::Entry -> Result::Invalid { issue: Issue::MachineClause, site: cursor },
         _ -> Result::Invalid { issue: Issue::Clause, site: cursor }
     }
@@ -283,38 +267,6 @@ machine register_bindings(
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-machine
-    clobbers(source: @[u8], stream: @|tokens|::CompactTokenStream, cursor: |input|::ParserCursor, generation: u32, page: @mutable |ir|::Page, first: u32, remaining: u64)
-    -> Result
-    terminates by remaining
-{
-    let code: u8 = |input|::cursor_code(stream, cursor);
-    let slot: u64 = page.used.clobbers as u64;
-    transition {
-        code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || |rules|::classify_assembly_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos))) != |rules|::ASSEMBLY_CLAUSE_OTHER -> {
-            transition first == page.used.clobbers {
-                true -> Result::Invalid { issue: Issue::EmptyClobbers, site: cursor },
-                false -> Result::Parsed { rest: cursor }
-            }
-        },
-        remaining == 0 || slot >= page.clobbers.length -> Result::Incomplete,
-        _ -> {
-            transition |input|::take_identifier(stream, cursor, generation) {
-                |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
-                |input|::IdentifierResult::Taken { member, rest } -> {
-                    page.clobbers[slot] = member;
-                    page.used.clobbers = (slot + 1) as u32;
-                    let tail: |input|::ParserCursor = match |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA {
-                        true -> |input|::cursor_advance(stream, rest),
-                        false -> rest
-                    };
-                    clobbers(source, stream, tail, generation, page, first, remaining - 1)
                 }
             }
         }

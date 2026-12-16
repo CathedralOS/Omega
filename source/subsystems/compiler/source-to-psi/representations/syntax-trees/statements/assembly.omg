@@ -21,8 +21,6 @@ public data RegisterBinding [copy] {
 public data Contract [copy] {
     ranking: |rel|::PageHandle;
     facts: |rel|::PageHandleSpan;
-    has_clobbers: bool;
-    clobbers: |rel|::PageHandleSpan;
 }
 
 public data Fact [copy] {
@@ -53,7 +51,6 @@ public data Checkpoint [copy] {
     instructions: u32;
     operands: u32;
     facts: u32;
-    clobbers: u32;
     registers: u32;
 }
 
@@ -64,6 +61,5 @@ public data Page {
     instructions: [Instruction; 512];
     operands: [|rel|::PageHandle; 1536];
     facts: [Fact; 256];
-    clobbers: [|ids|::Identifier; 512];
     registers: [RegisterBinding; 512];
 }

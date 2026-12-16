@@ -1,1 +1,1 @@
-asm `clobbers` must exactly match the realized instruction contract
+assembly clobbers are inferred from the instructions and register bindings

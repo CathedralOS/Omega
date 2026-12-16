@@ -3717,8 +3717,8 @@ FxSaveAreaLayout satisfies |layout|::FixedLayout<FxSaveArea> {
         "{FX_STORAGE_PRELUDE}\n\
          machine main() reaches none {{\n\
              mutable saved: FxSaveStorage;\n\
-             asm clobbers r10 {{ fxsave64 @mutable saved.bytes }}\n\
-             asm clobbers r10 {{ fxrstor64 @saved.bytes }}\n\
+             asm {{ fxsave64 @mutable saved.bytes }}\n\
+             asm {{ fxrstor64 @saved.bytes }}\n\
          }}\n"
     );
     judge_activation_with_layouts(&local_roundtrip, &["main"])
@@ -3728,9 +3728,9 @@ FxSaveAreaLayout satisfies |layout|::FixedLayout<FxSaveArea> {
     let borrowed_roundtrip = format!(
         "{FX_STORAGE_PRELUDE}\n\
          machine roundtrip(saved: @mutable FxSaveStorage, user: @FxSaveStorage) reaches none {{\n\
-             asm clobbers r10 {{ fxsave64 @mutable saved.bytes }}\n\
-             asm clobbers r10 {{ fxrstor64 @user.bytes }}\n\
-             asm clobbers r10 {{ fxrstor64 @saved.bytes }}\n\
+             asm {{ fxsave64 @mutable saved.bytes }}\n\
+             asm {{ fxrstor64 @user.bytes }}\n\
+             asm {{ fxrstor64 @saved.bytes }}\n\
          }}\n\
          machine main() reaches none {{\n\
              mutable saved: FxSaveStorage;\n\
@@ -3746,7 +3746,7 @@ FxSaveAreaLayout satisfies |layout|::FixedLayout<FxSaveArea> {
         "{}\n\
          machine main() reaches none {{\n\
              mutable saved: FxSaveStorage;\n\
-             asm clobbers r10 {{ fxsave64 @mutable saved.bytes }}\n\
+             asm {{ fxsave64 @mutable saved.bytes }}\n\
          }}\n",
         FX_STORAGE_PRELUDE.replace("align: 16,", "align: 8,")
     );
@@ -3789,7 +3789,7 @@ MisalignedFxLayout satisfies |layout|::FixedLayout<MisalignedFxArea> {
 
 machine main() reaches none {
     mutable saved: MisalignedFxStorage;
-    asm clobbers r10 { fxsave64 @mutable saved.bytes }
+    asm { fxsave64 @mutable saved.bytes }
 }
 "#;
     let err = judge_activation_with_layouts(misaligned_field, &["main"])
@@ -3806,10 +3806,10 @@ machine main() reaches none {
          machine main() reaches none {{\n\
              mutable saved: FxSaveStorage;\n\
              let user: FxSaveStorage;\n\
-             asm clobbers r10 {{ fxsave64 @mutable saved.bytes }}\n\
-             asm clobbers r10 {{ fxrstor64 @user.bytes }}\n\
+             asm {{ fxsave64 @mutable saved.bytes }}\n\
+             asm {{ fxrstor64 @user.bytes }}\n\
              saved.bytes[0u64] = 0u8;\n\
-             asm clobbers r10 {{ fxrstor64 @saved.bytes }}\n\
+             asm {{ fxrstor64 @saved.bytes }}\n\
          }}\n"
     );
     let err = judge_activation_with_layouts(&mutated_field, &["main"])
@@ -3826,11 +3826,11 @@ machine main() reaches none {
          machine main() reaches none {{\n\
              mutable saved: FxSaveStorage;\n\
              let user: FxSaveStorage;\n\
-             asm clobbers r10 {{ fxsave64 @mutable saved.bytes }}\n\
-             asm clobbers r10 {{ fxrstor64 @user.bytes }}\n\
+             asm {{ fxsave64 @mutable saved.bytes }}\n\
+             asm {{ fxrstor64 @user.bytes }}\n\
              let alias: @mutable [u8; 512] = @mutable saved.bytes;\n\
              alias[0u64] = 0u8;\n\
-             asm clobbers r10 {{ fxrstor64 @saved.bytes }}\n\
+             asm {{ fxrstor64 @saved.bytes }}\n\
          }}\n"
     );
     let err = judge_activation_with_layouts(&mutated_alias, &["main"])

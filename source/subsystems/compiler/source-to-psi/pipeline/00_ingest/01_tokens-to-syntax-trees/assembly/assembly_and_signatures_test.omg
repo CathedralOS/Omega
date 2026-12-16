@@ -89,14 +89,13 @@ public machine test_assembly_validation_and_transfers()
     let branch_word: [u8; 1] = [98u8];
     let mov_word: [u8; 3] = [109u8, 111u8, 118u8];
 
-    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 1u32, true, 0u32, 0u32, false, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_ROOT_RANKING_REFUSED);
-    assert_true(|assembly_contracts|::validate_assembly_contract_state(false, false, 2u32, true, 0u32, 0u32, false, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_DUPLICATE_RANKING);
-    assert_true(|assembly_contracts|::validate_assembly_contract_state(false, false, 1u32, false, 0u32, 0u32, false, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_INVALID_DESCENDING_VIEW);
-    assert_true(|assembly_contracts|::validate_assembly_contract_state(false, false, 0u32, true, 1u32, 0u32, false, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_REGISTERS_NOT_ALLOWED);
-    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 0u32, true, 2u32, 0u32, false, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_DUPLICATE_REGISTERS);
-    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 0u32, true, 1u32, 2u32, false, 1u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_DUPLICATE_CLOBBERS);
-    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 0u32, true, 1u32, 1u32, false, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_EMPTY_CLOBBERS_NOT_NONE);
-    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 0u32, true, 1u32, 1u32, true, 0u32) == |assembly_contracts|::ASSEMBLY_CONTRACT_OK);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 1u32, true, 0u32, false) == |assembly_contracts|::ASSEMBLY_CONTRACT_ROOT_RANKING_REFUSED);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(false, false, 2u32, true, 0u32, false) == |assembly_contracts|::ASSEMBLY_CONTRACT_DUPLICATE_RANKING);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(false, false, 1u32, false, 0u32, false) == |assembly_contracts|::ASSEMBLY_CONTRACT_INVALID_DESCENDING_VIEW);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(false, false, 0u32, true, 1u32, false) == |assembly_contracts|::ASSEMBLY_CONTRACT_REGISTERS_NOT_ALLOWED);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 0u32, true, 2u32, false) == |assembly_contracts|::ASSEMBLY_CONTRACT_DUPLICATE_REGISTERS);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 0u32, true, 1u32, true) == |assembly_contracts|::ASSEMBLY_CONTRACT_RETIRED_CLOBBERS);
+    assert_true(|assembly_contracts|::validate_assembly_contract_state(true, true, 0u32, true, 1u32, false) == |assembly_contracts|::ASSEMBLY_CONTRACT_OK);
     assert_true(|assembly_contracts|::classify_assembly_transfer_operands(@jmp_word[0u64..3u64], false, false) == |assembly_contracts|::ASSEMBLY_TRANSFER_TRANSITION_TARGET);
     assert_true(|assembly_contracts|::classify_assembly_transfer_operands(@branch_word[0u64..1u64], true, false) == |assembly_contracts|::ASSEMBLY_TRANSFER_BARE_LABEL_OPERAND);
     assert_true(|assembly_contracts|::classify_assembly_transfer_operands(@mov_word[0u64..3u64], false, false) == |assembly_contracts|::ASSEMBLY_TRANSFER_NONE);

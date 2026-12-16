@@ -188,12 +188,12 @@ machine semantic_entry(
 ) reaches |assembly|::MachineControl + |assembly|::InterruptControl + |assembly|::PortIo
 crashes? Abort {
     mutable masked_flags: u64 = 0u64;
-    asm clobbers r10, r15 {
+    asm {
         cli;
         pushfq masked_flags;
     }
     mutable unmasked_flags: u64 = 0u64;
-    asm clobbers r10, r15 {
+    asm {
         sti;
         pushfq unmasked_flags;
         cli;

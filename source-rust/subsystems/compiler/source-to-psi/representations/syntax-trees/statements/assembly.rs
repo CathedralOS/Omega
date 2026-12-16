@@ -18,7 +18,6 @@ pub struct AuthoredAssembly {
     pub source_span: source_text::SourceSpan,
     pub requires: Box<[ExpressionHandle]>,
     pub ensures: Box<[ExpressionHandle]>,
-    pub clobbers: Option<Box<[Identifier]>>,
     pub registers: Box<[(Identifier, ExpressionHandle)]>,
     pub blocks: Box<[AuthoredAssemblyBlock]>,
 }
@@ -77,7 +76,6 @@ pub struct AuthoredAssemblyBlock {
     /// The enclosing block's index in lexical preorder. The root has no parent.
     pub parent: Option<u32>,
     pub adjacent: Option<Identifier>,
-    pub clobbers: Option<Box<[Identifier]>>,
     pub label: Option<Identifier>,
     pub requires: Box<[ExpressionHandle]>,
     pub ensures: Box<[ExpressionHandle]>,
@@ -122,6 +120,8 @@ pub enum AssemblyOperands {
     record_storage::Record,
 )]
 pub struct AssemblyControlFlow {
+    /// Sorted register writes inferred from entry bindings and the instruction catalog.
+    pub realized_clobbers: Box<[String]>,
     pub is_machine_body: bool,
     pub target_requirement: language_core::inline_assembly::AsmTargetApplicability,
     pub primitives: HandleSpan<ExpressionHandle>,
@@ -131,6 +131,7 @@ pub struct AssemblyControlFlow {
 impl Default for AssemblyControlFlow {
     fn default() -> Self {
         Self {
+            realized_clobbers: Box::default(),
             is_machine_body: false,
             target_requirement: Default::default(),
             primitives: Default::default(),

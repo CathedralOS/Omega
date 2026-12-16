@@ -616,8 +616,8 @@ machine expected_name(
         Reason::StableIdentity -> "stable identity",
         Reason::Assembly { issue } ->
             match issue {
-                |assembly|::Issue::MachineClause -> "one of `registers <reg> = <expr>`, `clobbers <registers>`, `requires`, `ensures`, `terminates by`, `{`",
-                _ -> "one of `clobbers <registers>`, `requires`, `ensures`, `terminates by`, `{`"
+                |assembly|::Issue::MachineClause -> "one of `registers <reg> = <expr>`, `requires`, `ensures`, `terminates by`, `{`",
+                _ -> "one of `requires`, `ensures`, `terminates by`, `{`"
             },
         Reason::Identifier -> "identifier",
         Reason::ExpectedCallback -> "`callback`",
@@ -1311,8 +1311,8 @@ public machine error_message(
                 |assembly|::Issue::LocalLabel -> |src|::append_bytes(out, 0, "declare an assembly block with `asm machine` and transfer to it explicitly"),
                 |assembly|::Issue::Empty -> |src|::append_bytes(out, 0, "an asm block must contain at least one instruction"),
                 |assembly|::Issue::Separator -> |src|::append_bytes(out, 0, "multiple asm instructions must be separated by `;`"),
-                |assembly|::Issue::DuplicateClobbers -> |src|::append_bytes(out, 0, "an asm block may declare `clobbers` only once"),
-                |assembly|::Issue::EmptyClobbers -> |src|::append_bytes(out, 0, "an empty asm clobber contract must be explicit: spell `clobbers none`"),
+                |assembly|::Issue::RetiredClobbers ->
+                    |src|::append_bytes(out, 0, "assembly clobbers are inferred from the instructions and register bindings; remove the `clobbers` clause"),
                 |assembly|::Issue::DuplicateRegisters -> |src|::append_bytes(out, 0, "an asm machine may declare `registers` only once"),
                 |assembly|::Issue::Registers ->
                     |src|::append_bytes(out, 0, "assembly `registers` initialization is only permitted on an independently entered `asm machine`"),

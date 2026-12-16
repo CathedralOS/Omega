@@ -31,7 +31,7 @@ public DeviceNicLink satisfies PacketLink {
 
 public DeviceDoorbellLink satisfies PacketLink {
     machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo {
-        asm clobbers r10, r11, r15, rax, rdx {
+        asm {
             out 0x0300u16, 0x01u8
         }
     }
