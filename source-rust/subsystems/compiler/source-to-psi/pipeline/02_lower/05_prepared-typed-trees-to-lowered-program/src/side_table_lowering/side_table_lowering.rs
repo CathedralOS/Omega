@@ -1000,6 +1000,73 @@ fn lower_from_side_tables_internal(
         .interfaces
         .services
         .sort_unstable_by_key(|decl| decl.id);
+    // Populate canonical Core `NumericPrimitive` metadata on side-table-emitted
+    // `Float::*` boundary declarations so `psi-to-code` realizes them directly as
+    // target catalog intrinsics without requiring manual Build provider selections.
+    let mut float_boundaries: Vec<(usize, numerics::intrinsics::NumericIntrinsic)> = Vec::new();
+    for (index, boundary) in elaboration
+        .module
+        .interfaces
+        .boundary_machines
+        .iter()
+        .enumerate()
+    {
+        if boundary.numeric_intrinsic.is_some() {
+            continue;
+        }
+        let Some(name) = identities
+            .text(boundary.identity)
+            .or_else(|| identities.text(boundary.owner.identity()))
+        else {
+            continue;
+        };
+        let operation = match name {
+            "Float::add" => Some(numerics::intrinsics::PrimitiveFloatBinaryOperation::Add),
+            "Float::subtract" => {
+                Some(numerics::intrinsics::PrimitiveFloatBinaryOperation::Subtract)
+            }
+            "Float::multiply" => {
+                Some(numerics::intrinsics::PrimitiveFloatBinaryOperation::Multiply)
+            }
+            "Float::divide" => Some(numerics::intrinsics::PrimitiveFloatBinaryOperation::Divide),
+            "Float::equal" => Some(numerics::intrinsics::PrimitiveFloatBinaryOperation::Equal),
+            "Float::not_equal" => {
+                Some(numerics::intrinsics::PrimitiveFloatBinaryOperation::NotEqual)
+            }
+            "Float::less" => Some(numerics::intrinsics::PrimitiveFloatBinaryOperation::Less),
+            "Float::less_or_equal" => {
+                Some(numerics::intrinsics::PrimitiveFloatBinaryOperation::LessOrEqual)
+            }
+            "Float::greater" => Some(numerics::intrinsics::PrimitiveFloatBinaryOperation::Greater),
+            "Float::greater_or_equal" => {
+                Some(numerics::intrinsics::PrimitiveFloatBinaryOperation::GreaterOrEqual)
+            }
+            _ => None,
+        };
+        let format = match boundary.scalar_parameters.first() {
+            Some(semantic_vocabulary::ScalarType::IeeeFloat(
+                semantic_vocabulary::IeeeFloatFormat::Binary32,
+            )) => Some(numeric_literals::FloatFormat::F32),
+            Some(semantic_vocabulary::ScalarType::IeeeFloat(
+                semantic_vocabulary::IeeeFloatFormat::Binary64,
+            )) => Some(numeric_literals::FloatFormat::F64),
+            _ => None,
+        };
+        if let (Some(operation), Some(format)) = (operation, format) {
+            float_boundaries.push((
+                index,
+                numerics::intrinsics::NumericIntrinsic::FloatBinary { operation, format },
+            ));
+        }
+    }
+    for (index, meaning) in float_boundaries {
+        let boundary = &mut elaboration.module.interfaces.boundary_machines[index];
+        let _ = terminal_semantics::numeric_primitives::populate_canonical_boundary(
+            meaning,
+            boundary,
+            &mut identities,
+        );
+    }
     elaboration.module.identities = identities.build();
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
     if elaboration
