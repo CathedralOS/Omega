@@ -23,6 +23,7 @@ public machine trace(
     program: @|ir|::LoweredProgram,
     map: @|storage|::TypeMap,
     input: @|codec|::CanonicalPublishInput,
+    values: @[Place],
     slot: u64,
     path: @mutable Projection
 ) -> bool
@@ -36,6 +37,26 @@ public machine trace(
             let write: bool = op.op == |ir|::OP_FIELD_WRITE;
             let depth: u64 = path.count;
             transition {
+                // A deferred index carries only its checked segment. Its
+                // storage remains part of the parent, even for affine elements.
+                op.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 -> {
+                    let segment: u64 = values[slot].first_seg as u64;
+                    transition {
+                        base == 0 || base > slot || depth >= path.segments.length || values[slot].seg_count != 1 -> false,
+                        segment >= input.path_seg_count || segment >= input.path_segs.length -> false,
+                        _ -> {
+                            let step: |codec|::PublishedPathSeg = input.path_segs[segment];
+                            transition step.tag == |tags|::SEG_FIXED_INDEX || step.tag == |tags|::SEG_RUNTIME_INDEX {
+                                false -> false,
+                                true -> {
+                                    path.segments[depth] = step;
+                                    path.count = depth + 1;
+                                    trace(typed, program, map, input, values, base - 1, path)
+                                }
+                            }
+                        }
+                    }
+                },
                 op.op != |ir|::OP_FIELD_READ && !write -> {
                     path.root = slot;
                     true
@@ -69,7 +90,7 @@ public machine trace(
                                 },
                                 false -> {}
                             };
-                            trace(typed, program, map, input, base - 1, path)
+                            trace(typed, program, map, input, values, base - 1, path)
                         }
                     }
                 }
@@ -179,7 +200,7 @@ public machine transfer(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> Place {
     mutable path: Projection;
-    let valid: bool = trace(typed, program, map, input, slot, @mutable path);
+    let valid: bool = trace(typed, program, map, input, values, slot, @mutable path);
     let root: u64 = path.root;
     let invalid: Place = Place { .. };
     transition {
@@ -247,7 +268,7 @@ public machine lend(
         _ -> {
             mutable path: Projection;
             let target: u64 = source - 1;
-            let valid: bool = trace(typed, program, map, input, target, @mutable path);
+            let valid: bool = trace(typed, program, map, input, values, target, @mutable path);
             let root: u64 = path.root;
             let count: u64 = path.count;
             let first: u64 = input.path_seg_count;
