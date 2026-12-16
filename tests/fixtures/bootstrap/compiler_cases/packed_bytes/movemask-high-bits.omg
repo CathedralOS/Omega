@@ -1,3 +1,35 @@
-machine main()->u8 {
-         let bytes:[u8;16] = [0,127,128,129,250,1,0,255,128,16,96,254,0,0,0,128]; mutable mask:[u32;1];
-         asm { vpmovmskb mask, bytes } match mask[0] == 35228u32 {true -> 42, _ -> 7} }
+machine main(
+) -> u8 {
+    let bytes: [u8; 16] = [
+        0,
+        127,
+        128,
+        129,
+        250,
+        1,
+        0,
+        255,
+        128,
+        16,
+        96,
+        254,
+        0,
+        0,
+        0,
+        128
+    ];
+    mutable mask: [u32; 1];
+    packed(@mutable mask, bytes);
+    match mask[0] == 35228u32 {
+        true -> 42,
+        _ -> 7
+    }
+}
+
+asm machine packed(
+    mask: @mutable [u32; 1],
+    bytes: [u8; 16]
+) {
+    vpmovmskb $mask, bytes;
+    ret;
+}

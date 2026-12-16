@@ -89,7 +89,7 @@ the Epsilon bootstrap compiler implements.
 | Generic `data<...>` / `machine<...>` & explicit lifetime binders `<'a>` | [generics.md](../../wiki/spec/language/generics.md), [lifetimes.md](../../wiki/spec/language/lifetimes.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
 | Type `alias` & structural callable aliases (`data Handler = machine(...)`) | [machine_values.md](../../wiki/spec/language/machine_values.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
 | Mathematical `proof` / `lemma` / `axiom` / `theorem` declarations | [foundation.md](../../wiki/spec/proofs/foundation.md), [mathematical_bindings.md](../../wiki/spec/proofs/mathematical_bindings.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
-| Inline `assembly` blocks | [assembly.md](../../wiki/spec/language/assembly.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
+| `asm machine` | [assembly.md](../../wiki/spec/language/assembly.md) | **Yes** for straight-line packed-byte helpers ending in `ret;` | [Modeled instructions](compiler/REFERENCE.md) use checked places and references. Other mnemonics report `Incomplete`. |
 | `Unsafe` reach / `Build::enable_unsafe` / native borrow upgrades | [native_borrows.md](../../wiki/spec/resources/native_borrows.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
 | Concurrency, atomics, reflection, recasts, codecs | [concurrency.md](../../wiki/spec/language/concurrency.md), [reflection.md](../../wiki/spec/language/reflection.md), [recasts.md](../../wiki/spec/layouts/recasts.md), [codecs.md](../../wiki/spec/layouts/codecs.md) | **No** | Out -> `Incomplete` |
 

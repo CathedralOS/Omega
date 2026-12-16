@@ -1938,6 +1938,39 @@ const SPLAT_CASE: [u8; 16] = [32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32
 const SPLAT_A: [u8; 16] = [97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97, 97];
 const SPLAT_SPAN: [u8; 16] = [25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25];
 
+asm machine apply_vpor(vlow: @mutable [u8; 16], local_tbl: @[u8; 16], vcase: @[u8; 16]) {
+    vpor $vlow, $local_tbl, $vcase;
+    ret;
+}
+asm machine apply_vpsubb(aoff: @mutable [u8; 16], vlow: @[u8; 16], va: @[u8; 16]) {
+    vpsubb $aoff, $vlow, $va;
+    ret;
+}
+asm machine apply_vpminub(amin: @mutable [u8; 16], aoff: @[u8; 16], vspan: @[u8; 16]) {
+    vpminub $amin, $aoff, $vspan;
+    ret;
+}
+asm machine apply_vpmaxub(amax: @mutable [u8; 16], aoff: @[u8; 16], vspan: @[u8; 16]) {
+    vpmaxub $amax, $aoff, $vspan;
+    ret;
+}
+asm machine apply_vpcmpeqb(is_a: @mutable [u8; 16], amin: @[u8; 16], aoff: @[u8; 16]) {
+    vpcmpeqb $is_a, $amin, $aoff;
+    ret;
+}
+asm machine apply_vpxor(xored: @mutable [u8; 16], local_tbl: @[u8; 16], vcase: @[u8; 16]) {
+    vpxor $xored, $local_tbl, $vcase;
+    ret;
+}
+asm machine apply_vpand(anded: @mutable [u8; 16], local_tbl: @[u8; 16], vcase: @[u8; 16]) {
+    vpand $anded, $local_tbl, $vcase;
+    ret;
+}
+asm machine apply_vpmovmskb(m: @mutable [u32; 1], is_a: @[u8; 16]) {
+    vpmovmskb $m, $is_a;
+    ret;
+}
+
 machine main() -> u8 terminates? {
     let local_tbl: [u8; 16] = TBL;
     let vcase: [u8; 16] = SPLAT_CASE;
@@ -1951,14 +1984,14 @@ machine main() -> u8 terminates? {
     mutable xored: [u8; 16];
     mutable anded: [u8; 16];
     mutable m: [u32; 1];
-    asm { vpor vlow, local_tbl, vcase }
-    asm { vpsubb aoff, vlow, va }
-    asm { vpminub amin, aoff, vspan }
-    asm { vpmaxub amax, aoff, vspan }
-    asm { vpcmpeqb is_a, amin, aoff }
-    asm { vpxor xored, local_tbl, vcase }
-    asm { vpand anded, local_tbl, vcase }
-    asm { vpmovmskb m, is_a }
+    apply_vpor(@mutable vlow, @local_tbl, @vcase);
+    apply_vpsubb(@mutable aoff, @vlow, @va);
+    apply_vpminub(@mutable amin, @aoff, @vspan);
+    apply_vpmaxub(@mutable amax, @aoff, @vspan);
+    apply_vpcmpeqb(@mutable is_a, @amin, @aoff);
+    apply_vpxor(@mutable xored, @local_tbl, @vcase);
+    apply_vpand(@mutable anded, @local_tbl, @vcase);
+    apply_vpmovmskb(@mutable m, @is_a);
     // Lanes 7('A'), 8('Z'), 9('a'), 10('z') are ASCII letters -> bits 7,8,9,10 = 0x0780 = 1920.
     // TBL[0] == 0, TBL[3] == 10, TBL[14] == 34('"'), TBL[15] == 92('\\').
     // aoff[0] = (0 | 32) - 97 = 32 - 97 = 191 (mod 256); amin[0] = 25; amax[0] = 191.
@@ -1980,19 +2013,29 @@ const BAD: [u16; 3] = "abc";
 machine main() -> u8 terminates? { 42 }
 """
     neg_simd_arity = b"""
+asm machine apply_vpor(out: @mutable [u8; 16], a: @[u8; 16]) {
+    vpor $out, $a;
+    ret;
+}
+
 machine main() -> u8 terminates? {
     let a: [u8; 16] = "0123456789abcdef";
     mutable out: [u8; 16];
-    asm { vpor out, a }
+    apply_vpor(@mutable out, @a);
     out[0]
 }
 """
     neg_simd_lanes = b"""
+asm machine apply_vpor(out: @mutable [u8; 8], a: @[u8; 8], b: @[u8; 8]) {
+    vpor $out, $a, $b;
+    ret;
+}
+
 machine main() -> u8 terminates? {
     let a: [u8; 8] = "01234567";
     let b: [u8; 8] = "abcdef01";
     mutable out: [u8; 8];
-    asm { vpor out, a, b }
+    apply_vpor(@mutable out, @a, @b);
     out[0]
 }
 """
@@ -2237,13 +2280,22 @@ machine is_non_decimal_strict_end(src: @[u8], start: u64, end: u64) -> bool term
     }
 }
 
+asm machine apply_vpcmpeqb(eq: @mutable [u8; 16], a: @[u8; 16], b: @[u8; 16]) {
+    vpcmpeqb $eq, $a, $b;
+    ret;
+}
+asm machine apply_vpmovmskb(mask: @mutable [u32; 1], eq: @[u8; 16]) {
+    vpmovmskb $mask, $eq;
+    ret;
+}
+
 machine simd_probe() -> u32 terminates? {
     let a: [u8; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
     let b: [u8; 16] = [0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     mutable eq: [u8; 16];
     mutable mask: [u32; 1];
-    asm { vpcmpeqb eq, a, b }
-    asm { vpmovmskb mask, eq }
+    apply_vpcmpeqb(@mutable eq, @a, @b);
+    apply_vpmovmskb(@mutable mask, @eq);
     |int_ops|::trailing_zeros_u32(mask[0])
 }
 

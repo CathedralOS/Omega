@@ -2507,10 +2507,13 @@ multi-unit compilation of `boundary trait` / `reaches` / `blocks?` /
 `terminates?` / `blocks? |h|::w()` with positive and negative twins on a
 seed-built Alpha Epsilon evaluator.
 
-An inline assembly statement retains its mnemonic and operands in source order.
+A top-level `asm machine` in the bootstrap subset has a straight-line body
+ending in `ret;`. Callers pass inputs and mutable destinations as ordinary
+arguments. The parser retains each mnemonic and its operands in source order.
 The checker selects the instruction contract before assigning a destination.
 An unknown mnemonic reports incomplete coverage. A modeled instruction with
-the wrong arity, lane shape or destination reports a source error.
+the wrong arity, lane shape or destination reports a source error. An anonymous
+assembly statement or a missing return is a syntax error.
 
 The hosted CLI uses `vpcmpeqb` for sixteen byte comparisons and `vpmovmskb`
 to pack their high bits into a `u32`. The compiler also lowers `vpaddb` as

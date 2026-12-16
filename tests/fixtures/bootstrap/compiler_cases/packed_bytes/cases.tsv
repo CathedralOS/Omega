@@ -35,3 +35,6 @@ missing-reference-name	refuse	1
 unknown-reference-instruction	refuse	2
 copy-wrong-extent	refuse	1
 copy-shared-reference	refuse	1
+anonymous-assembly	refuse	1
+missing-return	refuse	1
+instruction-after-return	refuse	1

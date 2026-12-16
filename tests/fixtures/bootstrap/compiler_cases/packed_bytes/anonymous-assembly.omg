@@ -1,0 +1,5 @@
+machine main() -> u8 {
+    mutable bytes: [u8; 16];
+    asm { vpaddb bytes, bytes, bytes }
+    42
+}

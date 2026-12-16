@@ -1,6 +1,15 @@
-machine main() -> u8 {
+machine main(
+) -> u8 {
     mutable dest: [u8; 16];
     mutable src: [u8; 16];
-    asm { vdeinterleave3_u8x16 $dest, src }
+    packed(@mutable dest, src);
     42
+}
+
+asm machine packed(
+    dest: @mutable [u8; 16],
+    src: [u8; 16]
+) {
+    vdeinterleave3_u8x16 $dest, src;
+    ret;
 }

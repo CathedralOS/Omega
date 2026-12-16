@@ -610,6 +610,7 @@ machine OmegaParser::append_demanded_unit(@mutable self, source: @[u8], unit_sta
     self.machine_parameter_has_more = 0;
     self.machine_path_member_count = 0;
     self.machine_is_public = 0;
+    self.assembly_machine = 0;
     self.machine_has_target = 0;
     self.machine_target_start = 0;
     self.machine_target_end = 0;
@@ -1037,7 +1038,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             187 -> trait_parent_argument()
             188 -> trait_parent_argument_end()
             189 -> trait_parent_end()
-            190 -> assembly_open()
+            190 -> assembly_machine_keyword()
+            224 -> assembly_return_separator()
+            225 -> assembly_close()
             191 -> assembly_instruction()
             192 -> assembly_operand()
             209 -> assembly_first_token()
@@ -1589,6 +1592,8 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
             188 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedParentArgument, source.len, source.len)
             189 -> syntax_failure(OmegaParseDiagnosticCode::ExpectedTraitBody, source.len, source.len)
             190 -> assembly_eof()
+            224 -> assembly_eof()
+            225 -> assembly_eof()
             191 -> assembly_eof()
             192 -> assembly_eof()
             193 -> assembly_eof()
@@ -1935,6 +1940,32 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     }
 
     machine identifier_root(is_public: i32) {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "asm") {
+            1 -> assembly_declaration(is_public)
+            _ -> ordinary_identifier_root(is_public)
+        }
+    }
+    machine assembly_declaration(is_public: i32) {
+        self.machine_is_public = is_public;
+        transition true { true -> assembly_next(190) }
+    }
+    machine assembly_machine_keyword() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Keyword -> assembly_machine_start()
+            _ -> assembly_error()
+        }
+    }
+    machine assembly_machine_start() {
+        transition self.scan.keyword {
+            OmegaKeywordKind::Machine -> begin_assembly_machine()
+            _ -> assembly_error()
+        }
+    }
+    machine begin_assembly_machine() {
+        self.assembly_machine = 1;
+        transition true { true -> begin_unscoped_machine(self.machine_is_public) }
+    }
+    machine ordinary_identifier_root(is_public: i32) {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "domain") {
             1 -> begin_domain(is_public)
             _ -> ordinary_trait_root(is_public)
@@ -4261,6 +4292,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine finish_machine_declaration() {
+        transition self.assembly_machine {
+            1 -> assembly_error()
+            _ -> finish_non_assembly_declaration()
+        }
+    }
+    machine finish_non_assembly_declaration() {
         transition self.callable_alias_start >= 0 {
             true -> admit_callable_signature()
             _ -> finish_named_declaration()
@@ -4361,6 +4398,12 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine enter_current_state_body() {
         self.cursor = self.scan.next_cursor;
+        transition self.assembly_machine {
+            1 -> scan_semantic(191)
+            _ -> enter_ordinary_body()
+        }
+    }
+    machine enter_ordinary_body() {
         transition (self.defer_free_bodies == 1) && (self.in_implementation == 0) &&
             (self.in_trait == 0) && (self.state_is_explicit == 0) && (self.machine_is_boundary == 0) {
             true -> defer_body()
@@ -4465,7 +4508,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
 
     machine state_body_identifier() {
         transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "asm") {
-            1 -> assembly_next(190)
+            1 -> assembly_error()
             _ -> ordinary_statement_identifier()
         }
     }
@@ -4475,20 +4518,36 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.cursor = self.scan.next_cursor;
         transition true { true -> scan_semantic(purpose) }
     }
-    machine assembly_open() {
-        transition self.scan.token_kind { OmegaTokenKind::Punctuation -> assembly_open_punctuation() _ -> assembly_error() }
-    }
-    machine assembly_open_punctuation() {
-        transition self.scan.punctuation {
-            OmegaPunctuationKind::LeftBrace -> assembly_next(191)
+    machine assembly_instruction() {
+        transition self.scan.token_kind {
+            OmegaTokenKind::Identifier -> assembly_mnemonic()
             _ -> assembly_error()
         }
     }
-    machine assembly_instruction() {
+    machine assembly_mnemonic() {
+        transition self.scan.span_equals(source, self.scan.token_start, self.scan.token_end, "ret") {
+            1 -> assembly_next(224)
+            _ -> assembly_start()
+        }
+    }
+    // This subset supports a single straight-line unit body. The checked
+    // return closes the state, it has no packed-byte result to retain.
+    machine assembly_return_separator() {
         transition self.scan.token_kind {
-            OmegaTokenKind::Identifier -> assembly_start()
+            OmegaTokenKind::Punctuation -> assembly_return_semicolon()
+            _ -> assembly_error()
+        }
+    }
+    machine assembly_return_semicolon() {
+        transition self.scan.punctuation {
+            OmegaPunctuationKind::Semicolon -> assembly_next(225)
+            _ -> assembly_error()
+        }
+    }
+    machine assembly_close() {
+        transition self.scan.token_kind {
             OmegaTokenKind::Punctuation -> assembly_end()
-            _ -> incomplete_root()
+            _ -> assembly_error()
         }
     }
     machine assembly_end() {
@@ -4692,12 +4751,13 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.statement_count = self.statement_count + 1;
         transition self.scan.punctuation {
             OmegaPunctuationKind::Semicolon -> assembly_next(191)
-            _ -> finish_assembly()
+            _ -> assembly_error()
         }
     }
     machine finish_assembly() {
-        self.cursor = self.scan.next_cursor;
-        transition true { true -> resume_state_body() }
+        self.assembly_machine = 0;
+        self.state_has_body_syntax = 1;
+        transition true { true -> finish_current_state() }
     }
     machine operand_error() {
         transition true { true -> syntax_failure(OmegaParseDiagnosticCode::ExpectedAssemblyOperand, self.scan.token_start, self.scan.token_end) }
