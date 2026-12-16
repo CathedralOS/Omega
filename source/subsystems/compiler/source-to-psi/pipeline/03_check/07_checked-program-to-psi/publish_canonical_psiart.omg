@@ -1438,28 +1438,54 @@ machine emit_place(
                         b == 0 || b > slot -> invalid,
                         _ -> {
                             let source: u64 = b - 1;
-                            let place: |projection|::Place = workspace.value_places[source];
+                            let original: |projection|::Place = workspace.value_places[source];
                             let record: bool = |projection|::nominal(@typed.pool, local.type_id);
                             let producer: u8 = program.insts[source].op;
+                            let from_local: bool = record && producer == |lowered_ir|::OP_LOAD_LOCAL;
                             let fresh: bool = match {
                                 producer == |lowered_ir|::OP_COLLECTION_WINDOW -> false,
-                                record -> b == slot && (establishes_storage(producer) || calls_machine(producer) || producer == |lowered_ir|::OP_FIELD_READ),
+                                record ->
+                                    b == slot && (from_local || establishes_storage(producer) || calls_machine(producer) || producer == |lowered_ir|::OP_FIELD_READ),
                                 local.defaulted -> b == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
                                 _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
                             };
+                            // A local names an existing home. Capture its value before
+                            // binding or replacing a different local, including x = x.
+                            let next: MachineBlockState = match from_local {
+                                true -> {
+                                    let root: |projection|::Projection = |projection|::Projection { .. };
+                                    match {
+                                        !fresh || program.insts[source].type_id != local.type_id || original.access != |declaration|::ACCESS_OWNED || verdict.moved_into_argument[source] != 0 ->
+                                            invalid,
+                                        _ ->
+                                            capture_field(
+                                                local.type_id,
+                                                |declaration|::ACCESS_OWNED,
+                                                source,
+                                                |projection|::whole(original),
+                                                @root,
+                                                state,
+                                                workspace
+                                            )
+                                    }
+                                },
+                                false -> state
+                            };
+                            let place: |projection|::Place = workspace.value_places[source];
                             let home: |projection|::Place = workspace.local_places[a - 1];
                             transition {
+                                next.error_code != 0 -> next,
                                 !fresh || program.insts[source].type_id != local.type_id || place.id == 0 -> invalid,
                                 home.id == 0 -> {
                                     workspace.local_places[a - 1] = place;
-                                    state
+                                    next
                                 },
                                 !record || !local.is_mutable || home.access != |declaration|::ACCESS_OWNED || place.access != |declaration|::ACCESS_OWNED ->
                                     invalid,
                                 home.storage == 0 || home.storage != place.storage -> invalid,
                                 _ -> {
                                     let root: |projection|::Projection = |projection|::Projection { .. };
-                                    emit_replacement(program, slot, |projection|::whole(home), @root, state, workspace)
+                                    emit_replacement(program, slot, |projection|::whole(home), @root, next, workspace)
                                 }
                             }
                         }
