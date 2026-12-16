@@ -5,11 +5,13 @@ use source_text::SourceSpan;
 use std::fmt;
 use std::path::PathBuf;
 
+mod line_cursor;
 mod message;
 mod provision;
 mod refusal_kind;
 mod text;
 
+pub use line_cursor::{LineColumn, LineCursor, resolve_line_column};
 pub use message::{bracketed_display_names, error_in_context, join_messages};
 pub use provision::{CoverageForm, ExceededProvision};
 pub use refusal_kind::{

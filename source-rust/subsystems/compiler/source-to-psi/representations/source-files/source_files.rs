@@ -7,6 +7,9 @@ use source_text::SourceId;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
+mod file_set;
+
+pub use file_set::{FileSet, FileSetIter};
 pub use source_provenance::DependencyScope;
 
 fn empty_source_text() -> Arc<str> {
