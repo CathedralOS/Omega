@@ -55,9 +55,10 @@ adds the length when stamping a seed.
 
 The hosted source path handles standalone files with a zero-argument unit
 `main`. This backend accepts verified scalar blocks and direct calls. It
-supports same-signedness comparisons, wrapping arithmetic and saturating
-addition, subtraction and multiplication on standard integer widths up to
-64 bits. Narrow saturating products use the same minimum and maximum
+supports same-signedness comparisons, wrapping arithmetic (including negation
+and signed, wrapping-signed, and unsigned 64-bit division and remainder) and
+saturating addition, subtraction and multiplication on standard integer widths
+up to 64 bits. Narrow saturating products use the same minimum and maximum
 instructions as narrow sums, while 64-bit saturating products detect overflow
 via 32-bit half-word splitting. Records, service calls and Abort exits fail
 emission.

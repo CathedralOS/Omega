@@ -530,3 +530,158 @@ machine test_saturating_mul_64_executes_all_boundaries()
         }
     }
 }
+
+machine test_neg_and_div_rem_executes_all_modes_and_traps()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    let u64_max: u64 = 18446744073709551615u64;
+    let i64_max: u64 = 9223372036854775807u64;
+    let i64_min: u64 = 9223372036854775808u64;
+    let neg_1: u64 = u64_max;
+    let neg_7: u64 = 0u64 -% 7u64;
+    let neg_3: u64 = 0u64 -% 3u64;
+    let two62_plus_1: u64 = 4611686018427387905u64;
+
+    mutable func: |bound|::BoundFunctionEntry;
+    mutable op: |bound|::BoundInstructionEntry;
+    op.source_left_preg = 16;
+    op.source_right_preg = 17;
+    op.destination_preg = 17;
+
+    // 1. SEL_OP_NEG (`0 -% R5`): 0 -> 0, 7 -> -7, -7 -> 7, i64::MIN -> i64::MIN.
+    op.opcode = |selected|::SEL_OP_NEG;
+    mutable code: [u8; 512];
+    let len_neg: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_neg, 0u64, 0u64, 0u64);
+    check_ok(@code[..], len_neg, 7u64, 0u64, neg_7);
+    check_ok(@code[..], len_neg, neg_7, 0u64, 7u64);
+    check_ok(@code[..], len_neg, i64_min, 0u64, i64_min);
+
+    // 2. Exact signed DIV & REM: `-7 / 2 == -3`, `-7 % 2 == -1`, traps on `/ 0` and `INT64_MIN / -1`.
+    op.opcode = |selected|::SEL_OP_DIV_RR;
+    op.auxiliary_kind = |selected|::SEL_DIV_SIGNED;
+    let len_sdiv: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_sdiv, neg_7, 2u64, neg_3);
+    check_traps(@code[..], len_sdiv, 7u64, 0u64);
+    check_traps(@code[..], len_sdiv, i64_min, neg_1);
+
+    op.opcode = |selected|::SEL_OP_REM_RR;
+    op.auxiliary_kind = |selected|::SEL_DIV_SIGNED;
+    let len_srem: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_srem, neg_7, 2u64, neg_1);
+    check_traps(@code[..], len_srem, 7u64, 0u64);
+    check_traps(@code[..], len_srem, i64_min, neg_1);
+
+    // 3. Wrapping signed DIV & REM: `INT64_MIN /% -1 == INT64_MIN`, `INT64_MIN %% -1 == 0`, `/ 0` still traps.
+    op.opcode = |selected|::SEL_OP_DIV_RR;
+    op.auxiliary_kind = |selected|::SEL_DIV_WRAPPING_SIGNED;
+    let len_wdiv: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_wdiv, i64_min, neg_1, i64_min);
+    check_ok(@code[..], len_wdiv, neg_7, 2u64, neg_3);
+    check_traps(@code[..], len_wdiv, i64_min, 0u64);
+
+    op.opcode = |selected|::SEL_OP_REM_RR;
+    op.auxiliary_kind = |selected|::SEL_DIV_WRAPPING_SIGNED;
+    let len_wrem: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_wrem, i64_min, neg_1, 0u64);
+    check_ok(@code[..], len_wrem, neg_7, 2u64, neg_1);
+    check_traps(@code[..], len_wrem, i64_min, 0u64);
+
+    // 4. Unsigned 64-bit DIV & REM across fast path, big divisor (`>= 2^63`), and big dividend (`>= 2^63`).
+    op.opcode = |selected|::SEL_OP_DIV_RR;
+    op.auxiliary_kind = |selected|::SEL_DIV_UNSIGNED;
+    let len_udiv: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_udiv, 100u64, 7u64, 14u64);
+    check_ok(@code[..], len_udiv, u64_max, 1u64, u64_max);
+    check_ok(@code[..], len_udiv, u64_max, 2u64, i64_max);
+    check_ok(@code[..], len_udiv, u64_max, i64_max, 2u64);
+    check_ok(@code[..], len_udiv, u64_max - 1u64, i64_max, 2u64);
+    check_ok(@code[..], len_udiv, u64_max, two62_plus_1, 3u64);
+    check_ok(@code[..], len_udiv, i64_min, i64_min, 1u64);
+    check_ok(@code[..], len_udiv, i64_max, i64_min, 0u64);
+    check_ok(@code[..], len_udiv, u64_max, i64_min, 1u64);
+    check_ok(@code[..], len_udiv, i64_min, u64_max, 0u64);
+    check_traps(@code[..], len_udiv, u64_max, 0u64);
+
+    op.opcode = |selected|::SEL_OP_REM_RR;
+    op.auxiliary_kind = |selected|::SEL_DIV_UNSIGNED;
+    let len_urem: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_urem, 100u64, 7u64, 2u64);
+    check_ok(@code[..], len_urem, u64_max, 1u64, 0u64);
+    check_ok(@code[..], len_urem, u64_max, 2u64, 1u64);
+    check_ok(@code[..], len_urem, u64_max, i64_max, 1u64);
+    check_ok(@code[..], len_urem, u64_max - 1u64, i64_max, 0u64);
+    check_ok(@code[..], len_urem, u64_max, two62_plus_1, 4611686018427387900u64);
+    check_ok(@code[..], len_urem, i64_min, i64_min, 0u64);
+    check_ok(@code[..], len_urem, i64_max, i64_min, i64_max);
+    check_ok(@code[..], len_urem, u64_max, i64_min, i64_max);
+    check_ok(@code[..], len_urem, i64_min, u64_max, i64_min);
+    check_traps(@code[..], len_urem, u64_max, 0u64);
+
+    // 5. Unknown division mode fails closed.
+    op.auxiliary_kind = 99u8;
+    mutable t_bad: |tape|::Tape;
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
+
+    machine emit_with_halt(
+        fn_entry: @|bound|::BoundFunctionEntry,
+        inst: @|bound|::BoundInstructionEntry,
+        out_buf: @mutable [u8]
+    ) -> u64
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, inst));
+        |tape|::byte(@mutable t, out_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, out_buf, 17);
+        let total: u64 = t.length;
+        require_true(total <= out_buf.length);
+        t.length = 0;
+        t.writing = true;
+        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, inst));
+        |tape|::byte(@mutable t, out_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, out_buf, 17);
+        require_true(t.length == total);
+        total
+    }
+
+    machine check_ok(
+        buf: @[u8],
+        len: u64,
+        a: u64,
+        b: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        match len <= buf.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(buf, len, a, b, 17);
+                require_true(r.ok && r.value == expected);
+            }
+        }
+    }
+
+    machine check_traps(
+        buf: @[u8],
+        len: u64,
+        a: u64,
+        b: u64
+    )
+        crashes? Trap
+    {
+        match len <= buf.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(buf, len, a, b, 17);
+                require_true(!r.ok);
+            }
+        }
+    }
+}
