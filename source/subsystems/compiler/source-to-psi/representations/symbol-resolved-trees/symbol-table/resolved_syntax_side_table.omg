@@ -113,12 +113,23 @@ public const REFUSAL_INVALID_ROOT_BINDING: u8 = 17u8;
 public const REFUSAL_INVALID_COMPUTED_MEASURE: u8 = 18u8;
 public const REFUSAL_INVALID_COMPILER_MACHINE_DECLARATION: u8 = 19u8;
 
+const NAME_HASH_BUCKETS: u64 = 8192u64;
+const NAME_HASH_MASK: u64 = 8191u64;
+const SYMBOL_HASH_BUCKETS: u64 = 8192u64;
+const SYMBOL_HASH_MASK: u64 = 8191u64;
+
 public data NamePool {
     bytes: [u8; MAX_NAME_BYTES];
     starts: [u16; MAX_NAMES];
     lengths: [u16; MAX_NAMES];
+    hashes: [u32; MAX_NAMES];
+    // Open-addressed hash table storing `(epoch << 16) | name_id` (`0` or stale epoch = empty).
+    buckets: [u32; NAME_HASH_BUCKETS];
     count: u32;
     byte_len: u32;
+    indexed_count: u32;
+    indexed_byte_len: u32;
+    epoch: u16;
 }
 
 public data ResolveRefusal [copy] {
@@ -240,6 +251,15 @@ public data ResolvedSyntaxSideTable {
     symbol_kind: [u8; MAX_SYMBOLS];
     symbol_parent: [u32; MAX_SYMBOLS];
     symbol_name: [u32; MAX_SYMBOLS];
+    // Open-addressed (parent, name_id) index pointing to head/tail of each
+    // key's intrusive doubly-linked chain. `parent_name_first` packs
+    // `(symbol_epoch << 16) | first_id` so resets bump `symbol_epoch` in O(1).
+    parent_name_first: [u32; SYMBOL_HASH_BUCKETS];
+    parent_name_last: [u16; SYMBOL_HASH_BUCKETS];
+    parent_name_next: [u16; MAX_SYMBOLS];
+    parent_name_prev: [u16; MAX_SYMBOLS];
+    indexed_symbol_count: u32;
+    symbol_epoch: u16;
     module_is_toolchain: [bool; MAX_SYMBOLS];
     module_is_foundation: [bool; MAX_SYMBOLS];
     // Only the two authenticated ISA catalog tags are present. Zero denotes no ISA.
@@ -495,14 +515,263 @@ public machine name_equals(
     }
 }
 
+machine mix_u64(
+    value: u64
+) -> u64 {
+    let a: u64 = (value ^ (value >> 33u64)) *% 18397679294719823053u64;
+    let b: u64 = (a ^ (a >> 33u64)) *% 14181476777654086739u64;
+    b ^ (b >> 33u64)
+}
+
+machine hash_name_bytes(
+    bytes: @[u8]
+) -> u32 {
+    let h: u64 = mix_u64(fnv(bytes, 0u64, 14695981039346656037u64));
+    ((h ^ (h >> 32u64)) & 4294967295u64) as u32
+
+    machine fnv(
+        bytes: @[u8],
+        offset: u64,
+        acc: u64
+    ) -> u64
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+    {
+        transition offset < bytes.length {
+            true -> fnv(bytes, offset + 1u64, (acc ^ (bytes[offset] as u64)) *% 1099511628211u64),
+            false -> acc
+        }
+    }
+}
+
+machine hash_parent_name(
+    parent_symbol: u32,
+    name_id: u32
+) -> u64 {
+    mix_u64(((parent_symbol as u64) << 32u64) | (name_id as u64))
+}
+
+machine name_index_fresh(
+    pool: @NamePool
+) -> bool {
+    pool.indexed_count == pool.count && pool.indexed_byte_len == pool.byte_len
+}
+
+machine name_slot_matches(
+    pool: @NamePool,
+    slot: u64,
+    text: @[u8]
+) -> bool
+    requires slot < MAX_NAMES
+{
+    let start: u64 = pool.starts[slot] as u64;
+    let length: u64 = pool.lengths[slot] as u64;
+    transition length == text.length && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
+        true -> bytes_equal_slice(@pool.bytes[..], start, text, 0u64),
+        false -> false
+    }
+}
+
+machine pool_slices_equal(
+    pool_bytes: @[u8],
+    start_a: u64,
+    start_b: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires offset <= len
+        && start_a <= pool_bytes.length
+        && len <= pool_bytes.length - start_a
+        && start_b <= pool_bytes.length
+        && len <= pool_bytes.length - start_b
+    terminates by len - offset
+{
+    transition offset < len {
+        true -> {
+            transition pool_bytes[start_a + offset] == pool_bytes[start_b + offset] {
+                true -> pool_slices_equal(pool_bytes, start_a, start_b, len, offset + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+data NameProbeResult [copy] {
+    found: bool;
+    name_id: u32;
+    bucket: u64;
+}
+
+machine name_bucket_entry(
+    pool: @NamePool,
+    bucket: u64
+) -> u16
+    requires bucket < NAME_HASH_BUCKETS
+{
+    let word: u32 = pool.buckets[bucket];
+    transition (word >> 16u32) == (pool.epoch as u32) {
+        true -> (word & 65535u32) as u16,
+        false -> 0u16
+    }
+}
+
+machine bump_name_epoch(
+    pool: @mutable NamePool
+) {
+    match pool.epoch < 65535u16 {
+        true -> {
+            pool.epoch = pool.epoch + 1u16;
+        },
+        false -> {
+            pool.buckets = zero_value::<[u32; NAME_HASH_BUCKETS]>();
+            pool.epoch = 1u16;
+        }
+    };
+}
+
+machine probe_name_text(
+    pool: @NamePool,
+    text: @[u8],
+    hash: u32,
+    limit: u64
+) -> NameProbeResult
+    requires limit <= MAX_NAMES
+{
+    probe(pool, text, hash, limit, (hash as u64) & NAME_HASH_MASK, 0u64)
+
+    machine probe(
+        pool: @NamePool,
+        text: @[u8],
+        hash: u32,
+        limit: u64,
+        bucket: u64,
+        steps: u64
+    ) -> NameProbeResult
+        requires limit <= MAX_NAMES && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
+        terminates by NAME_HASH_BUCKETS - steps
+    {
+        transition steps == NAME_HASH_BUCKETS {
+            true -> NameProbeResult { found: false, name_id: 0u32, bucket: NAME_HASH_BUCKETS },
+            false -> {
+                let entry: u16 = name_bucket_entry(pool, bucket);
+                transition entry == 0u16 {
+                    true -> NameProbeResult { found: false, name_id: 0u32, bucket: bucket },
+                    false -> {
+                        let slot: u64 = (entry as u64) - 1u64;
+                        transition slot < limit && pool.hashes[slot] == hash && name_slot_matches(pool, slot, text) {
+                            true -> NameProbeResult { found: true, name_id: entry as u32, bucket: bucket },
+                            false -> probe(pool, text, hash, limit, (bucket + 1u64) & NAME_HASH_MASK, steps + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_name_index(
+    pool: @mutable NamePool
+) {
+    bump_name_epoch(pool);
+    let raw_count: u64 = pool.count as u64;
+    let limit: u64 = match raw_count <= MAX_NAMES {
+        true -> raw_count,
+        false -> MAX_NAMES
+    };
+    insert_all(pool, 0u64, limit);
+    pool.indexed_count = pool.count;
+    pool.indexed_byte_len = pool.byte_len;
+
+    machine insert_all(
+        pool: @mutable NamePool,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_NAMES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let start: u64 = pool.starts[slot] as u64;
+                let length: u64 = pool.lengths[slot] as u64;
+                match start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
+                    true -> {
+                        let hash: u32 = hash_name_bytes(@pool.bytes[start..(start + length)]);
+                        pool.hashes[slot] = hash;
+                        place_slot(pool, slot, start, length, hash, (hash as u64) & NAME_HASH_MASK, 0u64);
+                    },
+                    false -> {
+                        pool.hashes[slot] = 0u32;
+                    }
+                };
+                insert_all(pool, slot + 1u64, limit)
+            }
+        }
+    }
+
+    machine place_slot(
+        pool: @mutable NamePool,
+        slot: u64,
+        start: u64,
+        length: u64,
+        hash: u32,
+        bucket: u64,
+        steps: u64
+    )
+        requires slot < MAX_NAMES && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
+        terminates by NAME_HASH_BUCKETS - steps
+    {
+        transition steps == NAME_HASH_BUCKETS {
+            true -> {},
+            false -> {
+                let entry: u16 = name_bucket_entry(pool, bucket);
+                transition entry == 0u16 {
+                    true -> {
+                        pool.buckets[bucket] = ((pool.epoch as u32) << 16u32) | ((slot + 1u64) as u32);
+                    },
+                    false -> {
+                        let existing_slot: u64 = (entry as u64) - 1u64;
+                        let duplicate: bool = match existing_slot < MAX_NAMES && pool.hashes[existing_slot] == hash && (pool.lengths[existing_slot] as u64) == length {
+                            true -> {
+                                let existing_start: u64 = pool.starts[existing_slot] as u64;
+                                match existing_start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - existing_start {
+                                    true -> pool_slices_equal(@pool.bytes[..], existing_start, start, length, 0u64),
+                                    false -> false
+                                }
+                            },
+                            false -> false
+                        };
+                        transition duplicate {
+                            true -> {},
+                            false -> place_slot(pool, slot, start, length, hash, (bucket + 1u64) & NAME_HASH_MASK, steps + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sync_name_index(
+    pool: @mutable NamePool
+) {
+    match name_index_fresh(pool) {
+        true -> {},
+        false -> rebuild_name_index(pool)
+    };
+}
+
 public machine lookup_name_id(
     pool: @NamePool,
     text: @[u8]
 ) -> u32 {
     let limit: u64 = pool.count as u64;
-    transition limit <= MAX_NAMES {
-        true -> scan(pool, text, 0u64, limit),
-        false -> 0u32
+    transition {
+        limit == 0u64 || limit > MAX_NAMES -> 0u32,
+        name_index_fresh(pool) -> probe_name_text(pool, text, hash_name_bytes(text), limit).name_id,
+        _ -> scan(pool, text, 0u64, limit)
     }
 
     machine scan(
@@ -516,15 +785,8 @@ public machine lookup_name_id(
     {
         transition slot < limit {
             true -> {
-                let start: u64 = pool.starts[slot] as u64;
-                let length: u64 = pool.lengths[slot] as u64;
-                transition length == text.length && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
-                    true -> {
-                        transition bytes_equal_slice(@pool.bytes[..], start, text, 0u64) {
-                            true -> (slot + 1u64) as u32,
-                            false -> scan(pool, text, slot + 1u64, limit)
-                        }
-                    },
+                transition name_slot_matches(pool, slot, text) {
+                    true -> (slot + 1u64) as u32,
                     false -> scan(pool, text, slot + 1u64, limit)
                 }
             },
@@ -537,21 +799,36 @@ public machine intern_name(
     pool: @mutable NamePool,
     text: @[u8]
 ) -> u32 {
-    let existing: u32 = lookup_name_id(pool, text);
-    transition existing != 0u32 {
-        true -> existing,
+    let slot: u64 = pool.count as u64;
+    transition slot > MAX_NAMES {
+        true -> 0u32,
         false -> {
-            let slot: u64 = pool.count as u64;
-            let base: u64 = pool.byte_len as u64;
-            transition slot < MAX_NAMES && base <= MAX_NAME_BYTES && text.length <= MAX_NAME_BYTES - base {
-                false -> 0u32,
-                true -> {
-                    copy_slice_into_pool(@mutable pool.bytes[..], base, text, 0u64);
-                    pool.starts[slot] = base as u16;
-                    pool.lengths[slot] = text.length as u16;
-                    pool.count = (slot + 1u64) as u32;
-                    pool.byte_len = (base + text.length) as u32;
-                    (slot + 1u64) as u32
+            match name_index_fresh(pool) {
+                true -> {},
+                false -> rebuild_name_index(pool)
+            };
+            let hash: u32 = hash_name_bytes(text);
+            let probe: NameProbeResult = probe_name_text(pool, text, hash, slot);
+            transition probe.found {
+                true -> probe.name_id,
+                false -> {
+                    let base: u64 = pool.byte_len as u64;
+                    transition slot < MAX_NAMES && base <= MAX_NAME_BYTES && text.length <= MAX_NAME_BYTES - base && probe.bucket < NAME_HASH_BUCKETS {
+                        false -> 0u32,
+                        true -> {
+                            copy_slice_into_pool(@mutable pool.bytes[..], base, text, 0u64);
+                            pool.starts[slot] = base as u16;
+                            pool.lengths[slot] = text.length as u16;
+                            pool.hashes[slot] = hash;
+                            let new_id: u32 = (slot + 1u64) as u32;
+                            pool.buckets[probe.bucket] = ((pool.epoch as u32) << 16u32) | new_id;
+                            pool.count = new_id;
+                            pool.byte_len = (base + text.length) as u32;
+                            pool.indexed_count = new_id;
+                            pool.indexed_byte_len = pool.byte_len;
+                            new_id
+                        }
+                    }
                 }
             }
         }
@@ -574,6 +851,175 @@ public machine kind_in_namespace(
         && is_domain)
 }
 
+machine symbol_index_fresh(
+    resolved: @ResolvedSyntaxSideTable
+) -> bool {
+    resolved.indexed_symbol_count == resolved.symbol_count
+}
+
+machine symbol_bucket_first(
+    resolved: @ResolvedSyntaxSideTable,
+    bucket: u64
+) -> u16
+    requires bucket < SYMBOL_HASH_BUCKETS
+{
+    let word: u32 = resolved.parent_name_first[bucket];
+    transition (word >> 16u32) == (resolved.symbol_epoch as u32) {
+        true -> (word & 65535u32) as u16,
+        false -> 0u16
+    }
+}
+
+machine bump_symbol_epoch(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    match resolved.symbol_epoch < 65535u16 {
+        true -> {
+            resolved.symbol_epoch = resolved.symbol_epoch + 1u16;
+        },
+        false -> {
+            resolved.parent_name_first = zero_value::<[u32; SYMBOL_HASH_BUCKETS]>();
+            resolved.symbol_epoch = 1u16;
+        }
+    };
+}
+
+machine lookup_parent_name_bucket(
+    resolved: @ResolvedSyntaxSideTable,
+    parent_symbol: u32,
+    name_id: u32
+) -> u64 {
+    probe(resolved, parent_symbol, name_id, hash_parent_name(parent_symbol, name_id) & SYMBOL_HASH_MASK, 0u64)
+
+    machine probe(
+        resolved: @ResolvedSyntaxSideTable,
+        parent_symbol: u32,
+        name_id: u32,
+        bucket: u64,
+        steps: u64
+    ) -> u64
+        requires bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
+        terminates by SYMBOL_HASH_BUCKETS - steps
+    {
+        transition steps == SYMBOL_HASH_BUCKETS {
+            true -> SYMBOL_HASH_BUCKETS,
+            false -> {
+                let first: u16 = symbol_bucket_first(resolved, bucket);
+                transition first == 0u16 {
+                    true -> SYMBOL_HASH_BUCKETS,
+                    false -> {
+                        let slot: u64 = (first as u64) - 1u64;
+                        transition slot < MAX_SYMBOLS && resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_name[slot] == name_id {
+                            true -> bucket,
+                            false -> probe(resolved, parent_symbol, name_id, (bucket + 1u64) & SYMBOL_HASH_MASK, steps + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine link_symbol_into_index(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    slot: u64,
+    parent_symbol: u32,
+    name_id: u32
+)
+    requires slot < MAX_SYMBOLS
+{
+    resolved.parent_name_next[slot] = 0u16;
+    resolved.parent_name_prev[slot] = 0u16;
+    match name_id == 0u32 {
+        true -> {},
+        false -> place(resolved, slot, parent_symbol, name_id, hash_parent_name(parent_symbol, name_id) & SYMBOL_HASH_MASK, 0u64)
+    };
+
+    machine place(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        slot: u64,
+        parent_symbol: u32,
+        name_id: u32,
+        bucket: u64,
+        steps: u64
+    )
+        requires slot < MAX_SYMBOLS && bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
+        terminates by SYMBOL_HASH_BUCKETS - steps
+    {
+        transition steps == SYMBOL_HASH_BUCKETS {
+            true -> {},
+            false -> {
+                let first: u16 = symbol_bucket_first(resolved, bucket);
+                let one_based: u16 = (slot + 1u64) as u16;
+                transition first == 0u16 {
+                    true -> {
+                        resolved.parent_name_first[bucket] = ((resolved.symbol_epoch as u32) << 16u32) | (one_based as u32);
+                        resolved.parent_name_last[bucket] = one_based;
+                    },
+                    false -> {
+                        let head_slot: u64 = (first as u64) - 1u64;
+                        transition head_slot < MAX_SYMBOLS && resolved.symbol_parent[head_slot] == parent_symbol && resolved.symbol_name[head_slot] == name_id {
+                            true -> {
+                                let old_last: u16 = resolved.parent_name_last[bucket];
+                                match old_last > 0u16 && (old_last as u64) <= MAX_SYMBOLS {
+                                    true -> {
+                                        resolved.parent_name_next[(old_last as u64) - 1u64] = one_based;
+                                        resolved.parent_name_prev[slot] = old_last;
+                                    },
+                                    false -> {}
+                                };
+                                resolved.parent_name_last[bucket] = one_based;
+                            },
+                            false -> place(resolved, slot, parent_symbol, name_id, (bucket + 1u64) & SYMBOL_HASH_MASK, steps + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_symbol_index(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    bump_symbol_epoch(resolved);
+    let raw_count: u64 = resolved.symbol_count as u64;
+    let limit: u64 = match raw_count <= MAX_SYMBOLS {
+        true -> raw_count,
+        false -> MAX_SYMBOLS
+    };
+    link_all(resolved, 0u64, limit);
+    resolved.indexed_symbol_count = resolved.symbol_count;
+
+    machine link_all(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_SYMBOLS
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let parent_symbol: u32 = resolved.symbol_parent[slot];
+                let name_id: u32 = resolved.symbol_name[slot];
+                link_symbol_into_index(resolved, slot, parent_symbol, name_id);
+                link_all(resolved, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+public machine sync_symbol_index(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    match symbol_index_fresh(resolved) {
+        true -> {},
+        false -> rebuild_symbol_index(resolved)
+    };
+}
+
 public machine find_direct_child_in_namespace(
     resolved: @ResolvedSyntaxSideTable,
     parent_symbol: u32,
@@ -581,9 +1027,43 @@ public machine find_direct_child_in_namespace(
     namespace_mask: u32
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
-    transition limit <= MAX_SYMBOLS && name_id != 0u32 {
-        true -> scan(resolved, parent_symbol, name_id, namespace_mask, 0u64, limit),
-        false -> SYMBOL_NONE
+    transition {
+        limit == 0u64 || limit > MAX_SYMBOLS || name_id == 0u32 -> SYMBOL_NONE,
+        symbol_index_fresh(resolved) -> {
+            let bucket: u64 = lookup_parent_name_bucket(resolved, parent_symbol, name_id);
+            transition bucket < SYMBOL_HASH_BUCKETS {
+                true -> walk_forward(resolved, symbol_bucket_first(resolved, bucket), namespace_mask, limit, limit),
+                false -> SYMBOL_NONE
+            }
+        },
+        _ -> scan(resolved, parent_symbol, name_id, namespace_mask, 0u64, limit)
+    }
+
+    machine walk_forward(
+        resolved: @ResolvedSyntaxSideTable,
+        cursor: u16,
+        namespace_mask: u32,
+        limit: u64,
+        fuel: u64
+    ) -> u32
+        requires limit <= MAX_SYMBOLS
+        terminates by fuel
+    {
+        transition cursor == 0u16 || fuel == 0u64 {
+            true -> SYMBOL_NONE,
+            false -> {
+                let slot: u64 = (cursor as u64) - 1u64;
+                transition slot < limit {
+                    false -> SYMBOL_NONE,
+                    true -> {
+                        transition kind_in_namespace(resolved.symbol_kind[slot], namespace_mask) {
+                            true -> cursor as u32,
+                            false -> walk_forward(resolved, resolved.parent_name_next[slot], namespace_mask, limit, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine scan(
@@ -626,9 +1106,45 @@ machine find_lexical_child(
     allow_runtime: bool
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
-    transition limit <= MAX_SYMBOLS && name_id != 0u32 {
-        true -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, allow_runtime, limit),
-        false -> SYMBOL_NONE
+    transition {
+        limit == 0u64 || limit > MAX_SYMBOLS || name_id == 0u32 -> SYMBOL_NONE,
+        symbol_index_fresh(resolved) -> {
+            let bucket: u64 = lookup_parent_name_bucket(resolved, parent_symbol, name_id);
+            transition bucket < SYMBOL_HASH_BUCKETS {
+                true -> walk_reverse(resolved, resolved.parent_name_last[bucket], namespace_mask, allow_runtime, limit, limit),
+                false -> SYMBOL_NONE
+            }
+        },
+        _ -> scan_reverse(resolved, parent_symbol, name_id, namespace_mask, allow_runtime, limit)
+    }
+
+    machine walk_reverse(
+        resolved: @ResolvedSyntaxSideTable,
+        cursor: u16,
+        namespace_mask: u32,
+        allow_runtime: bool,
+        limit: u64,
+        fuel: u64
+    ) -> u32
+        requires limit <= MAX_SYMBOLS
+        terminates by fuel
+    {
+        transition cursor == 0u16 || fuel == 0u64 {
+            true -> SYMBOL_NONE,
+            false -> {
+                let slot: u64 = (cursor as u64) - 1u64;
+                transition slot < limit {
+                    false -> SYMBOL_NONE,
+                    true -> {
+                        let kind: u8 = resolved.symbol_kind[slot];
+                        transition (allow_runtime || !is_runtime_binding(kind)) && kind_in_namespace(kind, namespace_mask) {
+                            true -> cursor as u32,
+                            false -> walk_reverse(resolved, resolved.parent_name_prev[slot], namespace_mask, allow_runtime, limit, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine scan_reverse(
@@ -658,17 +1174,87 @@ machine find_lexical_child(
 }
 
 // The symbol table is append-only. A block follows all the bindings visible
-// at entry. Scan back to its scope row, then continue at its parent. This
-// skips siblings and stops at the current state, even for nested machines.
+// at entry. Walk the `(scope, name_id)` chain backwards before each child block
+// scope, then continue at its parent block scope. This skips siblings and stops
+// at the current state, even for nested machines.
 public machine live_binding(
     resolved: @ResolvedSyntaxSideTable,
     scope: u32,
     name_id: u32
 ) -> u32 {
     let count: u64 = resolved.symbol_count as u64;
-    transition count <= MAX_SYMBOLS && scope != SYMBOL_NONE && scope <= resolved.symbol_count {
-        true -> scan(resolved, scope, name_id, count),
-        false -> SYMBOL_NONE
+    transition {
+        count > MAX_SYMBOLS || scope == SYMBOL_NONE || scope > resolved.symbol_count -> SYMBOL_NONE,
+        symbol_index_fresh(resolved) && name_id != 0u32 -> walk_blocks(resolved, scope, name_id, count + 1u64, count, count),
+        _ -> scan(resolved, scope, name_id, count)
+    }
+
+    machine walk_blocks(
+        resolved: @ResolvedSyntaxSideTable,
+        cur_scope: u32,
+        name_id: u32,
+        upper: u64,
+        count: u64,
+        fuel: u64
+    ) -> u32
+        requires count <= MAX_SYMBOLS
+        terminates by fuel
+    {
+        transition fuel == 0u64 || cur_scope == SYMBOL_NONE || (cur_scope as u64) > count {
+            true -> SYMBOL_NONE,
+            false -> {
+                let bucket: u64 = lookup_parent_name_bucket(resolved, cur_scope, name_id);
+                let found: u32 = match bucket < SYMBOL_HASH_BUCKETS {
+                    true -> walk_chain(resolved, resolved.parent_name_last[bucket], cur_scope as u64, upper, count, count),
+                    false -> SYMBOL_NONE
+                };
+                transition found != SYMBOL_NONE {
+                    true -> found,
+                    false -> {
+                        let scope_slot: u64 = (cur_scope as u64) - 1u64;
+                        transition resolved.symbol_kind[scope_slot] == KIND_BLOCK_SCOPE {
+                            false -> SYMBOL_NONE,
+                            true -> {
+                                let parent: u32 = resolved.symbol_parent[scope_slot];
+                                transition parent < cur_scope {
+                                    true -> walk_blocks(resolved, parent, name_id, cur_scope as u64, count, fuel - 1u64),
+                                    false -> scan(resolved, parent, name_id, scope_slot)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_chain(
+        resolved: @ResolvedSyntaxSideTable,
+        cursor: u16,
+        lower_exclusive: u64,
+        upper_exclusive: u64,
+        count: u64,
+        fuel: u64
+    ) -> u32
+        requires count <= MAX_SYMBOLS
+        terminates by fuel
+    {
+        transition cursor == 0u16 || fuel == 0u64 {
+            true -> SYMBOL_NONE,
+            false -> {
+                let id: u64 = cursor as u64;
+                let slot: u64 = id - 1u64;
+                transition slot < count {
+                    false -> SYMBOL_NONE,
+                    true -> {
+                        transition id > lower_exclusive && id < upper_exclusive && is_runtime_binding(resolved.symbol_kind[slot]) {
+                            true -> cursor as u32,
+                            false -> walk_chain(resolved, resolved.parent_name_prev[slot], lower_exclusive, upper_exclusive, count, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine scan(
@@ -794,9 +1380,43 @@ public machine find_child_by_name_and_kind(
     kind: u8
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
-    transition limit <= MAX_SYMBOLS && name_id != 0u32 {
-        true -> scan(resolved, parent_symbol, name_id, kind, 0u64, limit),
-        false -> SYMBOL_NONE
+    transition {
+        limit == 0u64 || limit > MAX_SYMBOLS || name_id == 0u32 -> SYMBOL_NONE,
+        symbol_index_fresh(resolved) -> {
+            let bucket: u64 = lookup_parent_name_bucket(resolved, parent_symbol, name_id);
+            transition bucket < SYMBOL_HASH_BUCKETS {
+                true -> walk_forward(resolved, symbol_bucket_first(resolved, bucket), kind, limit, limit),
+                false -> SYMBOL_NONE
+            }
+        },
+        _ -> scan(resolved, parent_symbol, name_id, kind, 0u64, limit)
+    }
+
+    machine walk_forward(
+        resolved: @ResolvedSyntaxSideTable,
+        cursor: u16,
+        kind: u8,
+        limit: u64,
+        fuel: u64
+    ) -> u32
+        requires limit <= MAX_SYMBOLS
+        terminates by fuel
+    {
+        transition cursor == 0u16 || fuel == 0u64 {
+            true -> SYMBOL_NONE,
+            false -> {
+                let slot: u64 = (cursor as u64) - 1u64;
+                transition slot < limit {
+                    false -> SYMBOL_NONE,
+                    true -> {
+                        transition resolved.symbol_kind[slot] == kind {
+                            true -> cursor as u32,
+                            false -> walk_forward(resolved, resolved.parent_name_next[slot], kind, limit, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine scan(
@@ -884,6 +1504,7 @@ public machine insert_symbol_raw(
             SYMBOL_NONE
         },
         true -> {
+            sync_symbol_index(resolved);
             resolved.symbol_kind[slot] = kind;
             resolved.symbol_parent[slot] = parent_symbol;
             resolved.symbol_name[slot] = name_id;
@@ -929,8 +1550,11 @@ public machine insert_symbol_raw(
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan { .. };
             resolved.multiplicity[slot] = |semantics|::MULTIPLICITY_AFFINE;
             resolved.alias_target_name[slot] = 0u32;
-            resolved.symbol_count = (slot + 1u64) as u32;
-            (slot + 1u64) as u32
+            let new_id: u32 = (slot + 1u64) as u32;
+            resolved.symbol_count = new_id;
+            link_symbol_into_index(resolved, slot, parent_symbol, name_id);
+            resolved.indexed_symbol_count = new_id;
+            new_id
         }
     }
 }
@@ -999,7 +1623,12 @@ public machine init_side_table(
     resolved.selection_target = SYMBOL_NONE;
     resolved.names.count = 0u32;
     resolved.names.byte_len = 0u32;
+    resolved.names.indexed_count = 0u32;
+    resolved.names.indexed_byte_len = 0u32;
+    bump_name_epoch(@mutable resolved.names);
     resolved.symbol_count = 0u32;
+    resolved.indexed_symbol_count = 0u32;
+    bump_symbol_epoch(resolved);
     resolved.boundary_parent_count = 0;
     resolved.domain_count = 0u64;
     resolved.refusal = ResolveRefusal {

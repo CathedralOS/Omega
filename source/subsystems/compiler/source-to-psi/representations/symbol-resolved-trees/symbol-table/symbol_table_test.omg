@@ -293,3 +293,74 @@ public machine test_builtin_type_sequence(
         require_true(|side|::lookup_lexical(table, |side|::ROOT_SYMBOL, name, |side|::NS_TYPE) == (slot + 1) as u32);
     }
 }
+
+public machine test_indexed_symbol_chains_and_rebuild_parity(
+    bufs: @mutable SymbolTableBufs
+)
+    satisfies SymbolTableTests::run
+    crashes? Trap
+{
+    mutable table: |side|::ResolvedSyntaxSideTable;
+    |side|::init_side_table(@mutable table);
+    require_true(|side|::is_ok(@table));
+
+    let fn_name: u32 = |side|::intern_name(@mutable table.names, "work");
+    let x_name: u32 = |side|::intern_name(@mutable table.names, "x");
+    let y_name: u32 = |side|::intern_name(@mutable table.names, "y");
+    let item_name: u32 = |side|::intern_name(@mutable table.names, "Item");
+    require_true(|side|::lookup_name_id(@table.names, "work") == fn_name);
+    require_true(|side|::lookup_name_id(@table.names, "x") == x_name);
+    require_true(|side|::lookup_name_id(@table.names, "y") == y_name);
+    require_true(|side|::lookup_name_id(@table.names, "missing_name") == 0u32);
+
+    // Same (parent, name_id) with mixed kinds: forward lookup returns oldest match,
+    // reverse lexical lookup returns newest shadowing match.
+    let item_data: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DATA, |side|::ROOT_SYMBOL, item_name, true, 1u32, 0u64, 0u64);
+    let item_const: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_CONSTANT, |side|::ROOT_SYMBOL, item_name, true, 2u32, 0u64, 0u64);
+    let item_domain: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_DOMAIN, |side|::ROOT_SYMBOL, item_name, true, 3u32, 0u64, 0u64);
+    require_true(|side|::find_direct_child_in_namespace(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_data);
+    require_true(|side|::find_direct_child_in_namespace(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_DOMAIN) == item_domain);
+    require_true(|side|::find_child_by_name_and_kind(@table, |side|::ROOT_SYMBOL, item_name, |side|::KIND_CONSTANT) == item_const);
+    require_true(|side|::lookup_lexical(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_const);
+    require_true(|side|::lookup_lexical(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_TYPE) == item_data);
+
+    // Nested block scopes and runtime shadowing for `live_binding` and `lookup_lexical`.
+    let fn_scope: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_MACHINE, |side|::ROOT_SYMBOL, fn_name, true, 4u32, 0u64, 0u64);
+    let x_param: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_PARAMETER, fn_scope, x_name, false, 0u32, 0u64, 0u64);
+    let blk_a: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_BLOCK_SCOPE, fn_scope, 0u32, false, 0u32, 0u64, 0u64);
+    let x_local_a: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_LOCAL, blk_a, x_name, false, 1u32, 0u64, 0u64);
+    let y_local_a: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_LOCAL, blk_a, y_name, false, 2u32, 0u64, 0u64);
+    let blk_b: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_BLOCK_SCOPE, fn_scope, 0u32, false, 0u32, 0u64, 0u64);
+    let x_after_blk_b: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_LOCAL, fn_scope, x_name, false, 3u32, 0u64, 0u64);
+
+    // Inside blk_a: sees x_local_a and y_local_a.
+    require_true(|side|::live_binding(@table, blk_a, x_name) == x_local_a);
+    require_true(|side|::live_binding(@table, blk_a, y_name) == y_local_a);
+    // Inside blk_b: skips sibling blk_a and ignores x_after_blk_b declared after blk_b started.
+    require_true(|side|::live_binding(@table, blk_b, x_name) == x_param);
+    require_true(|side|::live_binding(@table, blk_b, y_name) == |side|::SYMBOL_NONE);
+    // At fn_scope: sees newest local x_after_blk_b.
+    require_true(|side|::live_binding(@table, fn_scope, x_name) == x_after_blk_b);
+
+    // Negative twin: truncating symbol_count and names.count invalidates the
+    // hash index; fallback scan and post-sync indexed lookups must agree exactly.
+    let saved_syms: u32 = x_local_a;
+    let saved_names: u32 = x_name;
+    table.symbol_count = saved_syms;
+    table.names.count = saved_names;
+    require_true(|side|::lookup_name_id(@table.names, "x") == x_name);
+    require_true(|side|::lookup_name_id(@table.names, "y") == 0u32);
+    require_true(|side|::live_binding(@table, blk_a, x_name) == x_local_a);
+    require_true(|side|::live_binding(@table, blk_a, y_name) == |side|::SYMBOL_NONE);
+    require_true(|side|::live_binding(@table, fn_scope, x_name) == x_param);
+
+    |side|::sync_symbol_index(@mutable table);
+    |side|::sync_name_index(@mutable table.names);
+    require_true(|side|::lookup_name_id(@table.names, "x") == x_name);
+    require_true(|side|::lookup_name_id(@table.names, "y") == 0u32);
+    require_true(|side|::live_binding(@table, blk_a, x_name) == x_local_a);
+    require_true(|side|::live_binding(@table, blk_a, y_name) == |side|::SYMBOL_NONE);
+    require_true(|side|::live_binding(@table, fn_scope, x_name) == x_param);
+    require_true(|side|::lookup_lexical(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_const);
+    require_true(|side|::find_direct_child_in_namespace(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_data);
+}
