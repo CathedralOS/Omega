@@ -440,8 +440,11 @@ public machine test_native_audit_keeps_checked_integers_separate_from_leaves(
     require_true(!|verify|::operation_is_admitted(@op, false));
     op.kind = |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT;
     require_true(|verify|::operation_is_admitted(@op, true));
-    op.kind = |structural|::OP_INTEGER_EXACT_CAST;
+    // A safety obligation cannot replace the crash route of a trapping operation.
+    op.kind = |structural|::OP_TRAPPING_INTEGER;
+    op.constant = |structural|::TRAPPING_ADD as u64;
     require_true(!|verify|::operation_is_admitted(@op, true));
+    op.constant = 0;
     op.kind = |scalar_body|::WRAPPING_INTEGER_ADD;
     require_true(!|verify|::operation_is_admitted(@op, true));
 }
