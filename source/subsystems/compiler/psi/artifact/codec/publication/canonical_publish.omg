@@ -615,11 +615,18 @@ public machine operand_fact_unknown(
     }
 }
 
+public data IdentityLink [copy] {
+    previous: u32;
+    declared_type: bool;
+}
+
 public data CanonicalPublishScratch {
     schema_keys: |interfaces|::SchemaKeys;
     calling_keys: |policies|::IdentityKeys;
     identity_count: u64;
-    identity_slots: [|prefix|::IdentitySlot; 1024];
+    identity_slots: [|prefix|::IdentitySlot; CANONICAL_MAX_IDENTITIES];
+    identity_heads: [u32; CANONICAL_MAX_IDENTITIES];
+    identity_links: [IdentityLink; CANONICAL_MAX_IDENTITIES];
     identity_text_len: u64;
     identity_text: [u8; 262144];
     machine_id_idx: [u32; 128];
@@ -2579,36 +2586,53 @@ public machine push_root_reach_dep_sorted(
     }
 }
 
+// The chain is only a lookup index. Slot order is still the first
+// occurrence order in the input, and only equal bytes share a slot.
+machine identity_bucket(
+    text: @[u8],
+    offset: u64,
+    value: u64
+) -> u64
+    requires offset <= text.length
+    terminates by text.length - offset
+{
+    transition offset == text.length {
+        true -> value,
+        false -> identity_bucket(text, offset + 1, (value *| 37u64 +| (text[offset] as u64)) % CANONICAL_MAX_IDENTITIES)
+    }
+}
+
 machine intern_identity(
     scratch: @mutable CanonicalPublishScratch,
     text: @[u8]
 ) -> u32 {
-    transition text.length == 0u64 {
-        true -> 0u32,
-        _ -> find_or_append(scratch, text, 0u64)
+    let bucket: u64 = identity_bucket(text, 0, 0);
+    transition text.length == 0 || bucket >= scratch.identity_heads.length {
+        true -> 0,
+        false -> {
+            let head: u64 = scratch.identity_heads[bucket] as u64;
+            find_or_append(scratch, text, bucket, head)
+        }
     }
 
     machine find_or_append(
         scratch: @mutable CanonicalPublishScratch,
         text: @[u8],
-        slot_index: u64
+        bucket: u64,
+        id: u64
     ) -> u32
-        requires slot_index <= scratch.identity_count
-        terminates by scratch.identity_count - slot_index
+        terminates by id
     {
         transition {
-            slot_index == scratch.identity_count -> append_new(scratch, text),
-            slot_index >= CANONICAL_MAX_IDENTITIES -> 0u32,
+            id == 0 -> append_new(scratch, text, bucket),
+            id > scratch.identity_count || id > CANONICAL_MAX_IDENTITIES -> 0,
             _ -> {
-                let slot: |prefix|::IdentitySlot = scratch.identity_slots[slot_index];
-                let matches: bool = slot.start <= slot.end && slot.end <= CANONICAL_MAX_ID_TEXT && bytes_equal(
-                    @scratch.identity_text[slot.start..slot.end],
-                    text,
-                    0u64
-                );
-                transition matches {
-                    true -> ((slot_index + 1u64) as u32),
-                    _ -> find_or_append(scratch, text, slot_index + 1u64)
+                let slot: |prefix|::IdentitySlot = scratch.identity_slots[id - 1];
+                let previous: u64 = scratch.identity_links[id - 1].previous as u64;
+                transition {
+                    slot.start >= slot.end || slot.end > CANONICAL_MAX_ID_TEXT || previous >= id -> 0,
+                    bytes_equal(@scratch.identity_text[slot.start..slot.end], text, 0) -> id as u32,
+                    _ -> find_or_append(scratch, text, bucket, previous)
                 }
             }
         }
@@ -2616,14 +2640,20 @@ machine intern_identity(
 
     machine append_new(
         scratch: @mutable CanonicalPublishScratch,
-        text: @[u8]
+        text: @[u8],
+        bucket: u64
     ) -> u32 {
         let count: u64 = scratch.identity_count;
         let text_len: u64 = scratch.identity_text_len;
-        transition count < CANONICAL_MAX_IDENTITIES && text_len <= CANONICAL_MAX_ID_TEXT && text.length <= CANONICAL_MAX_ID_TEXT - text_len {
+        transition bucket < scratch.identity_heads.length && count < CANONICAL_MAX_IDENTITIES && text_len <= CANONICAL_MAX_ID_TEXT && text.length <= CANONICAL_MAX_ID_TEXT - text_len {
             true -> {
                 copy_bytes(@mutable scratch.identity_text[..], text_len, text, 0u64);
                 scratch.identity_slots[count] = |prefix|::IdentitySlot { start: text_len, end: text_len + text.length };
+                scratch.identity_links[count] = IdentityLink {
+                    previous: scratch.identity_heads[bucket],
+                    declared_type: false
+                };
+                scratch.identity_heads[bucket] = (count + 1) as u32;
                 scratch.identity_count = count + 1u64;
                 scratch.identity_text_len = text_len + text.length;
                 (count + 1u64) as u32
@@ -4409,6 +4439,8 @@ machine build_identities(
     input: @CanonicalPublishInput,
     scratch: @mutable CanonicalPublishScratch
 ) -> bool {
+    mutable empty: [u32; CANONICAL_MAX_IDENTITIES];
+    scratch.identity_heads = empty;
     scratch.identity_count = 0u64;
     scratch.identity_text_len = 0u64;
     scratch.structural_record_count = 0u64;
@@ -4704,7 +4736,15 @@ machine build_identities(
                     _ -> {
                         let name: @[u8] = @input.name_pool[ns..ns + nl];
                         let name_id: u32 = intern_identity(scratch, name);
-                        let dup: bool = has_duplicate_u32(@scratch.structural_type_id_idx[..], 0u64, type_index, name_id);
+                        let name_slot: u64 = (name_id as u64) -| 1;
+                        let dup: bool = match name_id != 0 && name_slot < scratch.identity_links.length {
+                            true -> {
+                                let seen: bool = scratch.identity_links[name_slot].declared_type;
+                                scratch.identity_links[name_slot].declared_type = true;
+                                seen
+                            },
+                            false -> true
+                        };
                         scratch.structural_type_id_idx[type_index] = name_id;
                         let is_record: bool = spec.shape_tag == 1u8;
                         let next_records: u64 = match is_record {

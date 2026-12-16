@@ -4575,6 +4575,21 @@ public machine test_structural_declaration_limits(
     bufs.input.structural_field_count = |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS + 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
 
+    bufs.input.structural_field_count = 2048;
+    bufs.input.structural_type_count = |canon|::CANONICAL_MAX_STRUCTURAL_TYPES + 1;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
+
+    // T000 and T291 share a bucket. A repeated T000 must find the
+    // earlier slot even after T291 became the head of the chain.
+    bufs.input.structural_type_count = 3;
+    bufs.input.structural_case_count = 6;
+    bufs.input.structural_field_count = 12;
+    bufs.input.structural_types[1].name_start = bufs.input.structural_types[291].name_start;
+    bufs.input.structural_types[2].name_start = bufs.input.structural_types[0].name_start;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
+    require_ok(bufs.scratch.structural_type_id_idx[0] != bufs.scratch.structural_type_id_idx[1]);
+    require_ok(bufs.scratch.structural_type_id_idx[0] == bufs.scratch.structural_type_id_idx[2]);
+
     machine fill(
         input: @mutable |canon|::CanonicalPublishInput,
         names: u64,
