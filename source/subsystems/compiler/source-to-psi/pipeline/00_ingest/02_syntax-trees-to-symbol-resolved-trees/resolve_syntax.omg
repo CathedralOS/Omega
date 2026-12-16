@@ -12,6 +12,7 @@
 //   closed on duplicate declarations, undeclared types, undeclared identifiers,
 //   invalid handles, or table capacity overflow.
 
+use build_prelude.omg;
 use declaration_lookup.omg as declarations;
 use implementation_arguments.omg as implementations;
 use installed_aliases.omg;
@@ -474,6 +475,44 @@ public machine init_side_table(
                 seed_core(resolved, index + 1)
             },
             false -> {}
+        }
+    }
+}
+
+public machine install_build_prelude(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    |build_prelude|::install_build_prelude(resolved);
+}
+
+public machine init_build_side_table(
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    init_side_table(resolved);
+    |build_prelude|::install_build_prelude(resolved);
+}
+
+public machine resolve_build_module(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    clauses: @|machines|::ClausePage,
+    members: @[|ids|::Identifier],
+    declaration: |machines|::Machine,
+    decl_index: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> u32 {
+    init_build_side_table(resolved);
+    let build_sym: u32 = index_machine_declaration(source, tables, members, ROOT_SYMBOL, declaration, decl_index, false, resolved);
+    transition build_sym == SYMBOL_NONE || !is_ok(resolved) {
+        true -> SYMBOL_NONE,
+        false -> {
+            resolve_machine_body(source, tables, signatures, parameters, clauses, members, declaration, build_sym, resolved);
+            transition is_ok(resolved) {
+                true -> build_sym,
+                false -> SYMBOL_NONE
+            }
         }
     }
 }
