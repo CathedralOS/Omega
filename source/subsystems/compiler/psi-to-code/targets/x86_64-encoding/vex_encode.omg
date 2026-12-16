@@ -458,7 +458,7 @@ public machine encode_vex_spec(
                         true -> {
                             buf[0u64] = 197u8;
                             buf[1u64] = inv_r | inv_vvvv | l_bit | spec.pp;
-                            emit_vex_body(@mutable buf, 2u64, spec)
+                            emit_vex_body(@mutable buf[..], 2u64, spec)
                         },
                         _ -> {
                             let inv_b: u8 = match (spec.rm & 8u8) == 0u8 {
@@ -472,7 +472,7 @@ public machine encode_vex_spec(
                             buf[0u64] = 196u8;
                             buf[1u64] = inv_r | 64u8 | inv_b | spec.map;
                             buf[2u64] = w_bit | inv_vvvv | l_bit | spec.pp;
-                            emit_vex_body(@mutable buf, 3u64, spec)
+                            emit_vex_body(@mutable buf[..], 3u64, spec)
                         }
                     };
                     |pt|::EncodedInsn { ok: true, len: n, bytes: buf }
@@ -482,11 +482,11 @@ public machine encode_vex_spec(
     }
 
     machine emit_vex_body(
-        buf: @mutable [u8; 15],
+        buf: @mutable [u8],
         p: u64,
         spec: |pt|::VexSpec
     ) -> u8
-        requires p <= 3u64 && spec.reg < 16u8 && spec.rm < 16u8
+        requires buf.length >= 11u64 && p <= 3u64 && spec.reg < 16u8 && spec.rm < 16u8
     {
         buf[p] = spec.opcode;
         let low_rm: u8 = spec.rm & 7u8;
@@ -544,13 +544,13 @@ public machine encode_vex_spec(
     }
 
     machine emit_disp32(
-        buf: @mutable [u8; 15],
+        buf: @mutable [u8],
         pos: u64,
         bits: u32,
         has_imm8: bool,
         imm8: u8
     ) -> u8
-        requires pos <= 6u64
+        requires buf.length >= 11u64 && pos <= 6u64
     {
         buf[pos] = (bits & 255u32) as u8;
         buf[pos + 1u64] = ((bits >> 8u32) & 255u32) as u8;
@@ -560,12 +560,12 @@ public machine encode_vex_spec(
     }
 
     machine finish_vex_imm(
-        buf: @mutable [u8; 15],
+        buf: @mutable [u8],
         pos: u64,
         has_imm8: bool,
         imm8: u8
     ) -> u8
-        requires pos <= 10u64
+        requires pos <= 10u64 && pos < buf.length
     {
         transition has_imm8 {
             true -> {

@@ -229,11 +229,11 @@ machine decode_vex128_map2_pp1_unary(
 
 machine encoded_prefix_matches(
     bytes: @[u8],
-    expected: @[u8; 15],
+    expected: @[u8],
     length: u64,
     byte_index: u64
 ) -> bool
-    requires length <= 15u64 && length <= bytes.length && byte_index <= length
+    requires length <= bytes.length && length <= expected.length && byte_index <= length
     terminates by length - byte_index
 {
     transition byte_index < length {
@@ -280,7 +280,7 @@ machine try_decode_gather(
                     let canon_len: u64 = canonical.len as u64;
                     transition canonical.ok && canon_len <= 15u64 && canon_len <= bytes.length {
                         true ->
-                            match encoded_prefix_matches(bytes, @canonical.bytes, canon_len, 0u64) {
+                            match encoded_prefix_matches(bytes, @canonical.bytes[..], canon_len, 0u64) {
                                 true -> {
                                     let op_code: u16 = match opcode == 144u8 {
                                         true -> |pt|::OP_VPGATHERDD_YMM,

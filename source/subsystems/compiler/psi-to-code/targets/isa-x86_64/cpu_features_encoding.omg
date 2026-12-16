@@ -281,13 +281,13 @@ machine append_cpuid(
 machine append_require_mask(
     output: @mutable [u8],
     position: u64,
-    failures: @mutable [u64; 4],
+    failures: @mutable [u64],
     failure_count: u64,
     register_code: u8,
     mask: u32
 ) -> RequireMaskResult
-    requires position <= output.length && failure_count < 4u64 && register_code < 4u8
-    ensures result.next_len <= output.length && result.failure_count <= 4u64
+    requires position <= output.length && failure_count < failures.length && register_code < 4u8
+    ensures result.next_len <= output.length && result.failure_count <= failures.length
 {
     // AND and CMP the requested bits, then jump to the common false result.
     let step_and_op: |selected_form|::AppendResult = append_two_bytes(output, position, 0x81u8, 0xe0u8 | register_code);
@@ -331,11 +331,11 @@ machine append_require_mask(
 machine patch_failure_displacements(
     output: @mutable [u8],
     target_position: u64,
-    failures: @[u64; 4],
+    failures: @[u64],
     failure_count: u64,
     failure_index: u64
 ) -> bool
-    requires target_position <= output.length && failure_count <= 4u64 && failure_index <= failure_count
+    requires target_position <= output.length && failure_count <= failures.length && failure_index <= failure_count
     terminates by failure_count - failure_index
 {
     transition failure_index < failure_count {
@@ -368,9 +368,9 @@ machine patch_failure_displacements(
 machine emit_leaf7_guard(
     output: @mutable [u8],
     position: u64,
-    failures: @mutable [u64; 4]
+    failures: @mutable [u64]
 ) -> RequireMaskResult
-    requires position <= output.length
+    requires position <= output.length && failures.length >= 1u64
     ensures result.next_len <= output.length && result.failure_count <= 1u64
 {
     let step_cpuid0: |selected_form|::AppendResult = append_cpuid(output, position, 0u32, 0u32);
@@ -399,11 +399,11 @@ machine emit_leaf7_guard(
 machine emit_avx_state_guard(
     output: @mutable [u8],
     position: u64,
-    failures: @mutable [u64; 4],
+    failures: @mutable [u64],
     failure_count: u64,
     needs_avx512_state: bool
 ) -> RequireMaskResult
-    requires position <= output.length && failure_count <= 1u64
+    requires position <= output.length && failure_count <= 1u64 && failures.length >= 3u64
     ensures result.next_len <= output.length && result.failure_count <= 3u64
 {
     let step_cpuid1: |selected_form|::AppendResult = append_cpuid(output, position, 1u32, 0u32);
@@ -453,10 +453,10 @@ machine emit_avx_state_guard(
 machine emit_vnni_subleaf_guard(
     output: @mutable [u8],
     position: u64,
-    failures: @mutable [u64; 4],
+    failures: @mutable [u64],
     failure_count: u64
 ) -> RequireMaskResult
-    requires position <= output.length && failure_count <= 3u64
+    requires position <= output.length && failure_count < failures.length && failure_count <= 3u64
     ensures result.next_len <= output.length && result.failure_count <= 4u64
 {
     // Subleaf one must exist: test eax, eax; jz false; cpuid(7, 1).
@@ -516,11 +516,11 @@ machine emit_bt_setc_movzx(
 machine emit_failure_tail_and_epilogue(
     output: @mutable [u8],
     position: u64,
-    failures: @[u64; 4],
+    failures: @[u64],
     failure_count: u64,
     destination: u8
 ) -> |selected_form|::AppendResult
-    requires position <= output.length && failure_count <= 4u64 && destination < 16u8
+    requires position <= output.length && failure_count <= failures.length && destination < 16u8
     ensures result.next_len <= output.length
 {
     let after_failures: |selected_form|::AppendResult = match failure_count > 0u64 {
@@ -576,7 +576,7 @@ public machine encode_x86_64_cpu_feature_probe(
                 true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
                 _ -> {
                     let after_leaf7: RequireMaskResult = match spec.leaf == 7u32 {
-                        true -> emit_leaf7_guard(output, step_save_rbx.next_len, @mutable failures),
+                        true -> emit_leaf7_guard(output, step_save_rbx.next_len, @mutable failures[..]),
                         _ -> RequireMaskResult {
                                 ok: true,
                                 next_len: step_save_rbx.next_len,
@@ -587,7 +587,7 @@ public machine encode_x86_64_cpu_feature_probe(
                         true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
                         _ -> {
                             let after_avx: RequireMaskResult = match needs_avx_state {
-                                true -> emit_avx_state_guard(output, after_leaf7.next_len, @mutable failures, after_leaf7.failure_count, needs_avx512_state),
+                                true -> emit_avx_state_guard(output, after_leaf7.next_len, @mutable failures[..], after_leaf7.failure_count, needs_avx512_state),
                                 _ -> after_leaf7
                             };
                             transition !after_avx.ok || after_avx.failure_count > 3u64 {
@@ -598,7 +598,7 @@ public machine encode_x86_64_cpu_feature_probe(
                                         true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
                                         _ -> {
                                             let after_vnni: RequireMaskResult = match feature == |x86_features|::X86_FEAT_AVX_VNNI {
-                                                true -> emit_vnni_subleaf_guard(output, step_query.next_len, @mutable failures, after_avx.failure_count),
+                                                true -> emit_vnni_subleaf_guard(output, step_query.next_len, @mutable failures[..], after_avx.failure_count),
                                                 _ -> RequireMaskResult {
                                                         ok: true,
                                                         next_len: step_query.next_len,
@@ -620,7 +620,7 @@ public machine encode_x86_64_cpu_feature_probe(
                                                             emit_failure_tail_and_epilogue(
                                                                 output,
                                                                 step_bool.next_len,
-                                                                @failures,
+                                                                @failures[..],
                                                                 after_vnni.failure_count,
                                                                 destination
                                                             )
