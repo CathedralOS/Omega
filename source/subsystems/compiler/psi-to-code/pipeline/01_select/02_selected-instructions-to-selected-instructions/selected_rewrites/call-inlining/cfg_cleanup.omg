@@ -156,6 +156,11 @@ public data FloatMinMaxDiamondInput [copy] {
     cmp_bool_single_use_clean: bool;
     true_edge_has_psi_edge: bool;
     arms_same_join_and_work: bool;
+    // Guards matching Rust cfg_cleanup.rs (#19213):
+    cond_or_arm_has_settlement: bool;
+    join_reads_flags_on_entry: bool;
+    popped_has_pinned_or_tied_or_origin_dep: bool;
+    cmp_bool_or_materialize_used_by_spill_or_edge: bool;
     binding_count: u64;
     true_arm_args: [u64; 8];
     false_arm_args: [u64; 8];
@@ -175,8 +180,12 @@ public data RoundtripInstRow [copy] {
     src_vreg: u64;
     dst_vreg: u64;
     has_fixed_or_early_clobber: bool;
+    has_tied_operand: bool;
     has_distinct_other_scratch: bool;
+    has_origin_dependent: bool;
+    has_non_empty_provenance: bool;
     dst_used_after_rewrite: bool;
+    dst_referenced_by_spill_or_edge: bool;
 }
 
 public data RoundtripBlockResult [copy] {
@@ -459,7 +468,8 @@ public machine classify_float_minmax_diamond(
     mutable out: FloatMinMaxMatchResult;
     match input.binding_count > MAX_BINDINGS || !input.is_x86_64 || !input.has_float_and_jump_rows || !input.c_is_source_cond_branch || !input.branch_targets_distinct
             || !input.branch_edges_clean || !input.branch_work_units_equal || !input.cmp_bool_single_use_clean || !input.true_edge_has_psi_edge
-            || !input.arms_same_join_and_work {
+            || !input.arms_same_join_and_work || input.cond_or_arm_has_settlement || input.join_reads_flags_on_entry || input.popped_has_pinned_or_tied_or_origin_dep
+            || input.cmp_bool_or_materialize_used_by_spill_or_edge {
         true -> out,
         _ -> {
             let tail_pop_count: u64 = match input.cmp_tail_kind == CMP_TAIL_COMPARE_ZERO || input.cmp_tail_kind == CMP_TAIL_COMPARE_IMM_ONE {
@@ -725,6 +735,14 @@ machine step_roundtrip_alias(
     }
 }
 
+machine can_delete_roundtrip_xfer(
+    row: RoundtripInstRow,
+    def_count: u64
+) -> bool {
+    is_float_bit_xfer_kind(row.kind) && !row.has_fixed_or_early_clobber && !row.has_tied_operand && !row.has_distinct_other_scratch && !row.has_origin_dependent
+        && !row.has_non_empty_provenance && def_count == 1u64 && !row.dst_used_after_rewrite && !row.dst_referenced_by_spill_or_edge
+}
+
 machine scan_roundtrips_loop(
     insts: @[RoundtripInstRow],
     def_counts: @[u64],
@@ -763,7 +781,7 @@ machine scan_roundtrips_loop(
                 true -> def_counts[row.src_vreg] == 1u64 && def_counts[row.dst_vreg] == 1u64,
                 _ -> false
             };
-            let added_alias: bool = match valid_vregs && !row.has_fixed_or_early_clobber && single_defs {
+            let added_alias: bool = match valid_vregs && !row.has_fixed_or_early_clobber && !row.has_tied_operand && single_defs {
                 false -> false,
                 true ->
                     step_roundtrip_alias(
@@ -787,8 +805,10 @@ machine scan_roundtrips_loop(
                 true -> alias_count + 1u64,
                 false -> alias_count
             };
-            let is_dead_xfer: bool = !in_settlement_block && is_float_bit_xfer_kind(row.kind) && valid_vregs && !row.has_fixed_or_early_clobber
-                && !row.has_distinct_other_scratch && def_counts[row.dst_vreg] == 1u64 && !row.dst_used_after_rewrite;
+            let is_dead_xfer: bool = match !in_settlement_block && valid_vregs {
+                true -> can_delete_roundtrip_xfer(row, def_counts[row.dst_vreg]),
+                false -> false
+            };
             let next_deleted_count: u64 = match is_dead_xfer {
                 true -> deleted_count + 1u64,
                 _ -> deleted_count
@@ -945,9 +965,10 @@ public machine retain_roundtrip_block_and_decrement_defs(
             true -> {
                 let row: RoundtripInstRow = insts[inst_index];
                 let is_xfer: bool = is_float_bit_xfer_kind(row.kind);
-                let valid_dst: bool = row.dst_vreg < def_counts.length;
-                let is_dead_xfer: bool = is_xfer && valid_dst && !row.has_fixed_or_early_clobber && !row.has_distinct_other_scratch && def_counts[row.dst_vreg] == 1u64
-                    && !row.dst_used_after_rewrite;
+                let is_dead_xfer: bool = match row.dst_vreg < def_counts.length {
+                    true -> can_delete_roundtrip_xfer(row, def_counts[row.dst_vreg]),
+                    false -> false
+                };
                 match is_dead_xfer {
                     true -> {
                         def_counts[row.dst_vreg] = 0u64;
