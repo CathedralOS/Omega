@@ -306,6 +306,26 @@ public data PublishedStructuralPlace [copy] {
     kind: |places|::StructuralPlaceWire;
 }
 
+// The declaration encoding assigns different meanings to each kind's
+// payload. Consumers name the producer or ordinal they expect.
+public machine is_operation_result(
+    place: PublishedStructuralPlace,
+    producer: u64,
+    storage: u64
+) -> bool {
+    place.kind.tag == |places|::PLACE_OPERATION_RESULT && place.kind.id_a == producer && place.kind.id_b == storage
+}
+
+public machine literal_storage_at(
+    place: PublishedStructuralPlace,
+    ordinal: u64
+) -> u64 {
+    match place.kind.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL && (place.kind.ordinal_or_pos as u64) == ordinal {
+        true -> place.kind.id_a,
+        false -> 0
+    }
+}
+
 public data PublishedStructuralParam [copy] {
     place_id: u64;
     structural_type: u64;
@@ -6399,7 +6419,7 @@ machine validate_machine_effects_and_ranks(
                     k.tag == |places|::PLACE_PARAMETER -> (k.ordinal_or_pos as u64) < (spec.structural_param_count as u64),
                     k.tag == |places|::PLACE_RESULT -> spec.result_kind == |contract|::MACHINE_RESULT_STRUCTURAL,
                     k.tag == |places|::PLACE_TRIVIAL_AFFINE_LOCAL -> k.id_a != 0u64,
-                    k.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL -> k.id_a != 0 && (k.ordinal_or_pos as u64) == literal_ordinal,
+                    k.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL -> literal_storage_at(pl, literal_ordinal) != 0,
                     k.tag == |places|::PLACE_PROVIDER_ATTACHMENT -> k.id_a != 0u64 && k.id_b != 0u64 && k.id_c != 0u64,
                     k.tag == |places|::PLACE_OPERATION_RESULT || k.tag == |places|::PLACE_TRIVIAL_AFFINE_CONSTRUCTED -> k.id_a != 0u64 && k.id_b != 0u64,
                     k.tag == |places|::PLACE_BLOCK_PARAMETER ->
@@ -6814,7 +6834,7 @@ machine validate_machine_effects_and_ranks(
             _ -> {
                 let place: PublishedStructuralPlace = input.structural_places[first];
                 transition place.place_id == result.place_id {
-                    true -> place.kind.tag == |places|::PLACE_OPERATION_RESULT && place.kind.id_a == producer && place.kind.id_b == result.structural_type,
+                    true -> is_operation_result(place, producer, result.structural_type),
                     false -> operation_result_home(input, result, producer, first + 1, count - 1)
                 }
             }

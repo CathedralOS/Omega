@@ -840,7 +840,10 @@ public machine test_zeroed_record_place(
     require_ok(bufs.workspace.input.structural_type_count == 1 && bufs.workspace.input.machines[0].structural_place_count == 1);
     require_ok(bufs.workspace.input.struct_op_count == 1 && bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL);
     require_ok(bufs.workspace.input.struct_op_results[0].place_id == bufs.workspace.input.structural_places[0].place_id);
-    require_ok(bufs.workspace.input.structural_places[0].kind.id_a == 4 && bufs.workspace.input.structural_places[0].kind.id_b == 1);
+    let home: |canonical_publish|::PublishedStructuralPlace = bufs.workspace.input.structural_places[0];
+    require_ok(|canonical_publish|::is_operation_result(home, 4, 1));
+    require_ok(!|canonical_publish|::is_operation_result(home, 3, 1) && !|canonical_publish|::is_operation_result(home, 4, 2));
+    require_ok(|canonical_publish|::literal_storage_at(home, 0) == 0);
     require_ok(bufs.workspace.value_places[5].id != 0 && bufs.workspace.value_places[5].id == bufs.workspace.value_places[3].id);
     program.zeroable_records[slot - 1] = false;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
@@ -3067,8 +3070,10 @@ public machine test_byte_literal_destinations_have_dense_ordinals_and_no_operati
     require_ok(published.result.ok && n > 0 && n <= bufs.out_bytes.length);
     require_ok(local_admission(@bufs.out_bytes[..n], @published.closed_module.identity, 1, 1));
     require_ok(bufs.workspace.input.struct_op_count == 3 && bufs.workspace.input.struct_op_result_count == 1);
-    require_ok(bufs.workspace.input.structural_places[1].kind.ordinal_or_pos == 0 && bufs.workspace.input.structural_places[2].kind.ordinal_or_pos == 1);
-    require_ok(bufs.workspace.input.structural_places[1].kind.id_a == bufs.workspace.input.structural_places[2].kind.id_a);
+    let first_type: u64 = |canonical_publish|::literal_storage_at(bufs.workspace.input.structural_places[1], 0);
+    require_ok(first_type != 0 && first_type == |canonical_publish|::literal_storage_at(bufs.workspace.input.structural_places[2], 1));
+    require_ok(|canonical_publish|::literal_storage_at(bufs.workspace.input.structural_places[1], 1) == 0);
+    require_ok(|canonical_publish|::literal_storage_at(bufs.workspace.input.structural_places[2], 0) == 0);
     let literal: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[1];
     require_ok(literal.op_tag == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL && literal.id_a == 2 && literal.count_a == 4);
     require_ok(bufs.workspace.input.struct_ops[2].id_a == 3 && bufs.workspace.input.struct_ops[2].count_a == 0);
