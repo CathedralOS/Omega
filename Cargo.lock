@@ -1391,17 +1391,10 @@ dependencies = [
 name = "normalized-foreign-call-plan"
 version = "0.1.0"
 dependencies = [
- "calling-conventions",
- "function-identity",
- "layout-plans",
- "operation-evidence",
- "provider-stack-contribution",
  "register-model",
  "selected-instructions",
  "semantic-vocabulary",
  "target",
- "target-vocabulary",
- "terminal-psi",
 ]
 
 [[package]]

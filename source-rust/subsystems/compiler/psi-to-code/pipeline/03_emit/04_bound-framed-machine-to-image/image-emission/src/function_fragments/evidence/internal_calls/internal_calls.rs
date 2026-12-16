@@ -465,7 +465,6 @@ pub(super) fn place_calls(
             target: plan.target,
             result: plan.semantic_result.map(|result| result.scalar_type),
             semantic_result: plan.semantic_result,
-            structural_result: None,
             scalar_arguments,
             arguments,
             claim_transfers: plan.claim_transfers.clone(),

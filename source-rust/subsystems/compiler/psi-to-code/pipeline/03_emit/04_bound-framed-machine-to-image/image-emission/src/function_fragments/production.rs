@@ -128,7 +128,6 @@ pub fn prepare_object_for_image(
                 machine_code::ParameterFunctionAbiRecord {
                     call_plan: call_plan.clone(),
                     parameters: parameters.to_vec(),
-                    entry_register_spills: Vec::new(),
                 }
             }),
             provenance: provenance.clone(),

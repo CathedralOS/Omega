@@ -236,16 +236,3 @@ impl PsiOptimizationFunction {
         Some(parameter)
     }
 }
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CycleComponentEdge {
-    pub edge: EdgeId,
-    pub source: BlockId,
-    pub target: BlockId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct CycleComponentId {
-    pub machine: MachineId,
-    pub internal_edges: Vec<CycleComponentEdge>,
-}

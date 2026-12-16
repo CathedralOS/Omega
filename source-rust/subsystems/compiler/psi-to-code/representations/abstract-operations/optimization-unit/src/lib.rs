@@ -63,9 +63,9 @@ pub use construction::{
 pub(crate) use dominance::DominatorSets;
 pub(crate) use graph::ValueUse;
 pub use graph::{
-    CycleComponentId, EffectLink, OptimizationBlock, OptimizationEdge, OptimizationFact,
-    OptimizationNode, OwnershipEvent, PsiOptimizationFunction, PsiProvenance, ValueDefinition,
-    ValueDefinitionSite, WorkSettlement, encode_value_definition_site_identity,
+    EffectLink, OptimizationBlock, OptimizationEdge, OptimizationFact, OptimizationNode,
+    OwnershipEvent, PsiOptimizationFunction, PsiProvenance, ValueDefinition, ValueDefinitionSite,
+    WorkSettlement, encode_value_definition_site_identity,
 };
 pub(crate) use identity::recompute_psi_optimization_unit_identity;
 pub(crate) use proof::RuntimeEvidenceCatalog;
@@ -254,10 +254,6 @@ pub struct OptimizedAbstractProgram {
 impl OptimizedAbstractProgram {
     pub fn plan(&self) -> &AbstractOperationPlan {
         &self.plan
-    }
-
-    pub fn shared_program(&self) -> Arc<AbstractOperationPlan> {
-        Arc::clone(&self.plan)
     }
 
     pub const fn unit(&self) -> &PsiOptimizationUnit {

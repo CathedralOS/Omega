@@ -21,13 +21,12 @@ use crate::{UnitScalarHomeRecord, UnitScalarParameterLocationRecord};
 use calling_conventions::{ValuePlacement, ValueShape};
 use operation_operands::values::AbstractResult;
 use semantic_vocabulary::{
-    BlockId, BoundaryMachineId, ClaimId, IntegerType, IntegerValue, MachineId, OperationId,
-    PlaceId, ScalarType, StructuralTypeId, ValueId,
+    BlockId, BoundaryMachineId, IntegerType, IntegerValue, MachineId, OperationId, PlaceId,
+    ScalarType, StructuralTypeId, ValueId,
 };
 use target_vocabulary::CallSiteOwner;
 use terminal_psi::{
     ClaimTransfer, CompletionReceipt, ProviderCandidateConformance, StructuralPathSegment,
-    StructuralResultDeclaration,
 };
 
 pub mod arguments;
@@ -57,8 +56,5 @@ pub use fixups::{
     SelectedFormNormalizedForeignCallFixupKind, SelectedFormNormalizedForeignCallFixupState,
 };
 pub use foreign::ForeignCallFloatingControlRecord;
-pub use internal::{
-    InternalStructuralCallResult, InternalUnitCallRecord, InternalUnitCallSource,
-    unit_call_arguments,
-};
+pub use internal::{InternalUnitCallRecord, InternalUnitCallSource, unit_call_arguments};
 pub use results::ForeignCallScalarResultRecord;
