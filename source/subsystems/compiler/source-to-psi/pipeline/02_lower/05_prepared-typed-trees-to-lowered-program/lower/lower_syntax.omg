@@ -1365,7 +1365,8 @@ machine finish_lower_expr(
                                             match local_id != |lpir|::LOCAL_NONE {
                                                 true -> |lpir|::append_inst(program, block_id, |lpir|::OP_LOAD_LOCAL, expr_ty, local_id, 0u32, 0u64),
                                                 false -> {
-                                                    // Callee function name symbols are consumed by their enclosing Call node.
+                                                    // Direct calls expand only their arguments. A machine name
+                                                    // reaching this path is itself a value, including across files.
                                                     let kind: u8 = match sym > 0u32 && ((sym - 1u32) as u64) < |rside|::MAX_SYMBOLS {
                                                         true -> resolved.symbol_kind[(sym - 1u32) as u64],
                                                         false -> 0u8
@@ -1374,10 +1375,26 @@ machine finish_lower_expr(
                                                         @typed.pool,
                                                         expr_ty
                                                     ) == |tside|::TY_KIND_MACHINE;
-                                                    match kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_STATE || kind == |rside|::KIND_TRAIT
-                                                            || is_callable_type_param {
-                                                        true -> |lpir|::VALUE_NONE,
-                                                        false -> {
+                                                    match {
+                                                        kind == |rside|::KIND_MACHINE -> {
+                                                            let spec: u32 = |pside|::find_monomorphic_spec(@prepared.specs, sym);
+                                                            match spec != |pside|::SPEC_NONE && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_MACHINE {
+                                                                true -> |lpir|::append_inst(program, block_id, |lpir|::OP_MACHINE_VALUE, expr_ty, spec, sym, 0),
+                                                                false -> {
+                                                                    |lpir|::record_refusal(
+                                                                        program,
+                                                                        |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL,
+                                                                        span_start,
+                                                                        span_end,
+                                                                        sym
+                                                                    );
+                                                                    |lpir|::VALUE_NONE
+                                                                }
+                                                            }
+                                                        },
+                                                        kind == |rside|::KIND_STATE || kind == |rside|::KIND_TRAIT || is_callable_type_param ->
+                                                            |lpir|::VALUE_NONE,
+                                                        _ -> {
                                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_LOCAL, span_start, span_end, sym);
                                                             |lpir|::VALUE_NONE
                                                         }
