@@ -21202,6 +21202,208 @@ machine bad(loc: PathLen, source: PathLen) -> u64 {
     )
 
 
+def const_expr_array_lengths_and_subword_varsum_cases():
+    from compiler_cases import application_packet
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        return (name, pkt, (code, 7 + src.index(marker)))
+
+    pos_src = b"""const N: u64 = 3u64;
+const M: u8 = 2u8;
+const TABLE: [u8; N * 2 + 1] = [10u8, 20u8, 30u8, 40u8, 50u8, 60u8, 70u8];
+
+data Frame {
+    moves: [u64; N * 4];
+    header: [u8; (M + 1u8) * 2];
+    tail: [u8; 12 - N * 2];
+}
+
+machine add_u16_cap(a: u16, b: u16, cap: u16) -> u16
+    requires a <= cap && b <= cap && a + b <= cap
+{
+    a + b
+}
+
+machine add_u8_cap(a: u8, b: u8, cap: u8) -> u8
+    requires a <= cap && b <= cap && a + b <= cap
+{
+    a + b
+}
+
+machine step_u16_cap(acc: u16, rem: u16, cap: u16) -> u16
+    requires acc <= cap && rem <= cap && acc + rem <= cap
+    terminates by rem
+{
+    match rem == 0u16 || acc >= cap {
+        true -> acc,
+        false -> step_u16_cap(acc + 1u16, rem - 1u16, cap)
+    }
+}
+
+machine main() -> u8 {
+    let f: Frame = Frame {
+        moves: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64, 10u64, 11u64, 12u64],
+        header: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8],
+        tail: [6u8, 5u8, 4u8, 3u8, 2u8, 1u8]
+    };
+    let buf: [u8; (24 - 4) / 2] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8];
+    let grid: [[u8; M + 1]; 2 * 2] = [
+        [1u8, 2u8, 3u8],
+        [4u8, 5u8, 6u8],
+        [7u8, 8u8, 9u8],
+        [10u8, 11u8, 12u8]
+    ];
+    let row: [u8; M + 1] = grid[3];
+    let s16: u16 = add_u16_cap(120u16, 80u16, 200u16);
+    let s8: u8 = add_u8_cap(20u8, 22u8, 42u8);
+    let r16: u16 = step_u16_cap(10u16, 5u16, 15u16);
+    match TABLE[6] == 70u8 &&
+        f.moves[11] == 12u64 &&
+        f.header[5] == 6u8 &&
+        f.tail[0] == 6u8 &&
+        buf[9] == 10u8 &&
+        row[2] == 12u8 &&
+        s16 == 200u16 &&
+        s8 == 42u8 &&
+        r16 == 15u16 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    qual_defs = b"""public const BASE: u64 = 2u64;
+public const PAD: u64 = 1u64;
+"""
+    qual_main = b"""use {defs}/defs.omg as d;
+
+const QTABLE: [u8; |d|::BASE * 2u64 + |d|::PAD] = [3u8, 6u8, 9u8, 12u8, 15u8];
+
+data QBox {
+    slots: [u64; (|d|::BASE + |d|::PAD) * 2u64];
+}
+
+machine main() -> u8 {
+    let q: QBox = QBox { slots: [1u64, 2u64, 3u64, 4u64, 5u64, 6u64] };
+    match QTABLE[4] == 15u8 && q.slots[5] == 6u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+    qual_packet = encode(
+        [("defs", 0), ("app", 0)],
+        [(1, 0, "defs")],
+        [(0, qual_defs), (1, qual_main)],
+        1, b"main",
+        paths=["defs.omg", "main.omg"],
+    )[0]
+
+    neg_cases = [
+        neg_case(
+            "array-len-sub-underflow-refused",
+            b"""data Bad { a: [u8; 2 - 5]; }
+machine main() -> u8 { 42u8 }
+""",
+            2,
+            b"data Bad",
+        ),
+        neg_case(
+            "array-len-div-by-zero-refused",
+            b"""data Bad { a: [u8; 8 / 0]; }
+machine main() -> u8 { 42u8 }
+""",
+            2,
+            b"data Bad",
+        ),
+        neg_case(
+            "array-len-mul-overflow-refused",
+            b"""data Bad { a: [u8; 100000 * 100000]; }
+machine main() -> u8 { 42u8 }
+""",
+            2,
+            b"data Bad",
+        ),
+        neg_case(
+            "array-len-signed-const-refused",
+            b"""const S: i32 = 4i32;
+data Bad { a: [u8; S + 1]; }
+machine main() -> u8 { 42u8 }
+""",
+            2,
+            b"data Bad",
+        ),
+        neg_case(
+            "array-len-signed-suffix-refused",
+            b"""data Bad { a: [u8; 4i64 + 1]; }
+machine main() -> u8 { 42u8 }
+""",
+            2,
+            b"4i64",
+        ),
+        neg_case(
+            "array-len-unbalanced-paren-refused",
+            b"""data Bad { a: [u8; (4 + 2]; }
+machine main() -> u8 { 42u8 }
+""",
+            2,
+            b"]",
+        ),
+        neg_case(
+            "array-len-unknown-const-refused",
+            b"""data Bad { a: [u8; MISSING * 2]; }
+machine main() -> u8 { 42u8 }
+""",
+            2,
+            b"data Bad",
+        ),
+        neg_case(
+            "subword-u16-varsum-entry-violated-call-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need(a: u16, b: u16, cap: u16) -> u16
+    requires a <= cap && b <= cap && a + b <= cap
+{
+    a + b
+}
+machine bad(cap: u16) -> u16
+    requires cap >= 100u16
+{
+    need(80u16, 40u16, cap)
+}
+""",
+            2,
+            b"need(80u16, 40u16, cap)",
+        ),
+        neg_case(
+            "subword-u8-varsum-entry-violated-call-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need(a: u8, b: u8, cap: u8) -> u8
+    requires a <= cap && b <= cap && a + b <= cap
+{
+    a + b
+}
+machine bad(cap: u8) -> u8
+    requires cap >= 50u8
+{
+    need(30u8, 25u8, cap)
+}
+""",
+            2,
+            b"need(30u8, 25u8, cap)",
+        ),
+    ]
+
+    return (
+        [
+            ("const-expr-array-lengths-and-subword-varsum",
+             application_packet(pos_src.decode()), 42),
+            ("const-expr-qualified-array-length", qual_packet, 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -21547,6 +21749,9 @@ if __name__ == "__main__":
     ap_pr114_pos, ap_pr114_neg = add_pair_wide_exit_lower_and_split_cancel_cases()
     programs.extend(ap_pr114_pos)
     refusals.extend(ap_pr114_neg)
+    ce_pr114_pos, ce_pr114_neg = const_expr_array_lengths_and_subword_varsum_cases()
+    programs.extend(ce_pr114_pos)
+    refusals.extend(ce_pr114_neg)
     run_cases(__doc__, programs, refusals)
 
 

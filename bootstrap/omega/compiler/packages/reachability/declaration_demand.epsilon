@@ -233,15 +233,45 @@ machine OmegaScalarCompiler::demand_drain_stacks(@mutable self, source: @[u8]) {
     }
     machine type_array(row: OmegaTypeReferenceSyntax) {
         self.demand_push_type(row.payload0);
-        transition (row.payload1 < row.payload2) &&
-            ((source[row.payload1] < '0') || (source[row.payload1] > '9')) {
-            true -> array_const(row.payload1, row.payload2)
+        transition (row.payload1 >= 0) && (row.payload1 < row.payload2) && (row.payload2 <= source.len) {
+            true -> array_const_scan(row.payload1, row.payload2)
             _ -> step()
         }
     }
-    machine array_const(start: i32, end: i32) {
-        self.demand_const(self.resolve_declaration(source, start, end, OmegaDeclarationKind::Const));
-        transition true { true -> step() }
+    machine array_const_scan(cursor: i32, limit: i32) {
+        let p: i32 = omega_const_expr_skip_ws(source, cursor, limit);
+        transition p < limit {
+            true -> array_const_byte(p, limit, source[p])
+            _ -> step()
+        }
+    }
+    machine array_const_byte(p: i32, limit: i32, byte: i32) {
+        transition (byte >= '0') && (byte <= '9') {
+            true -> array_const_skip_num(p + 1, limit)
+            _ -> array_const_ref(p, limit, byte)
+        }
+    }
+    machine array_const_skip_num(cursor: i32, limit: i32) {
+        transition (cursor < limit) && (omega_is_identifier_continue(source[cursor]) == 1) {
+            true -> array_const_skip_num(cursor + 1, limit)
+            _ -> array_const_scan(cursor, limit)
+        }
+    }
+    machine array_const_ref(p: i32, limit: i32, byte: i32) {
+        transition (byte == '|') || (omega_is_identifier_start(byte) == 1) {
+            true -> array_const_end(p, omega_const_expr_ref_end(source, p, limit), limit)
+            _ -> array_const_scan(p + 1, limit)
+        }
+    }
+    machine array_const_end(p: i32, ref_end: i32, limit: i32) {
+        transition ref_end > p {
+            true -> array_const_demand(p, ref_end, limit)
+            _ -> array_const_scan(p + 1, limit)
+        }
+    }
+    machine array_const_demand(p: i32, ref_end: i32, limit: i32) {
+        self.demand_const(self.resolve_declaration(source, p, ref_end, OmegaDeclarationKind::Const));
+        transition true { true -> array_const_scan(ref_end, limit) }
     }
     machine pop_expr() {
         self.demand.expr_top = self.demand.expr_top - 1;
