@@ -116,6 +116,8 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
     check(host.service_count == 1 && host.services[0].identity_index == 9);
     check(host.services[0].opaque_identity == marker && host.services[0].structural_type == 11);
     extend_issued_service(@mutable host, @mutable buffers.vm, marker);
+    check(host.options[0].service_slot == 1 && host.options[1].service_slot == 1);
+    check(host.catalog.parents[0] == 0);
     check(|tickets|::finish(@mutable host, owner, false) in |tickets|::Completion::Refused);
     check(host.option_count == 0);
 }
@@ -270,7 +272,7 @@ machine extend_issued_service(
     check(host.option_count == 0);
     let first: |requests|::Reply = |adapter|::extend(host, selected, vm);
     check(first.serial == 2 && first.identity != 0 && first.result_type == 17);
-    check(host.option_count == 1 && host.options[0].service_slot == 0);
+    check(host.option_count == 1);
     check(|storage|::bind_opaque_result(vm, 12, 17, first.identity));
     vm.tmp_places[1] = |storage|::frame_get_place(vm, 12).binding;
     vm.waiting.serial = 3;

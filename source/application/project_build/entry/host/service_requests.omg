@@ -69,24 +69,32 @@ machine retain_names(
         _ -> {
             let index: u64 = host.catalog.services[slot].identity_index as u64;
             transition {
-                index == 0 || index >= names.length -> false,
-                _ -> {
-                    let span: |prefix|::IdentitySlot = names[index];
-                    let start: u64 = host.service_bytes;
-                    transition {
-                        span.start >= span.end || span.end > semantic.length -> false,
-                        _ -> {
-                            let result: |codec|::WriteResult = |codec|::write_bytes(@mutable host.service_paths[..], start, @semantic[span.start..span.end]);
-                            transition result.ok {
-                                false -> false,
-                                true -> {
-                                    host.catalog.names[slot] = |paths|::PathSpan { offset: start, len: span.end - span.start };
-                                    host.service_bytes = result.next_pos;
-                                    retain_names(host, semantic, names, slot + 1)
-                                }
-                            }
-                        }
-                    }
+                index == 0 || index >= names.length || !retain_name(host, semantic, names[index], slot) -> false,
+                _ -> retain_names(host, semantic, names, slot + 1)
+            }
+        }
+    }
+}
+
+machine retain_name(
+    host: @mutable |tickets|::Activation,
+    semantic: @[u8],
+    span: |prefix|::IdentitySlot,
+    slot: u64
+) -> bool
+    requires slot < host.catalog.names.length
+{
+    let start: u64 = host.service_bytes;
+    transition {
+        span.start >= span.end || span.end > semantic.length -> false,
+        _ -> {
+            let result: |codec|::WriteResult = |codec|::write_bytes(@mutable host.service_paths[..], start, @semantic[span.start..span.end]);
+            match result.ok {
+                false -> false,
+                true -> {
+                    host.catalog.names[slot] = |paths|::PathSpan { offset: start, len: span.end - span.start };
+                    host.service_bytes = result.next_pos;
+                    true
                 }
             }
         }
