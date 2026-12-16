@@ -24,13 +24,16 @@ public const MACHINE_RESULT_STRUCTURAL: u8 = 2u8;
 public const DEP_REFERENT: u8 = 0u8;
 public const DEP_STORED: u8 = 1u8;
 
-public const MULT_ONE: u8 = 0u8;
-public const MULT_MANY: u8 = 1u8;
-public const MULT_ZERO_OR_ONE: u8 = 2u8;
+// Multiplicity wire tags (matching psi_declaration_encoding::results::Multiplicity: 1..=3).
+public const MULT_UNRESTRICTED: u8 = 1u8;
+public const MULT_AFFINE: u8 = 2u8;
+public const MULT_LINEAR: u8 = 3u8;
 
-public const ACCESS_OWNED: u8 = 0u8;
-public const ACCESS_SHARED: u8 = 1u8;
-public const ACCESS_MUTABLE: u8 = 2u8;
+// Access wire tags (matching psi_declaration_encoding::access::mode::Access: 1..=4).
+public const ACCESS_OWNED: u8 = 1u8;
+public const ACCESS_SHARED: u8 = 2u8;
+public const ACCESS_MUTABLE: u8 = 3u8;
+public const ACCESS_WRITE_ONLY: u8 = 4u8;
 
 public const MIN_QUAL_ENTRY_BYTES: u64 = 8u64;
 public const MIN_LIFETIME_DEP_BYTES: u64 = 6u64;
@@ -437,7 +440,7 @@ public machine encode_dependency(
     offset: u64,
     row: LifetimeDependencyRow
 ) -> WireCursor {
-    match row.tag > DEP_STORED || row.access > ACCESS_MUTABLE {
+    match row.tag > DEP_STORED || row.access < ACCESS_OWNED || row.access > ACCESS_WRITE_ONLY {
         true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         false -> {
             let needed: u64 = match row.tag == DEP_REFERENT {
@@ -497,7 +500,7 @@ public machine decode_dependency(
                             match r_acc.code != OK {
                                 true -> DecodedLifetimeDependency { code: r_acc.code, offset: offset, row: empty_lifetime_dep() },
                                 false ->
-                                    match r_acc.value > ACCESS_MUTABLE {
+                                    match r_acc.value < ACCESS_OWNED || r_acc.value > ACCESS_WRITE_ONLY {
                                         true -> DecodedLifetimeDependency {
                                                 code: ERR_INVALID_TAG,
                                                 offset: offset,
@@ -555,7 +558,7 @@ public machine encode_structural_parameter(
     match row.slot_id == 0u32 || row.structural_type_id == 0u32 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false ->
-            match row.multiplicity > MULT_ZERO_OR_ONE || row.access > ACCESS_MUTABLE {
+            match row.multiplicity < MULT_UNRESTRICTED || row.multiplicity > MULT_LINEAR || row.access < ACCESS_OWNED || row.access > ACCESS_WRITE_ONLY {
                 true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
                 false ->
                     match has_space(buf.length, offset, 26u64) {
@@ -600,7 +603,7 @@ public machine decode_structural_parameter(
                             match r3.code != OK {
                                 true -> DecodedStructuralParameter { code: r3.code, offset: offset, row: empty_structural_param() },
                                 false ->
-                                    match r3.value > MULT_ZERO_OR_ONE {
+                                    match r3.value < MULT_UNRESTRICTED || r3.value > MULT_LINEAR {
                                         true -> DecodedStructuralParameter {
                                                 code: ERR_INVALID_TAG,
                                                 offset: offset,
@@ -611,7 +614,7 @@ public machine decode_structural_parameter(
                                             match r4.code != OK {
                                                 true -> DecodedStructuralParameter { code: r4.code, offset: offset, row: empty_structural_param() },
                                                 false ->
-                                                    match r4.value > ACCESS_MUTABLE {
+                                                    match r4.value < ACCESS_OWNED || r4.value > ACCESS_WRITE_ONLY {
                                                         true ->
                                                             DecodedStructuralParameter {
                                                                 code: ERR_INVALID_TAG,

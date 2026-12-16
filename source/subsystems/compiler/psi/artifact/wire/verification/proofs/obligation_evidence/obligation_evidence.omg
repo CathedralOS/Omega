@@ -1200,6 +1200,11 @@ public machine validate_all_seals(
     }
 }
 
+data UnknownMachineCheck [copy] {
+    found_unknown: bool;
+    machine_id: u64;
+}
+
 // Looks up and validates the seal for `(machine_id, site, obligation_id)`.
 public machine lookup_fingerprint(
     table: @ModuleEvidenceTable,
@@ -1208,69 +1213,107 @@ public machine lookup_fingerprint(
     site: ExecutionSite,
     obligation_id: u64
 ) -> FingerprintLookup {
-    mutable seal_order: [u64; 128];
-    let sc: u64 = build_sorted_seal_order(bundle, @mutable seal_order);
-    let ordered: u64 = pp(bundle, @seal_order, 0, sc, machine_id, obligation_id);
-    transition ordered >= sc {
+    transition bundle.seal_count > MAX_SEALS || table.machine_count > MAX_MACHINES {
         true -> FingerprintLookup {
-                status: VALIDATE_OK,
+                status: VALIDATE_CAPACITY_EXCEEDED,
                 found: false,
                 position: 0,
                 fingerprint: 0
             },
         _ -> {
-            let pos: u64 = seal_order[ordered];
-            match pos < MAX_SEALS && bundle.seals[pos].machine_id == machine_id && bundle.seals[pos].obligation_id == obligation_id {
-                true -> {
-                    let seal: ObligationEvidenceSeal = bundle.seals[pos];
-                    mutable machine_order: [u64; 32];
-                    let mc: u64 = build_sorted_machine_order(table, @mutable machine_order);
-                    let slot: u64 = unique_machine_slot(table, @machine_order, mc, machine_id);
-                    match slot >= MAX_MACHINES {
-                        true -> FingerprintLookup {
-                                status: VALIDATE_SEAL_MISMATCH,
-                                found: true,
-                                position: pos,
-                                fingerprint: 0
-                            },
-                        _ -> {
-                            let gidx: u64 = unique_goal_index(@table.machines[slot], obligation_id);
-                            match gidx >= MAX_GOALS_PER_MACHINE {
+            mutable seal_order: [u64; 128];
+            let sc: u64 = build_sorted_seal_order(bundle, @mutable seal_order);
+            let ordered: u64 = pp(bundle, @seal_order, 0, sc, machine_id, obligation_id);
+            transition ordered >= sc {
+                true -> FingerprintLookup {
+                        status: VALIDATE_OK,
+                        found: false,
+                        position: 0,
+                        fingerprint: 0
+                    },
+                _ -> {
+                    let pos: u64 = seal_order[ordered];
+                    match pos < MAX_SEALS && bundle.seals[pos].machine_id == machine_id && bundle.seals[pos].obligation_id == obligation_id {
+                        true -> {
+                            let has_duplicate: bool = match ordered + 1 < sc {
+                                true -> {
+                                    let next_pos: u64 = seal_order[ordered + 1];
+                                    next_pos < MAX_SEALS && bundle.seals[next_pos].machine_id == machine_id && bundle.seals[next_pos].obligation_id == obligation_id
+                                },
+                                _ -> false
+                            };
+                            match has_duplicate {
                                 true -> FingerprintLookup {
-                                        status: VALIDATE_SEAL_MISMATCH,
+                                        status: VALIDATE_DUPLICATE_SEAL,
                                         found: true,
                                         position: pos,
                                         fingerprint: 0
                                     },
                                 _ -> {
-                                    let goal: ExecutionEvidenceGoal = table.machines[slot].goals[gidx];
-                                    let ok: bool = site_eq(goal.site, site) && names_one_site(@table.machines[slot], site) && goal.has_proposition
-                                        && goal.proposition_digest == seal.goal_digest && seal_intact(seal);
-                                    match ok {
+                                    let seal: ObligationEvidenceSeal = bundle.seals[pos];
+                                    mutable machine_order: [u64; 32];
+                                    let mc: u64 = build_sorted_machine_order(table, @mutable machine_order);
+                                    let slot: u64 = unique_machine_slot(table, @machine_order, mc, machine_id);
+                                    match slot >= MAX_MACHINES {
                                         true -> FingerprintLookup {
-                                                status: VALIDATE_OK,
-                                                found: true,
-                                                position: pos,
-                                                fingerprint: seal.fingerprint
-                                            },
-                                        _ -> FingerprintLookup {
                                                 status: VALIDATE_SEAL_MISMATCH,
                                                 found: true,
                                                 position: pos,
                                                 fingerprint: 0
+                                            },
+                                        _ ->
+                                            match table.machines[slot].site_count > MAX_SITES_PER_MACHINE || table.machines[slot].goal_count > MAX_GOALS_PER_MACHINE {
+                                                true -> FingerprintLookup {
+                                                        status: VALIDATE_CAPACITY_EXCEEDED,
+                                                        found: true,
+                                                        position: pos,
+                                                        fingerprint: 0
+                                                    },
+                                                _ -> {
+                                                    let gidx: u64 = unique_goal_index(@table.machines[slot], obligation_id);
+                                                    match gidx >= MAX_GOALS_PER_MACHINE {
+                                                        true -> FingerprintLookup {
+                                                                status: VALIDATE_SEAL_MISMATCH,
+                                                                found: true,
+                                                                position: pos,
+                                                                fingerprint: 0
+                                                            },
+                                                        _ -> {
+                                                            let goal: ExecutionEvidenceGoal = table.machines[slot].goals[gidx];
+                                                            let ok: bool = site_eq(goal.site, site) && names_one_site(@table.machines[slot], site)
+                                                                && goal.has_proposition && goal.proposition_digest == seal.goal_digest && seal_intact(seal);
+                                                            match ok {
+                                                                true ->
+                                                                    FingerprintLookup {
+                                                                        status: VALIDATE_OK,
+                                                                        found: true,
+                                                                        position: pos,
+                                                                        fingerprint: seal.fingerprint
+                                                                    },
+                                                                _ ->
+                                                                    FingerprintLookup {
+                                                                        status: VALIDATE_SEAL_MISMATCH,
+                                                                        found: true,
+                                                                        position: pos,
+                                                                        fingerprint: 0
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                     }
                                 }
                             }
-                        }
+                        },
+                        _ -> FingerprintLookup {
+                                status: VALIDATE_OK,
+                                found: false,
+                                position: 0,
+                                fingerprint: 0
+                            }
                     }
-                },
-                _ -> FingerprintLookup {
-                        status: VALIDATE_OK,
-                        found: false,
-                        position: 0,
-                        fingerprint: 0
-                    }
+                }
             }
         }
     }
@@ -1354,12 +1397,12 @@ public machine project_for_machines(
                             };
                             fill_available(table, @mutable available, mc, 0);
                             sort_u64_guarded(@mutable available[..], mc);
-                            let bad_machine: u64 = find_unknown(@available[..], mc, selected, selected_count, 0);
-                            match bad_machine != 0 {
+                            let check: UnknownMachineCheck = find_unknown(@available[..], mc, selected, selected_count, 0);
+                            match check.found_unknown {
                                 true -> {
                                     out.validation = ValidationOutcome {
                                         status: VALIDATE_UNKNOWN_SELECTED_MACHINE,
-                                        machine_id: bad_machine,
+                                        machine_id: check.machine_id,
                                         obligation_id: 0,
                                         site: ExecutionSite { kind: 0, id: 0 }
                                     };
@@ -1411,7 +1454,7 @@ public machine project_for_machines(
         selected: @[u64],
         selected_count: u64,
         i: u64
-    ) -> u64
+    ) -> UnknownMachineCheck
         requires mc <= available.length, selected_count <= selected.length, i <= selected_count
         terminates by selected_count - i
     {
@@ -1420,10 +1463,10 @@ public machine project_for_machines(
                 let mid: u64 = selected[i];
                 match binary_search_u64(available, mc, mid) {
                     true -> find_unknown(available, mc, selected, selected_count, i + 1),
-                    _ -> mid
+                    _ -> UnknownMachineCheck { found_unknown: true, machine_id: mid }
                 }
             },
-            _ -> 0
+            _ -> UnknownMachineCheck { found_unknown: false, machine_id: 0 }
         }
     }
 

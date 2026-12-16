@@ -194,6 +194,16 @@ machine test_validate_and_fingerprint_positive_and_negative()
     require_true(!|oe|::names_one_site(@oversized, |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1 }));
     oversized.goal_count = |oe|::MAX_GOALS_PER_MACHINE + 1;
     require_true(|oe|::unique_goal_index(@oversized, 7) == |oe|::MAX_GOALS_PER_MACHINE);
+
+    // Negative twin 5: lookup_fingerprint rejects duplicate seals and overflowing seal/machine counts.
+    bundle.seals[2].obligation_id = 10;
+    bundle.seal_count = 4;
+    bundle.seals[3] = make_seal(10, 7, 777, 0, 1, 7070, 7070);
+    let dup_fp: |oe|::FingerprintLookup = |oe|::lookup_fingerprint(@table, @bundle, 10, |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1 }, 7);
+    require_true(dup_fp.status == |oe|::VALIDATE_DUPLICATE_SEAL);
+    bundle.seal_count = |oe|::MAX_SEALS + 1;
+    let ovf_fp: |oe|::FingerprintLookup = |oe|::lookup_fingerprint(@table, @bundle, 10, |oe|::ExecutionSite { kind: |oe|::SITE_OPERATION, id: 1 }, 7);
+    require_true(ovf_fp.status == |oe|::VALIDATE_CAPACITY_EXCEEDED);
 }
 
 machine test_projection_scope_and_dormant_validation()
@@ -245,10 +255,13 @@ machine test_projection_scope_and_dormant_validation()
     let p_empty: |oe|::ProjectionOutcome = |oe|::project_for_machines(@table, @bundle, @sel_two[..], 0, false);
     require_true(p_empty.validation.status == |oe|::VALIDATE_OK && !p_empty.reused_all && p_empty.projected_count == 0);
 
-    // Unknown selected machine is refused.
+    // Unknown selected machine (including ID 0) is refused.
     let sel_bad: [u64; 2] = [1, 99];
     let p_unknown: |oe|::ProjectionOutcome = |oe|::project_for_machines(@table, @bundle, @sel_bad[..], 2, false);
     require_true(p_unknown.validation.status == |oe|::VALIDATE_UNKNOWN_SELECTED_MACHINE && p_unknown.validation.machine_id == 99);
+    let sel_zero: [u64; 1] = [0];
+    let p_zero: |oe|::ProjectionOutcome = |oe|::project_for_machines(@table, @bundle, @sel_zero[..], 1, false);
+    require_true(p_zero.validation.status == |oe|::VALIDATE_UNKNOWN_SELECTED_MACHINE && p_zero.validation.machine_id == 0);
 
     // Dormant seal corruption (machine 1) must still fail even when only machine 2 is selected.
     bundle.seals[0].goal_digest = 999;

@@ -350,7 +350,7 @@ machine machine_has_generic_formal(
 public machine validate_theorem_supply_sites(
     table: @TheoremModuleTable
 ) -> u8 {
-    transition table.citation_count > MAX_CITATIONS || table.machine_count > MAX_MACHINES {
+    transition table.citation_count > MAX_CITATIONS || table.machine_count > MAX_MACHINES || table.parameter_count > MAX_PARAMETERS {
         true -> STATUS_CAPACITY_EXCEEDED,
         _ -> {
             let cc: u64 = table.citation_count;
@@ -805,7 +805,7 @@ public machine validate_theorem_supply_sites(
 public machine validate_parameters_roster(
     table: @TheoremModuleTable
 ) -> u8 {
-    transition table.parameter_count > MAX_PARAMETERS || table.machine_count > MAX_MACHINES || table.application_count > MAX_APPLICATIONS {
+    transition table.parameter_count > MAX_PARAMETERS || table.machine_count > MAX_MACHINES || table.application_count > MAX_APPLICATIONS || table.carrier_count > MAX_CARRIERS {
         true -> STATUS_CAPACITY_EXCEEDED,
         _ -> {
             let pc: u64 = table.parameter_count;
@@ -1297,47 +1297,68 @@ public machine validate_instantiation_supply(
     instantiation_count: u64,
     derivation_count: u64
 ) -> u8 {
-    let cited_idx: u64 = find_machine_index(table, cited_machine_id);
-    transition cited_idx >= MAX_MACHINES || cited_position >= MAX_PROOF_FORMALS || cited_position >= table.machines[cited_idx].proof_formal_count {
-        true -> STATUS_MISSING_CALLEE,
+    transition table.machine_count > MAX_MACHINES || table.carrier_count > MAX_CARRIERS || table.parameter_count > MAX_PARAMETERS {
+        true -> STATUS_CAPACITY_EXCEEDED,
         _ -> {
-            let expected_tid: u64 = table.machines[cited_idx].proof_formals[cited_position].type_identity;
-            let expected_cidx: u64 = find_carrier_index(table, expected_tid);
-            match expected_cidx >= MAX_CARRIERS {
-                true -> STATUS_MISSING_CARRIER,
+            let cited_idx: u64 = find_machine_index(table, cited_machine_id);
+            match cited_idx >= MAX_MACHINES {
+                true -> STATUS_MISSING_CALLEE,
                 _ ->
-                    match {
-                        source_kind == SOURCE_FORMAL ->
-                            match {
-                                instantiation_count != 0 -> STATUS_FORWARDED_HAS_INSTANTIATION,
-                                derivation_count != 0 -> STATUS_FORWARDED_HAS_DERIVATION,
+                    match table.machines[cited_idx].proof_formal_count > MAX_PROOF_FORMALS {
+                        true -> STATUS_CAPACITY_EXCEEDED,
+                        _ ->
+                            match cited_position >= MAX_PROOF_FORMALS || cited_position >= table.machines[cited_idx].proof_formal_count {
+                                true -> STATUS_MISSING_CALLEE,
                                 _ -> {
-                                    let owner_idx: u64 = find_machine_index(table, owner_machine_id);
-                                    match owner_idx >= MAX_MACHINES || source_id >= MAX_PROOF_FORMALS || source_id >= table.machines[owner_idx].proof_formal_count {
-                                        true -> STATUS_MISSING_PROOF_PARAM,
+                                    let expected_tid: u64 = table.machines[cited_idx].proof_formals[cited_position].type_identity;
+                                    let expected_cidx: u64 = find_carrier_index(table, expected_tid);
+                                    match expected_cidx >= MAX_CARRIERS {
+                                        true -> STATUS_MISSING_CARRIER,
                                         _ ->
-                                            match !has_parameter(table, owner_machine_id, source_id) {
-                                                true -> STATUS_MISSING_PROOF_PARAM,
-                                                _ -> {
-                                                    let src_tid: u64 = table.machines[owner_idx].proof_formals[source_id].type_identity;
-                                                    let src_cidx: u64 = find_carrier_index(table, src_tid);
+                                            match {
+                                                source_kind == SOURCE_FORMAL ->
                                                     match {
-                                                        src_cidx >= MAX_CARRIERS -> STATUS_MISSING_CARRIER,
-                                                        table.carriers[src_cidx].carrier_key != table.carriers[expected_cidx].carrier_key ->
-                                                            STATUS_CARRIER_KEY_MISMATCH,
+                                                        instantiation_count != 0 -> STATUS_FORWARDED_HAS_INSTANTIATION,
+                                                        derivation_count != 0 -> STATUS_FORWARDED_HAS_DERIVATION,
+                                                        _ -> {
+                                                            let owner_idx: u64 = find_machine_index(table, owner_machine_id);
+                                                            match owner_idx >= MAX_MACHINES {
+                                                                true -> STATUS_MISSING_PROOF_PARAM,
+                                                                _ ->
+                                                                    match table.machines[owner_idx].proof_formal_count > MAX_PROOF_FORMALS {
+                                                                        true -> STATUS_CAPACITY_EXCEEDED,
+                                                                        _ ->
+                                                                            match source_id >= MAX_PROOF_FORMALS || source_id >= table.machines[owner_idx].proof_formal_count {
+                                                                                true -> STATUS_MISSING_PROOF_PARAM,
+                                                                                _ ->
+                                                                                    match !has_parameter(table, owner_machine_id, source_id) {
+                                                                                        true -> STATUS_MISSING_PROOF_PARAM,
+                                                                                        _ -> {
+                                                                                            let src_tid: u64 = table.machines[owner_idx].proof_formals[source_id].type_identity;
+                                                                                            let src_cidx: u64 = find_carrier_index(table, src_tid);
+                                                                                            match {
+                                                                                                src_cidx >= MAX_CARRIERS -> STATUS_MISSING_CARRIER,
+                                                                                                table.carriers[src_cidx].carrier_key != table.carriers[expected_cidx].carrier_key ->
+                                                                                                    STATUS_CARRIER_KEY_MISMATCH,
+                                                                                                _ -> STATUS_OK
+                                                                                            }
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        }
+                                                    },
+                                                source_kind == SOURCE_NAMED ->
+                                                    match source_id == cited_machine_id {
+                                                        true -> STATUS_SELF_INSTANTIATION,
                                                         _ -> STATUS_OK
-                                                    }
-                                                }
+                                                    },
+                                                _ -> STATUS_MISSING_PROOF_SOURCE
                                             }
                                     }
                                 }
-                            },
-                        source_kind == SOURCE_NAMED ->
-                            match source_id == cited_machine_id {
-                                true -> STATUS_SELF_INSTANTIATION,
-                                _ -> STATUS_OK
-                            },
-                        _ -> STATUS_MISSING_PROOF_SOURCE
+                            }
                     }
             }
         }

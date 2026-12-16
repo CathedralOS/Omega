@@ -130,7 +130,7 @@ public machine test_requirements_signature_and_refinement_roundtrip()
     let param: |pcw|::SignatureParameterRow = |pcw|::SignatureParameterRow {
         position: 0u32,
         structural_type_id: 14u32,
-        multiplicity: |pcw|::MULT_MANY,
+        multiplicity: |pcw|::MULT_AFFINE,
         access: |pcw|::ACCESS_SHARED,
         qualification_count: 0u32,
         projected_qualification_count: 0u32
@@ -154,12 +154,54 @@ public machine test_requirements_signature_and_refinement_roundtrip()
     let d2: |pcw|::DecodedSignatureParameter = |pcw|::decode_signature_parameter(@buf[..], d1.offset);
     assert_true(d2.code == |pcw|::OK);
     assert_true(d2.row.structural_type_id == 14u32);
-    assert_true(d2.row.multiplicity == |pcw|::MULT_MANY);
-    assert_true(d2.row.access == |pcw|::ACCESS_SHARED);
+    assert_true(d2.row.multiplicity == |pcw|::MULT_AFFINE && d2.row.multiplicity == 2u8);
+    assert_true(d2.row.access == |pcw|::ACCESS_SHARED && d2.row.access == 2u8);
 
     let d3: |pcw|::DecodedParameterRefinement = |pcw|::decode_parameter_refinement(@buf[..], d2.offset);
     assert_true(d3.code == |pcw|::OK);
     assert_true(d3.offset == c3.offset);
     assert_true(d3.row.boundary_index == 1u32);
     assert_true(d3.row.candidate_index == 2u32);
+
+    // Canonical wire tags: MULT_LINEAR (3) and ACCESS_WRITE_ONLY (4) roundtrip; 0 and out-of-range fail closed.
+    mutable sp_buf: [u8; 32];
+    let wo_param: |pcw|::SignatureParameterRow = |pcw|::SignatureParameterRow {
+        position: 1u32,
+        structural_type_id: 15u32,
+        multiplicity: |pcw|::MULT_LINEAR,
+        access: |pcw|::ACCESS_WRITE_ONLY,
+        qualification_count: 0u32,
+        projected_qualification_count: 0u32
+    };
+    let wo_enc: |pcw|::WireCursor = |pcw|::encode_signature_parameter(@mutable sp_buf[..], 0u64, wo_param);
+    assert_true(wo_enc.code == |pcw|::OK && sp_buf[8] == 3u8 && sp_buf[9] == 4u8);
+    let wo_dec: |pcw|::DecodedSignatureParameter = |pcw|::decode_signature_parameter(@sp_buf[..], 0u64);
+    assert_true(wo_dec.code == |pcw|::OK && wo_dec.row.multiplicity == 3u8 && wo_dec.row.access == 4u8);
+
+    let zero_mult: |pcw|::SignatureParameterRow = |pcw|::SignatureParameterRow {
+        position: 1u32,
+        structural_type_id: 15u32,
+        multiplicity: 0u8,
+        access: |pcw|::ACCESS_OWNED,
+        qualification_count: 0u32,
+        projected_qualification_count: 0u32
+    };
+    assert_true(|pcw|::encode_signature_parameter(@mutable sp_buf[..], 0u64, zero_mult).code == |pcw|::ERR_INVALID_TAG);
+    let zero_acc: |pcw|::SignatureParameterRow = |pcw|::SignatureParameterRow {
+        position: 1u32,
+        structural_type_id: 15u32,
+        multiplicity: |pcw|::MULT_UNRESTRICTED,
+        access: 0u8,
+        qualification_count: 0u32,
+        projected_qualification_count: 0u32
+    };
+    assert_true(|pcw|::encode_signature_parameter(@mutable sp_buf[..], 0u64, zero_acc).code == |pcw|::ERR_INVALID_TAG);
+
+    sp_buf[8] = 0u8;
+    assert_true(|pcw|::decode_signature_parameter(@sp_buf[..], 0u64).code == |pcw|::ERR_INVALID_TAG);
+    sp_buf[8] = |pcw|::MULT_UNRESTRICTED;
+    sp_buf[9] = 0u8;
+    assert_true(|pcw|::decode_signature_parameter(@sp_buf[..], 0u64).code == |pcw|::ERR_INVALID_TAG);
+    sp_buf[9] = 5u8;
+    assert_true(|pcw|::decode_signature_parameter(@sp_buf[..], 0u64).code == |pcw|::ERR_INVALID_TAG);
 }

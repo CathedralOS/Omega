@@ -19,15 +19,16 @@ public const ERR_COUNT_EXCEEDS_REMAINING: u32 = 9u32;
 public const FORMAT_MARKER: u16 = 325u16;
 public const VOCABULARY_MARKER_CURRENT: u16 = 143u16;
 
-// Multiplicity wire tags (matching wire_fields::Multiplicity: 0..=2).
-public const MULT_ONE: u8 = 0u8;
-public const MULT_MANY: u8 = 1u8;
-public const MULT_ZERO_OR_ONE: u8 = 2u8;
+// Multiplicity wire tags (matching psi_declaration_encoding::results::Multiplicity: 1..=3).
+public const MULT_UNRESTRICTED: u8 = 1u8;
+public const MULT_AFFINE: u8 = 2u8;
+public const MULT_LINEAR: u8 = 3u8;
 
-// Access wire tags (matching wire_fields::Access: 0..=2).
-public const ACCESS_OWNED: u8 = 0u8;
-public const ACCESS_SHARED: u8 = 1u8;
-public const ACCESS_MUTABLE: u8 = 2u8;
+// Access wire tags (matching psi_declaration_encoding::access::mode::Access: 1..=4).
+public const ACCESS_OWNED: u8 = 1u8;
+public const ACCESS_SHARED: u8 = 2u8;
+public const ACCESS_MUTABLE: u8 = 3u8;
+public const ACCESS_WRITE_ONLY: u8 = 4u8;
 
 public data WireCursor [copy] {
     code: u32;
@@ -409,7 +410,7 @@ public machine encode_signature_parameter(
     match row.structural_type_id == 0u32 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false ->
-            match row.multiplicity > MULT_ZERO_OR_ONE || row.access > ACCESS_MUTABLE {
+            match row.multiplicity < MULT_UNRESTRICTED || row.multiplicity > MULT_LINEAR || row.access < ACCESS_OWNED || row.access > ACCESS_WRITE_ONLY {
                 true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
                 false -> {
                     let c0: WireCursor = write_u32_le(buf, offset, row.position);
@@ -474,7 +475,7 @@ public machine decode_signature_parameter(
                                 row: empty_signature_parameter()
                             },
                         false ->
-                            match r2.value > MULT_ZERO_OR_ONE {
+                            match r2.value < MULT_UNRESTRICTED || r2.value > MULT_LINEAR {
                                 true -> DecodedSignatureParameter {
                                         code: ERR_INVALID_TAG,
                                         offset: offset,
@@ -489,7 +490,7 @@ public machine decode_signature_parameter(
                                                 row: empty_signature_parameter()
                                             },
                                         false ->
-                                            match r3.value > ACCESS_MUTABLE {
+                                            match r3.value < ACCESS_OWNED || r3.value > ACCESS_WRITE_ONLY {
                                                 true -> DecodedSignatureParameter {
                                                         code: ERR_INVALID_TAG,
                                                         offset: offset,

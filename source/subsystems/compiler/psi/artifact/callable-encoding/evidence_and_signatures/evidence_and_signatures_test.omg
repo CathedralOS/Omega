@@ -110,7 +110,7 @@ public machine test_signatures_dependencies_and_tight_bounds()
         slot_id: 9u32,
         position: 1u32,
         structural_type_id: 21u32,
-        multiplicity: |sig|::MULT_ONE,
+        multiplicity: |sig|::MULT_UNRESTRICTED,
         access: |sig|::ACCESS_OWNED,
         qualification_count: 0u32,
         projected_qualification_count: 0u32,
@@ -122,19 +122,40 @@ public machine test_signatures_dependencies_and_tight_bounds()
     let d0: |sig|::DecodedLifetimeDependency = |sig|::decode_dependency(@buf[..], 0u64);
     assert_true(d0.code == |sig|::OK);
     assert_true(d0.row.tag == |sig|::DEP_REFERENT);
-    assert_true(d0.row.access == |sig|::ACCESS_SHARED);
+    assert_true(d0.row.access == |sig|::ACCESS_SHARED && d0.row.access == 2u8);
 
     let d1: |sig|::DecodedLifetimeDependency = |sig|::decode_dependency(@buf[..], d0.offset);
     assert_true(d1.code == |sig|::OK);
     assert_true(d1.row.tag == |sig|::DEP_STORED);
     assert_true(d1.row.argument_index == 2u32);
-    assert_true(d1.row.access == |sig|::ACCESS_MUTABLE);
+    assert_true(d1.row.access == |sig|::ACCESS_MUTABLE && d1.row.access == 3u8);
 
     let d2: |sig|::DecodedStructuralParameter = |sig|::decode_structural_parameter(@buf[..], d1.offset);
     assert_true(d2.code == |sig|::OK);
     assert_true(d2.offset == c2.offset);
     assert_true(d2.row.slot_id == 9u32);
     assert_true(d2.row.structural_type_id == 21u32);
+    assert_true(d2.row.multiplicity == 1u8 && d2.row.access == 1u8);
+
+    // WriteOnlyBorrow (4) and Linear (3) roundtrip; 0 and out-of-range tags fail closed.
+    mutable wo_buf: [u8; 32];
+    let wo_dep: |sig|::LifetimeDependencyRow = |sig|::LifetimeDependencyRow {
+        tag: |sig|::DEP_REFERENT,
+        argument_index: 1u32,
+        access: |sig|::ACCESS_WRITE_ONLY,
+        step_count: 0u32
+    };
+    assert_true(|sig|::encode_dependency(@mutable wo_buf[..], 0u64, wo_dep).code == |sig|::OK && wo_buf[5] == 4u8);
+    assert_true(|sig|::decode_dependency(@wo_buf[..], 0u64).row.access == |sig|::ACCESS_WRITE_ONLY);
+    wo_buf[5] = 0u8;
+    assert_true(|sig|::decode_dependency(@wo_buf[..], 0u64).code == |sig|::ERR_INVALID_TAG);
+    let zero_dep: |sig|::LifetimeDependencyRow = |sig|::LifetimeDependencyRow {
+        tag: |sig|::DEP_REFERENT,
+        argument_index: 1u32,
+        access: 0u8,
+        step_count: 0u32
+    };
+    assert_true(|sig|::encode_dependency(@mutable wo_buf[..], 0u64, zero_dep).code == |sig|::ERR_INVALID_TAG);
 
     // 3. Tight ResultLifetime bound (inputs min 6 bytes): 11 inputs > 60 remaining / 6 = 10 -> refused.
     mutable small: [u8; 64];
@@ -180,7 +201,7 @@ public machine test_evidence_output_field_skip_combined_bounds_and_zero_mutation
         slot_id: 1u32,
         position: 0u32,
         structural_type_id: 2u32,
-        multiplicity: |sig|::MULT_ONE,
+        multiplicity: |sig|::MULT_UNRESTRICTED,
         access: |sig|::ACCESS_OWNED,
         qualification_count: 2u32,
         projected_qualification_count: 2u32,
@@ -202,4 +223,25 @@ public machine test_evidence_output_field_skip_combined_bounds_and_zero_mutation
     mutable zbuf: [u8; 8];
     zbuf[0u64] = 1u8;
     assert_true(|sig|::read_bounded_count(@zbuf[..], 0u64, 0u64).code == |sig|::ERR_COUNT_EXCEEDS_REMAINING);
+
+    // 6. Zero multiplicity / access and >4 access fail closed in StructuralParameter codec.
+    mutable tag_sp_buf: [u8; 32];
+    let linear_wo_sp: |sig|::StructuralParameterRow = |sig|::StructuralParameterRow {
+        slot_id: 1u32,
+        position: 0u32,
+        structural_type_id: 2u32,
+        multiplicity: |sig|::MULT_LINEAR,
+        access: |sig|::ACCESS_WRITE_ONLY,
+        qualification_count: 0u32,
+        projected_qualification_count: 0u32,
+        additional_input_qualification_count: 0u32
+    };
+    assert_true(|sig|::encode_structural_parameter(@mutable tag_sp_buf[..], 0u64, linear_wo_sp).code == |sig|::OK && tag_sp_buf[12] == 3u8 && tag_sp_buf[13] == 4u8);
+    let dec_wo_sp: |sig|::DecodedStructuralParameter = |sig|::decode_structural_parameter(@tag_sp_buf[..], 0u64);
+    assert_true(dec_wo_sp.code == |sig|::OK && dec_wo_sp.row.multiplicity == 3u8 && dec_wo_sp.row.access == 4u8);
+    tag_sp_buf[12] = 0u8;
+    assert_true(|sig|::decode_structural_parameter(@tag_sp_buf[..], 0u64).code == |sig|::ERR_INVALID_TAG);
+    tag_sp_buf[12] = |sig|::MULT_UNRESTRICTED;
+    tag_sp_buf[13] = 0u8;
+    assert_true(|sig|::decode_structural_parameter(@tag_sp_buf[..], 0u64).code == |sig|::ERR_INVALID_TAG);
 }
