@@ -537,7 +537,8 @@ machine supported_machine(
     ) && declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0
 }
 
-// Only unguarded possible crashes have a complete application contract.
+// Stage 07 checks that a single result fact has a supported witness.
+// Crash routes must remain unguarded and possible.
 // Stage 06 has already checked the exits and calls against these clauses.
 machine supported_clauses(
     page: @|machine_decl|::ClausePage,
@@ -552,6 +553,7 @@ machine supported_clauses(
         _ -> {
             let clause: |machine_decl|::OperationalClause = page.items[first - 1];
             let supported: bool = match clause.kind {
+                |machine_decl|::ClauseKind::Ensures -> clause.facts.count == 1,
                 |machine_decl|::ClauseKind::Crashes { cause, modality } ->
                     clause.facts.count == 0 && modality == |semantics|::MODALITY_MAY && (cause == |lpir|::CRASH_TRAP || cause == |lpir|::CRASH_ABORT),
                 _ -> false

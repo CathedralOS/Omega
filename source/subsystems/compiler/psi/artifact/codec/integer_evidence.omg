@@ -1610,3 +1610,28 @@ public machine encode_cast(
         };
     }
 }
+
+// MachineContract::ensures followed by the empty outcome-specific list.
+public machine write_guarantee(
+    out: @mutable [u8],
+    offset: u64,
+    result: |scalar|::ScalarValue,
+    literal: u64,
+    upper: bool,
+    strict: bool
+) -> |bytes|::WriteResult {
+    mutable w: Payload;
+    w.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
+    w.carrier = result.scalar_type;
+    w.left = result.id;
+    count(@mutable w, 1);
+    word(@mutable w, 1);
+    count(@mutable w, 1);
+    relation(@mutable w, |goal|::ScalarBound { left: true, upper: upper, strict: strict, limit: literal as i128 }, false, 0);
+    count(@mutable w, 0);
+    let size: u64 = w.cursor.next_pos;
+    transition w.cursor.ok && size <= w.bytes.length && result.id > 0 && result.scalar_type.tag == |places|::SCALAR_INTEGER {
+        true -> |bytes|::write_bytes(out, offset, @w.bytes[..size]),
+        false -> |bytes|::WriteResult { ok: false, next_pos: offset }
+    }
+}

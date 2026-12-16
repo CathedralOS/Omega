@@ -102,3 +102,14 @@ public machine preserves_structural_call_target()
     check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     |verify|::verify_structural(@mutable storage.application.publication, @mutable storage.bytes[..]);
 }
+
+public machine appends_guarantee_to_its_own_machine()
+    satisfies RetainedProgramTests::run
+    crashes? Trap
+{
+    mutable storage: Storage;
+    prepare(@mutable storage, "machine pick() -> u8 ensures result <= 4u8 { 4u8 } machine read() -> u8 { pick() }");
+    let symbol: u32 = storage.source.lowered.machines[1].sym_id;
+    check(append(@mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
+    |verify|::verify_appended_guarantee(@mutable storage.application.publication, @mutable storage.bytes[..]);
+}

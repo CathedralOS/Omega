@@ -66,3 +66,20 @@ public machine verify_structural(
     check(input.struct_op_count == 2 && input.struct_ops[1].op_tag == |operations|::OP_CALL_STRUCTURAL_SCALAR);
     check(input.struct_ops[1].id_a == 2);
 }
+
+public machine verify_appended_guarantee(
+    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    bytes: @mutable [u8]
+)
+    crashes? Trap
+{
+    // Only the appended literal producer can own this guarantee. Attaching
+    // it to the existing unit entry or the forwarding call prevents sealing.
+    let length: u64 = seal(workspace, bytes);
+    check(length <= bytes.length && workspace.input.machine_count == 3);
+    check(workspace.input.op_count > 0 && workspace.input.ops[0].kind == |scalar|::INTEGER_CONSTANT && workspace.input.ops[0].constant == 4);
+    // Dropping the guarantee entirely would let the altered body seal.
+    workspace.input.ops[0].constant = 5;
+    let altered: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, bytes);
+    check(!altered.ok);
+}
