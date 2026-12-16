@@ -271,7 +271,7 @@ machine visit(
             ModuleResult::InvalidPage { source_id: id },
         _ -> {
             match phase {
-                Pass::Declarations -> {
+                _ if phase in Pass::Declarations || phase in Pass::Records -> {
                     page.source_id = id;
                     page.generation = binding.generation;
                     page.module_scope = binding.module_scope;
@@ -332,6 +332,8 @@ public machine prepare_forwarding_call(
     entry: @|resolve|::ResolvedPage,
     entry_types: @|typing|::TypedPage,
     vocabulary: @|parser|::ParsedRootItems,
+    records: @|resolve|::ResolvedPage,
+    record_types: @|typing|::TypedPage,
     scope: u32,
     vocabulary_id: u64,
     helpers: @|parser|::ParsedRootItems,
@@ -342,7 +344,7 @@ public machine prepare_forwarding_call(
     provider: u32,
     helper: u32,
     site: |rel|::PageHandle,
-    output: @mutable [PreparedPage; 2],
+    output: @mutable [PreparedPage; 3],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool {
     let call: u64 = site.arena_index as u64;
@@ -352,12 +354,17 @@ public machine prepare_forwarding_call(
         vocabulary.count == 0 || vocabulary.count > vocabulary.items.length || vocabulary.tables.text.count != 1 || vocabulary.tables.text.sources[0].generation != entry.generation ->
             false,
         scope <= |rside|::ROOT_SYMBOL || vocabulary_id == entry.source_id || vocabulary_id == imported.source_id -> false,
+        records.source_id != vocabulary_id || records.generation != entry.generation || records.module_scope != scope -> false,
         site.generation != entry.generation || call == 0 || call > |pside|::MAX_PREPARED_EXPRS -> false,
         _ -> {
             // These pages belong to distinct workspaces. Borrow them in place
             // and restore the provider's occurrences on refusal as well.
             |stage04_prepare|::init_prepared_side_table(prepared);
-            let first: ModuleResult = visit(roots, entry, entry_types, Pass::Declarations, resolved, typed, prepared, @mutable output[0]);
+            let layouts: ModuleResult = visit(vocabulary, records, record_types, Pass::Records, resolved, typed, prepared, @mutable output[2]);
+            let first: ModuleResult = match layouts in ModuleResult::Complete {
+                true -> visit(roots, entry, entry_types, Pass::Declarations, resolved, typed, prepared, @mutable output[0]),
+                false -> layouts
+            };
             let declarations: ModuleResult = match first in ModuleResult::Complete {
                 true -> visit(helpers, imported, helper_types, Pass::Declarations, resolved, typed, prepared, @mutable output[1]),
                 false -> first
@@ -482,27 +489,4 @@ public machine prepare_with_entry(
             false -> result
         }
     }
-}
-
-// A calling vocabulary supplies data declarations, without contributing
-// executable roots. Start its occurrences empty even on repeated requests.
-public machine prepare_records(
-    roots: @|parser|::ParsedRootItems,
-    binding: @|resolve|::ResolvedPage,
-    types: @|typing|::TypedPage,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> bool {
-    mutable page: PreparedPage;
-    binding.module_scope > |rside|::ROOT_SYMBOL && binding.source_id > 0 && visit(
-        roots,
-        binding,
-        types,
-        Pass::Records,
-        resolved,
-        typed,
-        prepared,
-        @mutable page
-    ) in ModuleResult::Complete
 }

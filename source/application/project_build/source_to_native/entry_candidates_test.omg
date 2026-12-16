@@ -1,3 +1,5 @@
+use {checked_program}/checked_program_verdict.omg as checked;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as envelope;
 use {compiler_source_to_psi}/driver/source_batch/lower_source_batch.omg as batch;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
@@ -96,6 +98,9 @@ public machine physical_slot_and_storage_parent(
     x64_policy(@storage.names.calling);
     verify_x64(storage);
     check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
+    mutable verdict: |checked|::CheckedProgramVerdict;
+    require_true(|envelope|::check_lowered(@storage.shapes.policy.lowered.program, @surface.types, @mutable verdict));
+    require_true(verdict.admitted && verdict.checked_machine_count == storage.shapes.policy.lowered.program.machine_count && verdict.checked_machine_count > 1);
     // The shapes page has its own call numbers. It cannot supply the
     // provider declaration or lend its generation to a stale call.
     mutable wrong: |plans|::Plan = storage.names.plan;

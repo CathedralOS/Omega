@@ -604,7 +604,18 @@ public machine bind_shapes(
                                     |types|::extend_typed_side_table(@workspace.symbols, typed, first);
                                     let ready: bool = type_shapes(source, page, @mutable workspace.symbols, typed);
                                     ready && resolve_provider_helper(entry_source, @workspace.page.roots, plan, @mutable workspace.symbols, typed)
-                                        && prepare_policy(records_page, entry_source, source, vocabulary, entry.source_id, generation, plan, typed, workspace, page)
+                                        && prepare_policy(
+                                        records_page,
+                                        entry_source,
+                                        source,
+                                        vocabulary,
+                                        entry.source_id,
+                                        generation,
+                                        plan,
+                                        typed,
+                                        workspace,
+                                        page
+                                    )
                                 }
                             }
                         }
@@ -879,12 +890,14 @@ public machine prepare_policy(
             provider.generation = generation;
             provider.module_scope = entry.module_scope;
             |pages|::save_page(typed, @mutable provider);
-            mutable facts: [|preparation|::PreparedPage; 2];
+            mutable facts: [|preparation|::PreparedPage; 3];
             let ready: bool = |preparation|::prepare_forwarding_call(
                 @workspace.page.roots,
                 @entry,
                 @provider,
                 vocabulary,
+                @records_page.binding,
+                @records_page.types,
                 plan.scope,
                 plan.vocabulary_id,
                 @helpers.parsed.roots,
@@ -898,19 +911,10 @@ public machine prepare_policy(
                 @mutable facts,
                 @mutable helpers.policy.lowered.facts
             );
-            let records_ready: bool = ready && records_page.binding.module_scope == plan.scope && records_page.binding.generation == generation
-                && |lowering|::lower_records(
-                vocabulary,
-                @records_page.binding,
-                @records_page.types,
-                @mutable workspace.symbols,
-                typed,
-                @mutable helpers.policy.lowered.facts,
-                @mutable helpers.policy.lowered.program
-            );
-            |pages|::load_binding(@entry, @mutable workspace.symbols);
-            |pages|::load_page(@provider, typed);
-            transition records_ready && |lowering|::lower_policy(
+            transition ready && |lowering|::lower_policy(
+                    vocabulary,
+                    @records_page.binding,
+                    @records_page.types,
                     source,
                     @workspace.page,
                     @entry,
