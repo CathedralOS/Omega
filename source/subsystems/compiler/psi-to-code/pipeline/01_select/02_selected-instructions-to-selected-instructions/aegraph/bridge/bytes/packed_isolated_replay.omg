@@ -1083,11 +1083,7 @@ machine verify_packed_copies(
                                         ) {
                                         true -> MIX_STATUS_PACKED_INPUTS_NOT_INDEPENDENT,
                                         false -> {
-                                            let zip_len: u64 = match roots.length <= demand_regs.length {
-                                                true -> roots.length,
-                                                false -> demand_regs.length
-                                            };
-                                            check_copy_roots_loop(roots, demand_regs, zip_len, 0u64, ws)
+                                            check_copy_roots_loop(roots, demand_regs, roots.length, 0u64, ws)
                                         }
                                     }
                             }
@@ -1288,6 +1284,103 @@ machine check_zero_roots_loop(
 // Public top-level verifier (`isolated.rs::verify`)
 // =========================================================================
 
+// Derive the ordered outputs from original use counts, as the Rust
+// correspondence checker does. Count operand occurrences, including both
+// reads of the same register. Stop as soon as no u32 use count could cover the reads.
+machine internal_reads_loop(
+    original: @[MixedInstRow],
+    register: u32,
+    cursor: u64,
+    reads: u64
+) -> u64
+    requires cursor <= original.length
+    terminates by original.length - cursor
+{
+    transition cursor >= original.length || reads > 4294967295u64 {
+        true -> reads,
+        false -> {
+            let row: MixedInstRow = original[cursor];
+            let first: u64 = match row.read_count >= 1u8 && row.read0 == register {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let second: u64 = match row.read_count >= 2u8 && row.read1 == register {
+                true -> 1u64,
+                false -> 0u64
+            };
+            let third: u64 = match row.read_count >= 3u8 && row.read2 == register {
+                true -> 1u64,
+                false -> 0u64
+            };
+            internal_reads_loop(original, register, cursor + 1u64, reads + first + second + third)
+        }
+    }
+}
+
+machine has_single_definition_loop(
+    rows: @[MixedInstRow],
+    register: u32,
+    cursor: u64,
+    seen: bool
+) -> bool
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor >= rows.length {
+        true -> seen,
+        false -> {
+            let defines: bool = rows[cursor].destination == register;
+            match seen && defines {
+                true -> false,
+                false -> has_single_definition_loop(rows, register, cursor + 1u64, seen || defines)
+            }
+        }
+    }
+}
+
+machine check_output_demands_loop(
+    original: @[MixedInstRow],
+    retained: @[MixedInstRow],
+    demand_regs: @[u32],
+    roots: @[u32],
+    class_count: u64,
+    position: u64,
+    output: u64
+) -> bool
+    requires position <= original.length
+    terminates by original.length - position
+{
+    transition position >= original.length {
+        true -> output == demand_regs.length && output == roots.length,
+        false -> {
+            let row: MixedInstRow = original[position];
+            let internal: u64 = internal_reads_loop(original, row.destination, 0u64, 0u64);
+            let uses: u64 = row.uses as u64;
+            match row.read_count > 3u8 || uses < internal || !has_single_definition_loop(original, row.destination, 0u64, false) {
+                true -> false,
+                false ->
+                    match uses == internal {
+                        true -> check_output_demands_loop(original, retained, demand_regs, roots, class_count, position + 1u64, output),
+                        false ->
+                            match output < demand_regs.length && output < roots.length {
+                                false -> false,
+                                true ->
+                                    match demand_regs[output] != row.destination || (roots[output] as u64) >= class_count || !has_single_definition_loop(
+                                            retained,
+                                            row.destination,
+                                            0u64,
+                                            false
+                                        ) {
+                                        true -> false,
+                                        false -> check_output_demands_loop(original, retained, demand_regs, roots, class_count, position + 1u64, output + 1u64)
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
 public machine verify_packed_isolated(
     original: @[MixedInstRow],
     retained: @[MixedInstRow],
@@ -1300,7 +1393,10 @@ public machine verify_packed_isolated(
     ws: @mutable MixedWorkspace
 ) -> u8 {
     let is_arm: bool = vector_bank == 2u16;
-    let alt_status: u8 = verify_mixed_alternatives(forms, is_arm);
+    let alt_status: u8 = match check_output_demands_loop(original, retained, demand_regs, roots, classes.length, 0u64, 0u64) {
+        true -> verify_mixed_alternatives(forms, is_arm),
+        false -> MIX_STATUS_PACKED_ROOT_MISMATCH
+    };
     match alt_status != MIX_STATUS_OK {
         true -> alt_status,
         false ->
@@ -1345,14 +1441,10 @@ public machine verify_packed_isolated(
                                                     ws.vector_classes[0u64] = found_class;
                                                     ws.vector_class_count = 1u64;
                                                     let child_alias: bool = any_form_references_set_loop(forms, @ws.vector_classes[..], 1u64, 0u64);
-                                                    let zip_len: u64 = match roots.length <= demand_regs.length {
-                                                        true -> roots.length,
-                                                        false -> demand_regs.length
-                                                    };
                                                     let roots_ok: bool = check_zero_roots_loop(
                                                         roots,
                                                         demand_regs,
-                                                        zip_len,
+                                                        roots.length,
                                                         0u64,
                                                         found_class,
                                                         @ws.orig_zeros[..],
