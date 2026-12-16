@@ -29,6 +29,7 @@ use typed_trees::side_table::TypedSideTable;
 
 use crate::{Unserved, refuse};
 
+pub use self::bodies::SideTableCallSite;
 use self::bodies::lower_machine_bodies;
 use self::context::SideTableContext;
 use self::declarations::lower_declarations_and_signatures;
@@ -50,6 +51,16 @@ pub struct SideTableLoweringInput<'a> {
 /// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]).
 pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elaboration> {
+    let (elaboration, _) = lower_from_side_tables_with_calls(input)?;
+    Ok(elaboration)
+}
+
+/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// canonical Terminal Psi ([`Elaboration`]) alongside extracted source call-site metadata
+/// `(machine, path, span)` for downstream Stage 07 dependency reach publication.
+pub fn lower_from_side_tables_with_calls(
+    input: SideTableLoweringInput<'_>,
+) -> Checked<(Elaboration, Vec<SideTableCallSite>)> {
     let entry_fallback = MachineId::new(1).expect("entry machine id");
 
     // Fail closed if any upstream stage recorded a refusal.
@@ -83,7 +94,7 @@ pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elab
         input.prepared,
     );
 
-    let signatures = lower_declarations_and_signatures(&mut context)?;
+    let mut signatures = lower_declarations_and_signatures(&mut context)?;
     if context.machine_plans.is_empty() {
         return Err(refuse(
             entry_fallback,
@@ -104,7 +115,8 @@ pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elab
         context.machine_plans[0].machine_id
     };
 
-    let bodies = lower_machine_bodies(&context, &signatures)?;
+    let mut collected_calls = Vec::new();
+    let bodies = lower_machine_bodies(&mut context, &mut signatures, &mut collected_calls)?;
 
     // Translation cliff: emit canonical Terminal Psi and drop all frontend side-tables.
     let mut elaboration =
@@ -132,12 +144,25 @@ pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elab
             .machine_plans
             .iter()
             .find(|plan| plan.machine_id == machine_id)
-            && let syntax_trees::item::Item::Machine(machine_decl) =
-                context.syntax.items.item(plan.item_handle)
+            && let Some(machine_decl) = context.machine_decl(plan.source)
         {
             let machine_name = machine_decl.name.as_str(context.syntax);
+            let state_name = context
+                .syntax
+                .items
+                .state_handles(machine_decl.states)
+                .get(plan.state_index)
+                .map(|&state_handle| {
+                    context
+                        .syntax
+                        .items
+                        .state(state_handle)
+                        .name
+                        .as_str(context.syntax)
+                })
+                .unwrap_or("entry");
             let machine_identity = identities.intern(machine_name);
-            let state_identity = identities.intern(&format!("{machine_name}::entry"));
+            let state_identity = identities.intern(&format!("{machine_name}::{state_name}"));
             let semantic_identity =
                 identities.intern(&format!("side_table::{machine_name}#{}", machine_id.get()));
             let callable_identity = identities.intern(&format!("machine {machine_name}"));
@@ -180,5 +205,5 @@ pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elab
     elaboration.module.identities = identities.build();
     elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
 
-    Ok(elaboration)
+    Ok((elaboration, collected_calls))
 }

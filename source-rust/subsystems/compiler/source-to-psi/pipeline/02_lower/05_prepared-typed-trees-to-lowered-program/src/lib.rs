@@ -121,7 +121,10 @@ pub use compilation::{
     DemandedRosterLowering, LoweredRosterClosure, LoweringRequest, RosterClosureLowering,
     RosterConcreteWitnessLowering, RosterLowering, lower,
 };
-pub use side_table_lowering::{SideTableLoweringInput, lower_from_side_tables};
+pub use side_table_lowering::{
+    SideTableCallSite, SideTableLoweringInput, lower_from_side_tables,
+    lower_from_side_tables_with_calls,
+};
 
 // Crate-internal orchestration and representation imports.
 pub(crate) use callables::formations::check_bound_callable_shapes;
@@ -189,11 +192,12 @@ pub use elaboration::{
 pub use lowered_source_publication::{
     Compilation, DesignatedOperands, LoweredSourcePublication, RequirementInvocation,
     RequirementReview, RequirementReviewMetadata, RequirementService, SourceCorrespondence,
-    SourceFormCorrespondence,
+    SourceDependencyCallSummary, SourceFormCorrespondence,
 };
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) use lowered_source_publication::{
-    Compilation, DesignatedOperands, SourceCorrespondence, SourceFormCorrespondence,
+    Compilation, DesignatedOperands, SourceCorrespondence, SourceDependencyCallSummary,
+    SourceFormCorrespondence,
 };
 
 #[cfg(any(test, feature = "test-support"))]

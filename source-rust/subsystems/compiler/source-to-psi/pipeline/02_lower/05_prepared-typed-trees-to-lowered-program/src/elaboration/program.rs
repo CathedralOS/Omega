@@ -1079,6 +1079,9 @@ pub(super) fn lower_program_with_parallel<'source>(
         source.constructions.extend(lowered.source_constructions);
         source.folded_calls.extend(lowered.source_folded_calls);
     }
+    if let Some(typed) = typed_source {
+        source.dependency_calls = extract_dependency_call_summaries(typed, &source.calls);
+    }
     if module.execution.packages.sites.len() > 1
         && !module
             .execution
@@ -1319,6 +1322,98 @@ pub(super) fn lower_program_with_parallel<'source>(
         )?;
     }
     Ok(prepared)
+}
+
+fn extract_dependency_call_summaries(
+    typed: &crate::source_state::TypedTrees,
+    calls: &[crate::source_state::SourceCallCorrespondence],
+) -> Vec<crate::SourceDependencyCallSummary> {
+    let mut summaries = Vec::new();
+    for call in calls {
+        let Some((path, span)) = dependency_call_path(typed, call.source) else {
+            continue;
+        };
+        let origin =
+            typed
+                .symbols
+                .dependency_file_use(span.source_id, path)
+                .map(|(alias, package)| {
+                    semantic_vocabulary::dependency_reach::DependencyCallOrigin {
+                        alias: alias.to_owned(),
+                        package,
+                    }
+                });
+        summaries.push(crate::SourceDependencyCallSummary {
+            machine: call.machine,
+            site: call.site,
+            path: path.to_owned(),
+            span,
+            origin,
+        });
+    }
+    summaries
+}
+
+fn dependency_call_path(
+    typed: &crate::source_state::TypedTrees,
+    source: crate::source_state::SourceNode,
+) -> Option<(&str, source_text::SourceSpan)> {
+    use crate::source_state::{
+        SourceNode,
+        expression::ExpressionNode,
+        statement::{StatementNode, TransitionTargetNode},
+    };
+    match source {
+        SourceNode::Expression(expression) => {
+            let ExpressionNode::Call(node) = typed.expression_table.expression(expression) else {
+                return None;
+            };
+            let path = if node.target.as_str().starts_with('|') {
+                node.target.as_str()
+            } else if node.receiver.is_valid()
+                && let Some(receiver) = typed.expression_table.name_path_node(node.receiver)
+                && let Some(first) = typed
+                    .expression_table
+                    .name_path_members(receiver.members)
+                    .first()
+            {
+                first.as_str()
+            } else {
+                node.target.as_str()
+            };
+            Some((path, typed.expression_table.source_span(expression)))
+        }
+        SourceNode::Statement(statement) => match typed.statement_table.statement(statement) {
+            StatementNode::Call(node) => {
+                let path = if node.target.as_str().starts_with('|') {
+                    node.target.as_str()
+                } else if let Some(first) = typed
+                    .statement_table
+                    .name_path_members(node.receiver)
+                    .first()
+                {
+                    first.as_str()
+                } else {
+                    node.target.as_str()
+                };
+                Some((path, node.source_span))
+            }
+            StatementNode::Transition(transition) => {
+                let TransitionTargetNode::Named {
+                    path, source_span, ..
+                } = typed.statement_table.transition_target(transition.target)
+                else {
+                    return None;
+                };
+                let first = typed
+                    .statement_table
+                    .name_path_members(path.members)
+                    .first()?;
+                Some((first.as_str(), *source_span))
+            }
+            _ => None,
+        },
+    }
 }
 
 #[cfg(test)]

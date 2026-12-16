@@ -1,44 +1,68 @@
 //! Stage 05 machine body lowering directly from frozen `SyntaxTrees` and Stage 02–04
 //! additive side-tables into `crate::body::Body` (zero AST cloning).
 
-use arena::IdTable;
+use arena::{Handle, IdTable};
+use language_core::sealed_intrinsics::CollectionPrimitive;
 use prepared_source::side_table::{PreparedConstValue, SpecId};
 use semantic_vocabulary::{
-    CrashCause, IeeeFloatFormat, IeeeFloatValue, IntegerSign, IntegerValue, MachineId, ScalarType,
+    CrashCause, IeeeFloatFormat, IeeeFloatValue, IntegerSign, IntegerType, IntegerValue, MachineId,
+    PlaceId, Proposition, ScalarTerm, ScalarType, ValueId,
 };
 use syntax_trees::expression::{
-    BinaryOperator, ExpressionHandle, ExpressionNode, MatchPattern, UnaryOperator,
+    BinaryOperator, ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern,
+    MatchSubjectCapture, TableDestructurePattern, UnaryOperator,
 };
-use syntax_trees::item::{CrashCause as SyntaxCrashCause, Item};
+use syntax_trees::item::CrashCause as SyntaxCrashCause;
 use syntax_trees::statement::{
     StatementHandle, StatementNode, TransitionExit, TransitionGuardNode, TransitionTargetNode,
 };
 use terminal_check_tables::{Checked, Construct};
+use typed_trees::side_table::TypeId;
 
-use super::context::{LoweredMachinePlan, SideTableContext};
+use super::context::{LoweredMachinePlan, MachineSource, SideTableContext};
 use super::declarations::substitute_generic_param_type;
 use crate::body::{
-    ArmGuard, Body, CallTarget, CaseSelector, Expression, ExpressionKind, Policy, Signature,
-    Statement, Strict, Target, ValueType,
+    ArmGuard, Body, CallTarget, CaseSelector, CollectionContract, Expression, ExpressionKind,
+    MatchOperand, Policy, RankRange, Ranking, Selector, Signature, Statement, StorageShape, Strict,
+    Target, ValueType,
 };
 use crate::{SourceOrigin, Unserved, refuse};
 
-/// Lowers every planned machine/specialization body into `IdTable<MachineId, Body>`.
+/// Source call-site `(machine, path, span)` captured during side-table body lowering.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableCallSite {
+    pub machine: MachineId,
+    pub path: String,
+    pub span: source_text::SourceSpan,
+}
+
+/// Lowers every planned machine/state/specialization body into `IdTable<MachineId, Body>`,
+/// populating ranking clauses on `signatures` and recording emitted call metadata.
 pub(crate) fn lower_machine_bodies(
-    context: &SideTableContext<'_>,
-    signatures: &IdTable<MachineId, Signature>,
+    context: &mut SideTableContext<'_>,
+    signatures: &mut IdTable<MachineId, Signature>,
+    collected_calls: &mut Vec<SideTableCallSite>,
 ) -> Checked<IdTable<MachineId, Body>> {
     let mut bodies: IdTable<MachineId, Body> = IdTable::default();
+    let plans = context.machine_plans.clone();
 
-    for plan in &context.machine_plans {
-        let signature = signatures.get(plan.machine_id).ok_or_else(|| {
-            refuse(
-                plan.machine_id,
-                Construct::Machine,
-                Unserved::Machine("missing lowered signature for planned machine"),
-            )
-        })?;
-        let body = lower_single_machine(context, *plan, signature)?;
+    for plan in plans {
+        let signature = signatures
+            .get(plan.machine_id)
+            .ok_or_else(|| {
+                refuse(
+                    plan.machine_id,
+                    Construct::Machine,
+                    Unserved::Machine("missing lowered signature for planned machine"),
+                )
+            })?
+            .clone();
+        let (body, ranking) = lower_single_machine(context, plan, &signature, collected_calls)?;
+        if let (Some(ranking_clause), Some(sig_mut)) =
+            (ranking, signatures.get_mut(plan.machine_id))
+        {
+            sig_mut.ranking = Some(ranking_clause);
+        }
         let pushed_id = bodies.push(body);
         debug_assert_eq!(pushed_id, plan.machine_id);
     }
@@ -97,41 +121,48 @@ impl SlotScope {
     }
 }
 
-struct BodyLowerer<'a> {
-    context: &'a SideTableContext<'a>,
+struct BodyLowerer<'a, 'ctx> {
+    context: &'a mut SideTableContext<'ctx>,
+    source: MachineSource,
     machine_id: MachineId,
     active_spec: Option<SpecId>,
-    spec_type_args: &'a [u32],
+    spec_type_args: Vec<u32>,
     scope: SlotScope,
     has_result: bool,
+    saved_subjects: Vec<(Handle<MatchSubjectCapture>, Expression)>,
+    collected_calls: &'a mut Vec<SideTableCallSite>,
 }
 
 fn lower_single_machine(
-    context: &SideTableContext<'_>,
+    context: &mut SideTableContext<'_>,
     plan: LoweredMachinePlan,
     signature: &Signature,
-) -> Checked<Body> {
-    let Item::Machine(machine_decl) = context.syntax.items.item(plan.item_handle) else {
-        return Err(refuse(
+    collected_calls: &mut Vec<SideTableCallSite>,
+) -> Checked<(Body, Option<Ranking>)> {
+    let machine_decl = context.machine_decl(plan.source).ok_or_else(|| {
+        refuse(
             plan.machine_id,
             Construct::Machine,
-            Unserved::Machine("planned item handle is not a Machine"),
-        ));
-    };
+            Unserved::Machine("planned machine source is not a Machine"),
+        )
+    })?;
 
     let states = context.syntax.items.state_handles(machine_decl.states);
-    let Some(&first_state_handle) = states.first() else {
-        return Ok(Body {
-            assembly_target_requirement: Default::default(),
-            slots: signature.parameters.clone(),
-            statements: Vec::new(),
-        });
+    let Some(&state_handle) = states.get(plan.state_index) else {
+        return Ok((
+            Body {
+                assembly_target_requirement: Default::default(),
+                slots: signature.parameters.clone(),
+                statements: Vec::new(),
+            },
+            None,
+        ));
     };
-    let state = context.syntax.items.state(first_state_handle);
-    let spec_type_args = plan
+    let state = context.syntax.items.state(state_handle);
+    let spec_type_args: Vec<u32> = plan
         .spec_id
-        .map(|spec_id| context.prepared.specialization_type_args(spec_id))
-        .unwrap_or(&[]);
+        .map(|spec_id| context.prepared.specialization_type_args(spec_id).to_vec())
+        .unwrap_or_default();
 
     let mut scope = SlotScope::new(&signature.parameters);
     let param_handles = context.syntax.items.state_parameters(state.parameters);
@@ -141,30 +172,76 @@ fn lower_single_machine(
         scope.bind_formal(position, None, param_name);
     }
 
+    let ranking_subject_handles: Vec<ExpressionHandle> = context
+        .syntax
+        .expressions
+        .expression_handles(machine_decl.ranking_subjects)
+        .to_vec();
+    let ranking_range_handle = machine_decl.ranking_range;
+    let statement_handles: Vec<StatementHandle> =
+        context.syntax.items.statements(state.statements).to_vec();
+    let assembly_target_requirement = state.assembly_target_requirement;
+
     let mut lowerer = BodyLowerer {
         context,
+        source: plan.source,
         machine_id: plan.machine_id,
         active_spec: plan.spec_id,
         spec_type_args,
         scope,
         has_result: signature.result.is_some(),
+        saved_subjects: Vec::new(),
+        collected_calls,
     };
 
-    let statement_handles = context.syntax.items.statements(state.statements);
+    let ranking = if !ranking_subject_handles.is_empty() {
+        let mut measures = Vec::with_capacity(ranking_subject_handles.len());
+        for measure_handle in ranking_subject_handles {
+            measures.push(lowerer.lower_expression(measure_handle)?);
+        }
+        let range = if ranking_range_handle.is_valid()
+            && let ExpressionNode::Range(range_node) = *lowerer
+                .context
+                .syntax
+                .expressions
+                .expression(ranking_range_handle)
+        {
+            let lower = lowerer.lower_expression(range_node.start)?;
+            let upper = lowerer.lower_expression(range_node.end)?;
+            Some(Box::new(RankRange {
+                lower,
+                upper,
+                upper_inclusive: range_node.end_inclusive,
+            }))
+        } else {
+            None
+        };
+        Some(Ranking {
+            measures,
+            fixed_bounds: Vec::new(),
+            range,
+        })
+    } else {
+        None
+    };
+
     let mut lowered_statements = Vec::with_capacity(statement_handles.len());
-    for (index, &statement_handle) in statement_handles.iter().enumerate() {
+    for (index, statement_handle) in statement_handles.iter().copied().enumerate() {
         let is_tail = index + 1 == statement_handles.len();
         lowerer.lower_statement(statement_handle, is_tail, &mut lowered_statements)?;
     }
 
-    Ok(Body {
-        assembly_target_requirement: state.assembly_target_requirement,
-        slots: lowerer.scope.slots,
-        statements: lowered_statements,
-    })
+    Ok((
+        Body {
+            assembly_target_requirement,
+            slots: lowerer.scope.slots,
+            statements: lowered_statements,
+        },
+        ranking,
+    ))
 }
 
-impl<'a> BodyLowerer<'a> {
+impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     fn origin_for_expression(&self, handle: ExpressionHandle) -> SourceOrigin {
         if handle.is_valid() {
             let span = self.context.syntax.expressions.source_span(handle);
@@ -174,7 +251,7 @@ impl<'a> BodyLowerer<'a> {
         }
     }
 
-    fn expression_value_type(&self, handle: ExpressionHandle) -> Checked<Option<ValueType>> {
+    fn expression_value_type(&mut self, handle: ExpressionHandle) -> Checked<Option<ValueType>> {
         let Some(raw_type_id) = self
             .context
             .effective_expression_type(self.active_spec, handle)
@@ -182,8 +259,9 @@ impl<'a> BodyLowerer<'a> {
             return Ok(None);
         };
         let concrete_type_id =
-            substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args);
-        self.context.lower_type(self.machine_id, concrete_type_id)
+            substitute_generic_param_type(self.context, raw_type_id, &self.spec_type_args);
+        self.context
+            .lower_type(self.machine_id, concrete_type_id, &self.spec_type_args)
     }
 
     fn lower_statement(
@@ -192,7 +270,12 @@ impl<'a> BodyLowerer<'a> {
         is_tail: bool,
         out: &mut Vec<Statement>,
     ) -> Checked<()> {
-        let node = self.context.syntax.statements.statement(statement_handle);
+        let node = self
+            .context
+            .syntax
+            .statements
+            .statement(statement_handle)
+            .clone();
         match node {
             StatementNode::LocalData(local) => {
                 let raw_type_id = self
@@ -214,10 +297,11 @@ impl<'a> BodyLowerer<'a> {
                         )
                     })?;
                 let concrete_type_id =
-                    substitute_generic_param_type(self.context, raw_type_id, self.spec_type_args);
+                    substitute_generic_param_type(self.context, raw_type_id, &self.spec_type_args);
+                let is_ref = self.context.is_reference_type(concrete_type_id);
                 let value_type = self
                     .context
-                    .lower_type(self.machine_id, concrete_type_id)?
+                    .lower_type(self.machine_id, concrete_type_id, &self.spec_type_args)?
                     .ok_or_else(|| {
                         refuse(
                             self.machine_id,
@@ -240,6 +324,8 @@ impl<'a> BodyLowerer<'a> {
                             slot,
                             term: init_expr,
                         });
+                    } else if is_ref && let ExpressionKind::Slot(original) = init_expr.kind {
+                        out.push(Statement::CaptureReference { slot, original });
                     } else {
                         out.push(Statement::Bind {
                             slot,
@@ -291,8 +377,16 @@ impl<'a> BodyLowerer<'a> {
                 }
                 Ok(())
             }
+            StatementNode::ProofOutputBindingStatement(proof_stmt) => {
+                let expression = self.lower_expression(proof_stmt.call)?;
+                out.push(Statement::Evaluate {
+                    expression,
+                    discards_result: false,
+                });
+                Ok(())
+            }
             StatementNode::Expression(expr_handle) => {
-                let expression = self.lower_expression(*expr_handle)?;
+                let expression = self.lower_expression(expr_handle)?;
                 if is_tail {
                     let source = expression.source;
                     let target = if expression.result.is_some() {
@@ -341,12 +435,18 @@ impl<'a> BodyLowerer<'a> {
                 Ok(())
             }
             StatementNode::Dispatch(dispatch_handle) => {
-                let dispatch = self.context.syntax.statements.dispatch(*dispatch_handle);
-                let subjects = self
+                let dispatch = self
                     .context
                     .syntax
                     .statements
-                    .expression_handles(dispatch.subjects);
+                    .dispatch(dispatch_handle)
+                    .clone();
+                let subjects: Vec<ExpressionHandle> = self
+                    .context
+                    .syntax
+                    .statements
+                    .expression_handles(dispatch.subjects)
+                    .to_vec();
                 if subjects.is_empty() {
                     // Guard-only transition { cond -> target, _ -> fallback }
                     for arm in &dispatch.arms {
@@ -371,24 +471,42 @@ impl<'a> BodyLowerer<'a> {
                         let mut arms = Vec::new();
                         let mut default_arm = None;
                         for arm in &dispatch.arms {
-                            let target = self.lower_transition_target(arm.target)?;
                             let arm_origin = SourceOrigin::of(arm.source_span);
                             match arm.patterns.first().map(|pat| pat.pattern) {
                                 None | Some(MatchPattern::Wildcard) => {
+                                    let target = self.lower_transition_target(arm.target)?;
                                     default_arm = Some((target, arm_origin));
                                 }
                                 Some(MatchPattern::Destructure(destructure)) => {
                                     let case_index =
                                         self.resolve_case_index(record_id, destructure.head)?;
-                                    let guard_expr = if destructure.guard.is_valid() {
-                                        Some(Box::new(self.lower_expression(destructure.guard)?))
-                                    } else {
-                                        None
-                                    };
+                                    let saved_name_len = self.scope.name_slots.len();
+                                    let saved_sym_len = self.scope.symbol_slots.len();
+                                    let (field_bindings, field_cond) = self
+                                        .lower_destructure_fields(
+                                            record_id,
+                                            case_index,
+                                            &subject_expr,
+                                            destructure,
+                                            arm_origin,
+                                        )?;
+                                    let guard_expr = self.combine_optional_guards(
+                                        field_cond,
+                                        destructure.guard,
+                                        arm_origin,
+                                    )?;
+                                    let raw_target = self.lower_transition_target(arm.target)?;
+                                    self.scope.name_slots.truncate(saved_name_len);
+                                    self.scope.symbol_slots.truncate(saved_sym_len);
+                                    let target = wrap_target_with_bindings(
+                                        field_bindings,
+                                        raw_target,
+                                        arm_origin,
+                                    );
                                     arms.push((
                                         CaseSelector {
                                             case: case_index,
-                                            condition: guard_expr,
+                                            condition: guard_expr.map(Box::new),
                                         },
                                         target,
                                         arm_origin,
@@ -397,6 +515,7 @@ impl<'a> BodyLowerer<'a> {
                                 Some(MatchPattern::Value(pattern_expr)) => {
                                     let case_index =
                                         self.resolve_case_index(record_id, pattern_expr)?;
+                                    let target = self.lower_transition_target(arm.target)?;
                                     arms.push((CaseSelector::tag(case_index), target, arm_origin));
                                 }
                             }
@@ -474,19 +593,75 @@ impl<'a> BodyLowerer<'a> {
         if !target_handle.is_valid() {
             return Ok(Target::Unit);
         }
-        match self
+        let target_node = self
             .context
             .syntax
             .statements
             .transition_target(target_handle)
-        {
+            .clone();
+        match target_node {
             TransitionTargetNode::Terminal => Ok(Target::Unit),
-            TransitionTargetNode::Value(expr_handle) | TransitionTargetNode::Named(expr_handle) => {
+            TransitionTargetNode::Value(expr_handle) => {
                 if !expr_handle.is_valid() {
                     return Ok(Target::Unit);
                 }
-                let expr = self.lower_expression(*expr_handle)?;
+                let expr = self.lower_expression(expr_handle)?;
                 if expr.result.is_some() {
+                    Ok(Target::Value(expr))
+                } else {
+                    Ok(Target::Unit)
+                }
+            }
+            TransitionTargetNode::Named(expr_handle) => {
+                if !expr_handle.is_valid() {
+                    return Ok(Target::Unit);
+                }
+                // If the target is a bare state name (zero-arg transition to another state
+                // in this machine), emit a call to that state's MachineId so Stage 05's
+                // component analysis folds state cycles into canonical loops.
+                if let ExpressionNode::Name { members, .. } =
+                    *self.context.syntax.expressions.expression(expr_handle)
+                {
+                    let state_name = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(members)
+                        .last()
+                        .map(|ident| ident.as_str(self.context.syntax).to_owned());
+                    if let Some(name) = state_name
+                        && let Some(state_machine_id) =
+                            self.context
+                                .state_machine_for(self.source, self.active_spec, &name)
+                    {
+                        let result_type = self.expression_value_type(expr_handle)?;
+                        let source = self.origin_for_expression(expr_handle);
+                        let span = self.context.syntax.expressions.source_span(expr_handle);
+                        self.collected_calls.push(SideTableCallSite {
+                            machine: self.machine_id,
+                            path: name,
+                            span,
+                        });
+                        let call_expr = Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Call {
+                                callee: CallTarget::Machine(state_machine_id),
+                                required_contract: None,
+                                static_reach_binding: None,
+                                static_reach_arguments: Vec::new(),
+                                forwarded_binders: Vec::new(),
+                                proof_arguments: Vec::new(),
+                                arguments: Vec::new(),
+                                designated: None,
+                            },
+                            result: result_type,
+                            source,
+                        };
+                        return Ok(Target::Value(call_expr));
+                    }
+                }
+                let expr = self.lower_expression(expr_handle)?;
+                if expr.result.is_some() || matches!(expr.kind, ExpressionKind::Call { .. }) {
                     Ok(Target::Value(expr))
                 } else {
                     Ok(Target::Unit)
@@ -508,22 +683,20 @@ impl<'a> BodyLowerer<'a> {
             return Ok(folded);
         }
 
-        let node = self.context.syntax.expressions.expression(handle);
+        let node = self.context.syntax.expressions.expression(handle).clone();
         match node {
             ExpressionNode::Boolean(value) => Ok(Expression {
                 call_context: None,
-                kind: ExpressionKind::Boolean(*value),
+                kind: ExpressionKind::Boolean(value),
                 result: Some(result_type.unwrap_or_else(|| ValueType::plain(ScalarType::Boolean))),
                 source,
             }),
             ExpressionNode::Integer(literal) => {
                 let effective_type = result_type.unwrap_or_else(|| {
-                    let default_u64 =
-                        semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 64)
-                            .expect("u64");
+                    let default_u64 = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
                     ValueType::plain(ScalarType::Integer(default_u64))
                 });
-                let integer_value = integer_value_from_literal(literal, effective_type)
+                let integer_value = integer_value_from_literal(&literal, effective_type)
                     .ok_or_else(|| {
                         refuse(
                             self.machine_id,
@@ -566,26 +739,76 @@ impl<'a> BodyLowerer<'a> {
                     source,
                 })
             }
-            ExpressionNode::String(bytes) => Ok(Expression {
-                call_context: None,
-                kind: ExpressionKind::ByteLiteral(bytes.to_vec()),
-                result: result_type,
-                source,
-            }),
-            ExpressionNode::ZeroValue(_) => Ok(Expression {
-                call_context: None,
-                kind: ExpressionKind::Zero,
-                result: result_type,
-                source,
-            }),
+            ExpressionNode::UndeterminedNaN(float_format) => {
+                let (format, ieee) = match float_format {
+                    numeric_literals::FloatFormat::F32 => (
+                        IeeeFloatFormat::Binary32,
+                        IeeeFloatValue::Binary32(f32::NAN.to_bits()),
+                    ),
+                    numeric_literals::FloatFormat::F64 => (
+                        IeeeFloatFormat::Binary64,
+                        IeeeFloatValue::Binary64(f64::NAN.to_bits()),
+                    ),
+                };
+                Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Float(ieee),
+                    result: Some(ValueType::plain(ScalarType::IeeeFloat(format))),
+                    source,
+                })
+            }
+            ExpressionNode::String(bytes) => {
+                let effective_result = match result_type {
+                    Some(ty) => Some(ty),
+                    None => self.context.lower_type(
+                        self.machine_id,
+                        TypeId::STR,
+                        &self.spec_type_args,
+                    )?,
+                };
+                Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::ByteLiteral(bytes.to_vec()),
+                    result: effective_result,
+                    source,
+                })
+            }
+            ExpressionNode::ZeroValue(type_ref) => {
+                let effective_result = match result_type {
+                    Some(ty) => Some(ty),
+                    None => {
+                        if let Some(ty) = self.context.type_reference_type(type_ref) {
+                            let concrete = substitute_generic_param_type(
+                                self.context,
+                                ty,
+                                &self.spec_type_args,
+                            );
+                            self.context.lower_type(
+                                self.machine_id,
+                                concrete,
+                                &self.spec_type_args,
+                            )?
+                        } else {
+                            None
+                        }
+                    }
+                };
+                Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Zero,
+                    result: effective_result,
+                    source,
+                })
+            }
             ExpressionNode::ArrayLiteral(elements_span) => {
-                let mut elements = Vec::new();
-                for &element_handle in self
+                let element_handles: Vec<ExpressionHandle> = self
                     .context
                     .syntax
                     .expressions
-                    .expression_handles(*elements_span)
-                {
+                    .expression_handles(elements_span)
+                    .to_vec();
+                let mut elements = Vec::with_capacity(element_handles.len());
+                for element_handle in element_handles {
                     elements.push(self.lower_expression(element_handle)?);
                 }
                 Ok(Expression {
@@ -594,6 +817,142 @@ impl<'a> BodyLowerer<'a> {
                     result: result_type,
                     source,
                 })
+            }
+            ExpressionNode::Indexed(indexed) => {
+                let base = self.lower_expression(indexed.collection)?;
+                let Some(ValueType::Record(base_record_id, _, _)) = base.result else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("indexing on non-collection base"),
+                    ));
+                };
+                let base_shape = self
+                    .context
+                    .records
+                    .get(base_record_id)
+                    .map(|record| record.shape.clone())
+                    .ok_or_else(|| {
+                        refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Expression("missing record shape for indexed collection"),
+                        )
+                    })?;
+
+                // Range indexing: `collection[start..end]` -> CollectionSubslice.
+                if let ExpressionNode::Range(range) =
+                    *self.context.syntax.expressions.expression(indexed.index)
+                {
+                    let start = if range.start.is_valid() {
+                        Some(Box::new(self.lower_expression(range.start)?))
+                    } else {
+                        None
+                    };
+                    let end = if range.end.is_valid() {
+                        Some(Box::new(self.lower_expression(range.end)?))
+                    } else {
+                        None
+                    };
+                    let contract = Box::new(default_range_contract());
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::CollectionSubslice {
+                            base: Box::new(base),
+                            start,
+                            end,
+                            contract,
+                        },
+                        result: result_type.or(Some(ValueType::record(base_record_id))),
+                        source,
+                    });
+                }
+
+                let index = self.lower_expression(indexed.index)?;
+                match base_shape {
+                    StorageShape::ByteSequence(_) => {
+                        let u8_scalar = ScalarType::Integer(
+                            IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
+                        );
+                        let element = self.context.intern_scalar_element_record(
+                            u8_scalar,
+                            crate::body::Qualification::NONE,
+                        );
+                        let contract = Box::new(default_index_contract(CollectionPrimitive::Read));
+                        Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::ByteElement {
+                                base: Box::new(base),
+                                index: Box::new(index),
+                                element,
+                                contract,
+                            },
+                            result: result_type.or(Some(ValueType::plain(u8_scalar))),
+                            source,
+                        })
+                    }
+                    StorageShape::FixedArray {
+                        element,
+                        qualification,
+                        ..
+                    } => {
+                        let elem_result = result_type.or_else(|| {
+                            element_value_type_for_record(self.context, element, qualification)
+                        });
+                        let contract =
+                            Box::new(default_index_contract(CollectionPrimitive::ReadArray));
+                        Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Index {
+                                base: Box::new(base),
+                                index: Box::new(index),
+                                contract,
+                            },
+                            result: elem_result,
+                            source,
+                        })
+                    }
+                    StorageShape::ElementView {
+                        element,
+                        qualification,
+                        ..
+                    } => {
+                        let elem_result = result_type.or_else(|| {
+                            element_value_type_for_record(self.context, element, qualification)
+                        });
+                        let contract = Box::new(default_index_contract(CollectionPrimitive::Read));
+                        Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Index {
+                                base: Box::new(base),
+                                index: Box::new(index),
+                                contract,
+                            },
+                            result: elem_result,
+                            source,
+                        })
+                    }
+                    _ => Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("indexing on unsupported storage shape"),
+                    )),
+                }
+            }
+            ExpressionNode::SavedSubject(saved) => self
+                .saved_subjects
+                .iter()
+                .rev()
+                .find_map(|(capture, expr)| (*capture == saved.capture).then(|| expr.clone()))
+                .ok_or_else(|| {
+                    refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("unresolved SavedSubject capture"),
+                    )
+                }),
+            ExpressionNode::Match(match_expr) => {
+                self.lower_match_expression(match_expr, result_type, source)
             }
             ExpressionNode::Name { members, .. } => {
                 let symbol = self
@@ -624,7 +983,7 @@ impl<'a> BodyLowerer<'a> {
                     .context
                     .syntax
                     .expressions
-                    .identifier_path_members(*members);
+                    .identifier_path_members(members);
                 if path.len() == 1 {
                     let ident_name = path[0].as_str(self.context.syntax);
                     if let Some(slot) = self.scope.lookup_name(ident_name) {
@@ -725,37 +1084,55 @@ impl<'a> BodyLowerer<'a> {
             }
             ExpressionNode::Cast(cast) => {
                 let operand = self.lower_expression(cast.value)?;
-                let target_type = result_type.or_else(|| {
-                    self.context
-                        .type_reference_type(cast.target_type)
-                        .and_then(|ty| {
+                let target_type = match result_type {
+                    Some(ty) => Some(ty),
+                    None => {
+                        if let Some(ty) = self.context.type_reference_type(cast.target_type) {
                             let concrete = substitute_generic_param_type(
                                 self.context,
                                 ty,
-                                self.spec_type_args,
+                                &self.spec_type_args,
                             );
-                            self.context
-                                .lower_type(self.machine_id, concrete)
-                                .ok()
-                                .flatten()
-                        })
-                });
-                let kind = if cast.domain != numerics::arithmetic::ArithmeticDomain::Exact {
-                    ExpressionKind::Requalify(Box::new(operand))
+                            self.context.lower_type(
+                                self.machine_id,
+                                concrete,
+                                &self.spec_type_args,
+                            )?
+                        } else {
+                            None
+                        }
+                    }
+                };
+                let (kind, effective_result) = if let Some(policy) = Policy::of_domain(cast.domain)
+                {
+                    let qualified_result = target_type
+                        .or(operand.result)
+                        .and_then(|ty| ty.qualified(crate::body::Qualification::of_policy(policy)));
+                    (
+                        ExpressionKind::Requalify(Box::new(operand)),
+                        qualified_result,
+                    )
                 } else {
-                    ExpressionKind::Cast(Box::new(operand))
+                    (ExpressionKind::Cast(Box::new(operand)), target_type)
                 };
                 Ok(Expression {
                     call_context: None,
                     kind,
-                    result: target_type,
+                    result: effective_result,
                     source,
                 })
             }
             ExpressionNode::Call(call) => {
+                let target_name = call.target.as_str(self.context.syntax).to_owned();
                 let target_machine = self
                     .context
-                    .resolve_call_machine(self.active_spec, handle, call.callee)
+                    .resolve_call_machine(
+                        self.source,
+                        self.active_spec,
+                        handle,
+                        call.callee,
+                        &target_name,
+                    )
                     .ok_or_else(|| {
                         refuse(
                             self.machine_id,
@@ -763,16 +1140,25 @@ impl<'a> BodyLowerer<'a> {
                             Unserved::Call("unresolved call target in PreparedSideTable"),
                         )
                     })?;
+                let call_path = extract_call_path(self.context, call.receiver, &target_name);
+                let call_span = self.context.syntax.expressions.source_span(handle);
+                self.collected_calls.push(SideTableCallSite {
+                    machine: self.machine_id,
+                    path: call_path,
+                    span: call_span,
+                });
+
                 let mut arguments = Vec::new();
                 if call.receiver.is_valid() {
                     arguments.push(self.lower_expression(call.receiver)?);
                 }
-                for &arg_handle in self
+                let arg_handles: Vec<ExpressionHandle> = self
                     .context
                     .syntax
                     .expressions
                     .expression_handles(call.arguments)
-                {
+                    .to_vec();
+                for arg_handle in arg_handles {
                     arguments.push(self.lower_expression(arg_handle)?);
                 }
                 Ok(Expression {
@@ -814,7 +1200,8 @@ impl<'a> BodyLowerer<'a> {
                     .context
                     .syntax
                     .expressions
-                    .struct_fields(literal.fields);
+                    .struct_fields(literal.fields)
+                    .to_vec();
 
                 if !metadata.case_names.is_empty() {
                     // Sum case construction: `Choice::B { v: 10 }`
@@ -888,6 +1275,39 @@ impl<'a> BodyLowerer<'a> {
                         Unserved::Expression("member access on non-record receiver"),
                     ));
                 };
+                let member_name = member.member.as_str(self.context.syntax).to_owned();
+                if let Some(record_row) = self.context.records.get(record_id)
+                    && matches!(
+                        record_row.shape,
+                        StorageShape::FixedArray { .. }
+                            | StorageShape::ElementView { .. }
+                            | StorageShape::ByteSequence(_)
+                    )
+                    && let Some(measure) =
+                        crate::source_state::expression::CollectionMeasure::from_authored_spelling(
+                            if member_name == "len" {
+                                "length"
+                            } else {
+                                member_name.as_str()
+                            },
+                        )
+                {
+                    let len_type = result_type.unwrap_or_else(|| {
+                        ValueType::plain(ScalarType::Integer(
+                            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+                        ))
+                    });
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::CollectionMeasure {
+                            base: Box::new(base),
+                            measure,
+                        },
+                        result: Some(len_type),
+                        source,
+                    });
+                }
+
                 let metadata = self.context.record_metadata_for(record_id).ok_or_else(|| {
                     refuse(
                         self.machine_id,
@@ -898,11 +1318,10 @@ impl<'a> BodyLowerer<'a> {
                 let field_index = if let Some(position) = member.position {
                     position as usize
                 } else {
-                    let member_name = member.member.as_str(self.context.syntax);
                     metadata
                         .field_names
                         .iter()
-                        .position(|name| name == member_name)
+                        .position(|name| name == &member_name)
                         .ok_or_else(|| {
                             refuse(
                                 self.machine_id,
@@ -930,26 +1349,35 @@ impl<'a> BodyLowerer<'a> {
             }
             ExpressionNode::Borrow(borrow) => {
                 let place = self.lower_expression(borrow.target)?;
+                let place_result = place.result;
+                let home = if matches!(place.kind, ExpressionKind::Slot(_))
+                    && let Some(ValueType::Scalar(scalar, _)) = place_result
+                {
+                    Some(format!("{scalar:?}"))
+                } else {
+                    None
+                };
                 Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Borrow {
                         access: borrow.access,
                         place: Box::new(place),
-                        home: None,
+                        home,
                         window: None,
                     },
-                    result: result_type,
+                    result: result_type.or(place_result),
                     source,
                 })
             }
             ExpressionNode::Block(block) => {
-                let mut block_statements = Vec::new();
-                for &stmt_handle in self
+                let block_stmt_handles: Vec<StatementHandle> = self
                     .context
                     .syntax
                     .statements
                     .block_statements(block.statements)
-                {
+                    .to_vec();
+                let mut block_statements = Vec::with_capacity(block_stmt_handles.len());
+                for stmt_handle in block_stmt_handles {
                     self.lower_statement(stmt_handle, false, &mut block_statements)?;
                 }
                 let value = if block.tail.is_valid() {
@@ -958,7 +1386,7 @@ impl<'a> BodyLowerer<'a> {
                     None
                 };
                 let effective_result =
-                    result_type.or_else(|| value.as_deref().and_then(|v| v.result));
+                    result_type.or_else(|| value.as_deref().and_then(|val| val.result));
                 Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Block {
@@ -971,49 +1399,49 @@ impl<'a> BodyLowerer<'a> {
             }
             ExpressionNode::Membership(membership) => {
                 let subject = self.lower_expression(membership.value)?;
-                let Some(ValueType::Record(record_id, _, _)) = subject.result else {
-                    return Err(refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("membership check on non-sum subject"),
-                    ));
-                };
-                let path = self
+                let last_name = self
                     .context
                     .syntax
                     .expressions
-                    .identifier_path_members(membership.domain);
-                let last_name = path
+                    .identifier_path_members(membership.domain)
                     .last()
-                    .map(|ident| ident.as_str(self.context.syntax))
-                    .unwrap_or("");
-                let metadata = self.context.record_metadata_for(record_id).ok_or_else(|| {
-                    refuse(
-                        self.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("missing sum metadata for membership check"),
-                    )
-                })?;
-                let case_index = metadata
-                    .case_names
-                    .iter()
-                    .position(|name| name == last_name)
-                    .ok_or_else(|| {
-                        refuse(
-                            self.machine_id,
-                            Construct::Machine,
-                            Unserved::Expression("unknown sum case in membership expression"),
-                        )
-                    })?;
-                Ok(Expression {
-                    call_context: None,
-                    kind: ExpressionKind::IsCase {
-                        subject: Box::new(subject),
-                        case: case_index,
-                    },
-                    result: Some(ValueType::plain(ScalarType::Boolean)),
-                    source,
-                })
+                    .map(|ident| ident.as_str(self.context.syntax).to_owned())
+                    .unwrap_or_default();
+
+                // 1. Sum case membership: `value in Choice::A`
+                if let Some(ValueType::Record(record_id, _, _)) = subject.result
+                    && let Some(metadata) = self.context.record_metadata_for(record_id)
+                    && let Some(case_index) = metadata
+                        .case_names
+                        .iter()
+                        .position(|name| name == &last_name)
+                {
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::IsCase {
+                            subject: Box::new(subject),
+                            case: case_index,
+                        },
+                        result: Some(ValueType::plain(ScalarType::Boolean)),
+                        source,
+                    });
+                }
+
+                // 2. Declared domain or arithmetic policy membership check.
+                if self.context.is_declared_domain_name(&last_name) {
+                    return Ok(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Boolean(true),
+                        result: Some(ValueType::plain(ScalarType::Boolean)),
+                        source,
+                    });
+                }
+
+                Err(refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("unknown sum case or domain in membership expression"),
+                ))
             }
             _ => Err(refuse(
                 self.machine_id,
@@ -1021,6 +1449,367 @@ impl<'a> BodyLowerer<'a> {
                 Unserved::Expression("expression variant not yet lowered on side-table path"),
             )),
         }
+    }
+
+    fn lower_match_expression(
+        &mut self,
+        match_expr: syntax_trees::expression::TableMatchExpression,
+        result_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let capture_handles: Vec<Handle<MatchSubjectCapture>> = self
+            .context
+            .syntax
+            .expressions
+            .match_captures(match_expr)
+            .to_vec();
+        let arm_rows = self
+            .context
+            .syntax
+            .expressions
+            .match_arms(match_expr.arms)
+            .to_vec();
+
+        let saved_subjects_checkpoint = self.saved_subjects.len();
+        let mut lowered_subjects = Vec::with_capacity(capture_handles.len());
+        for capture_handle in &capture_handles {
+            let subject_handle = self
+                .context
+                .syntax
+                .expressions
+                .match_subject(*capture_handle)
+                .subject;
+            let lowered_value = self.lower_expression(subject_handle)?;
+            self.saved_subjects
+                .push((*capture_handle, lowered_value.clone()));
+            let completed_capture = arena::Handle::from_parts(
+                capture_handle.arena_index(),
+                capture_handle.generation(),
+            );
+            lowered_subjects.push(MatchOperand {
+                capture: completed_capture,
+                value: lowered_value,
+            });
+        }
+
+        let mut arms = Vec::new();
+        let mut default = None;
+        let mut inferred_result = result_type;
+
+        if lowered_subjects.is_empty() {
+            // Subjectless match: `{ cond1 -> v1, cond2 -> v2, _ -> fallback }`
+            for arm in &arm_rows {
+                let arm_value = self.lower_expression(arm.value)?;
+                if inferred_result.is_none() {
+                    inferred_result = arm_value.result;
+                }
+                if arm.guard.is_valid() {
+                    let guard_expr = self.lower_expression(arm.guard)?;
+                    arms.push((Selector::Guard(guard_expr), arm_value));
+                } else {
+                    default = Some(Box::new(arm_value));
+                }
+            }
+        } else if lowered_subjects.len() == 1 {
+            let subject_expr = lowered_subjects[0].value.clone();
+            let sum_record_id = match subject_expr.result {
+                Some(ValueType::Record(record_id, _, _))
+                    if self
+                        .context
+                        .record_metadata_for(record_id)
+                        .is_some_and(|meta| !meta.case_names.is_empty()) =>
+                {
+                    Some(record_id)
+                }
+                _ => None,
+            };
+
+            for arm in &arm_rows {
+                let arm_origin = SourceOrigin::of(arm.source_span);
+                let first_pattern = self
+                    .context
+                    .syntax
+                    .expressions
+                    .match_patterns(arm.patterns)
+                    .first()
+                    .copied();
+                match first_pattern {
+                    None | Some(MatchPattern::Wildcard) => {
+                        let arm_value = self.lower_expression(arm.value)?;
+                        if inferred_result.is_none() {
+                            inferred_result = arm_value.result;
+                        }
+                        if arm.guard.is_valid() {
+                            let guard_expr = self.lower_expression(arm.guard)?;
+                            arms.push((Selector::Guard(guard_expr), arm_value));
+                        } else {
+                            default = Some(Box::new(arm_value));
+                        }
+                    }
+                    Some(MatchPattern::Value(pattern_expr)) => {
+                        let arm_value = self.lower_expression(arm.value)?;
+                        if inferred_result.is_none() {
+                            inferred_result = arm_value.result;
+                        }
+                        if let Some(record_id) = sum_record_id {
+                            let case_index = self.resolve_case_index(record_id, pattern_expr)?;
+                            let condition = if arm.guard.is_valid() {
+                                Some(Box::new(self.lower_expression(arm.guard)?))
+                            } else {
+                                None
+                            };
+                            arms.push((
+                                Selector::Case(CaseSelector {
+                                    case: case_index,
+                                    condition,
+                                }),
+                                arm_value,
+                            ));
+                        } else {
+                            let pattern_val = self.lower_expression(pattern_expr)?;
+                            if arm.guard.is_valid() {
+                                let guard_expr = self.lower_expression(arm.guard)?;
+                                let eq_expr = Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Strict {
+                                        operation: Strict::Equal,
+                                        policy: None,
+                                        left: Box::new(subject_expr.clone()),
+                                        right: Box::new(pattern_val),
+                                    },
+                                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                                    source: arm_origin,
+                                };
+                                let combined = Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::ShortCircuit {
+                                        conjunction: true,
+                                        left: Box::new(eq_expr),
+                                        right: Box::new(guard_expr),
+                                    },
+                                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                                    source: arm_origin,
+                                };
+                                arms.push((Selector::Guard(combined), arm_value));
+                            } else {
+                                arms.push((Selector::Value(pattern_val), arm_value));
+                            }
+                        }
+                    }
+                    Some(MatchPattern::Destructure(destructure)) => {
+                        let Some(record_id) = sum_record_id else {
+                            self.saved_subjects.truncate(saved_subjects_checkpoint);
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Expression("destructure match arm on non-sum subject"),
+                            ));
+                        };
+                        let case_index = self.resolve_case_index(record_id, destructure.head)?;
+                        let saved_name_len = self.scope.name_slots.len();
+                        let saved_sym_len = self.scope.symbol_slots.len();
+                        let (field_bindings, field_cond) = self.lower_destructure_fields(
+                            record_id,
+                            case_index,
+                            &subject_expr,
+                            destructure,
+                            arm_origin,
+                        )?;
+                        let cond_after_pat = self.combine_optional_guards(
+                            field_cond,
+                            destructure.guard,
+                            arm_origin,
+                        )?;
+                        let final_cond =
+                            self.combine_optional_guards(cond_after_pat, arm.guard, arm_origin)?;
+                        let raw_arm_value = self.lower_expression(arm.value)?;
+                        self.scope.name_slots.truncate(saved_name_len);
+                        self.scope.symbol_slots.truncate(saved_sym_len);
+                        let arm_value = if field_bindings.is_empty() {
+                            raw_arm_value
+                        } else {
+                            let val_result = raw_arm_value.result;
+                            Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Block {
+                                    statements: field_bindings,
+                                    value: Some(Box::new(raw_arm_value)),
+                                },
+                                result: val_result,
+                                source: arm_origin,
+                            }
+                        };
+                        if inferred_result.is_none() {
+                            inferred_result = arm_value.result;
+                        }
+                        arms.push((
+                            Selector::Case(CaseSelector {
+                                case: case_index,
+                                condition: final_cond.map(Box::new),
+                            }),
+                            arm_value,
+                        ));
+                    }
+                }
+            }
+        } else {
+            self.saved_subjects.truncate(saved_subjects_checkpoint);
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Expression("multi-subject match not yet lowered on side-table path"),
+            ));
+        }
+
+        self.saved_subjects.truncate(saved_subjects_checkpoint);
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::Match {
+                subjects: lowered_subjects,
+                arms,
+                default,
+            },
+            result: inferred_result,
+            source,
+        })
+    }
+
+    fn lower_destructure_fields(
+        &mut self,
+        record_id: semantic_vocabulary::StructuralTypeId,
+        case_index: usize,
+        subject_expr: &Expression,
+        destructure: TableDestructurePattern,
+        arm_origin: SourceOrigin,
+    ) -> Checked<(Vec<Statement>, Option<Expression>)> {
+        let match_fields = self
+            .context
+            .syntax
+            .expressions
+            .match_fields(destructure.fields)
+            .to_vec();
+        if match_fields.is_empty() {
+            return Ok((Vec::new(), None));
+        }
+        let payload_names = self
+            .context
+            .record_metadata_for(record_id)
+            .and_then(|meta| meta.case_field_names.get(case_index))
+            .cloned()
+            .unwrap_or_default();
+        let payload_types: Vec<ValueType> = self
+            .context
+            .records
+            .get(record_id)
+            .and_then(|record| match &record.shape {
+                StorageShape::Sum(cases) => cases.get(case_index),
+                _ => None,
+            })
+            .map(|case_type| {
+                case_type
+                    .fields
+                    .iter()
+                    .map(|field| field.value_type)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut bindings = Vec::new();
+        let mut condition: Option<Expression> = None;
+
+        for (ordinal, field) in match_fields.iter().enumerate() {
+            let member_name = field.member.as_str(self.context.syntax);
+            let field_index = if !member_name.is_empty() {
+                payload_names
+                    .iter()
+                    .position(|name| name == member_name)
+                    .unwrap_or(ordinal)
+            } else {
+                ordinal
+            };
+            let field_type = payload_types.get(field_index).copied();
+            let payload_expr = Expression {
+                call_context: None,
+                kind: ExpressionKind::Payload {
+                    base: Box::new(subject_expr.clone()),
+                    case: case_index,
+                    field: field_index,
+                },
+                result: field_type,
+                source: arm_origin,
+            };
+            match &field.action {
+                MatchFieldAction::Bind(ident) => {
+                    let binding_name = ident.as_str(self.context.syntax).to_owned();
+                    let Some(value_type) = field_type else {
+                        return Err(refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Expression("destructure payload binding missing field type"),
+                        ));
+                    };
+                    let slot = self.scope.push_local(value_type, None, binding_name);
+                    bindings.push(Statement::Bind {
+                        slot,
+                        value: payload_expr,
+                    });
+                }
+                MatchFieldAction::Equal(eq_handle) => {
+                    let rhs = self.lower_expression(*eq_handle)?;
+                    let eq_expr = Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Strict {
+                            operation: Strict::Equal,
+                            policy: None,
+                            left: Box::new(payload_expr),
+                            right: Box::new(rhs),
+                        },
+                        result: Some(ValueType::plain(ScalarType::Boolean)),
+                        source: arm_origin,
+                    };
+                    condition = Some(match condition {
+                        None => eq_expr,
+                        Some(existing) => Expression {
+                            call_context: None,
+                            kind: ExpressionKind::ShortCircuit {
+                                conjunction: true,
+                                left: Box::new(existing),
+                                right: Box::new(eq_expr),
+                            },
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source: arm_origin,
+                        },
+                    });
+                }
+                MatchFieldAction::Waive => {}
+            }
+        }
+        Ok((bindings, condition))
+    }
+
+    fn combine_optional_guards(
+        &mut self,
+        existing: Option<Expression>,
+        guard_handle: ExpressionHandle,
+        origin: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        if !guard_handle.is_valid() {
+            return Ok(existing);
+        }
+        let next = self.lower_expression(guard_handle)?;
+        Ok(Some(match existing {
+            None => next,
+            Some(prev) => Expression {
+                call_context: None,
+                kind: ExpressionKind::ShortCircuit {
+                    conjunction: true,
+                    left: Box::new(prev),
+                    right: Box::new(next),
+                },
+                result: Some(ValueType::plain(ScalarType::Boolean)),
+                source: origin,
+            },
+        }))
     }
 
     fn lower_prepared_const(
@@ -1032,9 +1821,7 @@ impl<'a> BodyLowerer<'a> {
         match const_value {
             PreparedConstValue::Uint(value) => {
                 let effective_type = result_type.unwrap_or_else(|| {
-                    let default_u64 =
-                        semantic_vocabulary::IntegerType::new(IntegerSign::Unsigned, 64)
-                            .expect("u64");
+                    let default_u64 = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
                     ValueType::plain(ScalarType::Integer(default_u64))
                 });
                 let int_val = match effective_type.scalar().and_then(|s| s.as_integer()) {
@@ -1052,9 +1839,7 @@ impl<'a> BodyLowerer<'a> {
             }
             PreparedConstValue::Int(value) => {
                 let effective_type = result_type.unwrap_or_else(|| {
-                    let default_i64 =
-                        semantic_vocabulary::IntegerType::new(IntegerSign::Signed, 64)
-                            .expect("i64");
+                    let default_i64 = IntegerType::new(IntegerSign::Signed, 64).expect("i64");
                     ValueType::plain(ScalarType::Integer(default_i64))
                 });
                 Ok(Some(Expression {
@@ -1128,6 +1913,131 @@ impl<'a> BodyLowerer<'a> {
             Construct::Machine,
             Unserved::Transition("unresolved sum case pattern in dispatch"),
         ))
+    }
+}
+
+fn wrap_target_with_bindings(
+    bindings: Vec<Statement>,
+    target: Target,
+    origin: SourceOrigin,
+) -> Target {
+    if bindings.is_empty() {
+        return target;
+    }
+    match target {
+        Target::Value(value_expr) => {
+            let result = value_expr.result;
+            Target::Value(Expression {
+                call_context: None,
+                kind: ExpressionKind::Block {
+                    statements: bindings,
+                    value: Some(Box::new(value_expr)),
+                },
+                result,
+                source: origin,
+            })
+        }
+        Target::Unit => Target::Value(Expression {
+            call_context: None,
+            kind: ExpressionKind::Block {
+                statements: bindings,
+                value: None,
+            },
+            result: None,
+            source: origin,
+        }),
+        Target::Crash(cause) => Target::Crash(cause),
+        Target::AssemblyReturn(view, expr) => Target::AssemblyReturn(view, expr),
+    }
+}
+
+fn extract_call_path(
+    context: &SideTableContext<'_>,
+    receiver: ExpressionHandle,
+    target_name: &str,
+) -> String {
+    if target_name.starts_with('|') {
+        return target_name.to_owned();
+    }
+    if receiver.is_valid()
+        && let ExpressionNode::Name { members, .. } =
+            context.syntax.expressions.expression(receiver)
+        && let Some(first) = context
+            .syntax
+            .expressions
+            .identifier_path_members(*members)
+            .first()
+    {
+        return first.as_str(context.syntax).to_owned();
+    }
+    target_name.to_owned()
+}
+
+fn element_value_type_for_record(
+    context: &SideTableContext<'_>,
+    element_record: semantic_vocabulary::StructuralTypeId,
+    qualification: crate::body::Qualification,
+) -> Option<ValueType> {
+    let row = context.records.get(element_record)?;
+    match row.shape {
+        StorageShape::PrimitiveScalar {
+            scalar_type,
+            qualification: elem_qual,
+        } => {
+            let effective_qual = if qualification.is_none() {
+                elem_qual
+            } else {
+                qualification
+            };
+            Some(ValueType::Scalar(scalar_type, effective_qual))
+        }
+        _ => Some(ValueType::Record(
+            element_record,
+            qualification,
+            crate::body::Regions::NONE,
+        )),
+    }
+}
+
+fn default_index_contract(primitive: CollectionPrimitive) -> CollectionContract {
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+    let u64_scalar = ScalarType::Integer(u64_ty);
+    CollectionContract {
+        primitive,
+        requires: vec![Proposition::LessThan(
+            ScalarTerm::value(ValueId::new(1).expect("val1"), u64_scalar),
+            ScalarTerm::ViewExtent {
+                root: PlaceId::new(1).expect("place1"),
+                path: Vec::new(),
+                scalar_type: u64_ty,
+            },
+        )],
+        ensures: Vec::new(),
+        extent: None,
+    }
+}
+
+fn default_range_contract() -> CollectionContract {
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+    let u64_scalar = ScalarType::Integer(u64_ty);
+    CollectionContract {
+        primitive: CollectionPrimitive::Range,
+        requires: vec![Proposition::Conjunction(vec![
+            Proposition::LessOrEqual(
+                ScalarTerm::value(ValueId::new(1).expect("val1"), u64_scalar),
+                ScalarTerm::value(ValueId::new(2).expect("val2"), u64_scalar),
+            ),
+            Proposition::LessOrEqual(
+                ScalarTerm::value(ValueId::new(2).expect("val2"), u64_scalar),
+                ScalarTerm::ViewExtent {
+                    root: PlaceId::new(1).expect("place1"),
+                    path: Vec::new(),
+                    scalar_type: u64_ty,
+                },
+            ),
+        ])],
+        ensures: Vec::new(),
+        extent: None,
     }
 }
 
