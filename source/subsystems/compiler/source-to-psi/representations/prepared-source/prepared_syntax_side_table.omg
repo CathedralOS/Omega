@@ -167,6 +167,7 @@ public data BodyDemand [copy] {
 public data PreparedSyntaxSideTable {
     bodies: [BodyDemand; MAX_PREPARED_SYMS];
     pending_bodies: u64;
+    prepared_bodies: u64;
     open_calls: [OpenCall; MAX_SPEC_ARGS];
     open_count: u32;
     open_arguments: [u32; MAX_SPEC_ARGS];
@@ -274,6 +275,7 @@ public machine init_prepared_side_table(
 ) {
     prepared.bodies = zero_value::<[BodyDemand; MAX_PREPARED_SYMS]>();
     prepared.pending_bodies = 0;
+    prepared.prepared_bodies = 0;
     prepared.sym_const = zero_value::<[ConstValue; MAX_PREPARED_SYMS]>();
     prepared.expr_const = zero_value::<[ConstValue; MAX_PREPARED_EXPRS]>();
     prepared.sym_field_offset = zero_value::<[u32; MAX_PREPARED_SYMS]>();

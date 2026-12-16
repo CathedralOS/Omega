@@ -439,6 +439,12 @@ machine run_import(
                                 @mutable saved[..]
                             ) in |preparation|::ModuleResult::Complete);
                             check(facts.pending_bodies == 0);
+                            check(
+                                match demand {
+                                    true -> facts.prepared_bodies == (expected as u64) - 1,
+                                    false -> facts.prepared_bodies == 0
+                                }
+                            );
                             check(|lowering|::lower_with_entry(
                                 entry,
                                 @pages[0].parsed,

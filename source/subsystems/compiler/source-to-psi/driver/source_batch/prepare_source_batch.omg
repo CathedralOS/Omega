@@ -184,13 +184,14 @@ machine take_body(
     transition {
         !|pside|::needs_call(resolved, symbol) -> phase in Pass::Bodies,
         id == 0 || id > prepared.bodies.length || !(prepared.bodies[id - 1] in |pside|::BodyDemand::Pending) -> false,
-        prepared.pending_bodies == 0 -> {
+        prepared.pending_bodies == 0 || prepared.prepared_bodies >= prepared.bodies.length -> {
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
             false
         },
         _ -> {
             prepared.bodies[id - 1] = |pside|::BodyDemand::Prepared;
             prepared.pending_bodies = prepared.pending_bodies - 1;
+            prepared.prepared_bodies = prepared.prepared_bodies + 1;
             true
         }
     }
@@ -426,10 +427,15 @@ public machine prepare_with_entry(
         transition fuel > 0 {
             false -> ModuleResult::Capacity,
             true -> {
+                let prior: u64 = prepared.prepared_bodies;
                 let result: ModuleResult = walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Requested, 0);
-                transition result in ModuleResult::Complete && prepared.pending_bodies > 0 {
-                    false -> result,
-                    true -> drain(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, fuel - 1)
+                transition {
+                    !(result in ModuleResult::Complete) || prepared.pending_bodies == 0 -> result,
+                    prepared.prepared_bodies == prior -> {
+                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0);
+                        ModuleResult::Refused { source_id: entry.source_id, refusal: prepared.refusal }
+                    },
+                    _ -> drain(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, fuel - 1)
                 }
             }
         }
