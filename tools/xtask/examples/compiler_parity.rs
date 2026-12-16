@@ -73,6 +73,12 @@ fn main() {
                 "public trait Reader { machine take() -> Missing; }",
                 "`Missing` while reading the trait of `Reader`",
             ),
+            ("public data Item = Missing;", "`Missing`"),
+            ("public data Item = [Missing; 2];", "`Missing`"),
+            (
+                "public data Item = Missing; public data Next = Item;",
+                "`Missing`",
+            ),
             (
                 "public data Item { value: Missing; }",
                 "`Missing` while reading the data declaration of `Item`",
