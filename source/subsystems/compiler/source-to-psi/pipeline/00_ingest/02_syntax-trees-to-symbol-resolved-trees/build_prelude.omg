@@ -111,7 +111,8 @@ machine seed_prelude_data_types(
     seed_variant(resolved, subsystem, "Console");
     seed_variant(resolved, subsystem, "Gui");
     seed_variant(resolved, subsystem, "EfiApplication");
-    seed_variant(resolved, subsystem, "Unspecified");
+    let subsystem_unspec: u32 = seed_child_symbol(resolved, subsystem, |rside|::KIND_VARIANT, "Unspecified");
+    seed_field(resolved, subsystem_unspec, "value");
 
     let composition_mode: u32 = seed_prelude_data(resolved, "CompositionMode", 0u32);
     seed_variant(resolved, composition_mode, "Fused");
@@ -194,8 +195,11 @@ machine seed_prelude_data_types(
     _ = seed_prelude_data(resolved, "OutputReceipt", 0u32);
 
     let output_completion: u32 = seed_prelude_data(resolved, "OutputCompletion", 0u32);
-    seed_variant(resolved, output_completion, "Sealed");
-    seed_variant(resolved, output_completion, "Retry");
+    let out_sealed: u32 = seed_child_symbol(resolved, output_completion, |rside|::KIND_VARIANT, "Sealed");
+    seed_field(resolved, out_sealed, "receipt");
+    let out_retry: u32 = seed_child_symbol(resolved, output_completion, |rside|::KIND_VARIANT, "Retry");
+    seed_field(resolved, out_retry, "obligation");
+    seed_field(resolved, out_retry, "file");
 
     let elf_interp: u32 = seed_prelude_data(resolved, "ElfInterpreterSelection", 1u32);
     seed_field(resolved, elf_interp, "linux_arm64");
@@ -234,15 +238,21 @@ machine seed_prelude_data_types(
 
     let build_product: u32 = seed_prelude_data(resolved, "BuildProduct", 1u32);
     seed_variant(resolved, build_product, "Unselected");
-    seed_variant(resolved, build_product, "Package");
-    seed_variant(resolved, build_product, "Application");
-    seed_variant(resolved, build_product, "SharedLibrary");
-    seed_variant(resolved, build_product, "Workspace");
-    seed_variant(resolved, build_product, "InterpretedBuild");
+    let bp_pkg: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "Package");
+    seed_field(resolved, bp_pkg, "name");
+    let bp_app: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "Application");
+    seed_field(resolved, bp_app, "name");
+    let bp_shlib: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "SharedLibrary");
+    seed_field(resolved, bp_shlib, "name");
+    let bp_ws: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "Workspace");
+    seed_field(resolved, bp_ws, "members");
+    let bp_interp: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "InterpretedBuild");
+    seed_field(resolved, bp_interp, "entry");
 
     let package_root: u32 = seed_prelude_data(resolved, "BuildPackageRoot", 0u32);
     seed_variant(resolved, package_root, "Current");
-    seed_variant(resolved, package_root, "Directory");
+    let pkg_root_dir: u32 = seed_child_symbol(resolved, package_root, |rside|::KIND_VARIANT, "Directory");
+    seed_field(resolved, pkg_root_dir, "path");
 
     _ = seed_prelude_data(resolved, "BuildDirectories", 0u32);
 
@@ -269,12 +279,18 @@ machine seed_prelude_data_types(
 
     let package_selection: u32 = seed_prelude_data(resolved, "PackageSelection", 1u32);
     seed_variant(resolved, package_selection, "Root");
-    seed_variant(resolved, package_selection, "Named");
+    let pkg_sel_named: u32 = seed_child_symbol(resolved, package_selection, |rside|::KIND_VARIANT, "Named");
+    seed_field(resolved, pkg_sel_named, "package");
 
     let source_data: u32 = seed_prelude_data(resolved, "Source", 1u32);
-    seed_variant(resolved, source_data, "Path");
-    seed_variant(resolved, source_data, "Git");
-    seed_variant(resolved, source_data, "Bundled");
+    let src_path: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, "Path");
+    seed_field(resolved, src_path, "location");
+    let src_git: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, "Git");
+    seed_field(resolved, src_git, "repository");
+    seed_field(resolved, src_git, "revision");
+    seed_field(resolved, src_git, "selection");
+    let src_bundled: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, "Bundled");
+    seed_field(resolved, src_bundled, "name");
 
     _ = seed_prelude_data(resolved, "ChildFilesystem", 1u32);
 

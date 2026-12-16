@@ -2367,7 +2367,7 @@ machine finish_lower_expr(
                                                             }
                                                         },
                                                         |prelude_lower|::is_synthetic_build_prelude_constant(resolved, typed, sym, expr_ty) ->
-                                                            |prelude_lower|::emit_prelude_constant(program, block_id, expr_ty, sym),
+                                                            |prelude_lower|::emit_prelude_constant(resolved, typed, program, block_id, expr_ty, sym),
                                                         kind == |rside|::KIND_STATE || kind == |rside|::KIND_TRAIT || is_callable_type_param || (kind == |rside|::KIND_CONSTANT && sym > 0u32 && ((sym - 1u32) as u64) < |rside|::MAX_SYMBOLS && resolved.symbol_decl_index[(sym - 1u32) as u64] == |rside|::NO_ROOT_DECLARATION) ->
                                                             |lpir|::VALUE_NONE,
                                                         _ -> {

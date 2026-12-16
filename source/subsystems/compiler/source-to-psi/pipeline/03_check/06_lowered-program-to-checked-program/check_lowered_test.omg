@@ -4769,3 +4769,174 @@ public machine test_known_taken_branch_preserves_local_init_in_second_machine()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
 }
+
+public machine test_build_prelude_checked_program_admits_valid_and_refuses_mismatched_twins()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    // Symbols:
+    //  1 = build (root machine)
+    //  2 = builder (@mutable BuildPlan param)
+    //  3 = BuildPlan (data)
+    //  4 = BuildPlan.product (field 0)
+    //  5 = BuildPlan.target (field 1)
+    //  6 = BuildProduct (sum data)
+    //  7 = BuildProduct::Application (variant, arity 1)
+    //  8 = BuildProduct::Application.name (field)
+    //  9 = BuildTarget (sum data)
+    // 10 = BuildTarget::WindowsX86_64 (variant, arity 0)
+    // 11 = Build::artifact_only (stub machine)
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let u8_slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+    let byte_slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, u8_slice, |tside|::REF_ACCESS_SHARED, 0u32);
+    let plan_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 3u32, 0u32, 0u32);
+    let mut_plan_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, plan_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let product_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 6u32, 0u32, 0u32);
+    let target_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 9u32, 0u32, 0u32);
+
+    typed.sym_types[2] = plan_ty;
+    typed.sym_types[3] = product_ty;
+    typed.sym_types[4] = target_ty;
+    typed.sym_types[5] = product_ty;
+    typed.sym_types[6] = product_ty;
+    typed.sym_types[7] = byte_slice;
+    typed.sym_types[8] = target_ty;
+    typed.sym_types[9] = target_ty;
+    typed.variant_owner[6] = 6u32;
+    typed.variant_arity[6] = 1u32;
+    typed.variant_owner[9] = 9u32;
+    typed.variant_arity[9] = 0u32;
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+
+    // Populate BuildPlan (Fields 0..2), BuildProduct (Cases 0..1 -> Field 2), BuildTarget (Cases 1..2 -> 0 fields).
+    program.fields[0] = |lpir|::SourceField {
+        symbol: 4u32,
+        type_id: product_ty,
+        erased: false,
+        explicit_identity: false,
+        identity: 0u64
+    };
+    program.fields[1] = |lpir|::SourceField {
+        symbol: 5u32,
+        type_id: target_ty,
+        erased: false,
+        explicit_identity: false,
+        identity: 0u64
+    };
+    program.fields[2] = |lpir|::SourceField {
+        symbol: 8u32,
+        type_id: byte_slice,
+        erased: false,
+        explicit_identity: false,
+        identity: 0u64
+    };
+    program.field_count = 3u64;
+    program.cases[0] = |lpir|::SourceCase {
+        symbol: 7u32,
+        first: 2u32,
+        count: 1u32,
+        explicit_identity: false,
+        identity: 0u64,
+        has_retired: false
+    };
+    program.cases[1] = |lpir|::SourceCase {
+        symbol: 10u32,
+        first: 3u32,
+        count: 0u32,
+        explicit_identity: false,
+        identity: 0u64,
+        has_retired: false
+    };
+    program.case_count = 2u64;
+    program.records[2] = |lpir|::SourceRecord::Fields { first: 0u32, count: 2u32 };
+    program.records[5] = |lpir|::SourceRecord::Cases { first: 0u32, count: 1u32 };
+    program.records[8] = |lpir|::SourceRecord::Cases { first: 1u32, count: 1u32 };
+
+    // Machine 1: build(builder: @mutable BuildPlan)
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    let l_builder: u32 = |lpir|::append_local(@mutable program, 2u32, mut_plan_ty, true, false);
+    let p_builder: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, mut_plan_ty, l_builder, 0u32, 0u64);
+    let name_bytes: u32 = |lpir|::append_bytes(@mutable program, b0, byte_slice, "app");
+    let app_arg_start: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(@mutable program, name_bytes));
+    let app_val: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CASE_INIT, product_ty, app_arg_start, 1u32, 7u64);
+    let load_b1: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, mut_plan_ty, l_builder, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_WRITE, product_ty, load_b1, app_val, 0u64);
+    let target_arg_start: u32 = program.arg_count;
+    let win_val: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CASE_INIT, target_ty, target_arg_start, 0u32, 10u64);
+    let load_b2: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, mut_plan_ty, l_builder, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_WRITE, target_ty, load_b2, win_val, 1u64);
+    let load_b3: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, mut_plan_ty, l_builder, 0u32, 0u64);
+    let flag_val: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0u32, 0u32, 1u64);
+    let call_arg_start: u32 = program.arg_count;
+    require_ok(|lpir|::append_arg(@mutable program, load_b3));
+    require_ok(|lpir|::append_arg(@mutable program, flag_val));
+    let call_inst: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CALL, |tside|::TYPE_UNIT, 2u32, call_arg_start, 2u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, |lpir|::VALUE_NONE, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |lpir|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            param_start: 0u32,
+            param_count: 1u32,
+            return_type: |tside|::TYPE_UNIT,
+            entry_block: b0,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 1u32
+        }
+    );
+
+    // Machine 2: materialized Build::artifact_only(builder: @mutable BuildPlan, enabled: bool) stub
+    let b1: u32 = |lpir|::append_block(@mutable program);
+    let stub_local_start: u32 = program.local_count;
+    let s_p0: u32 = |lpir|::append_local(@mutable program, 11u32, mut_plan_ty, true, false);
+    let s_p1: u32 = |lpir|::append_local(@mutable program, 11u32, |tside|::TYPE_BOOL, true, false);
+    _ = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_PARAM, mut_plan_ty, s_p0, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_PARAM, |tside|::TYPE_BOOL, s_p1, 1u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b1, |lpir|::TERM_RETURN, |lpir|::VALUE_NONE, 0u32, 0u32, 0u32);
+    _ = |lpir|::append_machine(
+        @mutable program,
+        |lpir|::LoweredMachine {
+            sym_id: 11u32,
+            spec_id: 2u32,
+            param_start: stub_local_start,
+            param_count: 2u32,
+            return_type: |tside|::TYPE_UNIT,
+            entry_block: b1,
+            block_start: 1u32,
+            block_count: 1u32,
+            local_start: stub_local_start,
+            local_count: 2u32
+        }
+    );
+    require_ok(p_builder != 0u32 && call_inst == 11u32 && app_arg_start == 0u32);
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: wrong payload type (bool instead of @[u8]) in BuildProduct::Application must refuse.
+    program.args[0] = flag_val;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    program.args[0] = name_bytes;
+
+    // Negative twin 2: writing BuildTarget into BuildPlan.product (field 0) must refuse.
+    program.insts[4].type_id = target_ty;
+    program.insts[4].arg_b = win_val;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    program.insts[4].type_id = product_ty;
+    program.insts[4].arg_b = app_val;
+
+    // Negative twin 3: calling Build::artifact_only with wrong arity (1 instead of 2) must refuse.
+    program.insts[10].imm_u64 = 1u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+}
