@@ -3,17 +3,16 @@
 mod commitment;
 mod write_frames;
 
-pub use commitment::{
-    template_contract_commitment, validate_published_dependency, validate_published_set_dependency,
-};
+pub use commitment::{template_contract_commitment, validate_published_dependency};
+#[cfg(test)]
+pub(crate) use write_frames::is_normalized_write_frame_dependency;
 pub use write_frames::{
     PortableWriteEntry, PortableWriteFrameDependency, PortableWriteFrameMapping,
     PortableWriteFrameTarget, WriteFrameBinderMapping, WriteFrameDependency, WriteFrameTarget,
     commit_published_write_frame, evaluate_write_frame_dependency,
-    hash_portable_write_frame_dependency, is_normalized_write_frame_dependency,
-    is_normalized_write_frame_paths, join_write_frame_dependency, normalize_write_frame_dependency,
-    normalize_write_frame_paths, substitute_write_frame_dependency,
-    validate_published_write_frame_dependency,
+    hash_portable_write_frame_dependency, is_normalized_write_frame_paths,
+    join_write_frame_dependency, normalize_write_frame_dependency, normalize_write_frame_paths,
+    substitute_write_frame_dependency, validate_published_write_frame_dependency,
 };
 
 /// A capability use retained in a callable behavior policy.

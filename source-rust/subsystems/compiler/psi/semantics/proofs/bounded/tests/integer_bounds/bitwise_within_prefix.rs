@@ -399,7 +399,6 @@ fn an_acceptance_records_the_checked_row_and_its_definition() {
                 .rules
                 .contains(&AcceptedProofRule::IntegerAffineBound)
         );
-        assert!(!AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix.is_provisional());
         let cited: Vec<usize> = accepted
             .semantic_axioms
             .iter()

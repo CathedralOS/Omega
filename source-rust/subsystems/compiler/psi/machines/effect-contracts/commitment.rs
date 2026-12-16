@@ -17,21 +17,6 @@ pub fn validate_published_dependency(
     Ok(())
 }
 
-pub fn validate_published_set_dependency<Item: Ord + Copy>(
-    dependency: &ContractDependency<Vec<Item>, Vec<u32>>,
-    parameter_count: usize,
-) -> Result<(), &'static str> {
-    if !dependency.is_normalized()
-        || dependency
-            .parameters
-            .last()
-            .is_some_and(|&parameter| parameter as usize >= parameter_count)
-    {
-        return Err("published callback dependency is not a normalized term over its telescope");
-    }
-    Ok(())
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn template_contract_commitment(
     base: [u8; 32],

@@ -61,15 +61,7 @@ impl AcceptedProofRule {
         }
     }
 
-    /// Whether the kernel trusts this rule's arithmetic statement without
-    /// the mathematical core deriving it (`wiki/spec/proofs/foundation.md`,
-    /// "Admitting an arithmetic rule"). Every previously provisional rule is
-    /// now derived inside the mathematical core, so none remain.
-    pub const fn is_provisional(self) -> bool {
-        let _ = self;
-        false
-    }
-
+    #[cfg(test)]
     pub const fn cites_semantic_axioms(self) -> bool {
         matches!(
             self,

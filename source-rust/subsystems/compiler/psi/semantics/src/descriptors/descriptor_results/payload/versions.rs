@@ -615,16 +615,7 @@ fn version_flow_from(
     Ok(versions[observation_index] == Some(true))
 }
 
-pub fn unchanged_stored_scalar_sources(
-    types: &[StructuralTypeDeclaration],
-    graph: &[DescriptorMachine],
-    identity: MachineId,
-    value: ValueId,
-    actual_writes: impl FnMut(DescriptorPosition) -> Vec<(DescriptorLocation, ValueId)>,
-) -> Option<Vec<ValueId>> {
-    unchanged_stored_sources(types, graph, identity, value, actual_writes)
-}
-
+#[cfg(test)]
 pub(crate) fn unchanged_stored_sources<Source: Ord>(
     types: &[StructuralTypeDeclaration],
     graph: &[DescriptorMachine],

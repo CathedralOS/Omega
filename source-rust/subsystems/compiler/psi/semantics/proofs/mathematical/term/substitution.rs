@@ -109,17 +109,6 @@ pub fn instantiate_levels(
     remap(arena, term, 0, Remapping::Levels { arguments })
 }
 
-/// The same term with every constant naming the declaration `offset` places
-/// later. A block of declarations that name only each other, moved as a
-/// whole to start at `offset`, means what it meant at zero.
-pub fn relocate_constants(arena: &mut TermArena, term: TermHandle, offset: u32) -> TermHandle {
-    if offset == 0 {
-        return term;
-    }
-    remap(arena, term, 0, Remapping::Constants { offset })
-        .expect("moving a constant has no universe parameters to refuse")
-}
-
 /// The universe telescope needed by these terms, without opening declaration
 /// bodies. Constants retain their explicit level applications. This describes
 /// syntax only; the ordinary kernel judgment still checks every parameter.
@@ -178,7 +167,6 @@ enum Remapping<'a> {
     Substitute { argument: TermHandle },
     Instantiate { arguments: &'a [TermHandle] },
     Levels { arguments: &'a [Level] },
-    Constants { offset: u32 },
 }
 
 impl Remapping<'_> {
@@ -189,14 +177,13 @@ impl Remapping<'_> {
                 .required_bindings(term)
                 .is_some_and(|required| required <= scope),
             Self::Levels { .. } => arena.has_level_params(term) == Some(false),
-            Self::Constants { .. } => false,
         }
     }
 
     #[inline]
     fn child_scope(self, scope: u32, binders: u32) -> u32 {
         match self {
-            Self::Levels { .. } | Self::Constants { .. } => 0,
+            Self::Levels { .. } => 0,
             Self::Shift { .. } | Self::Substitute { .. } | Self::Instantiate { .. } => scope
                 .checked_add(binders)
                 .expect("term binder depth overflow"),
@@ -279,22 +266,6 @@ impl Remapping<'_> {
                     .iter()
                     .map(|level| instantiate_level(level, arguments))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(arena.insert(Term::Constant {
-                    declaration,
-                    levels,
-                }))
-            }
-            (
-                Self::Constants { offset },
-                Term::Constant {
-                    declaration,
-                    levels,
-                },
-            ) => {
-                let declaration = declaration
-                    .checked_add(offset)
-                    .expect("declaration position overflow");
-                let levels = levels.clone();
                 Ok(arena.insert(Term::Constant {
                     declaration,
                     levels,
@@ -383,22 +354,6 @@ impl Remapping<'_> {
                     .iter()
                     .map(|level| instantiate_level(level, arguments))
                     .collect::<Result<Vec<_>, _>>()?;
-                Ok(arena.insert(Term::Constant {
-                    declaration,
-                    levels,
-                }))
-            }
-            (
-                Self::Constants { offset },
-                Term::Constant {
-                    declaration,
-                    levels,
-                },
-            ) => {
-                let declaration = declaration
-                    .checked_add(offset)
-                    .expect("declaration position overflow");
-                let levels = levels.clone();
                 Ok(arena.insert(Term::Constant {
                     declaration,
                     levels,

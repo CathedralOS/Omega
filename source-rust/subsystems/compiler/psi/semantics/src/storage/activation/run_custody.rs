@@ -324,7 +324,8 @@ pub fn zeroed_run_initialize_contract<'module>(
     })
 }
 
-pub fn validate_zero_initializable_type(
+#[cfg(test)]
+fn validate_zero_initializable_type(
     types: &[StructuralTypeDeclaration],
     element: StructuralTypeId,
 ) -> Result<(), &'static str> {

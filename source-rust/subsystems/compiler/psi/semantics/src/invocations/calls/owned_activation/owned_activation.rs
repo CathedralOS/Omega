@@ -21,10 +21,7 @@ pub use lease::{
     lease_park_shape, open_lease_shape, resume_lease_shape,
 };
 pub use preparation::PreparationShape;
-pub use progress::{
-    PauseProtocolKind, PauseProtocolSummary, PauseSite, infer_pause_protocol,
-    verify_per_step_progress,
-};
+pub use progress::{PauseProtocolKind, PauseProtocolSummary, PauseSite, verify_per_step_progress};
 pub use resume::{ResumeShape, resume_shape};
 pub use step::{StepShape, step_shape};
 use terminal_psi::{

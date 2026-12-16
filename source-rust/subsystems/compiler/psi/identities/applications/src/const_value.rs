@@ -275,6 +275,7 @@ impl CanonicalConstValue {
         output
     }
 
+    #[cfg(test)]
     pub fn scalar_index_identity(&self) -> Option<String> {
         use crate::type_identity::{encoding::atom, vocabulary::IndexForm};
         match self.decode_encoding()? {

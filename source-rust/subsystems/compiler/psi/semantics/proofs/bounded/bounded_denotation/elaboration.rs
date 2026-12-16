@@ -1994,39 +1994,6 @@ impl<'a> Elaboration<'a> {
     }
 }
 
-#[cfg(test)]
-mod elaboration_term_table_tests {
-    use super::{ElaboratedTermHit, ElaborationTermTable};
-    use mathematical_kernel::{Term, TermArena};
-
-    #[test]
-    fn ambient_lookup_at_shallower_depth_misses_without_underflow() {
-        let mut arena = TermArena::new();
-        let deep_term = arena.insert(Term::TwoZero);
-        let shallow_term = arena.insert(Term::TwoOne);
-        let mut table = ElaborationTermTable::default();
-
-        table.record_elaborated(1, 0x1000, 3, deep_term, false);
-        assert!(table.lookup(2, 0x1000, 1).is_none());
-        assert!(matches!(
-            table.lookup(2, 0x1000, 5),
-            Some(ElaboratedTermHit::AmbientShift {
-                term,
-                shift_amount: 2,
-            }) if term == deep_term
-        ));
-
-        table.record_elaborated(2, 0x1000, 1, shallow_term, false);
-        assert!(matches!(
-            table.lookup(3, 0x1000, 4),
-            Some(ElaboratedTermHit::AmbientShift {
-                term,
-                shift_amount: 3,
-            }) if term == shallow_term
-        ));
-    }
-}
-
 impl Denotation {
     // The division theorem has the order (quotient * divisor) + remainder = dividend.
     // Transport it to the exact input syntax without introducing a decision axiom.
@@ -2069,5 +2036,38 @@ impl Denotation {
             proof = self.symmetry(integer, sum, dividend, proof);
         }
         Ok(proof)
+    }
+}
+
+#[cfg(test)]
+mod elaboration_term_table_tests {
+    use super::{ElaboratedTermHit, ElaborationTermTable};
+    use mathematical_kernel::{Term, TermArena};
+
+    #[test]
+    fn ambient_lookup_at_shallower_depth_misses_without_underflow() {
+        let mut arena = TermArena::new();
+        let deep_term = arena.insert(Term::TwoZero);
+        let shallow_term = arena.insert(Term::TwoOne);
+        let mut table = ElaborationTermTable::default();
+
+        table.record_elaborated(1, 0x1000, 3, deep_term, false);
+        assert!(table.lookup(2, 0x1000, 1).is_none());
+        assert!(matches!(
+            table.lookup(2, 0x1000, 5),
+            Some(ElaboratedTermHit::AmbientShift {
+                term,
+                shift_amount: 2,
+            }) if term == deep_term
+        ));
+
+        table.record_elaborated(2, 0x1000, 1, shallow_term, false);
+        assert!(matches!(
+            table.lookup(3, 0x1000, 4),
+            Some(ElaboratedTermHit::AmbientShift {
+                term,
+                shift_amount: 3,
+            }) if term == shallow_term
+        ));
     }
 }

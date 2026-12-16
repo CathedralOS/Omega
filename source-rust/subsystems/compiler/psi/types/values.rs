@@ -303,13 +303,6 @@ pub(crate) mod places {
         })
     }
 
-    pub fn is_static_structural_path(path: &[StructuralPathSegment]) -> bool {
-        path.iter().all(|segment| {
-            !matches!(segment, StructuralPathSegment::AllElements)
-                && segment.runtime_index().is_none()
-        })
-    }
-
     pub fn is_structural_scalar_store_path(path: &[StructuralPathSegment]) -> bool {
         path.iter().all(|segment| match segment {
             StructuralPathSegment::Field(identity) => !identity.is_absent(),
@@ -1832,8 +1825,7 @@ pub use reference_origins::{ReferenceOriginProjection, ReferenceOriginSource};
 pub use places::{
     OperationProjection, ResolvedStructuralPathSegment, StructuralPathSegment,
     StructuralPlaceDeclaration, StructuralStorageUse, declared_lifetime_path_is_static,
-    is_static_structural_path, is_static_structural_scalar_store_path,
-    is_structural_scalar_store_path,
+    is_static_structural_scalar_store_path, is_structural_scalar_store_path,
 };
 pub use signatures::{
     ErasedProofFormal, ProofFormalSource, StructuralArgument, StructuralParameterDeclaration,

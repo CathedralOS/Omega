@@ -159,7 +159,8 @@ fn required_write_frame_parameters<Field: Ord>(
     Some(required)
 }
 
-pub fn is_normalized_write_frame_dependency<Field: Ord>(
+#[cfg(test)]
+pub(crate) fn is_normalized_write_frame_dependency<Field: Ord>(
     dependency: &WriteFrameDependency<Field>,
 ) -> bool {
     required_write_frame_parameters(dependency).is_some()

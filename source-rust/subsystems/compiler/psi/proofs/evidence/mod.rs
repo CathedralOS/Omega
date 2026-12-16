@@ -50,5 +50,5 @@ pub use values::{
     FloatMeaningSource, FloatProjectionContractIdentity, FloatProjectionInput,
     FloatProjectionInputId, FloatSemanticApplication, FloatSemanticApplicationOperand,
     FloatSemanticContractIdentity, ProofOnlyValueType, ProofPropositionId, ProofValueDeclaration,
-    ProofValueId, float_meaning_equality_proposition_id,
+    ProofValueId,
 };

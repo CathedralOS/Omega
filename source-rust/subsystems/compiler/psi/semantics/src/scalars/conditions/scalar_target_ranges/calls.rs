@@ -192,16 +192,6 @@ fn layout_call_conditions_from(
     Ok(conditions)
 }
 
-/// Reconstruct pending scalar return-guarantee conditions (`ensures`) when a
-/// machine returns a target-dependent scalar application (such as a derived
-/// `size_of` constant) and the clause is ground after substituting `result`.
-pub fn layout_return_conditions(
-    module: &TerminalModule,
-    machine: &TerminalMachine,
-) -> Result<Vec<(semantic_vocabulary::EdgeId, u32, ScalarPredicateCondition)>, &'static str> {
-    layout_return_conditions_from(&DescriptorRowSource::new(module), machine)
-}
-
 /// `layout_return_conditions`, reading borrowed-storage rows from the module's
 /// shared analyses.
 pub fn layout_return_conditions_in(

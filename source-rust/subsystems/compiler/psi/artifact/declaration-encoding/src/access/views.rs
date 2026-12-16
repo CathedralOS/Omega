@@ -1,6 +1,6 @@
 use crate::CodecError;
 use crate::fields::{Field, Flag, Id, Index, List, Optional, Text, U16, U32, U64};
-use crate::wire::{Reader, Writer, decode_canonical, decode_counted};
+use crate::wire::{Reader, Writer};
 use crate::{wire_enum, wire_record};
 use access_admission::{PlacementSnapshot, ValidatedPlacement};
 use access_vocabulary::{
@@ -16,14 +16,6 @@ pub fn encode_access_view_catalog(plans: &[TerminalAccessViewPlan]) -> Result<Ve
     let mut writer = Writer::default();
     writer.counted("access view plans", plans, encode)?;
     Ok(writer.finish())
-}
-
-pub fn decode_access_view_catalog(bytes: &[u8]) -> Result<Vec<TerminalAccessViewPlan>, CodecError> {
-    decode_canonical(
-        bytes,
-        |reader| decode_counted(reader, decode),
-        |plans| encode_access_view_catalog(plans),
-    )
 }
 
 pub fn encode(writer: &mut Writer, plan: &TerminalAccessViewPlan) -> Result<(), CodecError> {

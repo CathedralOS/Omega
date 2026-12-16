@@ -264,6 +264,7 @@ impl SourceIntegerTheory {
         self.positions.vocabulary
     }
 
+    #[cfg(test)]
     pub fn source_safety_roster(&self) -> Vec<u32> {
         let t = &self.state.tables;
         let mut pos: Vec<u32> = t
@@ -295,6 +296,7 @@ impl SourceIntegerTheory {
             .with_external(arena, declarations, |s| s.math_literal(value))
     }
 
+    #[cfg(test)]
     pub fn closed_predicate(
         &mut self,
         arena: &mut TermArena,

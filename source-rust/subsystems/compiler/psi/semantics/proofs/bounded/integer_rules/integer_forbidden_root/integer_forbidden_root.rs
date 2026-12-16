@@ -46,10 +46,12 @@ impl CheckedIntegerCorrelatedForbiddenRoots {
         &self.divisor
     }
 
+    #[cfg(test)]
     pub const fn dividend_form(&self) -> (i128, i128) {
         (self.dividend_coefficient, self.dividend_offset)
     }
 
+    #[cfg(test)]
     pub const fn divisor_form(&self) -> (i128, i128) {
         (self.divisor_coefficient, self.divisor_offset)
     }

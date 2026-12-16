@@ -30,7 +30,8 @@ pub struct ZeroSentinelSumInfo {
 }
 
 /// Returns whether `declaration` uses compact zero-sentinel encoding.
-pub fn sum_uses_zero_sentinel<'types>(
+#[cfg(test)]
+fn sum_uses_zero_sentinel<'types>(
     types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
     declaration: &StructuralTypeDeclaration,
 ) -> bool {
@@ -42,18 +43,6 @@ pub fn sum_uses_zero_sentinel_by<'types>(
     declaration: &StructuralTypeDeclaration,
 ) -> bool {
     sum_zero_sentinel_info_by(&find, declaration).is_some()
-}
-
-/// If `declaration` is a zero-sentinel sum whose valid bit patterns cover every
-/// bit pattern of its integer carrier (0 = case 0, every nonzero pattern = case 1),
-/// returns that integer carrier.
-pub fn sum_zero_sentinel_total_integer<'types>(
-    types: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
-    declaration: &StructuralTypeDeclaration,
-) -> Option<IntegerType> {
-    sum_zero_sentinel_info(types, declaration)
-        .filter(|info| info.total)
-        .map(|info| info.integer_type)
 }
 
 pub fn sum_zero_sentinel_total_integer_by<'types>(

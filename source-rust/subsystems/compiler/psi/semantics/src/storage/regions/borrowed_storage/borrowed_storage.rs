@@ -40,6 +40,7 @@ impl CarriedWritableReferents {
 /// (loans.md, "Reborrow lineage and access"). `None` when the referents
 /// are not a finite list of exact paths or view descriptors: a recursive
 /// type or an array of open extent carrying references.
+#[cfg(test)]
 pub fn carried_exclusive_referents(
     types: &[terminal_psi::StructuralTypeDeclaration],
     structural_type: semantic_vocabulary::StructuralTypeId,
@@ -225,20 +226,6 @@ impl CallWriteRegion {
             .clone()
             .unwrap_or_else(|| self.region.written_storage_path())
     }
-}
-
-/// Substitute a published frame through the call's already evaluated
-/// operands. These are invalidation regions, not new borrows or move
-/// permissions. An unserved reference origin retains the call ceiling.
-pub fn call_write_regions(
-    module: &terminal_psi::TerminalModule,
-    caller: &terminal_psi::TerminalMachine,
-    operation: &terminal_psi::Operation,
-) -> Result<Option<Vec<CallWriteRegion>>, String> {
-    let type_index = crate::descriptor_lifetimes::locations::StructuralTypeIndex::new(
-        &module.types.structural_types,
-    );
-    call_write_regions_indexed(module, caller, operation, &type_index)
 }
 
 fn write_frame_actual_compatible_application(
@@ -2520,6 +2507,7 @@ impl Projection {
     /// a projection with no erased coordinate, an unaddressed (forgotten)
     /// region, or a stripped window not narrowed back to one element,
     /// whose start is unknown.
+    #[cfg(test)]
     pub fn stripped_origin_path(&self) -> Option<Vec<terminal_psi::ReferenceOriginProjection>> {
         let mut path = Vec::new();
         self.append_stripped_origin_path(&mut path).then_some(path)

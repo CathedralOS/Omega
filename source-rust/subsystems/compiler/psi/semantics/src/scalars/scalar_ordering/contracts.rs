@@ -1,5 +1,4 @@
 use super::{Relation, Term};
-use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{
     IntegerSign, IntegerType, IntegerValue, Proposition, ScalarTerm, ScalarType,
 };
@@ -49,36 +48,4 @@ pub(crate) fn relations(propositions: &[Proposition]) -> Vec<Relation> {
         }
     }
     result
-}
-
-pub fn instantiate_contract_ordering(
-    proposition: &Proposition,
-    bindings: &[(semantic_vocabulary::ValueId, ScalarTerm)],
-) -> Vec<Proposition> {
-    let integer = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a valid integer type");
-    let instantiate = |term| -> Option<ScalarTerm> {
-        Some(match term {
-            Term::Unsigned(value) => ScalarTerm::Integer {
-                scalar_type: integer,
-                value: IntegerValue::Unsigned(u128::from(value)),
-            },
-            Term::Value(formal) => {
-                let (_, actual) = exactly_one(bindings.iter(), |(value, _)| *value == formal)?;
-                index(actual)?;
-                actual.clone()
-            }
-        })
-    };
-    relations(std::slice::from_ref(proposition))
-        .into_iter()
-        .filter_map(|relation| {
-            let left = instantiate(relation.left)?;
-            let right = instantiate(relation.right)?;
-            Some(if relation.strict {
-                Proposition::LessThan(left, right)
-            } else {
-                Proposition::LessOrEqual(left, right)
-            })
-        })
-        .collect()
 }

@@ -11,7 +11,9 @@ use crate::proof_declarations::{
 };
 use crate::signatures::{Declaration, MachineResult};
 use crate::signatures::{ParameterKind, StructuralParameter};
-use crate::wire::{Writer, decode_canonical};
+use crate::wire::Writer;
+#[cfg(test)]
+use crate::wire::decode_canonical;
 use psi_declaration_encoding::dispatch::{ClaimPath, InvocationPathSegment, Region};
 use terminal_psi::{
     TerminalBoundaryEnvelope, TerminalCallableCatalog, TerminalCallableContract,
@@ -99,7 +101,8 @@ pub fn encode_callable_catalog(catalog: &TerminalCallableCatalog) -> Result<Vec<
     Ok(writer.finish())
 }
 
-pub fn decode_callable_catalog(bytes: &[u8]) -> Result<TerminalCallableCatalog, CodecError> {
+#[cfg(test)]
+fn decode_callable_catalog(bytes: &[u8]) -> Result<TerminalCallableCatalog, CodecError> {
     decode_canonical(bytes, Catalog::read, encode_callable_catalog)
 }
 

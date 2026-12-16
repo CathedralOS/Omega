@@ -117,6 +117,7 @@ impl Format {
         sign | nearest
     }
 
+    #[cfg(test)]
     pub fn embeds_into(self, target: Self) -> bool {
         target.precision >= self.precision
             && target.maximum_exponent() >= self.maximum_exponent()
@@ -130,6 +131,7 @@ impl Format {
     /// Exact embedding into a permanent binary format for proof evidence tests.
     /// Only integer bit construction is used; NaN sign, quiet bit and payload
     /// are retained here even though Meaning equality erases their distinction.
+    #[cfg(test)]
     pub fn binary_bits(self, bits: u32, fraction_bits: u32, exponent_bits: u32, bias: i32) -> u64 {
         let negative = bits & self.sign() != 0;
         let sign = if negative {

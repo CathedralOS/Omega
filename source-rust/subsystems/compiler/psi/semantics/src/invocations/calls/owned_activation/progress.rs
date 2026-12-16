@@ -201,24 +201,6 @@ impl BlockLookup {
     }
 }
 
-/// Infer every pause protocol reachable from `entry_machine`.
-pub fn infer_pause_protocol(
-    module: &TerminalModule,
-    entry_machine: MachineId,
-) -> Result<PauseProtocolSummary, &'static str> {
-    let reachable = reachable_machines(module, entry_machine)?;
-    let mut bodies = Vec::with_capacity(reachable.len());
-    for &id in &reachable {
-        bodies.push(
-            module
-                .machine(id)
-                .ok_or("prepared worker references an absent machine")?,
-        );
-    }
-    let (summary, _) = infer_pause_protocol_from_bodies(module, &bodies)?;
-    Ok(summary)
-}
-
 /// Verify that every step of `entry_machine` (from entry or from resuming any
 /// park) reaches a stop (return, covered crash, or owned-activation park) in
 /// finite steps, and return its inferred pause-protocol summary.

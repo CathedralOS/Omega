@@ -1,6 +1,6 @@
 use super::power;
 use crate::proof::assumption_proof;
-use crate::{AcceptedProofRule, PrimitiveJudgment, ProofNode, ProofRule, accept_proof_evidence};
+use crate::{PrimitiveJudgment, ProofNode, ProofRule, accept_proof_evidence};
 use semantic_vocabulary::{
     IntegerMathTerm, IntegerSign, IntegerType, IntegerValue, MachineId, Proposition,
     PropositionContext, ScalarTerm, ScalarType, ValueId, WidthParameter,
@@ -57,7 +57,6 @@ fn a_lower_exponent_orders_its_powers() {
         &rule(premise.clone(), goal.clone()),
     )
     .unwrap();
-    assert!(!AcceptedProofRule::IntegerPowerOfTwoOrder.is_provisional());
     let one = ScalarTerm::integer(IntegerType::width_binder(), IntegerValue::Unsigned(1)).unwrap();
     let scalar = Proposition::LessOrEqual(
         one,
