@@ -415,7 +415,7 @@ fn supplement_covers_all_triples_without_repeating_cases() {
 pub(super) fn generate(
     target: NativeTarget,
     count: usize,
-    mut visit: impl FnMut(String),
+    mut visit: impl FnMut(usize, String),
 ) -> (u32, u32) {
     assert!((1..=CASES).contains(&count));
     let environment = baseline_target_register_environment(target).unwrap();
@@ -430,7 +430,8 @@ pub(super) fn generate(
     let mut temporaries = Vec::new();
     let mut region = Vec::with_capacity(13);
     let mut coverage = Coverage::new();
-    for index in (0..count).map(case_index) {
+    for position in 0..count {
+        let index = case_index(position);
         region.clear();
         temporaries.clear();
         let case = Case::new(index);
@@ -474,7 +475,7 @@ pub(super) fn generate(
         if let Some(retained) = rewrite {
             check(index, &case, &environment, &rows, retained, &outputs);
         }
-        visit(capture.row(target.architecture, &region, rewrite));
+        visit(position, capture.row(target.architecture, &region, rewrite));
     }
     (coverage.pair_count(), coverage.triple_count())
 }
