@@ -3,6 +3,7 @@
 // Input is admitted UTF-8. The next token start (or EOF) closes each span.
 use {omega}/language/core/hardware/aarch64.omg as arm;
 use {omega}/language/core/numeric/integer.omg as int_ops;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega_source}/source.omg as src;
 use {source_lexer_literals}/identifiers.omg;
 use {source_lexer_literals}/numbers.omg;
@@ -52,86 +53,113 @@ public machine lex_unit_reusing(
         }
     }
 
+    // Each successful step publishes at least one token, even when a
+    // complex literal consumes the rest of the window. Keep index local
+    // and synchronize token_len only at the scalar scanner and EOF.
     machine fill_tokens(
         source: @[u8],
         position: u64,
         tokens: @mutable |tokens_ir|::CompactTokenStream,
-        limit: u64,
+        index: u64,
         ends: u64
     ) -> LexResult
-        requires position <= source.length, source.length <= 4294967295u64
-        terminates by source.length - position
+        requires position <= source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS
+        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index
     {
         transition position < source.length {
-            false -> LexResult { status: OK, span_start: 0u64, span_end: position },
+            false -> {
+                tokens.token_len = index;
+                LexResult { status: OK, span_start: 0u64, span_end: position }
+            },
             true -> {
-                // Bit zero tracks position. A slow token may consume the
-                // remainder of this window or cross several windows.
-                let refill: bool = |arm|::cpu_supports(|arm|::Feature::Neon)
-                    && position >= limit && source.length - position >= 64u64;
-                let stop: u64 = match refill { true -> position + 64u64, false -> limit };
-                let mask: u64 = match refill {
+                let mask: u64 = match ends == 0u64 && |arm|::cpu_supports(|arm|::Feature::Neon)
+                    && source.length - position >= 64u64 {
                     true -> |scan|::run_ends(source, position),
                     false -> ends
                 };
-                // A leading r can introduce a raw quote. Preserve the
-                // ordinary scanner's error and span for that case.
                 let first: u8 = source[position];
-                let cls: u8 = |tables|::BYTE_CLASS[first as u64];
-                let single: u8 = match cls >= 40u8 {
-                    true -> simple_code(first),
-                    false -> |tokens_ir|::TAG_INVALID
+                // run_ends excludes lane 63. For every nonzero mask the
+                // first boundary is 1..63 bytes away. A zero mask goes
+                // through the scalar path, including runs spanning windows.
+                let width: u64 = (|int_ops|::trailing_zeros_u64(mask) +% 1u64) % 64u64;
+                let next: u64 = position + width;
+                let base: u8 = FAST_KIND[first as u64];
+                let kind: u8 = match base == |tokens_ir|::TAG_INVALID && position + 1u64 < source.length {
+                    true -> secondary_kind(source, position, first, source[position + 1u64], width),
+                    false -> base
                 };
-                let width: u64 = match single != |tokens_ir|::TAG_INVALID {
-                    true -> 1u64,
-                    false -> (|int_ops|::trailing_zeros_u64(mask) % 64u64) + 1u64
-                };
-                let run: bool = mask != 0u64 && (cls == 2u8 || (cls == 0u8 && first != 114u8));
-                let next_run: u64 = position + width;
-                transition (single != |tokens_ir|::TAG_INVALID || run)
-                    && width < 64u64 && next_run > position && next_run <= source.length
-                    && source.length - next_run < source.length - position {
+                transition mask != 0u64 && kind != |tokens_ir|::TAG_INVALID && index < |tokens_ir|::COMPACT_MAX_TOKENS
+                    && next <= source.length {
                     true -> {
-                        let code: u8 = match cls {
-                            0u8 -> match width == 1u64 {
-                                true -> |tokens_ir|::KIND_IDENTIFIER,
-                                false -> identifier_kind(@source[position..next_run])
+                        let code: u8 = match kind == 254u8 {
+                            true -> match width <= 8u64 && source.length >= 8u64 && position <= source.length - 8u64 {
+                                true -> {
+                                    let word: u64 = |bytes|::load_u64_le(source, position);
+                                    let key: u64 = (word & 65535u64) ^ (width <<% 8u64);
+                                    let slot: u64 = ((key *% 949u64) >> 10u64) & 63u64;
+                                    let bits: u64 = (0u64 -% (width <<% 3u64)) % 64u64;
+                                    let prefix: u64 = word & (18446744073709551615u64 >> bits);
+                                    match prefix == SHORT_WORD[slot] {
+                                        true -> SHORT_KIND[slot],
+                                        false -> |tokens_ir|::KIND_IDENTIFIER
+                                    }
+                                },
+                                false -> match width <= 8u64 || width == 10u64 || width == 18u64 {
+                                    true -> identifier_kind(@source[position..next]),
+                                    false -> |tokens_ir|::KIND_IDENTIFIER
+                                }
                             },
-                            2u8 -> |tokens_ir|::KIND_WHITESPACE,
-                            _ -> single
+                            false -> kind
                         };
-                        // The stream was reset on entry and is only finished
-                        // after fill_tokens returns. None of these kinds has
-                        // a decoded payload.
-                        let index: u64 = tokens.token_len;
-                        transition index < |tokens_ir|::COMPACT_MAX_TOKENS {
-                            true -> {
-                                tokens.kinds[index] = code;
-                                tokens.starts[index] = position as u32;
-                                tokens.token_len = index + 1u64;
-                                fill_tokens(source, next_run, tokens, stop, mask >> width)
-                            },
-                            false -> LexResult { status: STREAM_FULL, span_start: position, span_end: next_run }
-                        }
+                        tokens.kinds[index] = code;
+                        tokens.starts[index] = position as u32;
+                        fill_tokens(source, next, tokens, index + 1u64, mask >> width)
                     },
                     false -> {
-                        let step: LexResult = scan_token(source, position, tokens);
-                        let next: u64 = step.span_end;
-                        transition {
-                            step.status != OK -> step,
-                            next > position && next <= source.length
-                                && source.length - next < source.length - position -> {
-                                let rest: u64 = match next < stop && next - position < 64u64 {
-                                    true -> mask >> (next - position),
-                                    false -> 0u64
-                                };
-                                fill_tokens(source, next, tokens, stop, rest)
-                            },
-                            _ -> LexResult {
-                                    status: OUTSIDE_LEXICAL_PROFILE,
-                                    span_start: position,
-                                    span_end: position + 1u64
+                        // These operators have no longer spelling. All other
+                        // candidates use the ordinary longest-match scanner.
+                        let op: u8 = match index < |tokens_ir|::COMPACT_MAX_TOKENS && position + 1u64 < source.length {
+                            true -> {
+                                let pair: u64 = ((first as u64) <<% 8u64) | (source[position + 1u64] as u64);
+                                match pair {
+                                    0x2d3eu64 -> |punctuation|::PUNCT_ARROW,
+                                    0x3a3au64 -> |punctuation|::PUNCT_COLON_COLON,
+                                    0x3d3du64 -> |punctuation|::PUNCT_EQUAL_EQUAL,
+                                    0x2626u64 -> |punctuation|::PUNCT_AND_AND,
+                                    0x7c7cu64 -> |punctuation|::PUNCT_PIPE_PIPE,
+                                    0x3c3du64 -> |punctuation|::PUNCT_LESS_EQUAL,
+                                    0x3e3du64 -> |punctuation|::PUNCT_GREATER_EQUAL,
+                                    _ -> |tokens_ir|::TAG_INVALID
                                 }
+                            },
+                            false -> |tokens_ir|::TAG_INVALID
+                        };
+                        transition op < |punctuation|::PUNCT_COUNT
+                            && index < |tokens_ir|::COMPACT_MAX_TOKENS && position + 2u64 <= source.length {
+                            true -> {
+                                tokens.kinds[index] = |tokens_ir|::PUNCT_BASE + op;
+                                tokens.starts[index] = position as u32;
+                                fill_tokens(source, position + 2u64, tokens, index + 1u64, mask >> 2u64)
+                            },
+                            false -> {
+                                tokens.token_len = index;
+                                let step: LexResult = scan_token(source, position, tokens);
+                                let after: u64 = step.span_end;
+                                let count: u64 = tokens.token_len;
+                                transition {
+                                    step.status != OK -> step,
+                                    after > position && after <= source.length
+                                        && count > index && count <= |tokens_ir|::COMPACT_MAX_TOKENS
+                                        && |tokens_ir|::COMPACT_MAX_TOKENS - count < |tokens_ir|::COMPACT_MAX_TOKENS - index -> {
+                                        let rest: u64 = match after - position < 64u64 {
+                                            true -> mask >> (after - position),
+                                            false -> 0u64
+                                        };
+                                        fill_tokens(source, after, tokens, count, rest)
+                                    },
+                                    _ -> LexResult { status: OUTSIDE_LEXICAL_PROFILE, span_start: position, span_end: position + 1u64 }
+                                }
+                            }
                         }
                     }
                 }
@@ -140,18 +168,201 @@ public machine lex_unit_reusing(
     }
 }
 
-// Only punctuation with no longer spelling is eligible. In particular,
-// leave dots, colons, slashes and operators to the longest-match scanner.
-machine simple_code(first: u8) -> u8 {
-    match first {
-        40u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_LEFT_PAREN),
-        41u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_RIGHT_PAREN),
-        44u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_COMMA),
-        59u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_SEMICOLON),
-        91u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_LEFT_BRACKET),
-        93u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_RIGHT_BRACKET),
-        123u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_LEFT_BRACE),
-        125u8 -> |tokens_ir|::compact_encode_punctuation(|punctuation|::PUNCT_RIGHT_BRACE),
+// Indexed by the first byte. 0 and 2 are compact identifiers and whitespace.
+// 254 marks potential keyword initials. An r may start a raw quote.
+// 255 requests a second byte check or the full scanner.
+const FAST_KIND: [u8; 256] = [
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 2u8, 2u8, 255u8, 255u8, 2u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    2u8, 255u8, 255u8, |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_HASH, |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_DOLLAR, 255u8, 255u8, 255u8,
+    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_PAREN, |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN, 255u8, 255u8, |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_COMMA, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON, 255u8, 255u8, 255u8, |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_QUESTION,
+    |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_AT, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACKET, 255u8, |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACKET, |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_CARET, 0u8,
+    255u8, 254u8, 0u8, 254u8, 254u8, 254u8, 254u8, 0u8,
+    254u8, 254u8, 0u8, 0u8, 254u8, 254u8, 0u8, 254u8,
+    254u8, 0u8, 255u8, 254u8, 254u8, 254u8, 0u8, 254u8,
+    0u8, 0u8, 0u8, |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LEFT_BRACE, 255u8, |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE, |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_TILDE, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+    255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8
+];
+
+// Hash the leading pair and width into 64 slots. The word comparison
+// rejects collisions. ASCII identifier bytes are nonzero, so zero padding
+// distinguishes shorter spellings and cannot match an unused slot.
+const SHORT_WORD: [u64; 64] = [
+    0x6e676965726f66u64, // foreign
+    0u64,
+    0u64,
+    0u64,
+    0u64,
+    0x6e656877u64, // when
+    0u64,
+    0x65757274u64, // true
+    0u64,
+    0u64,
+    0x74736f68u64, // host
+    0x65736c6166u64, // false
+    0u64,
+    0x706f6f6cu64, // loop
+    0x6669u64, // if
+    0x666c6573u64, // self
+    0x736e6961746e6f63u64, // contains
+    0x746375727473u64, // struct
+    0x686374616du64, // match
+    0x7361u64, // as
+    0x6d726f6674616c70u64, // platform
+    0x7972617262696cu64, // library
+    0u64,
+    0u64,
+    0u64,
+    0u64,
+    0u64,
+    0u64,
+    0u64,
+    0u64,
+    0u64,
+    0u64,
+    0x746567726174u64, // target
+    0u64,
+    0u64,
+    0x6574617473u64, // state
+    0u64,
+    0u64,
+    0u64,
+    0u64,
+    0u64,
+    0x6e7275746572u64, // return
+    0u64,
+    0x74656cu64, // let
+    0x656e696863616du64, // machine
+    0u64,
+    0u64,
+    0u64,
+    0u64,
+    0u64,
+    0x656c696877u64, // while
+    0u64,
+    0u64,
+    0u64,
+    0x61746164u64, // data
+    0u64,
+    0x657375u64, // use
+    0u64,
+    0x736e776fu64, // owns
+    0x63696c627570u64, // public
+    0u64,
+    0u64,
+    0u64,
+    0x65736c65u64 // else
+];
+const SHORT_KIND: [u8; 64] = [
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_FOREIGN,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_WHEN,
+    0u8,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_TRUE,
+    0u8,
+    0u8,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_HOST,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_FALSE,
+    0u8,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_LOOP,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_IF,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_CONTAINS,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_STRUCT,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_MATCH,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_AS,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_PLATFORM,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_LIBRARY,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_TARGET,
+    0u8,
+    0u8,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_STATE,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_RETURN,
+    0u8,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_LET,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_MACHINE,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    0u8,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_WHILE,
+    0u8,
+    0u8,
+    0u8,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_DATA,
+    0u8,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_USE,
+    0u8,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_OWNS,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_PUBLIC,
+    0u8,
+    0u8,
+    0u8,
+    |tokens_ir|::KEYWORD_BASE + |keywords|::KW_ELSE
+];
+
+machine secondary_kind(source: @[u8], pos: u64, first: u8, second: u8, width: u64) -> u8
+    requires pos < source.length, source.length <= 4294967295u64, width < 64u64
+{
+    transition {
+        first >= 48u8 && first <= 57u8 && width <= 3u64 && pos + width < source.length && source[pos + width] != 46u8 -> {
+            let number: u8 = |tokens_ir|::INT_BASE + |tokens_ir|::NUM_BASE_DECIMAL * 4u8;
+            transition {
+                width == 1u64 -> number,
+                second < 48u8 || second > 57u8 -> |tokens_ir|::TAG_INVALID,
+                width == 2u64 -> number,
+                width == 3u64 && pos + 2u64 < source.length && source[pos + 2u64] >= 48u8 && source[pos + 2u64] <= 57u8 -> number,
+                _ -> |tokens_ir|::TAG_INVALID
+            }
+        },
+        first == 114u8 && width > 1u64 -> 254u8,
+        first == 58u8 && second != 58u8 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_COLON,
+        first == 61u8 && second != 61u8 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL,
+        first == 46u8 && second != 46u8 && (second < 48u8 || second > 57u8) -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_DOT,
+        first == 124u8 && second != 124u8 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_PIPE,
+        first == 62u8 && second != 61u8 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_GREATER,
+        first == 60u8 && second != 61u8 && second != 60u8 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS,
         _ -> |tokens_ir|::TAG_INVALID
     }
 }
