@@ -167,6 +167,20 @@ fn lower_fixture_via_side_tables(
     files: &[FixtureFile<'_>],
     bindings: impl FnOnce(&[source_text::SourceId]) -> Vec<source_symbols::SourceScopedTopLevelBinding>,
 ) -> SideTableTestCompilation {
+    lower_fixture_via_side_tables_for(
+        files,
+        bindings,
+        terminal_codec::TerminalPublication::Portable,
+    )
+}
+
+/// Side-table fixture lowering parameterized by [`terminal_codec::TerminalPublication`].
+#[cfg(test)]
+fn lower_fixture_via_side_tables_for(
+    files: &[FixtureFile<'_>],
+    bindings: impl FnOnce(&[source_text::SourceId]) -> Vec<source_symbols::SourceScopedTopLevelBinding>,
+    publication: terminal_codec::TerminalPublication,
+) -> SideTableTestCompilation {
     let mut sources = source_inputs::SourceMap::default();
     let mut syntax = None;
     let mut ids = Vec::with_capacity(files.len());
@@ -219,7 +233,7 @@ fn lower_fixture_via_side_tables(
         "side-table preparation refused: {:?}",
         prepared.refusals()
     );
-    let elaboration = lowering::lower_from_side_tables(lowering::SideTableLoweringInput {
+    let mut elaboration = lowering::lower_from_side_tables(lowering::SideTableLoweringInput {
         syntax: &typed_program.ast,
         dense_index: &typed_program.dense_index,
         resolved: &typed_program.resolved,
@@ -228,6 +242,13 @@ fn lower_fixture_via_side_tables(
         entry_specialization: None,
     })
     .expect("side-table lowering refused");
+    if publication != terminal_codec::TerminalPublication::Portable {
+        let mut builder = terminal_psi::TerminalIdentityTableBuilder::for_invocation();
+        for entry in elaboration.module.identities.entries() {
+            builder.intern(entry);
+        }
+        elaboration.module.identities = builder.build();
+    }
     SideTableTestCompilation::from_elaboration(elaboration)
 }
 
