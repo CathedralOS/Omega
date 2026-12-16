@@ -52,7 +52,8 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
     let mut rex = 0_u8;
     // Only accept optional 0x66 (operand-size) followed by optional single REX.
     // Reject LOCK (0xf0), REP (0xf2/0xf3), segment overrides, and VEX/EVEX as barriers.
-    if bytes[idx] == 0x66 {
+    let has_66 = bytes[idx] == 0x66;
+    if has_66 {
         idx += 1;
         if idx >= bytes.len() {
             return DecodedInsn::BARRIER;
@@ -64,6 +65,11 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
         if idx >= bytes.len() {
             return DecodedInsn::BARRIER;
         }
+    }
+    // 0x66 without REX.W selects 16-bit partial-register operands and 16-bit immediates/memory;
+    // fail closed as a barrier (matching `post_alloc_decode_and_liveness.omg`).
+    if has_66 && (rex & 0x08) == 0 {
+        return DecodedInsn::BARRIER;
     }
     let rex_r = ((rex >> 2) & 1) << 3;
     let rex_x = ((rex >> 1) & 1) << 3;
@@ -219,15 +225,20 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
             return DecodedInsn::BARRIER;
         }
         return match (op, rm) {
-            (0x8a, RmOperand::Reg(src)) => DecodedInsn::pure(x86_gpr(src), x86_gpr(reg), 1),
+            // 8-bit register writes preserve bits [63:8] of the destination register.
+            (0x8a, RmOperand::Reg(src)) => {
+                DecodedInsn::pure(x86_gpr(src) | x86_gpr(reg), x86_gpr(reg), 1)
+            }
             (0x8a, RmOperand::Mem { reads, loc }) => DecodedInsn {
-                reads,
+                reads: reads | x86_gpr(reg),
                 writes: x86_gpr(reg),
                 mem: MemAccess::Load(loc),
                 latency: 4,
                 is_barrier: false,
             },
-            (0x88, RmOperand::Reg(dst)) => DecodedInsn::pure(x86_gpr(reg), x86_gpr(dst), 1),
+            (0x88, RmOperand::Reg(dst)) => {
+                DecodedInsn::pure(x86_gpr(reg) | x86_gpr(dst), x86_gpr(dst), 1)
+            }
             (0x88, RmOperand::Mem { reads, loc }) => DecodedInsn {
                 reads: reads | x86_gpr(reg),
                 writes: 0,
@@ -331,10 +342,17 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
             return DecodedInsn::BARRIER;
         }
         let is_cmp = op != 0xc1 && subop == 7;
-        let writes = if is_cmp {
-            REG_FLAGS
+        let writes_flags = if op == 0xc1 {
+            let count_mask = if (rex & 0x08) != 0 { 63 } else { 31 };
+            (bytes[end] & count_mask) != 0
         } else {
-            x86_gpr(rm_reg) | REG_FLAGS
+            true
+        };
+        let flag_write = if writes_flags { REG_FLAGS } else { 0 };
+        let writes = if is_cmp {
+            flag_write
+        } else {
+            x86_gpr(rm_reg) | flag_write
         };
         let carry = if op != 0xc1 && matches!(subop, 2 | 3) {
             REG_FLAGS

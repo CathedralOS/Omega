@@ -672,7 +672,23 @@ public machine decode_x86_64_insn(
                                                                                         true -> 0u16,
                                                                                         false -> gpr_bit_u16(m.rm_reg_code)
                                                                                     };
-                                                                                    pure_x86_insn(gpr_bit_u16(m.rm_reg_code), writes, reads_carry, true, 1u16)
+                                                                                    let writes_flags: bool = match op == 0xc1u8 && m.end_index < bytes.length {
+                                                                                        true -> {
+                                                                                            let count_mask: u8 = match rex_w {
+                                                                                                true -> 63u8,
+                                                                                                false -> 31u8
+                                                                                            };
+                                                                                            (bytes[m.end_index] & count_mask) != 0u8
+                                                                                        },
+                                                                                        false -> true
+                                                                                    };
+                                                                                    pure_x86_insn(
+                                                                                        gpr_bit_u16(m.rm_reg_code),
+                                                                                        writes,
+                                                                                        reads_carry,
+                                                                                        writes_flags,
+                                                                                        1u16
+                                                                                    )
                                                                                 }
                                                                             }
                                                                         },
