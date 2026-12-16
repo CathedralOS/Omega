@@ -1140,25 +1140,25 @@ public machine bind_callable(
     let destination: u64 = binding_symbol as u64;
     transition {
         !|tside|::is_ok(typed) || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_MACHINE -> {},
-        id == 0 || id > resolved.type_syms.length || destination > typed.callable_contracts.length ->
-            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
+        id == 0 || id > resolved.type_syms.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
         _ -> {
             let source_id: u64 = resolved.type_syms[id - 1] as u64;
-            transition source_id > 0 && source_id <= typed.callable_contracts.length {
+            let source: u64 = source_id -| 1;
+            transition source_id != 0 && source < typed.callable_contracts.length && source < typed.sym_types.length && source < typed.waiting.length {
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
                 true -> {
-                    let source: u64 = source_id - 1;
                     let contract: |tside|::CallableContract = typed.callable_contracts[source];
+                    let waiting: |tside|::WaitingContract = typed.waiting[source];
+                    let slot: u64 = destination -| 1;
                     transition {
-                        typed.sym_types[source] != ty || contract.signature == 0 ->
+                        slot >= typed.callable_contracts.length || slot >= typed.waiting.length || typed.sym_types[source] != ty || contract.signature == 0 ->
                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
                         require_closed && !contract.service_reach_is_explicit ->
                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span.start, span.end, 0, ty),
                         destination == 0 -> {},
                         _ -> {
-                            let slot: u64 = destination - 1;
                             typed.callable_contracts[slot] = contract;
-                            typed.waiting[slot] = typed.waiting[source];
+                            typed.waiting[slot] = waiting;
                         }
                     }
                 }
