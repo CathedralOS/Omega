@@ -14,6 +14,7 @@ use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
 use {psi_declaration_encoding}/wire.omg as decl_wire;
+use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_callable_encoding}/contracts.omg as contract;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acall;
 use {psi_wire_block_wire}/block_wire.omg as bwire;
@@ -958,6 +959,38 @@ public machine test_scalar_storage_cleanup(
     bufs.input.structural_types[0].id = 2;
     require_ok(|canon|::scalar_storage_type(@mutable bufs.input, word, true, 7) == 0);
     require_ok(bufs.input.structural_type_count == 4);
+}
+
+// The published system Build needs 1,468,673 semantic bytes. Its native
+// commits carry two scalar arguments. Write that operand span at the end
+// of the actual semantic buffer and reject a one-byte shortfall atomically.
+public machine test_system_build_semantic_writer_capacity(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::constructor_limits
+    crashes? Trap
+{
+    let limit: u64 = bufs.scratch.semantic_bytes.length;
+    require_ok(limit == |canon|::CANONICAL_MAX_SEMANTIC_BYTES && limit >= 1468673);
+    // Tag, boundary ID, four list lengths and the two scalar IDs.
+    let start: u64 = limit - 41;
+    mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { role: |decl_wire|::ROLE_CLOSED_PUBLICATION, offset: start };
+    bufs.scratch.semantic_bytes[start] = 0;
+    require_ok(write_call(@mutable writer, @mutable bufs.scratch.semantic_bytes[..limit - 1]) == |decl_err|::CODEC_ERR_UNEXPECTED_END);
+    require_ok(writer.offset == start && bufs.scratch.semantic_bytes[start] == 0);
+    require_ok(write_call(@mutable writer, @mutable bufs.scratch.semantic_bytes[..]) == |decl_err|::CODEC_OK);
+    require_ok(writer.offset == limit && bufs.scratch.semantic_bytes[start] == |sop_enc|::OP_BOUNDARY_CALL);
+
+    machine write_call(
+        writer: @mutable |decl_wire|::WireWriter,
+        output: @mutable [u8]
+    ) -> u8 {
+        let scalars: [u64; 2] = [1, 2];
+        let structural: [|spwire|::StructuralArgument; 0] = [];
+        let claims: [|spwire|::ClaimTransfer; 0] = [];
+        let obligations: [u64; 0] = [];
+        |sop_enc|::encode_boundary_call(writer, output, 1, @scalars[..], @structural[..], @claims[..], @obligations[..])
+    }
 }
 
 public machine test_last_module_projection_keeps_the_individual_depth_limit(
