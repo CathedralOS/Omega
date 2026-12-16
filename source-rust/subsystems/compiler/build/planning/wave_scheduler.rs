@@ -1,0 +1,610 @@
+//! Deterministic parallel wave scheduler (`PackageJobQueue`) for package DAGs.
+//!
+//! Uses an inline `u64` `dep_mask` fast path for up to 64 packages (single-word
+//! readiness tests with zero per-package heap allocations) and transparently
+//! spills to growable `Vec<u64>` bitsets for >64 packages (zero hard caps,
+//! zero `HashMap`/`BTreeMap`).
+
+const INLINE_CAPACITY: usize = 64;
+
+/// Dense 0-based package identifier within a [`PackageJobQueue`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PackageId(pub u32);
+
+impl PackageId {
+    #[inline]
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// Errors reported when constructing or scheduling a package dependency DAG.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WaveScheduleError {
+    InvalidPackageId(PackageId),
+    SelfDependency(PackageId),
+    DependencyCycle { remaining_packages: Vec<PackageId> },
+}
+
+#[derive(Debug, Clone)]
+enum DependencyBits {
+    Inline(u64),
+    Spilled(Vec<u64>),
+}
+
+impl DependencyBits {
+    #[inline]
+    fn empty(word_count: usize) -> Self {
+        if word_count <= 1 {
+            Self::Inline(0)
+        } else {
+            Self::Spilled(vec![0u64; word_count])
+        }
+    }
+
+    /// Sets `bit_index` and returns `true` if the bit was newly set.
+    #[inline]
+    fn insert(&mut self, bit_index: usize) -> bool {
+        let word_index = bit_index / 64;
+        let bit_mask = 1u64 << (bit_index % 64);
+        match self {
+            Self::Inline(bits) => {
+                if word_index == 0 {
+                    let newly_added = (*bits & bit_mask) == 0;
+                    *bits |= bit_mask;
+                    newly_added
+                } else {
+                    let mut words = vec![0u64; word_index + 1];
+                    words[0] = *bits;
+                    words[word_index] = bit_mask;
+                    *self = Self::Spilled(words);
+                    true
+                }
+            }
+            Self::Spilled(words) => {
+                if word_index >= words.len() {
+                    words.resize(word_index + 1, 0);
+                }
+                let newly_added = (words[word_index] & bit_mask) == 0;
+                words[word_index] |= bit_mask;
+                newly_added
+            }
+        }
+    }
+
+    #[inline]
+    fn contains(&self, bit_index: usize) -> bool {
+        let word_index = bit_index / 64;
+        let bit_mask = 1u64 << (bit_index % 64);
+        match self {
+            Self::Inline(bits) => word_index == 0 && (*bits & bit_mask) != 0,
+            Self::Spilled(words) => words
+                .get(word_index)
+                .is_some_and(|word| (*word & bit_mask) != 0),
+        }
+    }
+
+    #[inline]
+    fn count_ones(&self) -> u32 {
+        match self {
+            Self::Inline(bits) => bits.count_ones(),
+            Self::Spilled(words) => words.iter().map(|word| word.count_ones()).sum(),
+        }
+    }
+
+    #[inline]
+    fn inline_mask(&self) -> u64 {
+        match self {
+            Self::Inline(bits) => *bits,
+            Self::Spilled(words) => words.first().copied().unwrap_or(0),
+        }
+    }
+}
+
+/// Deterministic topological wave scheduler for package compilation jobs.
+///
+/// - For `package_count <= 64`: tracks dependencies, completion, and scheduled
+///   state in single `u64` masks (`(dep_mask & !completed_mask) == 0`).
+/// - For `package_count > 64`: transparently spills dependency bitsets to
+///   growable `Vec<u64>` and uses flat reverse-dependent adjacency + remaining
+///   in-degree counters so wave extraction remains O(V + E) with zero hard caps.
+#[derive(Debug, Clone)]
+pub struct PackageJobQueue {
+    package_count: usize,
+    dependencies: Vec<DependencyBits>,
+    dependents: Vec<Vec<u32>>,
+    initial_indegree: Vec<u32>,
+    remaining_indegree: Vec<u32>,
+    completed_inline: u64,
+    scheduled_inline: u64,
+    completed_spilled: Vec<u64>,
+    scheduled_spilled: Vec<u64>,
+    completed_count: usize,
+    scheduled_count: usize,
+}
+
+impl Default for PackageJobQueue {
+    fn default() -> Self {
+        Self::new(0)
+    }
+}
+
+impl PackageJobQueue {
+    /// Creates a new queue pre-sized for `package_count` packages (`PackageId(0)`
+    /// through `PackageId(package_count - 1)`).
+    pub fn new(package_count: usize) -> Self {
+        let word_count = bitset_word_count(package_count);
+        let is_spilled = package_count > INLINE_CAPACITY;
+        Self {
+            package_count,
+            dependencies: (0..package_count)
+                .map(|_| DependencyBits::empty(word_count))
+                .collect(),
+            dependents: if is_spilled {
+                vec![Vec::new(); package_count]
+            } else {
+                Vec::new()
+            },
+            initial_indegree: vec![0; package_count],
+            remaining_indegree: vec![0; package_count],
+            completed_inline: 0,
+            scheduled_inline: 0,
+            completed_spilled: if is_spilled {
+                vec![0; word_count]
+            } else {
+                Vec::new()
+            },
+            scheduled_spilled: if is_spilled {
+                vec![0; word_count]
+            } else {
+                Vec::new()
+            },
+            completed_count: 0,
+            scheduled_count: 0,
+        }
+    }
+
+    #[inline]
+    pub fn package_count(&self) -> usize {
+        self.package_count
+    }
+
+    #[inline]
+    pub fn is_inline_fast_path(&self) -> bool {
+        self.package_count <= INLINE_CAPACITY
+    }
+
+    #[inline]
+    pub fn completed_count(&self) -> usize {
+        self.completed_count
+    }
+
+    #[inline]
+    pub fn is_finished(&self) -> bool {
+        self.completed_count == self.package_count
+    }
+
+    /// Appends a new package to the DAG, transparently migrating from the inline
+    /// `u64` fast path to growable `Vec<u64>` bitsets if crossing 64 packages.
+    pub fn add_package(&mut self) -> PackageId {
+        let new_id = PackageId(u32::try_from(self.package_count).expect("package id overflow"));
+        let was_inline = self.is_inline_fast_path();
+        self.package_count += 1;
+        let word_count = bitset_word_count(self.package_count);
+
+        self.dependencies.push(DependencyBits::empty(word_count));
+        self.initial_indegree.push(0);
+        self.remaining_indegree.push(0);
+
+        if was_inline && !self.is_inline_fast_path() {
+            self.migrate_to_spilled(word_count);
+        } else if !self.is_inline_fast_path() {
+            self.dependents.push(Vec::new());
+            if self.completed_spilled.len() < word_count {
+                self.completed_spilled.resize(word_count, 0);
+                self.scheduled_spilled.resize(word_count, 0);
+            }
+        }
+        new_id
+    }
+
+    /// Records that `dependent` requires `dependency` to complete first.
+    /// Duplicate edges are idempotently ignored.
+    pub fn add_dependency(
+        &mut self,
+        dependent: PackageId,
+        dependency: PackageId,
+    ) -> Result<(), WaveScheduleError> {
+        let dependent_index = dependent.index();
+        let dependency_index = dependency.index();
+        if dependent_index >= self.package_count {
+            return Err(WaveScheduleError::InvalidPackageId(dependent));
+        }
+        if dependency_index >= self.package_count {
+            return Err(WaveScheduleError::InvalidPackageId(dependency));
+        }
+        if dependent == dependency {
+            return Err(WaveScheduleError::SelfDependency(dependent));
+        }
+
+        if self.dependencies[dependent_index].insert(dependency_index) {
+            self.initial_indegree[dependent_index] += 1;
+            if !self.is_completed(dependency) {
+                self.remaining_indegree[dependent_index] += 1;
+            }
+            if !self.is_inline_fast_path() {
+                self.dependents[dependency_index].push(dependent.0);
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns whether `dependent` directly depends on `dependency`.
+    #[inline]
+    pub fn has_dependency(&self, dependent: PackageId, dependency: PackageId) -> bool {
+        self.dependencies
+            .get(dependent.index())
+            .is_some_and(|bits| bits.contains(dependency.index()))
+    }
+
+    /// Returns whether `package` has been marked completed.
+    #[inline]
+    pub fn is_completed(&self, package: PackageId) -> bool {
+        let index = package.index();
+        if index >= self.package_count {
+            return false;
+        }
+        if self.is_inline_fast_path() {
+            (self.completed_inline & (1u64 << index)) != 0
+        } else {
+            let word = index / 64;
+            let mask = 1u64 << (index % 64);
+            (self.completed_spilled[word] & mask) != 0
+        }
+    }
+
+    /// Returns whether `package` has been dispatched into a wave.
+    #[inline]
+    pub fn is_scheduled(&self, package: PackageId) -> bool {
+        let index = package.index();
+        if index >= self.package_count {
+            return false;
+        }
+        if self.is_inline_fast_path() {
+            (self.scheduled_inline & (1u64 << index)) != 0
+        } else {
+            let word = index / 64;
+            let mask = 1u64 << (index % 64);
+            (self.scheduled_spilled[word] & mask) != 0
+        }
+    }
+
+    /// Populates `wave_out` with all unscheduled packages whose dependencies are
+    /// completely satisfied, in strict ascending [`PackageId`] order.
+    ///
+    /// Returns:
+    /// - `Ok(true)` if one or more packages were scheduled into `wave_out`.
+    /// - `Ok(false)` if all packages are already completed (or all remaining
+    ///   packages are currently in flight awaiting [`Self::mark_completed`]).
+    /// - `Err(WaveScheduleError::DependencyCycle { .. })` if no packages are in
+    ///   flight, unscheduled packages remain, and none are ready.
+    pub fn next_ready_wave(
+        &mut self,
+        wave_out: &mut Vec<PackageId>,
+    ) -> Result<bool, WaveScheduleError> {
+        wave_out.clear();
+        if self.completed_count == self.package_count {
+            return Ok(false);
+        }
+
+        if self.is_inline_fast_path() {
+            let uncompleted_mask = !self.completed_inline;
+            for index in 0..self.package_count {
+                let bit = 1u64 << index;
+                if (self.scheduled_inline & bit) != 0 {
+                    continue;
+                }
+                let dep_mask = self.dependencies[index].inline_mask();
+                if (dep_mask & uncompleted_mask) == 0 {
+                    self.scheduled_inline |= bit;
+                    self.scheduled_count += 1;
+                    wave_out.push(PackageId(index as u32));
+                }
+            }
+        } else {
+            for index in 0..self.package_count {
+                let word = index / 64;
+                let bit = 1u64 << (index % 64);
+                if (self.scheduled_spilled[word] & bit) != 0 {
+                    continue;
+                }
+                if self.remaining_indegree[index] == 0 {
+                    self.scheduled_spilled[word] |= bit;
+                    self.scheduled_count += 1;
+                    wave_out.push(PackageId(index as u32));
+                }
+            }
+        }
+
+        if !wave_out.is_empty() {
+            return Ok(true);
+        }
+
+        let in_flight = self.scheduled_count - self.completed_count;
+        if in_flight == 0 && self.completed_count < self.package_count {
+            let remaining_packages = (0..self.package_count)
+                .filter_map(|index| {
+                    let id = PackageId(index as u32);
+                    (!self.is_completed(id)).then_some(id)
+                })
+                .collect();
+            return Err(WaveScheduleError::DependencyCycle { remaining_packages });
+        }
+
+        Ok(false)
+    }
+
+    /// Marks `package` completed, unlocking any dependents whose final
+    /// dependency was `package`.
+    pub fn mark_completed(&mut self, package: PackageId) -> Result<(), WaveScheduleError> {
+        let index = package.index();
+        if index >= self.package_count {
+            return Err(WaveScheduleError::InvalidPackageId(package));
+        }
+        if self.is_completed(package) {
+            return Ok(());
+        }
+        if self.is_inline_fast_path() {
+            let bit = 1u64 << index;
+            self.completed_inline |= bit;
+            self.scheduled_inline |= bit;
+        } else {
+            let word = index / 64;
+            let bit = 1u64 << (index % 64);
+            self.completed_spilled[word] |= bit;
+            self.scheduled_spilled[word] |= bit;
+            for &dependent_raw in &self.dependents[index] {
+                let dep_slot = dependent_raw as usize;
+                self.remaining_indegree[dep_slot] =
+                    self.remaining_indegree[dep_slot].saturating_sub(1);
+            }
+        }
+        self.completed_count += 1;
+        if self.scheduled_count < self.completed_count {
+            self.scheduled_count = self.completed_count;
+        }
+        Ok(())
+    }
+
+    /// Extracts all parallel execution waves in deterministic topological order,
+    /// failing closed with [`WaveScheduleError::DependencyCycle`] if any cycle exists.
+    pub fn extract_all_waves(&mut self) -> Result<Vec<Vec<PackageId>>, WaveScheduleError> {
+        let mut waves = Vec::new();
+        let mut scratch_wave = Vec::new();
+        while self.next_ready_wave(&mut scratch_wave)? {
+            for &package in &scratch_wave {
+                self.mark_completed(package)?;
+            }
+            waves.push(scratch_wave.clone());
+        }
+        Ok(waves)
+    }
+
+    /// Resets completion and scheduling state in place without freeing any
+    /// allocated dependency or adjacency buffers.
+    pub fn reset_progress(&mut self) {
+        self.completed_inline = 0;
+        self.scheduled_inline = 0;
+        self.completed_spilled.fill(0);
+        self.scheduled_spilled.fill(0);
+        self.completed_count = 0;
+        self.scheduled_count = 0;
+        self.remaining_indegree
+            .copy_from_slice(&self.initial_indegree);
+    }
+
+    fn migrate_to_spilled(&mut self, word_count: usize) {
+        self.completed_spilled = vec![0u64; word_count];
+        self.scheduled_spilled = vec![0u64; word_count];
+        self.completed_spilled[0] = self.completed_inline;
+        self.scheduled_spilled[0] = self.scheduled_inline;
+
+        self.dependents = vec![Vec::new(); self.package_count];
+        for dependent_index in 0..self.package_count {
+            let mut mask = self.dependencies[dependent_index].inline_mask();
+            let mut spilled = vec![0u64; word_count];
+            spilled[0] = mask;
+            self.dependencies[dependent_index] = DependencyBits::Spilled(spilled);
+            while mask != 0 {
+                let dep_index = mask.trailing_zeros() as usize;
+                self.dependents[dep_index].push(dependent_index as u32);
+                mask &= mask - 1;
+            }
+            debug_assert_eq!(
+                self.dependencies[dependent_index].count_ones(),
+                self.initial_indegree[dependent_index]
+            );
+        }
+    }
+}
+
+#[inline]
+const fn bitset_word_count(package_count: usize) -> usize {
+    if package_count == 0 {
+        1
+    } else {
+        package_count.div_ceil(64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn inline_fast_path_schedules_diamond_waves_deterministically() {
+        let mut queue = PackageJobQueue::new(4);
+        assert!(queue.is_inline_fast_path());
+        // 0 -> {1, 2} -> 3
+        queue.add_dependency(PackageId(1), PackageId(0)).unwrap();
+        queue.add_dependency(PackageId(2), PackageId(0)).unwrap();
+        queue.add_dependency(PackageId(3), PackageId(1)).unwrap();
+        queue.add_dependency(PackageId(3), PackageId(2)).unwrap();
+        // Duplicate edge must be idempotent.
+        queue.add_dependency(PackageId(3), PackageId(2)).unwrap();
+
+        let waves = queue.extract_all_waves().expect("acyclic diamond");
+        assert_eq!(
+            waves,
+            vec![
+                vec![PackageId(0)],
+                vec![PackageId(1), PackageId(2)],
+                vec![PackageId(3)],
+            ]
+        );
+        assert!(queue.is_finished());
+
+        // Resetting progress reproduces the exact same waves without reallocation.
+        queue.reset_progress();
+        assert!(!queue.is_finished());
+        let waves_again = queue.extract_all_waves().expect("re-scheduled diamond");
+        assert_eq!(waves, waves_again);
+    }
+
+    #[test]
+    fn transparently_spills_past_sixty_four_packages_without_hard_cap() {
+        let mut queue = PackageJobQueue::new(0);
+        for _ in 0..64 {
+            let _ = queue.add_package();
+        }
+        assert!(queue.is_inline_fast_path());
+        // Chain 0 -> 1 -> ... -> 63
+        for index in 1..64u32 {
+            queue
+                .add_dependency(PackageId(index), PackageId(index - 1))
+                .unwrap();
+        }
+        // Adding package 64 crosses the 64-package boundary and spills cleanly.
+        let pkg64 = queue.add_package();
+        assert_eq!(pkg64, PackageId(64));
+        assert!(!queue.is_inline_fast_path());
+        queue.add_dependency(pkg64, PackageId(63)).unwrap();
+        assert!(queue.has_dependency(PackageId(63), PackageId(62)));
+        assert!(queue.has_dependency(pkg64, PackageId(63)));
+
+        let waves = queue.extract_all_waves().expect("65-package chain");
+        assert_eq!(waves.len(), 65);
+        for (step, wave) in waves.iter().enumerate() {
+            assert_eq!(wave, &[PackageId(step as u32)]);
+        }
+    }
+
+    #[test]
+    fn detects_self_inline_and_spilled_cycles_fail_closed() {
+        let mut self_loop = PackageJobQueue::new(2);
+        assert_eq!(
+            self_loop.add_dependency(PackageId(0), PackageId(0)),
+            Err(WaveScheduleError::SelfDependency(PackageId(0)))
+        );
+
+        let mut inline_cycle = PackageJobQueue::new(3);
+        inline_cycle
+            .add_dependency(PackageId(1), PackageId(0))
+            .unwrap();
+        inline_cycle
+            .add_dependency(PackageId(2), PackageId(1))
+            .unwrap();
+        inline_cycle
+            .add_dependency(PackageId(1), PackageId(2))
+            .unwrap();
+        let error = inline_cycle.extract_all_waves().unwrap_err();
+        assert_eq!(
+            error,
+            WaveScheduleError::DependencyCycle {
+                remaining_packages: vec![PackageId(1), PackageId(2)],
+            }
+        );
+
+        let mut spilled_cycle = PackageJobQueue::new(80);
+        spilled_cycle
+            .add_dependency(PackageId(70), PackageId(71))
+            .unwrap();
+        spilled_cycle
+            .add_dependency(PackageId(71), PackageId(70))
+            .unwrap();
+        let error = spilled_cycle.extract_all_waves().unwrap_err();
+        assert_eq!(
+            error,
+            WaveScheduleError::DependencyCycle {
+                remaining_packages: vec![PackageId(70), PackageId(71)],
+            }
+        );
+    }
+
+    #[test]
+    fn benchmark_wave_scheduler_inline_32_and_spilled_512() {
+        // 32-package inline DAG (4 layers x 8 packages, each depending on 2 from prior layer)
+        let mut small = PackageJobQueue::new(32);
+        for layer in 1..4u32 {
+            for slot in 0..8u32 {
+                let pkg = PackageId(layer * 8 + slot);
+                let dep_a = PackageId((layer - 1) * 8 + slot);
+                let dep_b = PackageId((layer - 1) * 8 + ((slot + 1) % 8));
+                small.add_dependency(pkg, dep_a).unwrap();
+                small.add_dependency(pkg, dep_b).unwrap();
+            }
+        }
+        let mut scratch = Vec::with_capacity(32);
+        let small_iters = 1_000u32;
+        let small_started = Instant::now();
+        let mut small_waves_total = 0usize;
+        for _ in 0..small_iters {
+            small.reset_progress();
+            while small.next_ready_wave(&mut scratch).unwrap() {
+                for &pkg in &scratch {
+                    small.mark_completed(pkg).unwrap();
+                }
+                small_waves_total += 1;
+            }
+        }
+        let small_elapsed = small_started.elapsed();
+        assert_eq!(small_waves_total, (small_iters as usize) * 4);
+
+        // 512-package spilled DAG (8 layers x 64 packages, each depending on 3 from prior layer)
+        let mut large = PackageJobQueue::new(512);
+        for layer in 1..8u32 {
+            for slot in 0..64u32 {
+                let pkg = PackageId(layer * 64 + slot);
+                for delta in 0..3u32 {
+                    let dep = PackageId((layer - 1) * 64 + ((slot + delta) % 64));
+                    large.add_dependency(pkg, dep).unwrap();
+                }
+            }
+        }
+        assert!(!large.is_inline_fast_path());
+        let mut large_scratch = Vec::with_capacity(64);
+        let large_iters = 100u32;
+        let large_started = Instant::now();
+        let mut large_waves_total = 0usize;
+        for _ in 0..large_iters {
+            large.reset_progress();
+            while large.next_ready_wave(&mut large_scratch).unwrap() {
+                for &pkg in &large_scratch {
+                    large.mark_completed(pkg).unwrap();
+                }
+                large_waves_total += 1;
+            }
+        }
+        let large_elapsed = large_started.elapsed();
+        assert_eq!(large_waves_total, (large_iters as usize) * 8);
+
+        eprintln!(
+            "WAVE_SCHEDULER_BENCH: inline_32_pkg_avg={:.2}us ({small_iters} runs = {}us) | spilled_512_pkg_avg={:.2}us ({large_iters} runs = {}us)",
+            small_elapsed.as_micros() as f64 / f64::from(small_iters),
+            small_elapsed.as_micros(),
+            large_elapsed.as_micros() as f64 / f64::from(large_iters),
+            large_elapsed.as_micros(),
+        );
+    }
+}

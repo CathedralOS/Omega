@@ -10,3 +10,4 @@ pub(crate) mod product;
 pub(crate) mod registered_tests;
 #[path = "source/source.rs"]
 pub(crate) mod source;
+pub mod wave_scheduler;

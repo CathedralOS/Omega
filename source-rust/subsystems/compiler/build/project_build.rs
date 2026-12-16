@@ -80,6 +80,7 @@ pub use planning::source::{
     PreparedPlanningStage, prepare, prepare_in_project, rechecks_outlive_caller,
     with_build_rechecks,
 };
+pub use planning::wave_scheduler::{PackageId, PackageJobQueue, WaveScheduleError};
 pub use source_compiler::{AutomaticDischargeMode, RetainedProductTyping, SourcePreparation};
 
 use planning::source;
