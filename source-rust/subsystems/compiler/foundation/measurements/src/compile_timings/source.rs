@@ -43,16 +43,6 @@ pub const JUDGE_SOURCE: StageMeta = StageMeta::new(
 );
 pub const EMIT_PSI: StageMeta =
     StageMeta::new("Product/publish", "CompletedProductSource", "PublishedPsi");
-pub const PREPARE_PROVIDERS: StageMeta = StageMeta::new(
-    "Product/providers",
-    "PublishedPsi",
-    "PublishedTargetProgram",
-);
-pub const RELEASE_SOURCE: StageMeta = StageMeta::new(
-    "Product/release",
-    "CompletedProductSource",
-    "ReleasedSource",
-);
 pub const COMPLETE_SOURCE: StageMeta = StageMeta::new(
     "Product/complete source",
     "SourceTypingCheckpoint",

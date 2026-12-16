@@ -225,10 +225,6 @@ impl FrontendStageStats {
         self.syntax = SyntaxStageCounts::from_syntax_trees(syntax);
     }
 
-    pub fn record_resolved_symbols(&mut self, symbol_count: u64) {
-        self.resolved = ResolvedStageCounts { symbol_count };
-    }
-
     pub fn record_resolved_table(
         &mut self,
         symbols: &source_symbol_table::source_symbols::SymbolTable,
@@ -242,10 +238,6 @@ impl FrontendStageStats {
 
     pub fn record_prepared(&mut self, prepared: &prepared_source::PreparedTypedTrees) {
         self.prepared = PreparedStageCounts::from_prepared_trees(prepared);
-    }
-
-    pub fn record_lowered_module(&mut self, module: &terminal_psi::TerminalModule) {
-        self.lowered_psi = LoweredPsiStageCounts::from_terminal_module(module);
     }
 
     pub fn record_lowered_elaboration(

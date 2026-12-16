@@ -27,12 +27,6 @@ impl ByteSequencePredicate {
         }
     }
 
-    pub fn is_concat_preserving(self) -> bool {
-        match self {
-            Self::ValidUtf8 | Self::NoNul | Self::AsciiOnly | Self::NonEmpty => true,
-        }
-    }
-
     pub fn is_subslice_preserving(self) -> bool {
         match self {
             Self::NoNul | Self::AsciiOnly => true,

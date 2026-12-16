@@ -734,11 +734,6 @@ impl FactBoundaryLedger {
         let range = subject_set.range_checked(self.subject_members.len())?;
         Some(&self.subject_members[range])
     }
-
-    pub fn transform_steps_slice(&self, span: SliceSpan) -> Option<&[FactTransformStep]> {
-        let range = span.range_checked(self.transform_steps.len())?;
-        Some(&self.transform_steps[range])
-    }
 }
 
 /// Machine-checkable violation reported by [`validate_boundary_ledger`].

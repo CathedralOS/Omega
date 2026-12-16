@@ -94,28 +94,18 @@ fn lower_body_statements(
         {
             let call =
                 crate::expressions::expression::lower_expression_handle(lowerer, package.call)?;
-            let runtime_call_statement_index = package
-                .bindings
-                .iter()
-                .any(|binding| {
-                    binding.output_field.as_str() == "value" && binding.binding.as_str() != "_"
-                })
-                .then(|| {
-                    pending
-                        .len()
-                        .checked_sub(1)
-                        .expect("a proof-output Type value has its synthesized local first")
-                });
-            let runtime_call_statement_index = if runtime_call_statement_index.is_some() {
-                runtime_call_statement_index
+            let has_value_binding = package.bindings.iter().any(|binding| {
+                binding.output_field.as_str() == "value" && binding.binding.as_str() != "_"
+            });
+            if has_value_binding {
+                assert!(
+                    !pending.is_empty(),
+                    "a proof-output Type value has its synthesized local first"
+                );
             } else if proof_output_call_requires_execution(lowerer, call) {
-                let statement_index = pending.len();
                 let call = proof_output_runtime_call(lowerer, call)?;
                 pending.push(typed::statement::StatementNode::Call(Box::new(call)));
-                Some(statement_index)
-            } else {
-                None
-            };
+            }
             lowerer
                 .typed_trees
                 .proof_output_calls
@@ -124,7 +114,6 @@ fn lower_body_statements(
                     state_symbol: package.state_symbol,
                     statement_index: pending.len(),
                     source_statement_index: package.statement_index,
-                    runtime_call_statement_index,
                     bindings: package
                         .bindings
                         .iter()

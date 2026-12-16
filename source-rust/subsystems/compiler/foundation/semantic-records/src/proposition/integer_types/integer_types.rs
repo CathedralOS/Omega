@@ -1504,37 +1504,6 @@ impl IntegerType {
         }
         Some(bytes)
     }
-
-    /// Decodes `ceil(bits / 8)` little-endian two's-complement bytes into
-    /// the exact semantic value of this concrete width, ignoring any
-    /// padding bits above `bits`.
-    pub fn from_twos_complement_le_bytes(self, bytes: &[u8]) -> Option<bignum::BigInt> {
-        let bits = usize::from(self.bits()?);
-        let byte_len = bits.div_ceil(8);
-        if bytes.len() != byte_len {
-            return None;
-        }
-        let word_count = byte_len.div_ceil(8);
-        let mut words = vec![0u64; word_count];
-        for (word_index, word_slot) in words.iter_mut().enumerate() {
-            let word_byte_offset = word_index * 8;
-            let word_byte_count = (byte_len - word_byte_offset).min(8);
-            let mut word_bytes = [0u8; 8];
-            word_bytes[..word_byte_count]
-                .copy_from_slice(&bytes[word_byte_offset..word_byte_offset + word_byte_count]);
-            *word_slot = u64::from_le_bytes(word_bytes);
-        }
-        let top_bits = bits % 64;
-        if top_bits != 0 {
-            let most_significant_word = words.last_mut()?;
-            *most_significant_word &= (1u64 << top_bits) - 1;
-        }
-        while words.last() == Some(&0) {
-            words.pop();
-        }
-        let unsigned_value = bignum::BigInt::from_canonical_words(false, words).ok()?;
-        self.wrap_big(&unsigned_value)
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]

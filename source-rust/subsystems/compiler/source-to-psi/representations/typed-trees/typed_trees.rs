@@ -540,7 +540,6 @@ pub struct ProofOutputCall {
     pub state_symbol: symbols::SymbolHandle,
     pub statement_index: usize,
     pub source_statement_index: usize,
-    pub runtime_call_statement_index: Option<usize>,
     pub bindings: Box<[ProofOutputSelector]>,
     pub call: crate::source_state::expression::ExpressionHandle,
 }

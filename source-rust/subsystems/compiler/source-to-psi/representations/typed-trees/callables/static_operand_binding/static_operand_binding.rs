@@ -648,26 +648,6 @@ impl Operand {
         )
     }
 
-    /// Checks every static record operand against its schema after all operands
-    /// are read, instantiating schemas that reference other parameters
-    /// (`use_map<T, const E: Render<T>>`) before comparing conformances.
-    pub fn require_static_records_with_lifetimes(
-        program: &mut TypedTrees,
-        parameters: &[crate::source_state::data::TypeParameter],
-        operands: &[Operand],
-        supplying_owner: SymbolHandle,
-        explicit_lifetimes: &[crate::source_state::static_applications::StaticMachineLifetimeBinding],
-    ) -> Served<()> {
-        Self::require_static_records_with_bindings(
-            program,
-            parameters,
-            operands,
-            supplying_owner,
-            explicit_lifetimes,
-            None,
-        )
-    }
-
     fn require_static_records_with_bindings(
         program: &mut TypedTrees,
         parameters: &[crate::source_state::data::TypeParameter],

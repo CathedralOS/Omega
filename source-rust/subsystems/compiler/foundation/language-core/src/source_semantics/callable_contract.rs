@@ -73,20 +73,6 @@ pub enum OpenContractAxis {
 }
 
 impl OpenContractAxis {
-    pub const fn clause_name(self) -> &'static str {
-        match self {
-            Self::Reaches => "reaches",
-            Self::Crashes => "crashes",
-        }
-    }
-
-    pub const fn empty_clause(self) -> &'static str {
-        match self {
-            Self::Reaches => "reaches none",
-            Self::Crashes => "crashes none",
-        }
-    }
-
     /// Standard refusal message for a closed position (`"runtime callable"` or
     /// `"boundary requirement"`).
     pub fn closed_position_message(self, position: &str) -> String {

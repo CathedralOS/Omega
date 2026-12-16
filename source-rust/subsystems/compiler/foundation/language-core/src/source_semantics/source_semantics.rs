@@ -267,34 +267,6 @@ impl OperationalModality {
             Self::Must => matches!(self, Self::Must),
         }
     }
-
-    /// Branch join (set union across control-flow paths).
-    pub const fn join_branch(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Never, Self::Never) => Self::Never,
-            (Self::Must, Self::Must) => Self::Must,
-            _ => Self::May,
-        }
-    }
-
-    /// Sequential composition (`a; b`).
-    pub const fn compose_seq(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Must, _) | (_, Self::Must) => Self::Must,
-            (Self::May, _) | (_, Self::May) => Self::May,
-            (Self::Never, Self::Never) => Self::Never,
-        }
-    }
-
-    pub const fn from_may_must(may: bool, must: bool) -> Self {
-        if must {
-            Self::Must
-        } else if may {
-            Self::May
-        } else {
-            Self::Never
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, record_storage::Record)]
