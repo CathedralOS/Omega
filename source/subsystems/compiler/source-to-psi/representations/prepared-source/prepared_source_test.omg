@@ -428,3 +428,49 @@ public machine test_closed_call_o1_index_epoch_and_fallback(
     require_ok(s1_fresh == 1u32);
     require_ok(|pst|::closed_call_target(@bufs.side_table, s1_fresh, 5u64) in |pst|::CallTarget::Missing);
 }
+
+public machine test_open_call_per_caller_index_epoch_and_fallback(
+    bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    crashes? Trap
+{
+    |pst|::init_prepared_side_table(@mutable bufs.side_table);
+    require_ok(|pst|::open_call_index_ready(@bufs.side_table));
+
+    require_ok(|pst|::append_open_call(@mutable bufs.side_table, 10u32, 100u32, |pst|::OpenTarget::Machine { symbol: 50u32, first: 0u32, count: 0u32 }));
+    require_ok(|pst|::append_open_call(@mutable bufs.side_table, 20u32, 200u32, |pst|::OpenTarget::Boundary { application: 7u32 }));
+    require_ok(|pst|::append_open_call(@mutable bufs.side_table, 10u32, 101u32, |pst|::OpenTarget::Machine { symbol: 51u32, first: 0u32, count: 0u32 }));
+    require_ok(bufs.side_table.open_count == 3u32 && bufs.side_table.open_call_indexed_count == 3u32);
+
+    // Caller 10 visits slots 1 -> 3 in exact insertion order; caller 20 visits slot 2; caller 30 is empty.
+    let c10_a: u32 = |pst|::first_open_call_for_caller(@bufs.side_table, 10u32);
+    let c10_b: u32 = |pst|::next_open_call_for_caller(@bufs.side_table, c10_a);
+    let c10_end: u32 = |pst|::next_open_call_for_caller(@bufs.side_table, c10_b);
+    require_ok(c10_a == 1u32 && c10_b == 3u32 && c10_end == 0u32);
+    require_ok(bufs.side_table.open_calls[0u64].site == 100u32 && bufs.side_table.open_calls[2u64].site == 101u32);
+
+    let c20_a: u32 = |pst|::first_open_call_for_caller(@bufs.side_table, 20u32);
+    require_ok(c20_a == 2u32 && |pst|::next_open_call_for_caller(@bufs.side_table, c20_a) == 0u32);
+    require_ok(|pst|::first_open_call_for_caller(@bufs.side_table, 30u32) == 0u32);
+
+    // External raw mutation desyncs indexed_count; rebuild restores O(1) chains.
+    bufs.side_table.open_calls[3u64] = |pst|::OpenCall {
+        caller: 20u32,
+        site: 201u32,
+        target: |pst|::OpenTarget::Machine { symbol: 60u32, first: 0u32, count: 0u32 }
+    };
+    bufs.side_table.open_count = 4u32;
+    require_ok(!|pst|::open_call_index_ready(@bufs.side_table));
+    |pst|::rebuild_open_call_index(@mutable bufs.side_table);
+    require_ok(|pst|::open_call_index_ready(@bufs.side_table));
+    let c20_rebuilt_a: u32 = |pst|::first_open_call_for_caller(@bufs.side_table, 20u32);
+    let c20_rebuilt_b: u32 = |pst|::next_open_call_for_caller(@bufs.side_table, c20_rebuilt_a);
+    require_ok(c20_rebuilt_a == 2u32 && c20_rebuilt_b == 4u32 && |pst|::next_open_call_for_caller(@bufs.side_table, c20_rebuilt_b) == 0u32);
+
+    // Re-init bumps epoch in O(1); stale caller chains read empty.
+    |pst|::init_prepared_side_table(@mutable bufs.side_table);
+    require_ok(|pst|::open_call_index_ready(@bufs.side_table));
+    require_ok(|pst|::first_open_call_for_caller(@bufs.side_table, 10u32) == 0u32);
+    require_ok(|pst|::first_open_call_for_caller(@bufs.side_table, 20u32) == 0u32);
+}

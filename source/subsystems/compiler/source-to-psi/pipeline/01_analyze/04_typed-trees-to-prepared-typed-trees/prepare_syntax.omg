@@ -1813,7 +1813,6 @@ machine prepare_call_expression(
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
                 _ -> {
                     let owner: u64 = caller as u64;
-                    let index: u64 = prepared.open_count as u64;
                     match {
                         receiver == |tside|::TYPE_NONE || owner == 0 || owner > resolved.type_parameters.length || resolved.type_parameters[owner - 1].count == 0 -> {
                             match receiver == |tside|::TYPE_NONE || |tside|::portable_boundary_receiver(resolved, @typed.pool, receiver) {
@@ -1823,16 +1822,9 @@ machine prepare_call_expression(
                                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, callee_sym)
                             };
                         },
-                        index >= prepared.open_calls.length ->
+                        !|pside|::append_open_call(prepared, caller, expr_slot as u32, |pside|::OpenTarget::Boundary { application: application }) ->
                             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, span_start, span_end, callee_sym),
-                        _ -> {
-                            prepared.open_calls[index] = |pside|::OpenCall {
-                                caller: caller,
-                                site: expr_slot as u32,
-                                target: |pside|::OpenTarget::Boundary { application: application }
-                            };
-                            prepared.open_count = (index + 1) as u32;
-                        }
+                        _ -> {}
                     };
                     prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                 }
@@ -1914,15 +1906,13 @@ machine prepare_call_expression(
                             match !permits_call_wait(typed, caller, body_sym, call_value.operational_acknowledgement, false) {
                                 true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, body_sym),
                                 false -> {
-                                    let row: u64 = prepared.open_count as u64;
-                                    match row < prepared.open_calls.length {
+                                    match |pside|::append_open_call(
+                                            prepared,
+                                            caller,
+                                            expr_slot as u32,
+                                            |pside|::OpenTarget::Machine { symbol: body_sym, first: 0u32, count: 0u32 }
+                                        ) {
                                         true -> {
-                                            prepared.open_calls[row] = |pside|::OpenCall {
-                                                caller: caller,
-                                                site: expr_slot as u32,
-                                                target: |pside|::OpenTarget::Machine { symbol: body_sym, first: 0u32, count: 0u32 }
-                                            };
-                                            prepared.open_count = (row + 1) as u32;
                                             prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                                         },
                                         false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, span_start, span_end, body_sym)
@@ -2026,15 +2016,13 @@ machine prepare_call_expression(
                             prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                         },
                         open_callable_param -> {
-                            let row: u64 = prepared.open_count as u64;
-                            match row < prepared.open_calls.length {
+                            match |pside|::append_open_call(
+                                    prepared,
+                                    caller,
+                                    expr_slot as u32,
+                                    |pside|::OpenTarget::Machine { symbol: body_sym, first: 0u32, count: 0u32 }
+                                ) {
                                 true -> {
-                                    prepared.open_calls[row] = |pside|::OpenCall {
-                                        caller: caller,
-                                        site: expr_slot as u32,
-                                        target: |pside|::OpenTarget::Machine { symbol: body_sym, first: 0u32, count: 0u32 }
-                                    };
-                                    prepared.open_count = (row + 1) as u32;
                                     prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
                                 },
                                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, span_start, span_end, body_sym)
@@ -3880,12 +3868,12 @@ machine defer_open_call(
                 },
                 _ -> {
                     store(@symbols[..count], @mutable prepared.open_arguments[base..base + count], 0);
-                    prepared.open_calls[row] = |pside|::OpenCall {
-                        caller: caller,
-                        site: site as u32,
-                        target: |pside|::OpenTarget::Machine { symbol: target, first: base as u32, count: arguments.count }
-                    };
-                    prepared.open_count = (row + 1) as u32;
+                    _ = |pside|::append_open_call(
+                        prepared,
+                        caller,
+                        site as u32,
+                        |pside|::OpenTarget::Machine { symbol: target, first: base as u32, count: arguments.count }
+                    );
                     prepared.open_argument_count = (base + count) as u32;
                     true
                 }
@@ -3998,6 +3986,53 @@ public machine close_applications(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires cursor < |pside|::MAX_SPECS && index <= |pside|::MAX_SPEC_ARGS
+    {
+        let caller: u32 = prepared.specs.template_sym[cursor];
+        match index == 0 && caller > 0u32 && (caller as u64) <= |pside|::MAX_PREPARED_SYMS && |pside|::open_call_index_ready(prepared) {
+            true -> sites_chain(resolved, typed, cursor, |pside|::first_open_call_for_caller(prepared, caller), |pside|::MAX_SPEC_ARGS, prepared),
+            false -> sites_scan(resolved, typed, cursor, index, prepared)
+        }
+    }
+
+    machine sites_chain(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        cursor: u64,
+        entry_id: u32,
+        remaining: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires cursor < |pside|::MAX_SPECS
+        terminates by remaining
+    {
+        transition !|pside|::is_ok(prepared) || entry_id == 0u32 || remaining == 0u64 {
+            true -> {},
+            false -> {
+                let slot: u64 = (entry_id - 1u32) as u64;
+                transition slot < (prepared.open_count as u64) && slot < |pside|::MAX_SPEC_ARGS {
+                    false -> {},
+                    true -> {
+                        let next_id: u32 = |pside|::next_open_call_for_caller(prepared, entry_id);
+                        let row: |pside|::OpenCall = prepared.open_calls[slot];
+                        match row.caller == prepared.specs.template_sym[cursor] {
+                            true -> close_one(resolved, typed, cursor, row, prepared),
+                            false -> {}
+                        };
+                        sites_chain(resolved, typed, cursor, next_id, remaining - 1u64, prepared)
+                    }
+                }
+            }
+        }
+    }
+
+    machine sites_scan(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        cursor: u64,
+        index: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires cursor < |pside|::MAX_SPECS && index <= |pside|::MAX_SPEC_ARGS
         terminates by |pside|::MAX_SPEC_ARGS - index
     {
         transition {
@@ -4009,7 +4044,7 @@ public machine close_applications(
                     true -> close_one(resolved, typed, cursor, row, prepared),
                     false -> {}
                 };
-                sites(resolved, typed, cursor, index + 1, prepared)
+                sites_scan(resolved, typed, cursor, index + 1, prepared)
             }
         }
     }
@@ -4366,12 +4401,52 @@ machine extract_inferred_arguments(
         index: u64
     ) -> u32
         requires index <= |rside|::MAX_SYMBOLS
+    {
+        match ty == 0 {
+            true -> 0,
+            false ->
+                match index == 0 && |rside|::child_list_ready(resolved) {
+                    true -> builtin_root_children(resolved, typed, ty, |rside|::first_child_symbol(resolved, |rside|::ROOT_SYMBOL), |rside|::MAX_SYMBOLS),
+                    false -> builtin_scan(resolved, typed, ty, index)
+                }
+        }
+    }
+
+    machine builtin_root_children(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        ty: u32,
+        symbol: u32,
+        remaining: u64
+    ) -> u32
+        terminates by remaining
+    {
+        transition symbol == |rside|::SYMBOL_NONE || remaining == 0 {
+            true -> 0,
+            false -> {
+                let slot: u64 = (symbol - 1) as u64;
+                transition {
+                    slot < |rside|::MAX_SYMBOLS && slot < typed.sym_types.length && slot < (resolved.symbol_count as u64) && resolved.symbol_kind[slot] == |rside|::KIND_BUILTIN_TYPE && typed.sym_types[slot] == ty ->
+                        symbol,
+                    _ -> builtin_root_children(resolved, typed, ty, |rside|::next_sibling_symbol(resolved, symbol), remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine builtin_scan(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        ty: u32,
+        index: u64
+    ) -> u32
+        requires index <= |rside|::MAX_SYMBOLS
         terminates by |rside|::MAX_SYMBOLS - index
     {
         transition {
             ty == 0 || index >= |rside|::MAX_SYMBOLS || index >= typed.sym_types.length || index >= (resolved.symbol_count as u64) -> 0,
             resolved.symbol_kind[index] == |rside|::KIND_BUILTIN_TYPE && typed.sym_types[index] == ty -> (index + 1) as u32,
-            _ -> builtin(resolved, typed, ty, index + 1)
+            _ -> builtin_scan(resolved, typed, ty, index + 1)
         }
     }
 }

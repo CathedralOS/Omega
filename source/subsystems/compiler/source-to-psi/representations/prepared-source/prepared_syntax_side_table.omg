@@ -182,6 +182,13 @@ public data PreparedSyntaxSideTable {
     prepared_bodies: u64;
     open_calls: [OpenCall; MAX_SPEC_ARGS];
     open_count: u32;
+    // Epoch-stamped per-caller intrusive chain over open_calls: upper 16 bits
+    // hold open_call_epoch, lower 16 bits hold 1-based open_calls slot index.
+    open_call_first: [u32; MAX_PREPARED_SYMS];
+    open_call_last: [u32; MAX_PREPARED_SYMS];
+    open_call_next: [u16; MAX_SPEC_ARGS];
+    open_call_indexed_count: u32;
+    open_call_epoch: u16;
     open_arguments: [u32; MAX_SPEC_ARGS];
     open_argument_count: u32;
     closed_calls: [ClosedCall; MAX_PREPARED_EXPRS];
@@ -304,6 +311,8 @@ public machine init_prepared_side_table(
     prepared.sym_flags = zero_value::<[u8; MAX_PREPARED_SYMS]>();
     prepared.spec_hashes = zero_value::<[u64; MAX_SPECS]>();
     prepared.open_count = 0;
+    bump_open_call_epoch(prepared);
+    prepared.open_call_indexed_count = 0u32;
     prepared.open_argument_count = 0;
     prepared.closed_count = 0;
     bump_closed_call_epoch(prepared);
@@ -1392,5 +1401,166 @@ public machine closed_call_target(
                 }
             }
         }
+    }
+}
+
+machine open_call_first_entry(
+    prepared: @PreparedSyntaxSideTable,
+    caller_slot: u64
+) -> u16
+    requires caller_slot < MAX_PREPARED_SYMS
+{
+    let word: u32 = prepared.open_call_first[caller_slot];
+    transition (word >> 16u32) == (prepared.open_call_epoch as u32) {
+        true -> (word & 65535u32) as u16,
+        false -> 0u16
+    }
+}
+
+machine open_call_last_entry(
+    prepared: @PreparedSyntaxSideTable,
+    caller_slot: u64
+) -> u16
+    requires caller_slot < MAX_PREPARED_SYMS
+{
+    let word: u32 = prepared.open_call_last[caller_slot];
+    transition (word >> 16u32) == (prepared.open_call_epoch as u32) {
+        true -> (word & 65535u32) as u16,
+        false -> 0u16
+    }
+}
+
+machine bump_open_call_epoch(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    match prepared.open_call_epoch < 65535u16 {
+        true -> {
+            prepared.open_call_epoch = prepared.open_call_epoch + 1u16;
+        },
+        false -> {
+            prepared.open_call_first = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+            prepared.open_call_last = zero_value::<[u32; MAX_PREPARED_SYMS]>();
+            prepared.open_call_epoch = 1u16;
+        }
+    };
+}
+
+machine link_open_call_entry(
+    prepared: @mutable PreparedSyntaxSideTable,
+    slot: u64,
+    entry_id: u32,
+    caller: u32
+)
+    requires slot < MAX_SPEC_ARGS && entry_id > 0u32 && entry_id <= (MAX_SPEC_ARGS as u32)
+{
+    prepared.open_call_next[slot] = 0u16;
+    let caller_u64: u64 = caller as u64;
+    transition caller_u64 > 0u64 && caller_u64 <= MAX_PREPARED_SYMS {
+        false -> {},
+        true -> {
+            let caller_slot: u64 = caller_u64 - 1u64;
+            let stamped: u32 = ((prepared.open_call_epoch as u32) << 16u32) | entry_id;
+            let tail: u16 = open_call_last_entry(prepared, caller_slot);
+            transition tail == 0u16 {
+                true -> {
+                    prepared.open_call_first[caller_slot] = stamped;
+                    prepared.open_call_last[caller_slot] = stamped;
+                },
+                false -> {
+                    let tail_slot: u64 = (tail as u64) - 1u64;
+                    match tail_slot < MAX_SPEC_ARGS {
+                        true -> {
+                            prepared.open_call_next[tail_slot] = entry_id as u16;
+                            prepared.open_call_last[caller_slot] = stamped;
+                        },
+                        false -> {}
+                    };
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_open_call_index(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    bump_open_call_epoch(prepared);
+    let raw_count: u64 = prepared.open_count as u64;
+    let limit: u64 = match raw_count <= MAX_SPEC_ARGS {
+        true -> raw_count,
+        false -> MAX_SPEC_ARGS
+    };
+    insert_all(prepared, 0u64, limit);
+    prepared.open_call_indexed_count = limit as u32;
+
+    machine insert_all(
+        prepared: @mutable PreparedSyntaxSideTable,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_SPEC_ARGS
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let caller: u32 = prepared.open_calls[slot].caller;
+                link_open_call_entry(prepared, slot, (slot + 1u64) as u32, caller);
+                insert_all(prepared, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+public machine open_call_index_ready(
+    prepared: @PreparedSyntaxSideTable
+) -> bool {
+    prepared.open_call_epoch != 0u16 && prepared.open_call_indexed_count == prepared.open_count
+}
+
+public machine append_open_call(
+    prepared: @mutable PreparedSyntaxSideTable,
+    caller: u32,
+    site: u32,
+    target: OpenTarget
+) -> bool {
+    let slot: u64 = prepared.open_count as u64;
+    transition slot < MAX_SPEC_ARGS {
+        false -> false,
+        true -> {
+            let entry_id: u32 = (slot + 1u64) as u32;
+            prepared.open_calls[slot] = OpenCall { caller: caller, site: site, target: target };
+            prepared.open_count = entry_id;
+            match prepared.open_call_epoch != 0u16 && (prepared.open_call_indexed_count as u64) == slot {
+                true -> {
+                    link_open_call_entry(prepared, slot, entry_id, caller);
+                    prepared.open_call_indexed_count = entry_id;
+                },
+                false -> rebuild_open_call_index(prepared)
+            };
+            true
+        }
+    }
+}
+
+public machine first_open_call_for_caller(
+    prepared: @PreparedSyntaxSideTable,
+    caller: u32
+) -> u32 {
+    let caller_u64: u64 = caller as u64;
+    transition open_call_index_ready(prepared) && caller_u64 > 0u64 && caller_u64 <= MAX_PREPARED_SYMS {
+        false -> 0u32,
+        true -> open_call_first_entry(prepared, caller_u64 - 1u64) as u32
+    }
+}
+
+public machine next_open_call_for_caller(
+    prepared: @PreparedSyntaxSideTable,
+    entry_id: u32
+) -> u32 {
+    let id_u64: u64 = entry_id as u64;
+    transition open_call_index_ready(prepared) && id_u64 > 0u64 && id_u64 <= (prepared.open_count as u64) && id_u64 <= MAX_SPEC_ARGS {
+        false -> 0u32,
+        true -> prepared.open_call_next[id_u64 - 1u64] as u32
     }
 }
