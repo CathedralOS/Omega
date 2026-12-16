@@ -31,7 +31,7 @@ public data Pending {
     count: u64;
 }
 
-machine keep(
+public machine keep(
     source: @|symbols|::NamePool,
     name: u32,
     destination: @mutable |symbols|::NamePool
@@ -93,11 +93,11 @@ machine prepare(
 ) -> bool {
     let at: u64 = bindings.count;
     transition {
-        at >= bindings.rows.length || pending.count > at || slot >= pending.by_instruction.length || pending.by_instruction[slot] != 0 -> false,
+        at >= bindings.rows.length -> false,
         _ -> {
             let key: u32 = keep(names, root.slot, @mutable bindings.names);
             let implementation: u32 = keep(names, root.implementation, @mutable bindings.names);
-            transition key != 0 && implementation != 0 {
+            transition key != 0 && implementation != 0 && remember(slot, at, pending) {
                 false -> false,
                 true -> {
                     bindings.rows[at] = Binding {
@@ -110,8 +110,65 @@ machine prepare(
                         ..
                     };
                     bindings.count = at + 1;
-                    pending.by_instruction[slot] = at + 1;
-                    pending.count = pending.count + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Root and provider selections use the same activation discipline.
+// Each kind has its own Pending, indexed by the prepare instruction.
+public machine remember(
+    slot: u64,
+    at: u64,
+    pending: @mutable Pending
+) -> bool {
+    let count: u64 = pending.count;
+    transition {
+        count > at || at >= pending.by_instruction.length || slot >= pending.by_instruction.length -> false,
+        pending.by_instruction[slot] != 0 -> false,
+        _ -> {
+            pending.by_instruction[slot] = at + 1;
+            pending.count = count + 1;
+            true
+        }
+    }
+}
+
+public machine lookup(
+    program: @|ir|::LoweredProgram,
+    value: u64,
+    selection: u32,
+    application: u32,
+    pending: @Pending
+) -> u64 {
+    transition {
+        value == 0 || value > program.insts.length || value >(program.inst_count as u64) || value > pending.by_instruction.length || pending.count == 0 -> 0,
+        _ -> {
+            let source: |ir|::LoweredInst = program.insts[value - 1];
+            match source.op == |ir|::OP_BOUNDARY_CALL && source.selection == selection && source.arg_a == application {
+                true -> pending.by_instruction[value - 1],
+                false -> 0
+            }
+        }
+    }
+}
+
+public machine consume(
+    value: u64,
+    pending: @mutable Pending
+) -> bool {
+    let count: u64 = pending.count;
+    transition count > 0 && value > 0 && value <= pending.by_instruction.length {
+        false -> false,
+        true -> {
+            let at: u64 = value - 1;
+            transition pending.by_instruction[at] != 0 {
+                false -> false,
+                true -> {
+                    pending.by_instruction[at] = 0;
+                    pending.count = count - 1;
                     true
                 }
             }
@@ -128,21 +185,13 @@ machine commit(
     pending: @mutable Pending,
     bindings: @mutable Bindings
 ) -> bool {
+    let index: u64 = lookup(program, value, selection, application, pending);
     transition {
-        value == 0 || value > program.insts.length || value > pending.by_instruction.length || pending.count == 0 -> false,
+        index == 0 || index > bindings.count || index > bindings.rows.length -> false,
+        bindings.rows[index - 1].prepare.machine_id != site.machine_id || !consume(value, pending) -> false,
         _ -> {
-            let source: |ir|::LoweredInst = program.insts[value - 1];
-            let index: u64 = pending.by_instruction[value - 1];
-            transition {
-                source.selection != selection || source.arg_a != application || index == 0 || index > bindings.count || index > bindings.rows.length -> false,
-                bindings.rows[index - 1].prepare.machine_id != site.machine_id -> false,
-                _ -> {
-                    bindings.rows[index - 1].bind = site;
-                    pending.by_instruction[value - 1] = 0;
-                    pending.count = pending.count - 1;
-                    true
-                }
-            }
+            bindings.rows[index - 1].bind = site;
+            true
         }
     }
 }
