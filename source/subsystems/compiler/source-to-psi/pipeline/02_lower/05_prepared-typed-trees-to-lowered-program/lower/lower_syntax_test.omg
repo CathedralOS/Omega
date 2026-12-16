@@ -1429,7 +1429,7 @@ public machine test_refuses_unchecked_parameterized_domain_entry_cast()
     |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 
-    // Positive twin: unparameterized domain (indices.count == 0) remains admitted.
+    // Positive twin: unparameterized domain (indices.count == 0, arguments.count == 0) remains admitted.
     match dom_sym > 0u32 && (dom_sym as u64) <= typed.domain_predicates.length {
         false -> require_ok(false),
         true -> {
@@ -1439,4 +1439,22 @@ public machine test_refuses_unchecked_parameterized_domain_entry_cast()
     |lowerer|::init_lowered_program(@mutable program);
     |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
     require_ok(|lowerer|::is_ok(@program));
+
+    // Negative twin 2: cast carrying semantic_domain.arguments.count > 0 fails closed even if membership_domains[1] == 0.
+    typed.membership_domains[1] = 0u32;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(0u64),
+            form: |semantics|::CastForm {
+                tag: |semantics|::CAST_FORM_ENTRY,
+                entry: |semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD, .. },
+                ..
+            },
+            semantic_domain: |references|::DomainConstraint { arguments: make_span(0u64, 1u64), .. },
+            ..
+        }
+    };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine("f", "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
 }
