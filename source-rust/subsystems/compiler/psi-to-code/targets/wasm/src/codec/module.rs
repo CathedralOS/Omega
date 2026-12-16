@@ -231,14 +231,6 @@ impl MemArg {
             offset,
         }
     }
-
-    pub fn natural_i32(offset: u64) -> Self {
-        Self { align: 2, offset }
-    }
-
-    pub fn natural_i64(offset: u64) -> Self {
-        Self { align: 3, offset }
-    }
 }
 
 /// Core Wasm instructions emitted by the lowering pipeline.
@@ -509,12 +501,6 @@ impl PrefixedImm {
     pub fn as_slice(&self) -> &[u8] {
         &self.bytes[..usize::from(self.len)]
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalDecl {
-    pub count: u32,
-    pub val_type: ValType,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

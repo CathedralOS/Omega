@@ -21,14 +21,6 @@ impl Memory64Config {
     }
 }
 
-pub fn memory_grow_instruction() -> Instruction {
-    Instruction::MemoryGrow(0)
-}
-
-pub fn memory_size_instruction() -> Instruction {
-    Instruction::MemorySize(0)
-}
-
 /// Converts a top-of-stack `i64` byte offset or length into the target's address
 /// type (`i64` on `wasm64`, `i32` on `wasm32`), trapping via `unreachable` on
 /// `wasm32` if the unsigned `u64` value exceeds `u32::MAX`.

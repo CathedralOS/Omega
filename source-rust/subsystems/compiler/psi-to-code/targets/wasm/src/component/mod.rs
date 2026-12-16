@@ -30,15 +30,6 @@ use crate::wasm::component::wit::{WitExportSpec, WitRecordField, WitType, render
 /// emitted as an external ComponentImport.
 pub const OMEGA_CABI_MEM_MODULE: &str = "__omega_cabi_mem";
 
-/// Metadata describing an emitted component binary alongside companion WIT text.
-#[derive(Debug, Clone)]
-pub struct ComponentEmitPlan {
-    pub package_name: String,
-    pub has_run_export: bool,
-    pub wit_exports: Vec<WitExportSpec>,
-    pub wit_text: String,
-}
-
 #[derive(Debug, Clone)]
 pub struct EmittedComponentOutput {
     pub component_bytes: Vec<u8>,
