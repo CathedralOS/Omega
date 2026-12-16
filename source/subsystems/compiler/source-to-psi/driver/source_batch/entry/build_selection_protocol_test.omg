@@ -683,6 +683,10 @@ machine verify_pages(
                             check(|checking|::is_admitted(@checked));
                             let at: u64 = find_commit(@program, request, 0);
                             check(at > 0 && at < program.insts.length);
+                            match row.target != 0 {
+                                true -> check_targeted_pair(@program, at),
+                                false -> {}
+                            };
                             match row.receiver in |types|::SelectionReceiver::Tests {
                                 true -> verify_group_operands(@program, @mutable typed, @mutable checked, id, entry),
                                 false -> {}
@@ -785,6 +789,25 @@ machine verify_group_operands(
             typed.selections[index] = row;
         }
     }
+}
+
+// The commit takes the activation and target in protocol order. The
+// preceding prepare must take the receiver returned immediately before it.
+machine check_targeted_pair(
+    program: @|ir|::LoweredProgram,
+    commit: u64
+)
+    crashes? Trap
+{
+    check(commit >= 3 && commit < program.insts.length);
+    let prepare: |ir|::LoweredInst = program.insts[commit - 1];
+    let receiver: u64 = prepare.arg_b as u64;
+    let first: u64 = program.insts[commit].arg_b as u64;
+    check(prepare.op == |ir|::OP_BOUNDARY_CALL && prepare.imm_u64 == 1);
+    check(program.insts[commit - 2].op == |ir|::OP_CALL && program.insts[commit - 3].op == |ir|::OP_CALL);
+    check(receiver < program.args.length && first + 1 < program.args.length);
+    check((program.args[receiver] as u64) == commit - 1);
+    check((program.args[first] as u64) == commit && (program.args[first + 1] as u64) == commit - 2);
 }
 
 machine find_commit(
