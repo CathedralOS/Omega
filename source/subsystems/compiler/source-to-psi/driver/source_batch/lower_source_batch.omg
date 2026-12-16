@@ -16,8 +16,8 @@ use driver/source_batch/resolve_source_batch.omg as resolve;
 use driver/source_batch/type_source_batch.omg as typing;
 use driver/source_batch/prepare_source_batch.omg as prepare;
 
-// The direct application path can publish plain records and explicit
-// cases. Case layout evidence does not grant a sum a default value.
+// A proved default only needs the active case. Explicit construction
+// requires a supported representation for every field and case.
 public machine direct_storage(
     roots: @|parser|::ParsedRootItems,
     index: u32,
@@ -29,12 +29,13 @@ public machine direct_storage(
     let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DATA);
     match item {
         |records|::DataItem::Definition { definition } ->
-            |lpir|::can_zero_record(program, owner) || (|lpir|::record_for(program, owner) in |lpir|::SourceRecord::Cases && |record_storage|::plain_storage(
+            !(|lpir|::record_for(program, owner) in |lpir|::SourceRecord::Absent) && |record_storage|::plain_storage(
                 @roots.tables,
                 resolved,
                 typed,
-                definition
-            )),
+                definition,
+                false
+            ),
         _ -> false
     }
 }
@@ -61,6 +62,10 @@ machine emit(
     requires index <= roots.count && roots.count <= roots.items.length
     terminates by roots.count - index
 {
+    match index == 0 && pass in Pass::Machines && program.default_candidate_count > 0 && |lpir|::is_ok(program) {
+        true -> |record_storage|::close_defaults(typed, program),
+        false -> {}
+    };
     transition index < roots.count && |lpir|::is_ok(program) {
         false -> {},
         true -> {

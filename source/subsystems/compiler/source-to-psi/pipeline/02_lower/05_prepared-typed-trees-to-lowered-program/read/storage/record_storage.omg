@@ -23,18 +23,117 @@ public machine retain_default(
     transition |ir|::is_ok(program) && id > 0 && id <= program.zeroable_records.length && !(|ir|::record_for(program, owner) in |ir|::SourceRecord::Absent) {
         false -> {},
         true -> {
-            program.zeroable_records[id - 1] = plain_storage(tables, resolved, typed, definition);
+            let next: u64 = program.default_candidate_count;
+            match {
+                !plain_storage(tables, resolved, typed, definition, true) -> {},
+                next >= program.default_candidates.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
+                _ -> {
+                    program.default_candidates[next] = owner;
+                    program.default_candidate_count = next + 1;
+                }
+            };
         }
     }
 }
 
-// Plain sums have the same declaration and scalar field restrictions as
-// plain records. Only the first case is active at zero initialization.
+// Declarations may follow their users, including on other pages. Resolve
+// leaves first and keep only waiting parents for the next pass. A cycle
+// or a missing declaration can never produce evidence for its parents.
+public machine close_defaults(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram
+) {
+    let count: u64 = program.default_candidate_count;
+    match count <= program.default_candidates.length {
+        true -> close(typed, program, count),
+        false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+    };
+    program.default_candidate_count = 0;
+
+    machine close(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |ir|::LoweredProgram,
+        count: u64
+    )
+        requires count <= |ir|::MAX_RECORD_SYMBOLS
+        terminates by count
+    {
+        let remaining: u64 = sweep(typed, program, count, 0, 0);
+        transition remaining > 0 && remaining < count {
+            true -> close(typed, program, remaining),
+            false -> {}
+        }
+    }
+
+    machine sweep(
+        typed: @|types|::TypedSyntaxSideTable,
+        program: @mutable |ir|::LoweredProgram,
+        count: u64,
+        index: u64,
+        waiting: u64
+    ) -> u64
+        requires waiting <= index && index <= count && count <= |ir|::MAX_RECORD_SYMBOLS
+        terminates by count - index
+    {
+        transition index < count {
+            false -> waiting,
+            true -> {
+                let symbol: u32 = program.default_candidates[index];
+                let id: u64 = symbol as u64;
+                let ready: bool = match |ir|::default_fields(program, symbol) {
+                    |ir|::SourceRecord::Fields { first, count as size } -> established(@typed.pool, program, first as u64, size as u64),
+                    _ -> false
+                };
+                transition ready && id > 0 && id <= program.zeroable_records.length {
+                    true -> {
+                        program.zeroable_records[id - 1] = true;
+                        sweep(typed, program, count, index + 1, waiting)
+                    },
+                    false -> {
+                        program.default_candidates[waiting] = symbol;
+                        sweep(typed, program, count, index + 1, waiting + 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine established(
+        pool: @|types|::TypePool,
+        program: @|ir|::LoweredProgram,
+        index: u64,
+        left: u64
+    ) -> bool
+        terminates by left
+    {
+        transition {
+            left == 0 -> true,
+            index >= program.field_count || index >= program.fields.length || program.fields[index].erased -> false,
+            _ -> {
+                let field: u32 = program.fields[index].type_id;
+                let value: u32 = match |types|::array_length(pool, field) in |types|::FixedArrayLength::Literal {
+                    true -> |types|::type_data_a(pool, field),
+                    false -> field
+                };
+                let kind: u8 = |types|::type_kind(pool, value);
+                let ready: bool = value == |types|::TYPE_BOOL || kind == |types|::TY_KIND_INT || (kind == |types|::TY_KIND_DATA && |ir|::can_zero_record(
+                    program,
+                    |types|::type_data_a(pool, value)
+                ));
+                ready && established(pool, program, index + 1, left - 1)
+            }
+        }
+    }
+}
+
+// Explicit constructors need every case. A default needs only the first
+// payload and a later proof for each nested declaration.
 public machine plain_storage(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    definition: |decl|::DataDefinition
+    definition: |decl|::DataDefinition,
+    defaulting: bool
 ) -> bool {
     let first: u64 = definition.members.start.arena_index as u64;
     let count: u64 = definition.members.count as u64;
@@ -45,7 +144,14 @@ public machine plain_storage(
         false -> false,
         true -> {
             let base: u64 = first - 1;
-            base <= tables.data_members.length && count <= tables.data_members.length - base && eligible(tables, resolved, typed, base, base + count)
+            base <= tables.data_members.length && count <= tables.data_members.length - base && eligible(
+                tables,
+                resolved,
+                typed,
+                base,
+                base + count,
+                defaulting
+            )
         }
     }
 
@@ -54,15 +160,16 @@ public machine plain_storage(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         first: u64,
-        count: u64
+        count: u64,
+        defaulting: bool
     ) -> bool
         terminates by count
     {
         transition {
             count == 0 -> true,
             first == 0 || first > tables.payload_field_count || first > tables.payload_fields.length -> false,
-            !direct_scalar(tables, resolved, typed, tables.payload_fields[first - 1]) -> false,
-            _ -> payload_fields(tables, resolved, typed, first + 1, count - 1)
+            !direct_field(tables, resolved, typed, tables.payload_fields[first - 1], defaulting) -> false,
+            _ -> payload_fields(tables, resolved, typed, first + 1, count - 1, defaulting)
         }
     }
 
@@ -71,7 +178,8 @@ public machine plain_storage(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         slot: u64,
-        end: u64
+        end: u64,
+        defaulting: bool
     ) -> bool
         requires slot <= end && end <= tables.data_members.length
         terminates by end - slot
@@ -81,38 +189,77 @@ public machine plain_storage(
             true -> {
                 let member: |decl|::DataMember = tables.data_members[slot];
                 let scalar: bool = match member {
-                    |decl|::DataMember::Field { value } -> direct_scalar(tables, resolved, typed, value),
+                    |decl|::DataMember::Field { value } -> direct_field(tables, resolved, typed, value, defaulting),
                     |decl|::DataMember::Variant { identity, payload, retired,.. } ->
-                        !identity.some && retired.count == 0 && payload_fields(tables, resolved, typed, payload.start.arena_index as u64, payload.count as u64)
+                        !identity.some && retired.count == 0 && payload_fields(
+                            tables,
+                            resolved,
+                            typed,
+                            payload.start.arena_index as u64,
+                            payload.count as u64,
+                            defaulting
+                        )
                 };
                 transition scalar {
                     false -> false,
-                    true -> eligible(tables, resolved, typed, slot + 1, end)
+                    true -> (defaulting && member in |decl|::DataMember::Variant) || eligible(tables, resolved, typed, slot + 1, end, defaulting)
                 }
             }
         }
     }
 }
 
-machine direct_scalar(
+machine direct_field(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
-    field: |decl|::DataField
+    field: |decl|::DataField,
+    defaulting: bool
 ) -> bool {
     let ref: u64 = field.type_reference.arena_index as u64;
     transition !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation && ref > 0 && ref <= tables.type_references.count
-            && ref <= tables.type_references.nodes.length && ref <= resolved.type_syms.length && ref <= typed.type_ref_types.length && tables.type_references.nodes[ref - 1] in |references|::TypeReferenceNode::Named {
+            && ref <= tables.type_references.nodes.length && ref <= typed.type_ref_types.length {
         false -> false,
         true -> {
             let ty: u32 = typed.type_ref_types[ref - 1];
-            let symbol: u64 = resolved.type_syms[ref - 1] as u64;
-            transition symbol > 0 {
-                false -> false,
-                true -> {
-                    let slot: u64 = symbol - 1;
-                    slot < resolved.symbol_kind.length && slot < resolved.symbol_count && resolved.symbol_kind[slot] == |symbols|::KIND_BUILTIN_TYPE
-                        && (ty == |types|::TYPE_BOOL || |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_INT)
+            let node: |references|::TypeReferenceNode = tables.type_references.nodes[ref - 1];
+            transition node {
+                |references|::TypeReferenceNode::Named { .. } -> named(tables, resolved, typed, ref, ty, defaulting),
+                |references|::TypeReferenceNode::FixedArray { element_type, length } ->
+                    defaulting && element_type.generation == field.type_reference.generation && match (length, |types|::array_length(@typed.pool, ty)) {
+                        (|references|::FixedArrayLength::Literal { value }, |types|::FixedArrayLength::Literal { value as extent }) ->
+                            value == extent && named(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), true),
+                        _ -> false
+                    },
+                _ -> false
+            }
+        }
+    }
+
+    machine named(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        ref: u64,
+        ty: u32,
+        defaulting: bool
+    ) -> bool {
+        transition ref > 0 && ref <= tables.type_references.count && ref <= tables.type_references.nodes.length && ref <= resolved.type_syms.length
+                && ref <= typed.type_ref_types.length && typed.type_ref_types[ref - 1] == ty && tables.type_references.nodes[ref - 1] in |references|::TypeReferenceNode::Named {
+            false -> false,
+            true -> {
+                let symbol: u64 = resolved.type_syms[ref - 1] as u64;
+                transition symbol > 0 && symbol <= resolved.symbol_count && symbol <= resolved.symbol_kind.length {
+                    false -> false,
+                    true -> {
+                        let slot: u64 = symbol - 1;
+                        let kind: u8 = resolved.symbol_kind[slot];
+                        (kind == |symbols|::KIND_BUILTIN_TYPE && (ty == |types|::TYPE_BOOL || |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_INT))
+                            || (defaulting && kind == |symbols|::KIND_DATA && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA && |types|::type_data_a(
+                            @typed.pool,
+                            ty
+                        ) == symbol)
+                    }
                 }
             }
         }
