@@ -1663,6 +1663,24 @@ public machine test_direct_application_reads_record_array()
     require_ok(!(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_direct_application_packs_owned_record_operands()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Row { key: u64; } machine main() crashes? Trap { let a: Row = Row { key: 17 }; let b: Row = Row { key: 23 }; let rows: [Row; 2] = [a, b]; transition rows[1].key == 23 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    require_ok(publication.publication.input.struct_op_result_count >= 3);
+    require_ok(publication.publication.input.struct_id_count == 2);
+    require_ok(publication.publication.input.struct_ids[0] == publication.publication.input.struct_op_results[0].place_id);
+    require_ok(publication.publication.input.struct_ids[1] == publication.publication.input.struct_op_results[1].place_id);
+    require_ok(publication.publication.input.struct_ids[0] != publication.publication.input.struct_ids[1]);
+}
+
 public machine test_direct_application_projects_a_call_result()
     satisfies ResolvePipelineTests::run
     crashes? Trap
