@@ -1088,6 +1088,146 @@ public machine test_scalar_integer_lowering_folding_and_byte_views(
     let bv3: |so|::OptU32Val = |so|::byte_view_referent_size(|so|::CARRIER_BOUNDED_OWNED, 100u64);
     let bv4: |so|::OptU32Val = |so|::byte_view_referent_size(|so|::CARRIER_BOUNDED_OWNED, 4294967295u64);
     require_ok(bv1.some && bv1.value == 16u32 && bv2.some && bv2.value == 8u32 && bv3.some && bv3.value == 108u32 && !bv4.some);
+
+    // 8. Negative twins: invalid sign, sub-op, shift/arithmetic policy, and exact-obligation mismatch.
+    let bad_sign_8: |so|::IntType = |so|::int_type(2u8, 8u16);
+    let bad_sign_16: |so|::IntType = |so|::int_type(2u8, 16u16);
+    require_ok(!|so|::int_type_admits(bad_sign_8, |so|::int_val_s(1i64)));
+    require_ok(!|so|::int_can_widen_to(bad_sign_8, bad_sign_16));
+    require_ok(!|so|::int_can_exact_cast_to(bad_sign_8, i8_t));
+    require_ok(!|so|::admits_exact_add_operands(bad_sign_8, bad_sign_8, bad_sign_8));
+
+    mutable rt_vals: [|so|::ScalarSlot; 4] = [
+        |so|::ScalarSlot {
+            kind: |so|::VAL_INT_RUNTIME,
+            ty: u32_t,
+            imm: |so|::int_val_u(0u64),
+            expr_kind: |so|::EXPR_ARITH,
+            psi_op: 20u64
+        },
+        |so|::ScalarSlot {
+            kind: |so|::VAL_INT_RUNTIME,
+            ty: bad_sign_8,
+            imm: |so|::int_val_u(0u64),
+            expr_kind: |so|::EXPR_ARITH,
+            psi_op: 21u64
+        },
+        |so|::empty_slot(),
+        |so|::empty_slot()
+    ];
+    let bad_bit_op: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_BIT_OP,
+        psi_op: 22u64,
+        result_idx: 2u64,
+        ty: u32_t,
+        aux_ty: u32_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: 9u8,
+        has_obligation: false
+    };
+    require_ok(|so|::lower_integer_operation(bad_bit_op, @mutable rt_vals[..]).error == |so|::SC_ERR_TYPE_MISMATCH);
+
+    let bad_shift_policy: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_SHIFT,
+        psi_op: 23u64,
+        result_idx: 2u64,
+        ty: u32_t,
+        aux_ty: u32_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: 9u8,
+        sub_op: |so|::SHIFT_LEFT,
+        has_obligation: false
+    };
+    require_ok(|so|::lower_integer_operation(bad_shift_policy, @mutable rt_vals[..]).error == |so|::SC_ERR_TYPE_MISMATCH);
+
+    let bad_shift_dir: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_SHIFT,
+        psi_op: 24u64,
+        result_idx: 2u64,
+        ty: u32_t,
+        aux_ty: u32_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: |so|::SHIFT_POLICY_EXACT,
+        sub_op: 9u8,
+        has_obligation: true
+    };
+    require_ok(|so|::lower_integer_operation(bad_shift_dir, @mutable rt_vals[..]).error == |so|::SC_ERR_TYPE_MISMATCH);
+
+    let bad_exact_no_obl: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_ARITH,
+        psi_op: 25u64,
+        result_idx: 2u64,
+        ty: u32_t,
+        aux_ty: u32_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: |so|::POLICY_EXACT,
+        sub_op: |so|::ARITH_ADD,
+        has_obligation: false
+    };
+    require_ok(|so|::lower_integer_operation(bad_exact_no_obl, @mutable rt_vals[..]).error == |so|::SC_ERR_TYPE_MISMATCH);
+
+    let bad_wrap_with_obl: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_ARITH,
+        psi_op: 26u64,
+        result_idx: 2u64,
+        ty: u32_t,
+        aux_ty: u32_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: |so|::POLICY_WRAPPING,
+        sub_op: |so|::ARITH_ADD,
+        has_obligation: true
+    };
+    require_ok(|so|::lower_integer_operation(bad_wrap_with_obl, @mutable rt_vals[..]).error == |so|::SC_ERR_TYPE_MISMATCH);
+
+    let bad_sign_not: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_BITWISE_NOT,
+        psi_op: 27u64,
+        result_idx: 2u64,
+        ty: bad_sign_8,
+        aux_ty: bad_sign_8,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 1u64,
+        right_idx: 0u64,
+        policy: 0u8,
+        sub_op: 0u8,
+        has_obligation: false
+    };
+    require_ok(|so|::lower_integer_operation(bad_sign_not, @mutable rt_vals[..]).error == |so|::SC_ERR_TYPE_MISMATCH);
+
+    let ok_rt_exact: |so|::IntegerOpSpec = |so|::IntegerOpSpec {
+        op_kind: |so|::OP_ARITH,
+        psi_op: 28u64,
+        result_idx: 2u64,
+        ty: u32_t,
+        aux_ty: u32_t,
+        const_is_int: false,
+        const_val: |so|::int_val_u(0u64),
+        left_idx: 0u64,
+        right_idx: 0u64,
+        policy: |so|::POLICY_EXACT,
+        sub_op: |so|::ARITH_ADD,
+        has_obligation: true
+    };
+    require_ok(|so|::lower_integer_operation(ok_rt_exact, @mutable rt_vals[..]).error == |so|::SC_OK);
+    require_ok(rt_vals[2u64].kind == |so|::VAL_INT_RUNTIME && rt_vals[2u64].expr_kind == |so|::EXPR_ARITH);
+
     require_ok(bufs.doms.length == 8u64);
 }
 
