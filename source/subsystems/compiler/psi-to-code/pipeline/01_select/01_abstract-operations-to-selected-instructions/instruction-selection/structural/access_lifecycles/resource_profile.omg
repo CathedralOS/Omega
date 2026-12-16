@@ -1,0 +1,1882 @@
+// 1:1 port of Rust Stage 01 `instruction-selection/src/instruction_selection/selection/
+// structural/access_lifecycles/resource_profile/{resource_profile.rs, compatibility.rs,
+// compatibility/run.rs}`.
+//
+// Validates binary resource profiles (disjointness, peer/stable safety, external and
+// atomic transfer rule invariants, reach service IDs) and assesses single-cell and
+// multi-cell run compatibility, coverage, and base-address alignment congruences.
+
+public const VALIDATION_SCRATCH_BYTES: u32 = 48u32;
+public const COMPATIBILITY_SCRATCH_BYTES: u32 = 200u32;
+public const RUN_SCRATCH_BYTES: u32 = 240u32;
+
+public const MAX_REGIONS: u64 = 32u64;
+public const MAX_TRANSFER_RULES: u64 = 16u64;
+public const MAX_REACH_SERVICES: u64 = 32u64;
+
+public const EXT_READ_NONE: u8 = 0u8;
+public const EXT_READ_READ: u8 = 1u8;
+public const EXT_READ_TAKE: u8 = 2u8;
+
+public const FIELD_ACCESS_INACCESSIBLE: u8 = 0u8;
+public const FIELD_ACCESS_REGION: u8 = 1u8;
+public const FIELD_ACCESS_STABLE: u8 = 2u8;
+public const FIELD_ACCESS_EXTERNAL: u8 = 3u8;
+public const FIELD_ACCESS_ATOMIC: u8 = 4u8;
+
+public const OBSERVATION_STABLE: u8 = 0u8;
+public const OBSERVATION_REPEATED: u8 = 1u8;
+
+public const LIFECYCLE_INITIALIZE: u8 = 0u8;
+public const LIFECYCLE_MOVE_OUT: u8 = 1u8;
+public const LIFECYCLE_VIEW: u8 = 2u8;
+
+public const SUPPLY_SOURCE: u8 = 0u8;
+public const SUPPLY_DESTINATION: u8 = 1u8;
+
+// 12-bit atomic permission masks matching `compatibility.rs::atomic_bits`.
+public const ATOMIC_LOAD: u16 = 1u16;
+public const ATOMIC_STORE: u16 = 2u16;
+public const ATOMIC_FETCH_ADD: u16 = 4u16;
+public const ATOMIC_FETCH_SUB: u16 = 8u16;
+public const ATOMIC_FETCH_XOR: u16 = 16u16;
+public const ATOMIC_FETCH_OR: u16 = 32u16;
+public const ATOMIC_FETCH_AND: u16 = 64u16;
+public const ATOMIC_SWAP: u16 = 128u16;
+public const ATOMIC_COMPARE_EXCHANGE: u16 = 256u16;
+public const ATOMIC_COMPARE_EXCHANGE_ONCE: u16 = 512u16;
+public const ATOMIC_TRY_EXCHANGE: u16 = 1024u16;
+public const ATOMIC_TRY_EXCHANGE_ONCE: u16 = 2048u16;
+public const ATOMIC_ALL_MASK: u16 = 4095u16;
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public data TransferRule [copy] {
+    width_bits: u64;
+    alignment: u64;
+    // 12-bit mask of active atomic operations (unused for external rules).
+    op_bits: u16;
+    // True if any raw decoded operation boolean exceeded 1 in the profile bytes.
+    op_non_boolean: bool;
+}
+
+public data RegionSpec [copy] {
+    start: u64;
+    length: u64;
+    peer: u64;
+    stable: u64;
+    external: u64;
+    atomic: u64;
+    external_read: u64;
+    external_write: u64;
+    external_rules_start: u64;
+    external_rules_count: u64;
+    atomic_rules_start: u64;
+    atomic_rules_count: u64;
+    reach_start: u64;
+    reach_count: u64;
+}
+
+public data FieldDescriptorSpec [copy] {
+    container_byte_offset: u64;
+    transfer_width_bits: u16;
+    access_kind: u8;
+    stable_read: bool;
+    stable_write: bool;
+    external_read: u8;
+    external_write: bool;
+    atomic_ops_mask: u16;
+}
+
+public data FieldRegionSpec [copy] {
+    byte_offset: u64;
+    byte_length: u64;
+    byte_alignment: u64;
+    observation: u8;
+    transfer_width_bits: u16;
+    access_kind: u8;
+    stable_read: bool;
+    stable_write: bool;
+    external_read: u8;
+    external_write: bool;
+    atomic_ops_mask: u16;
+}
+
+public data PlacementSpec [copy] {
+    layout_size_bytes: u64;
+    layout_align: u64;
+    has_fixed_size: bool;
+}
+
+public data AlignmentAcc [copy] {
+    compatible: bool;
+    modulus: u64;
+    residue: u64;
+}
+
+public data CompatibilityResult [copy] {
+    ok: bool;
+    well_formed: bool;
+    compatible: bool;
+    modulus: u64;
+    residue: u64;
+}
+
+public data EffectiveAlignResult [copy] {
+    ok: bool;
+    alignment: u64;
+}
+
+data CoverageOutcome [copy] {
+    ok: bool;
+    covered: u64;
+    align: AlignmentAcc;
+}
+
+data FieldCheckAcc [copy] {
+    ok: bool;
+    found: bool;
+    align: AlignmentAcc;
+}
+
+data RunCheckState [copy] {
+    ok: bool;
+    compatible: bool;
+}
+
+public machine is_power_of_two_u64(
+    value: u64
+) -> bool
+    reaches none
+{
+    match value >= 1u64 {
+        false -> false,
+        true -> (value & (value - 1u64)) == 0u64
+    }
+}
+
+public machine checked_add_u64_ok(
+    left: u64,
+    right: u64
+) -> bool
+    reaches none
+{
+    right <= U64_MAX - left
+}
+
+machine transfer_rules_check_prior(
+    rules: @[TransferRule],
+    start: u64,
+    count: u64,
+    cur_width: u64,
+    pos: u64,
+    prior: u64
+) -> bool
+    requires start <= rules.length
+    requires count <= rules.length - start
+    requires pos <= count
+    requires prior <= pos
+    terminates by pos - prior
+    reaches none
+{
+    match prior == pos {
+        true -> true,
+        false -> {
+            let p_rule: TransferRule = rules[start + prior];
+            match p_rule.width_bits == cur_width {
+                true -> false,
+                false -> transfer_rules_check_prior(rules, start, count, cur_width, pos, prior + 1u64)
+            }
+        }
+    }
+}
+
+machine transfer_rules_scan(
+    rules: @[TransferRule],
+    start: u64,
+    count: u64,
+    is_atomic: bool,
+    pos: u64
+) -> bool
+    requires start <= rules.length
+    requires count <= rules.length - start
+    requires pos <= count
+    terminates by count - pos
+    reaches none
+{
+    match pos == count {
+        true -> true,
+        false -> {
+            let r: TransferRule = rules[start + pos];
+            let width_ok: bool = r.width_bits >= 1u64 && r.width_bits <= 128u64 && (r.width_bits & 7u64) == 0u64;
+            let align_ok: bool = is_power_of_two_u64(r.alignment);
+            let ops_ok: bool = match is_atomic {
+                false -> true,
+                true -> !r.op_non_boolean && (r.op_bits & ATOMIC_ALL_MASK) != 0u16
+            };
+            let distinct_ok: bool = transfer_rules_check_prior(rules, start, count, r.width_bits, pos, 0u64);
+            match width_ok && align_ok && ops_ok && distinct_ok {
+                false -> false,
+                true -> transfer_rules_scan(rules, start, count, is_atomic, pos + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `resource_profile.rs::Emission::transfer_rules` (lines 252-306).
+public machine validate_transfer_rules(
+    rules: @[TransferRule],
+    start: u64,
+    count: u64,
+    is_atomic: bool
+) -> bool
+    reaches none
+{
+    let range_ok: bool = count >= 1u64 && count <= MAX_TRANSFER_RULES && start <= rules.length && count <= rules.length - start;
+    match range_ok {
+        false -> false,
+        true -> transfer_rules_scan(rules, start, count, is_atomic, 0u64)
+    }
+}
+
+machine profile_check_disjoint(
+    regions: @[RegionSpec],
+    start: u64,
+    end: u64,
+    pos: u64,
+    prior: u64
+) -> bool
+    requires pos <= regions.length
+    requires prior <= pos
+    terminates by pos - prior
+    reaches none
+{
+    match prior == pos {
+        true -> true,
+        false -> {
+            let pr: RegionSpec = regions[prior];
+            match pr.length <= U64_MAX - pr.start {
+                false -> false,
+                true -> {
+                    let p_end: u64 = pr.start + pr.length;
+                    let disjoint: bool = end <= pr.start || p_end <= start;
+                    match disjoint {
+                        false -> false,
+                        true -> profile_check_disjoint(regions, start, end, pos, prior + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine profile_check_reach_nonzero(
+    reach_services: @[u64],
+    start: u64,
+    count: u64,
+    idx: u64
+) -> bool
+    requires start <= reach_services.length
+    requires count <= reach_services.length - start
+    requires idx <= count
+    terminates by count - idx
+    reaches none
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match reach_services[start + idx] == 0u64 {
+                true -> false,
+                false -> profile_check_reach_nonzero(reach_services, start, count, idx + 1u64)
+            }
+    }
+}
+
+machine profile_scan_regions(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    available: u64,
+    pos: u64
+) -> bool
+    requires pos <= regions.length
+    terminates by regions.length - pos
+    reaches none
+{
+    match pos == regions.length {
+        true -> true,
+        false -> {
+            let r: RegionSpec = regions[pos];
+            let len_ok: bool = r.length >= 1u64 && r.length <= U64_MAX - r.start;
+            match len_ok {
+                false -> false,
+                true -> {
+                    let end: u64 = r.start + r.length;
+                    let contained: bool = end <= available;
+                    let disjoint: bool = profile_check_disjoint(regions, r.start, end, pos, 0u64);
+                    let tags_ok: bool = r.peer <= 1u64 && r.external <= 1u64 && r.atomic <= 1u64 && r.stable <= 3u64;
+                    let not_hostile_stable: bool = !(r.peer == 1u64 && r.stable != 0u64);
+                    let has_cap: bool = (r.stable | r.external | r.atomic) != 0u64;
+                    let ext_ok: bool = match r.external == 1u64 {
+                        false -> true,
+                        true ->
+                            r.external_read <= 2u64 && r.external_write <= 1u64 && (r.external_read | r.external_write) != 0u64 && validate_transfer_rules(
+                                ext_rules,
+                                r.external_rules_start,
+                                r.external_rules_count,
+                                false
+                            )
+                    };
+                    let atom_ok: bool = match r.atomic == 1u64 {
+                        false -> true,
+                        true -> validate_transfer_rules(atom_rules, r.atomic_rules_start, r.atomic_rules_count, true)
+                    };
+                    let reach_bounds_ok: bool = r.reach_count <= MAX_REACH_SERVICES && r.reach_start <= reach_services.length && r.reach_count <= reach_services.length - r.reach_start;
+                    let reach_ok: bool = match reach_bounds_ok {
+                        false -> false,
+                        true -> profile_check_reach_nonzero(reach_services, r.reach_start, r.reach_count, 0u64)
+                    };
+                    match contained && disjoint && tags_ok && not_hostile_stable && has_cap && ext_ok && atom_ok && reach_ok {
+                        false -> false,
+                        true -> profile_scan_regions(regions, ext_rules, atom_rules, reach_services, available, pos + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `resource_profile.rs::validate_layout` (lines 323-434).
+public machine validate_profile(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    available: u64
+) -> bool
+    reaches none
+{
+    match regions.length <= MAX_REGIONS {
+        false -> false,
+        true -> profile_scan_regions(regions, ext_rules, atom_rules, reach_services, available, 0u64)
+    }
+}
+
+machine reach_contains_scan(
+    reach_services: @[u64],
+    start: u64,
+    count: u64,
+    service: u64,
+    idx: u64
+) -> bool
+    requires start <= reach_services.length
+    requires count <= reach_services.length - start
+    requires idx <= count
+    terminates by count - idx
+    reaches none
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match reach_services[start + idx] == service {
+                true -> true,
+                false -> reach_contains_scan(reach_services, start, count, service, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `compatibility.rs::contains_service` (lines 66-83).
+public machine region_contains_service(
+    region: RegionSpec,
+    reach_services: @[u64],
+    service: u64
+) -> bool
+    reaches none
+{
+    let bounds_ok: bool = region.reach_start <= reach_services.length && region.reach_count <= reach_services.length - region.reach_start;
+    match bounds_ok {
+        false -> false,
+        true -> reach_contains_scan(reach_services, region.reach_start, region.reach_count, service, 0u64)
+    }
+}
+
+machine region_reaches_scan(
+    region: RegionSpec,
+    reach_services: @[u64],
+    required_services: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= required_services.length
+    terminates by required_services.length - idx
+    reaches none
+{
+    match idx == required_services.length {
+        true -> true,
+        false ->
+            match region_contains_service(region, reach_services, required_services[idx]) {
+                false -> false,
+                true -> region_reaches_scan(region, reach_services, required_services, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `compatibility.rs::reaches` (lines 85-100).
+public machine region_reaches(
+    region: RegionSpec,
+    reach_services: @[u64],
+    required_services: @[u64]
+) -> bool
+    reaches none
+{
+    region_reaches_scan(region, reach_services, required_services, 0u64)
+}
+
+machine transfer_rules_find_match(
+    rules: @[TransferRule],
+    target: TransferRule,
+    right_start: u64,
+    right_count: u64,
+    is_atomic: bool,
+    r_idx: u64
+) -> bool
+    requires right_start <= rules.length
+    requires right_count <= rules.length - right_start
+    requires r_idx <= right_count
+    terminates by right_count - r_idx
+    reaches none
+{
+    match r_idx == right_count {
+        true -> false,
+        false -> {
+            let cand: TransferRule = rules[right_start + r_idx];
+            let same_core: bool = cand.width_bits == target.width_bits && cand.alignment == target.alignment;
+            let same_ops: bool = match is_atomic {
+                false -> true,
+                true -> (cand.op_bits & ATOMIC_ALL_MASK) == (target.op_bits & ATOMIC_ALL_MASK)
+            };
+            match same_core && same_ops {
+                true -> true,
+                false -> transfer_rules_find_match(rules, target, right_start, right_count, is_atomic, r_idx + 1u64)
+            }
+        }
+    }
+}
+
+machine transfer_rules_scan_left(
+    rules: @[TransferRule],
+    left_start: u64,
+    left_count: u64,
+    right_start: u64,
+    right_count: u64,
+    is_atomic: bool,
+    l_idx: u64
+) -> bool
+    requires left_start <= rules.length
+    requires left_count <= rules.length - left_start
+    requires right_start <= rules.length
+    requires right_count <= rules.length - right_start
+    requires l_idx <= left_count
+    terminates by left_count - l_idx
+    reaches none
+{
+    match l_idx == left_count {
+        true -> true,
+        false ->
+            match transfer_rules_find_match(rules, rules[left_start + l_idx], right_start, right_count, is_atomic, 0u64) {
+                false -> false,
+                true -> transfer_rules_scan_left(rules, left_start, left_count, right_start, right_count, is_atomic, l_idx + 1u64)
+            }
+    }
+}
+
+machine transfer_rules_equal(
+    rules: @[TransferRule],
+    left_start: u64,
+    left_count: u64,
+    right_start: u64,
+    right_count: u64,
+    is_atomic: bool
+) -> bool
+    reaches none
+{
+    let ok: bool = left_count == right_count && left_start <= rules.length && left_count <= rules.length - left_start && right_start <= rules.length
+        && right_count <= rules.length - right_start;
+    match ok {
+        false -> false,
+        true -> transfer_rules_scan_left(rules, left_start, left_count, right_start, right_count, is_atomic, 0u64)
+    }
+}
+
+machine same_reach_scan(
+    right: RegionSpec,
+    reach_services: @[u64],
+    start: u64,
+    count: u64,
+    idx: u64
+) -> bool
+    requires start <= reach_services.length
+    requires count <= reach_services.length - start
+    requires idx <= count
+    terminates by count - idx
+    reaches none
+{
+    match idx == count {
+        true -> true,
+        false ->
+            match region_contains_service(right, reach_services, reach_services[start + idx]) {
+                false -> false,
+                true -> same_reach_scan(right, reach_services, start, count, idx + 1u64)
+            }
+    }
+}
+
+machine same_reach_direction(
+    left: RegionSpec,
+    right: RegionSpec,
+    reach_services: @[u64]
+) -> bool
+    reaches none
+{
+    let bounds_ok: bool = left.reach_start <= reach_services.length && left.reach_count <= reach_services.length - left.reach_start;
+    match bounds_ok {
+        false -> false,
+        true -> same_reach_scan(right, reach_services, left.reach_start, left.reach_count, 0u64)
+    }
+}
+
+// Mirrors `compatibility.rs::equivalent` (lines 175-227).
+public machine regions_equivalent(
+    left: RegionSpec,
+    right: RegionSpec,
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64]
+) -> bool
+    reaches none
+{
+    let base_eq: bool = left.peer == right.peer && left.stable == right.stable && left.external == right.external && left.atomic == right.atomic;
+    let ext_eq: bool = match left.external == 1u64 && right.external == 1u64 {
+        false -> true,
+        true ->
+            left.external_read == right.external_read && left.external_write == right.external_write && transfer_rules_equal(
+                ext_rules,
+                left.external_rules_start,
+                left.external_rules_count,
+                right.external_rules_start,
+                right.external_rules_count,
+                false
+            )
+    };
+    let atom_eq: bool = match left.atomic == 1u64 && right.atomic == 1u64 {
+        false -> true,
+        true -> transfer_rules_equal(atom_rules, left.atomic_rules_start, left.atomic_rules_count, right.atomic_rules_start, right.atomic_rules_count, true)
+    };
+    base_eq && ext_eq && atom_eq && same_reach_direction(left, right, reach_services) && same_reach_direction(right, left, reach_services)
+}
+
+// Mirrors `compatibility.rs::stable_permits` (lines 229-241).
+public machine stable_permits(
+    region: RegionSpec,
+    read: bool,
+    write: bool
+) -> bool
+    reaches none
+{
+    let r_bit: u64 = match read {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let w_bit: u64 = match write {
+        true -> 2u64,
+        false -> 0u64
+    };
+    let required: u64 = r_bit | w_bit;
+    (region.stable & required) == required
+}
+
+machine select_rule_scan(
+    rules: @[TransferRule],
+    start: u64,
+    count: u64,
+    req_width: u64,
+    is_atomic: bool,
+    req_ops: u16,
+    idx: u64,
+    selected: u64
+) -> u64
+    requires start <= rules.length
+    requires count <= rules.length - start
+    requires idx <= count
+    terminates by count - idx
+    reaches none
+{
+    match idx == count {
+        true -> selected,
+        false -> {
+            let r: TransferRule = rules[start + idx];
+            let width_ok: bool = r.width_bits == req_width;
+            let ops_ok: bool = match is_atomic {
+                false -> true,
+                true -> (r.op_bits & req_ops) == req_ops
+            };
+            let next_sel: u64 = match width_ok && ops_ok {
+                true -> r.alignment,
+                false -> selected
+            };
+            select_rule_scan(rules, start, count, req_width, is_atomic, req_ops, idx + 1u64, next_sel)
+        }
+    }
+}
+
+// Mirrors `compatibility.rs::select_rules` (lines 260-294).
+machine select_rule_alignment(
+    rules: @[TransferRule],
+    start: u64,
+    count: u64,
+    width_bits: u16,
+    is_atomic: bool,
+    required_ops_mask: u16
+) -> u64
+    reaches none
+{
+    let bounds_ok: bool = start <= rules.length && count <= rules.length - start;
+    match bounds_ok {
+        false -> 0u64,
+        true -> select_rule_scan(rules, start, count, width_bits as u64, is_atomic, required_ops_mask & ATOMIC_ALL_MASK, 0u64, 0u64)
+    }
+}
+
+// Mirrors `compatibility.rs::effective_alignment` (lines 296-403).
+public machine effective_alignment(
+    region: RegionSpec,
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    access_kind: u8,
+    transfer_width_bits: u16,
+    stable_read: bool,
+    stable_write: bool,
+    external_read: u8,
+    external_write: bool,
+    atomic_ops_mask: u16
+) -> EffectiveAlignResult
+    reaches none
+{
+    let bytes: u64 = (transfer_width_bits as u64) >> 3u64;
+    let natural_align: u64 = match is_power_of_two_u64(bytes) {
+        true -> bytes,
+        false -> 1u64
+    };
+    match access_kind {
+        2u8 -> {
+            let align: u64 = match stable_permits(region, stable_read, stable_write) {
+                true -> natural_align,
+                false -> 0u64
+            };
+            EffectiveAlignResult { ok: true, alignment: align }
+        },
+        3u8 -> {
+            let from_ext: u64 = match region.external == 1u64 {
+                false -> 0u64,
+                true -> {
+                    let read_ok: bool = match external_read == EXT_READ_NONE {
+                        true -> true,
+                        false -> {
+                            let expected: u64 = match external_read == EXT_READ_READ {
+                                true -> 1u64,
+                                false -> 2u64
+                            };
+                            region.external_read == expected
+                        }
+                    };
+                    let write_ok: bool = !external_write || region.external_write == 1u64;
+                    match read_ok && write_ok {
+                        false -> 0u64,
+                        true -> select_rule_alignment(ext_rules, region.external_rules_start, region.external_rules_count, transfer_width_bits, false, 0u16)
+                    }
+                }
+            };
+            let final_align: u64 = match from_ext == 0u64 && external_read != EXT_READ_TAKE {
+                true ->
+                    match stable_permits(region, external_read == EXT_READ_READ, external_write) {
+                        true -> natural_align,
+                        false -> 0u64
+                    },
+                false -> from_ext
+            };
+            EffectiveAlignResult { ok: true, alignment: final_align }
+        },
+        4u8 -> {
+            let from_atom: u64 = match region.atomic == 1u64 {
+                false -> 0u64,
+                true -> select_rule_alignment(atom_rules, region.atomic_rules_start, region.atomic_rules_count, transfer_width_bits, true, atomic_ops_mask)
+            };
+            EffectiveAlignResult { ok: true, alignment: from_atom }
+        },
+        _ -> EffectiveAlignResult { ok: false, alignment: 0u64 }
+    }
+}
+
+// Mirrors `compatibility.rs::combine_alignment` (lines 405-434).
+public machine combine_alignment(
+    acc: AlignmentAcc,
+    alignment: u64,
+    offset: u64
+) -> AlignmentAcc
+    reaches none
+{
+    let acc_mod: u64 = acc.modulus;
+    match alignment >= 1u64 && acc_mod >= 1u64 {
+        false -> AlignmentAcc { compatible: false, modulus: acc_mod, residue: acc.residue },
+        true -> {
+            let mask: u64 = alignment - 1u64;
+            let acc_mask: u64 = acc_mod - 1u64;
+            match (alignment & mask) == 0u64 && (acc_mod & acc_mask) == 0u64 {
+                false -> AlignmentAcc { compatible: false, modulus: acc_mod, residue: acc.residue },
+                true -> {
+                    let offset_mod: u64 = offset & mask;
+                    // Exact equivalent of `0u64.wrapping_sub(offset) & mask`.
+                    let residue: u64 = match offset_mod == 0u64 || offset_mod > alignment {
+                        true -> 0u64,
+                        false -> alignment - offset_mod
+                    };
+                    let smaller: bool = alignment <= acc_mod;
+                    let shared_mask: u64 = match smaller {
+                        true -> mask,
+                        false -> acc_mask
+                    };
+                    let consistent: bool = (acc.residue & shared_mask) == (residue & shared_mask);
+                    let next_compat: bool = acc.compatible && consistent;
+                    match smaller {
+                        true -> AlignmentAcc {
+                                compatible: next_compat,
+                                modulus: acc_mod,
+                                residue: acc.residue
+                            },
+                        false -> AlignmentAcc {
+                                compatible: next_compat,
+                                modulus: alignment,
+                                residue: residue
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine extend_same_region_inner(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    original: RegionSpec,
+    target_end: u64,
+    pos: u64,
+    covered: u64
+) -> u64
+    requires pos <= regions.length
+    terminates by regions.length - pos
+    reaches none
+{
+    match pos == regions.length {
+        true -> covered,
+        false -> {
+            let cand: RegionSpec = regions[pos];
+            let next_cov: u64 = match covered < target_end && cand.length <= U64_MAX - cand.start {
+                false -> covered,
+                true -> {
+                    let c_end: u64 = cand.start + cand.length;
+                    let contains: bool = cand.start <= covered && covered < c_end;
+                    match contains && regions_equivalent(original, cand, ext_rules, atom_rules, reach_services) {
+                        true -> c_end,
+                        false -> covered
+                    }
+                }
+            };
+            extend_same_region_inner(regions, ext_rules, atom_rules, reach_services, original, target_end, pos + 1u64, next_cov)
+        }
+    }
+}
+
+machine extend_same_region_outer(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    original: RegionSpec,
+    target_end: u64,
+    step: u64,
+    covered: u64
+) -> u64
+    requires step <= regions.length
+    terminates by regions.length - step
+    reaches none
+{
+    match step == regions.length {
+        true -> covered,
+        false -> {
+            let next_cov: u64 = extend_same_region_inner(regions, ext_rules, atom_rules, reach_services, original, target_end, 0u64, covered);
+            extend_same_region_outer(regions, ext_rules, atom_rules, reach_services, original, target_end, step + 1u64, next_cov)
+        }
+    }
+}
+
+// Mirrors `compatibility.rs::extend_coverage` for `CoverageDemand::SameRegion`.
+machine extend_same_region(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    original: RegionSpec,
+    initial_covered: u64,
+    target_end: u64
+) -> u64
+    reaches none
+{
+    extend_same_region_outer(regions, ext_rules, atom_rules, reach_services, original, target_end, 0u64, initial_covered)
+}
+
+machine extend_stable_inner(
+    regions: @[RegionSpec],
+    reach_services: @[u64],
+    required_services: @[u64],
+    read: bool,
+    write: bool,
+    target_end: u64,
+    pos: u64,
+    covered: u64
+) -> u64
+    requires pos <= regions.length
+    terminates by regions.length - pos
+    reaches none
+{
+    match pos == regions.length {
+        true -> covered,
+        false -> {
+            let cand: RegionSpec = regions[pos];
+            let next_cov: u64 = match covered < target_end && cand.length <= U64_MAX - cand.start {
+                false -> covered,
+                true -> {
+                    let c_end: u64 = cand.start + cand.length;
+                    let contains: bool = cand.start <= covered && covered < c_end;
+                    let ok: bool = contains && stable_permits(cand, read, write) && region_reaches(cand, reach_services, required_services);
+                    match ok {
+                        true -> c_end,
+                        false -> covered
+                    }
+                }
+            };
+            extend_stable_inner(regions, reach_services, required_services, read, write, target_end, pos + 1u64, next_cov)
+        }
+    }
+}
+
+machine extend_stable_outer(
+    regions: @[RegionSpec],
+    reach_services: @[u64],
+    required_services: @[u64],
+    read: bool,
+    write: bool,
+    target_end: u64,
+    step: u64,
+    covered: u64
+) -> u64
+    requires step <= regions.length
+    terminates by regions.length - step
+    reaches none
+{
+    match step == regions.length {
+        true -> covered,
+        false -> {
+            let next_cov: u64 = extend_stable_inner(regions, reach_services, required_services, read, write, target_end, 0u64, covered);
+            extend_stable_outer(regions, reach_services, required_services, read, write, target_end, step + 1u64, next_cov)
+        }
+    }
+}
+
+// Mirrors `compatibility.rs::extend_coverage` for `CoverageDemand::Stable`.
+machine extend_stable(
+    regions: @[RegionSpec],
+    reach_services: @[u64],
+    required_services: @[u64],
+    read: bool,
+    write: bool,
+    initial_covered: u64,
+    target_end: u64
+) -> u64
+    reaches none
+{
+    extend_stable_outer(regions, reach_services, required_services, read, write, target_end, 0u64, initial_covered)
+}
+
+machine extend_repeated_inner(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    required_services: @[u64],
+    f_reg: FieldRegionSpec,
+    width: u64,
+    mask: u64,
+    target_end: u64,
+    pos: u64,
+    state: CoverageOutcome
+) -> CoverageOutcome
+    requires pos <= regions.length
+    terminates by regions.length - pos
+    reaches none
+{
+    match !state.ok || pos == regions.length {
+        true -> state,
+        false -> {
+            let cand: RegionSpec = regions[pos];
+            let next_state: CoverageOutcome = match
+            state.covered < target_end && cand.length <= U64_MAX - cand.start {
+                false ->
+                state, true -> {
+                    let c_end: u64 = cand.start + cand.length;
+                    let contains: bool = cand.start <= state.covered && state.covered < c_end;
+                    match contains {
+                        false -> state,
+                        true -> {
+                            let supplied_end: u64 = extend_same_region(regions, ext_rules, atom_rules, reach_services, cand, state.covered, target_end);
+                            let run_end: u64 = match supplied_end <= target_end {
+                                true -> supplied_end,
+                                false -> target_end
+                            };
+                            let span_ok: bool = run_end >= state.covered;
+                            let span: u64 = match span_ok {
+                                true -> run_end - state.covered,
+                                false -> 0u64
+                            };
+                            let tiled: bool = span_ok && (span & mask) == 0u64;
+                            let eff: EffectiveAlignResult = effective_alignment(
+                                cand,
+                                ext_rules,
+                                atom_rules,
+                                f_reg.access_kind,
+                                f_reg.transfer_width_bits,
+                                f_reg.stable_read,
+                                f_reg.stable_write,
+                                f_reg.external_read,
+                                f_reg.external_write,
+                                f_reg.atomic_ops_mask
+                            );
+                            match eff.ok {
+                                false -> CoverageOutcome { ok: false, covered: state.covered, align: state.align },
+                                true -> {
+                                    let supplied: bool = eff.alignment != 0u64;
+                                    let stride_ok: bool = span <= width || eff.alignment <= width;
+                                    let reachable: bool = region_reaches(cand, reach_services, required_services);
+                                    let supported: bool = tiled && supplied && stride_ok && reachable;
+                                    match supported {
+                                        false -> state,
+                                        true -> {
+                                            let next_align: AlignmentAcc = combine_alignment(state.align, eff.alignment, state.covered);
+                                            CoverageOutcome { ok: true, covered: run_end, align: next_align }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ;
+            extend_repeated_inner(regions, ext_rules, atom_rules, reach_services, required_services, f_reg, width, mask, target_end, pos + 1u64, next_state)
+        }
+    }
+}
+
+machine extend_repeated_outer(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    required_services: @[u64],
+    f_reg: FieldRegionSpec,
+    width: u64,
+    mask: u64,
+    target_end: u64,
+    step: u64,
+    state: CoverageOutcome
+) -> CoverageOutcome
+    requires step <= regions.length
+    terminates by regions.length - step
+    reaches none
+{
+    match !state.ok || step == regions.length {
+        true -> state,
+        false -> {
+            let next_state: CoverageOutcome = extend_repeated_inner(
+                regions,
+                ext_rules,
+                atom_rules,
+                reach_services,
+                required_services,
+                f_reg,
+                width,
+                mask,
+                target_end,
+                0u64,
+                state
+            );
+            extend_repeated_outer(regions, ext_rules, atom_rules, reach_services, required_services, f_reg, width, mask, target_end, step + 1u64, next_state)
+        }
+    }
+}
+
+// Mirrors `compatibility.rs::extend_coverage` for `CoverageDemand::Repeated`.
+machine extend_repeated(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    required_services: @[u64],
+    f_reg: FieldRegionSpec,
+    initial_covered: u64,
+    target_end: u64,
+    initial_align: AlignmentAcc
+) -> CoverageOutcome
+    reaches none
+{
+    let width: u64 = (f_reg.transfer_width_bits as u64) >> 3u64;
+    match width >= 1u64 {
+        false -> CoverageOutcome { ok: false, covered: initial_covered, align: initial_align },
+        true -> {
+            let mask: u64 = width - 1u64;
+            extend_repeated_outer(
+                regions,
+                ext_rules,
+                atom_rules,
+                reach_services,
+                required_services,
+                f_reg,
+                width,
+                mask,
+                target_end,
+                0u64,
+                CoverageOutcome { ok: true, covered: initial_covered, align: initial_align }
+            )
+        }
+    }
+}
+
+machine cell_check_desc_regions(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    required_services: @[u64],
+    desc: FieldDescriptorSpec,
+    d_start: u64,
+    d_end: u64,
+    pos: u64,
+    state: FieldCheckAcc
+) -> FieldCheckAcc
+    requires pos <= regions.length
+    terminates by regions.length - pos
+    reaches none
+{
+    match !state.ok || pos == regions.length {
+        true -> state,
+        false -> {
+            let r: RegionSpec = regions[pos];
+            let next_state: FieldCheckAcc = match r.length <= U64_MAX - r.start {
+                false -> state,
+                true -> {
+                    let r_end: u64 = r.start + r.length;
+                    match r.start <= d_start && d_start < r_end {
+                        false -> state,
+                        true -> {
+                            let covered: u64 = extend_same_region(regions, ext_rules, atom_rules, reach_services, r, r_end, d_end);
+                            let eff: EffectiveAlignResult = effective_alignment(
+                                r,
+                                ext_rules,
+                                atom_rules,
+                                desc.access_kind,
+                                desc.transfer_width_bits,
+                                desc.stable_read,
+                                desc.stable_write,
+                                desc.external_read,
+                                desc.external_write,
+                                desc.atomic_ops_mask
+                            );
+                            match eff.ok {
+                                false -> FieldCheckAcc { ok: false, found: false, align: state.align },
+                                true -> {
+                                    let supported: bool = d_end <= covered && region_reaches(r, reach_services, required_services) && eff.alignment != 0u64;
+                                    let next_align: AlignmentAcc = match supported {
+                                        true -> combine_alignment(state.align, eff.alignment, d_start),
+                                        false -> state.align
+                                    };
+                                    FieldCheckAcc { ok: true, found: supported, align: next_align }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            cell_check_desc_regions(regions, ext_rules, atom_rules, reach_services, required_services, desc, d_start, d_end, pos + 1u64, next_state)
+        }
+    }
+}
+
+machine cell_scan_descriptors(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    required_services: @[u64],
+    field_descriptors: @[FieldDescriptorSpec],
+    origin: u64,
+    idx: u64,
+    align: AlignmentAcc,
+    ok: bool
+) -> FieldCheckAcc
+    requires idx <= field_descriptors.length
+    terminates by field_descriptors.length - idx
+    reaches none
+{
+    match !ok || idx == field_descriptors.length {
+        true -> FieldCheckAcc { ok: ok, found: true, align: align },
+        false -> {
+            let d: FieldDescriptorSpec = field_descriptors[idx];
+            let width_bytes: u64 = (d.transfer_width_bits as u64) >> 3u64;
+            let local_end_ok: bool = width_bytes <= U64_MAX - d.container_byte_offset;
+            match local_end_ok {
+                false -> FieldCheckAcc { ok: false, found: false, align: align },
+                true -> {
+                    let local_end: u64 = d.container_byte_offset + width_bytes;
+                    let d_start_ok: bool = d.container_byte_offset <= U64_MAX - origin;
+                    let d_end_ok: bool = local_end <= U64_MAX - origin;
+                    match d_start_ok && d_end_ok {
+                        false ->
+                            cell_scan_descriptors(
+                                regions,
+                                ext_rules,
+                                atom_rules,
+                                reach_services,
+                                required_services,
+                                field_descriptors,
+                                origin,
+                                idx + 1u64,
+                                AlignmentAcc {
+                                    compatible: false,
+                                    modulus: align.modulus,
+                                    residue: align.residue
+                                },
+                                true
+                            ),
+                        true -> {
+                            let d_start: u64 = origin + d.container_byte_offset;
+                            let d_end: u64 = origin + local_end;
+                            let res: FieldCheckAcc = cell_check_desc_regions(
+                                regions,
+                                ext_rules,
+                                atom_rules,
+                                reach_services,
+                                required_services,
+                                d,
+                                d_start,
+                                d_end,
+                                0u64,
+                                FieldCheckAcc { ok: true, found: false, align: align }
+                            );
+                            let next_align: AlignmentAcc = AlignmentAcc {
+                                compatible: res.align.compatible && res.found,
+                                modulus: res.align.modulus,
+                                residue: res.align.residue
+                            };
+                            cell_scan_descriptors(
+                                regions,
+                                ext_rules,
+                                atom_rules,
+                                reach_services,
+                                required_services,
+                                field_descriptors,
+                                origin,
+                                idx + 1u64,
+                                next_align,
+                                res.ok
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine cell_scan_field_regions(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    required_services: @[u64],
+    field_regions: @[FieldRegionSpec],
+    origin: u64,
+    idx: u64,
+    align: AlignmentAcc,
+    ok: bool
+) -> FieldCheckAcc
+    requires idx <= field_regions.length
+    terminates by field_regions.length - idx
+    reaches none
+{
+    match !ok || idx == field_regions.length {
+        true -> FieldCheckAcc { ok: ok, found: true, align: align },
+        false -> {
+            let fr: FieldRegionSpec = field_regions[idx];
+            let local_end_ok: bool = fr.byte_length <= U64_MAX - fr.byte_offset;
+            match local_end_ok {
+                false -> FieldCheckAcc { ok: false, found: false, align: align },
+                true -> {
+                    let local_end: u64 = fr.byte_offset + fr.byte_length;
+                    let fr_start_ok: bool = fr.byte_offset <= U64_MAX - origin;
+                    let fr_end_ok: bool = local_end <= U64_MAX - origin;
+                    match fr_start_ok && fr_end_ok {
+                        false ->
+                            cell_scan_field_regions(
+                                regions,
+                                ext_rules,
+                                atom_rules,
+                                reach_services,
+                                required_services,
+                                field_regions,
+                                origin,
+                                idx + 1u64,
+                                AlignmentAcc {
+                                    compatible: false,
+                                    modulus: align.modulus,
+                                    residue: align.residue
+                                },
+                                true
+                            ),
+                        true -> {
+                            let fr_start: u64 = origin + fr.byte_offset;
+                            let fr_end: u64 = origin + local_end;
+                            let cov_res: CoverageOutcome = match fr.observation == OBSERVATION_STABLE {
+                                true -> {
+                                    let cov: u64 = extend_stable(regions, reach_services, required_services, fr.stable_read, fr.stable_write, fr_start, fr_end);
+                                    CoverageOutcome { ok: true, covered: cov, align: align }
+                                },
+                                false -> extend_repeated(regions, ext_rules, atom_rules, reach_services, required_services, fr, fr_start, fr_end, align)
+                            };
+                            let complete: bool = fr_end <= cov_res.covered;
+                            let after_cov: AlignmentAcc = AlignmentAcc {
+                                compatible: cov_res.align.compatible && complete,
+                                modulus: cov_res.align.modulus,
+                                residue: cov_res.align.residue
+                            };
+                            let after_align: AlignmentAcc = combine_alignment(after_cov, fr.byte_alignment, fr_start);
+                            cell_scan_field_regions(
+                                regions,
+                                ext_rules,
+                                atom_rules,
+                                reach_services,
+                                required_services,
+                                field_regions,
+                                origin,
+                                idx + 1u64,
+                                after_align,
+                                cov_res.ok
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `compatibility.rs::assess_cell` (lines 597-764).
+public machine assess_cell(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    required_services: @[u64],
+    field_descriptors: @[FieldDescriptorSpec],
+    field_regions: @[FieldRegionSpec],
+    placement: PlacementSpec,
+    operation: u8,
+    available: u64,
+    origin: u64,
+    well_formed: bool
+) -> CompatibilityResult
+    reaches none
+{
+    match well_formed {
+        false -> CompatibilityResult {
+                ok: true,
+                well_formed: false,
+                compatible: false,
+                modulus: 1u64,
+                residue: 0u64
+            },
+        true -> {
+            let nonwrapping: bool = placement.layout_size_bytes <= U64_MAX - origin;
+            let cell_end: u64 = match nonwrapping {
+                true -> origin + placement.layout_size_bytes,
+                false -> 0u64
+            };
+            let contained: bool = nonwrapping && cell_end <= available;
+            let acc0: AlignmentAcc = combine_alignment(AlignmentAcc { compatible: contained, modulus: 1u64, residue: 0u64 }, placement.layout_align, origin);
+            let acc1: AlignmentAcc = match operation == LIFECYCLE_VIEW {
+                true -> acc0,
+                false -> {
+                    let covered: u64 = extend_stable(
+                        regions,
+                        reach_services,
+                        required_services,
+                        operation == LIFECYCLE_MOVE_OUT,
+                        operation == LIFECYCLE_INITIALIZE,
+                        origin,
+                        cell_end
+                    );
+                    AlignmentAcc {
+                        compatible: acc0.compatible && cell_end <= covered,
+                        modulus: acc0.modulus,
+                        residue: acc0.residue
+                    }
+                }
+            };
+            let desc_res: FieldCheckAcc = cell_scan_descriptors(
+                regions,
+                ext_rules,
+                atom_rules,
+                reach_services,
+                required_services,
+                field_descriptors,
+                origin,
+                0u64,
+                acc1,
+                true
+            );
+            let reg_res: FieldCheckAcc = cell_scan_field_regions(
+                regions,
+                ext_rules,
+                atom_rules,
+                reach_services,
+                required_services,
+                field_regions,
+                origin,
+                0u64,
+                desc_res.align,
+                desc_res.ok
+            );
+            CompatibilityResult {
+                ok: reg_res.ok,
+                well_formed: true,
+                compatible: reg_res.align.compatible,
+                modulus: reg_res.align.modulus,
+                residue: reg_res.align.residue
+            }
+        }
+    }
+}
+
+// Mirrors `compatibility.rs::assess` (lines 564-595).
+public machine assess_profile(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    required_services: @[u64],
+    field_descriptors: @[FieldDescriptorSpec],
+    field_regions: @[FieldRegionSpec],
+    placement: PlacementSpec,
+    operation: u8,
+    available: u64
+) -> CompatibilityResult
+    reaches none
+{
+    let wf: bool = validate_profile(regions, ext_rules, atom_rules, reach_services, available);
+    assess_cell(regions, ext_rules, atom_rules, reach_services, required_services, field_descriptors, field_regions, placement, operation, available, 0u64, wf)
+}
+
+// Mirrors `compatibility/run.rs::boundary_cell` (lines 173-221).
+// Finds the largest cell index in [0, count] with `cell * stride <= boundary`,
+// computed directly as `min(boundary / stride, count)` in O(1).
+public machine boundary_cell(
+    count: u64,
+    stride: u64,
+    boundary: u64
+) -> u64
+    requires stride >= 1u64
+    reaches none
+{
+    let q: u64 = boundary / stride;
+    match q <= count {
+        true -> q,
+        false -> count
+    }
+}
+
+machine run_check_cell_at_origin(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    required_services: @[u64],
+    field_descriptors: @[FieldDescriptorSpec],
+    field_regions: @[FieldRegionSpec],
+    placement: PlacementSpec,
+    base: u64,
+    length: u64,
+    origin: u64,
+    state: RunCheckState
+) -> RunCheckState
+    reaches none
+{
+    let res: CompatibilityResult = assess_cell(
+        regions,
+        ext_rules,
+        atom_rules,
+        reach_services,
+        required_services,
+        field_descriptors,
+        field_regions,
+        placement,
+        LIFECYCLE_INITIALIZE,
+        length,
+        origin,
+        true
+    );
+    let mod_ok: bool = res.modulus >= 1u64;
+    let aligned: bool = match mod_ok {
+        false -> false,
+        true -> (base & (res.modulus - 1u64)) == res.residue
+    };
+    RunCheckState {
+        ok: res.ok,
+        compatible: state.compatible && res.compatible && aligned
+    }
+}
+
+public data OptU64 [copy] {
+    ok: bool;
+    value: u64;
+}
+
+machine checked_mul_u64_loop(
+    a: u64,
+    b: u64,
+    acc: u64,
+    fuel: u64
+) -> OptU64
+    terminates by fuel
+    reaches none
+{
+    match a == 0u64 || fuel == 0u64 {
+        true -> OptU64 { ok: a == 0u64, value: acc },
+        false -> {
+            let add_bit: bool = (a & 1u64) == 1u64;
+            let add_ok: bool = !add_bit || b <= U64_MAX - acc;
+            match add_ok {
+                false -> OptU64 { ok: false, value: 0u64 },
+                true -> {
+                    let next_acc: u64 = match add_bit {
+                        true -> acc + b,
+                        false -> acc
+                    };
+                    let next_a: u64 = a >> 1u64;
+                    match next_a == 0u64 {
+                        true -> OptU64 { ok: true, value: next_acc },
+                        false ->
+                            match b <= (U64_MAX >> 1u64) {
+                                false -> OptU64 { ok: false, value: 0u64 },
+                                true -> checked_mul_u64_loop(next_a, b + b, next_acc, fuel - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> OptU64
+    reaches none
+{
+    match a <= 4294967295u64 && b <= 4294967295u64 {
+        true -> OptU64 { ok: true, value: a * b },
+        false -> checked_mul_u64_loop(a, b, 0u64, 64u64)
+    }
+}
+
+machine run_check_one_cell(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    required_services: @[u64],
+    field_descriptors: @[FieldDescriptorSpec],
+    field_regions: @[FieldRegionSpec],
+    placement: PlacementSpec,
+    count: u64,
+    base: u64,
+    length: u64,
+    footprint: u64,
+    cell: u64,
+    state: RunCheckState
+) -> RunCheckState
+    reaches none
+{
+    match !state.ok || cell >= count {
+        true -> state,
+        false -> {
+            let prod: OptU64 = checked_mul_u64(cell, footprint);
+            match prod.ok {
+                false -> RunCheckState { ok: true, compatible: false },
+                true ->
+                    run_check_cell_at_origin(
+                        regions,
+                        ext_rules,
+                        atom_rules,
+                        reach_services,
+                        required_services,
+                        field_descriptors,
+                        field_regions,
+                        placement,
+                        base,
+                        length,
+                        prod.value,
+                        state
+                    )
+            }
+        }
+    }
+}
+
+machine run_check_boundary(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    required_services: @[u64],
+    field_descriptors: @[FieldDescriptorSpec],
+    field_regions: @[FieldRegionSpec],
+    placement: PlacementSpec,
+    count: u64,
+    base: u64,
+    length: u64,
+    footprint: u64,
+    boundary: u64,
+    state: RunCheckState
+) -> RunCheckState
+    requires footprint >= 1u64
+    reaches none
+{
+    let c: u64 = boundary_cell(count, footprint, boundary);
+    let s1: RunCheckState = match c >= 1u64 {
+        true ->
+            run_check_one_cell(
+                regions,
+                ext_rules,
+                atom_rules,
+                reach_services,
+                required_services,
+                field_descriptors,
+                field_regions,
+                placement,
+                count,
+                base,
+                length,
+                footprint,
+                c - 1u64,
+                state
+            ),
+        false -> state
+    };
+    let s2: RunCheckState = run_check_one_cell(
+        regions,
+        ext_rules,
+        atom_rules,
+        reach_services,
+        required_services,
+        field_descriptors,
+        field_regions,
+        placement,
+        count,
+        base,
+        length,
+        footprint,
+        c,
+        s1
+    );
+    let s3: RunCheckState = match c <= U64_MAX - 1u64 {
+        true ->
+            run_check_one_cell(
+                regions,
+                ext_rules,
+                atom_rules,
+                reach_services,
+                required_services,
+                field_descriptors,
+                field_regions,
+                placement,
+                count,
+                base,
+                length,
+                footprint,
+                c + 1u64,
+                s2
+            ),
+        false -> s2
+    };
+    match c <= U64_MAX - 2u64 {
+        true ->
+            run_check_one_cell(
+                regions,
+                ext_rules,
+                atom_rules,
+                reach_services,
+                required_services,
+                field_descriptors,
+                field_regions,
+                placement,
+                count,
+                base,
+                length,
+                footprint,
+                c + 2u64,
+                s3
+            ),
+        false -> s3
+    }
+}
+
+machine run_scan_region_boundaries(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    required_services: @[u64],
+    field_descriptors: @[FieldDescriptorSpec],
+    field_regions: @[FieldRegionSpec],
+    placement: PlacementSpec,
+    count: u64,
+    base: u64,
+    length: u64,
+    footprint: u64,
+    pos: u64,
+    state: RunCheckState
+) -> RunCheckState
+    requires footprint >= 1u64
+    requires pos <= regions.length
+    terminates by regions.length - pos
+    reaches none
+{
+    match !state.ok || pos == regions.length {
+        true -> state,
+        false -> {
+            let r: RegionSpec = regions[pos];
+            let s1: RunCheckState = run_check_boundary(
+                regions,
+                ext_rules,
+                atom_rules,
+                reach_services,
+                required_services,
+                field_descriptors,
+                field_regions,
+                placement,
+                count,
+                base,
+                length,
+                footprint,
+                r.start,
+                state
+            );
+            let s2: RunCheckState = match r.length <= U64_MAX - r.start {
+                true ->
+                    run_check_boundary(
+                        regions,
+                        ext_rules,
+                        atom_rules,
+                        reach_services,
+                        required_services,
+                        field_descriptors,
+                        field_regions,
+                        placement,
+                        count,
+                        base,
+                        length,
+                        footprint,
+                        r.start + r.length,
+                        s1
+                    ),
+                false -> s1
+            };
+            run_scan_region_boundaries(
+                regions,
+                ext_rules,
+                atom_rules,
+                reach_services,
+                required_services,
+                field_descriptors,
+                field_regions,
+                placement,
+                count,
+                base,
+                length,
+                footprint,
+                pos + 1u64,
+                s2
+            )
+        }
+    }
+}
+
+// Mirrors `compatibility/run.rs::assess` (lines 22-137).
+public machine assess_run(
+    regions: @[RegionSpec],
+    ext_rules: @[TransferRule],
+    atom_rules: @[TransferRule],
+    reach_services: @[u64],
+    required_services: @[u64],
+    field_descriptors: @[FieldDescriptorSpec],
+    field_regions: @[FieldRegionSpec],
+    placement: PlacementSpec,
+    count: u64,
+    base: u64,
+    length: u64,
+    role: u8
+) -> CompatibilityResult
+    reaches none
+{
+    match placement.has_fixed_size {
+        false -> CompatibilityResult {
+                ok: false,
+                well_formed: false,
+                compatible: false,
+                modulus: 1u64,
+                residue: 0u64
+            },
+        true -> {
+            let footprint: u64 = placement.layout_size_bytes;
+            let wf: bool = validate_profile(regions, ext_rules, atom_rules, reach_services, length);
+            match wf {
+                false -> CompatibilityResult {
+                        ok: true,
+                        well_formed: false,
+                        compatible: false,
+                        modulus: 1u64,
+                        residue: 0u64
+                    },
+                true -> {
+                    let count_fits: bool = match footprint == 0u64 {
+                        true -> length == 0u64,
+                        false -> length / footprint == count && length % footprint == 0u64
+                    };
+                    let base_fits: bool = length <= U64_MAX - base;
+                    let covered: u64 = extend_stable(
+                        regions,
+                        reach_services,
+                        required_services,
+                        role == SUPPLY_SOURCE,
+                        role == SUPPLY_DESTINATION,
+                        0u64,
+                        length
+                    );
+                    let base_compat: bool = count_fits && base_fits && length <= covered;
+                    match role == SUPPLY_SOURCE || !base_compat {
+                        true -> CompatibilityResult {
+                                ok: true,
+                                well_formed: true,
+                                compatible: base_compat,
+                                modulus: 1u64,
+                                residue: 0u64
+                            },
+                        false -> {
+                            let st0: RunCheckState = run_check_one_cell(
+                                regions,
+                                ext_rules,
+                                atom_rules,
+                                reach_services,
+                                required_services,
+                                field_descriptors,
+                                field_regions,
+                                placement,
+                                count,
+                                base,
+                                length,
+                                footprint,
+                                0u64,
+                                RunCheckState { ok: true, compatible: true }
+                            );
+                            let final_st: RunCheckState = match footprint == 0u64 {
+                                true -> st0,
+                                false -> {
+                                    let st1: RunCheckState = run_check_one_cell(
+                                        regions,
+                                        ext_rules,
+                                        atom_rules,
+                                        reach_services,
+                                        required_services,
+                                        field_descriptors,
+                                        field_regions,
+                                        placement,
+                                        count,
+                                        base,
+                                        length,
+                                        footprint,
+                                        1u64,
+                                        st0
+                                    );
+                                    let st2: RunCheckState = match count >= 1u64 {
+                                        true ->
+                                            run_check_one_cell(
+                                                regions,
+                                                ext_rules,
+                                                atom_rules,
+                                                reach_services,
+                                                required_services,
+                                                field_descriptors,
+                                                field_regions,
+                                                placement,
+                                                count,
+                                                base,
+                                                length,
+                                                footprint,
+                                                count - 1u64,
+                                                st1
+                                            ),
+                                        false -> st1
+                                    };
+                                    run_scan_region_boundaries(
+                                        regions,
+                                        ext_rules,
+                                        atom_rules,
+                                        reach_services,
+                                        required_services,
+                                        field_descriptors,
+                                        field_regions,
+                                        placement,
+                                        count,
+                                        base,
+                                        length,
+                                        footprint,
+                                        0u64,
+                                        st2
+                                    )
+                                }
+                            };
+                            CompatibilityResult {
+                                ok: final_st.ok,
+                                well_formed: true,
+                                compatible: final_st.compatible,
+                                modulus: 1u64,
+                                residue: 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
