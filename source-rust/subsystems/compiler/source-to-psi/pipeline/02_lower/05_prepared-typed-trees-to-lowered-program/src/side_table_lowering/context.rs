@@ -174,6 +174,9 @@ pub(crate) struct SideTableContext<'a> {
     /// Active `const` generic parameter overrides `(param_index, value)` while lowering a
     /// specialized generic `boundary trait` signature whose const argument was inferred.
     pub(crate) active_const_overrides: Vec<(usize, u64)>,
+    /// Active machine's generic type parameters while lowering its signature (before
+    /// `machine_plans.push`).
+    pub(crate) active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
 }
 
 impl<'a> SideTableContext<'a> {
@@ -232,6 +235,7 @@ impl<'a> SideTableContext<'a> {
             active_some_witnesses: Vec::new(),
             call_site_to_boundary: Vec::new(),
             active_const_overrides: Vec::new(),
+            active_type_parameters: None,
         }
     }
 
@@ -289,6 +293,32 @@ impl<'a> SideTableContext<'a> {
         if symbol_id != 0 && !self.builtin_signed_width_symbols.contains(&symbol_id) {
             self.builtin_signed_width_symbols.push(symbol_id);
         }
+    }
+
+    fn resolve_raw_const_arg_u64(&self, raw_arg: u32) -> Option<u64> {
+        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg) {
+            return match self.prepared.const_value(const_id)? {
+                PreparedConstValue::Uint(v) => Some(v),
+                PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                _ => None,
+            };
+        }
+        let arg_ty = TypeId::new(raw_arg)?;
+        self.resolve_const_type_arg_u64(arg_ty)
+    }
+
+    fn generic_type_args_match(&self, left: &[u32], right: &[u32]) -> bool {
+        left.len() == right.len()
+            && left.iter().zip(right.iter()).all(|(&lhs, &rhs)| {
+                lhs == rhs
+                    || matches!(
+                        (
+                            self.resolve_raw_const_arg_u64(lhs),
+                            self.resolve_raw_const_arg_u64(rhs),
+                        ),
+                        (Some(a), Some(b)) if a == b
+                    )
+            })
     }
 
     pub(crate) fn resolve_const_type_arg_u64(&self, arg_ty: TypeId) -> Option<u64> {
@@ -2030,6 +2060,102 @@ impl<'a> SideTableContext<'a> {
             );
         }
         if type_reference.is_valid()
+            && !spec_type_args.is_empty()
+            && let syntax_trees::types::TypeReferenceNode::Generic { arguments, .. } =
+                *self.syntax.type_references.type_reference(type_reference)
+            && let Some(row) = self.typed.type_pool.row(type_id)
+            && row.kind == TypeKind::GenericInstance
+        {
+            let owner_symbol = row.data_first;
+            let arg_refs: Vec<TypeReferenceHandle> = self
+                .syntax
+                .type_references
+                .type_reference_handles(arguments)
+                .to_vec();
+            let raw_instance_args: Vec<u32> = self
+                .typed
+                .type_pool
+                .arguments_slice(row.data_second, row.data_third)
+                .to_vec();
+            let tparams_span = self.active_type_parameters.or_else(|| {
+                self.machine_plans
+                    .iter()
+                    .find(|plan| plan.machine_id == machine_id)
+                    .and_then(|plan| self.machine_decl(plan.source))
+                    .map(|decl| decl.type_parameters)
+            });
+            if arg_refs.len() == raw_instance_args.len()
+                && let Some(tparams_span) = tparams_span
+            {
+                let machine_tparams = self.syntax.items.type_parameters(tparams_span);
+                let mut instance_args = Vec::with_capacity(raw_instance_args.len());
+                let mut substituted_any = false;
+                for (arg_ref, raw_arg) in arg_refs.into_iter().zip(raw_instance_args) {
+                    let arg_param_name = match self.syntax.type_references.type_reference(arg_ref) {
+                        syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                            Some(ident.as_str(self.syntax))
+                        }
+                        syntax_trees::types::TypeReferenceNode::ConstExpression(expr) => {
+                            if let syntax_trees::expression::ExpressionNode::Name {
+                                members, ..
+                            } = self.syntax.expressions.expression(*expr)
+                            {
+                                let idents =
+                                    self.syntax.expressions.identifier_path_members(*members);
+                                (idents.len() == 1).then(|| idents[0].as_str(self.syntax))
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    };
+                    if let Some(param_name) = arg_param_name
+                        && let Some(tp_index) = machine_tparams
+                            .iter()
+                            .position(|tp| tp.name.as_str(self.syntax) == param_name)
+                        && let Some(&concrete_raw) = spec_type_args.get(tp_index)
+                    {
+                        instance_args.push(concrete_raw);
+                        substituted_any = true;
+                    } else if let Some(arg_type) = TypeId::new(raw_arg)
+                        && let Some(arg_row) = self.typed.type_pool.row(arg_type)
+                        && arg_row.kind == TypeKind::GenericParam
+                        && let Some(&concrete_raw) =
+                            spec_type_args.get(arg_row.data_second as usize)
+                    {
+                        instance_args.push(concrete_raw);
+                        substituted_any = true;
+                    } else {
+                        instance_args.push(raw_arg);
+                    }
+                }
+                if substituted_any
+                    && let Some(item_handle) = self.item_for_symbol(owner_symbol)
+                    && let Item::Data(definition) = self.syntax.items.item(item_handle).clone()
+                {
+                    if self.materializing_data_symbols.contains(&owner_symbol) {
+                        return Err(refuse(
+                            machine_id,
+                            Construct::Machine,
+                            Unserved::Type(
+                                "recursive generic data declaration cannot be lowered to RecordType",
+                            ),
+                        ));
+                    }
+                    self.materializing_data_symbols.push(owner_symbol);
+                    let result = self.materialize_data_record(
+                        machine_id,
+                        owner_symbol,
+                        &definition,
+                        &instance_args,
+                        None,
+                    );
+                    self.materializing_data_symbols.pop();
+                    return Ok(Some(ValueType::record(result?)));
+                }
+            }
+        }
+        if type_reference.is_valid()
             && let syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. } =
                 *self.syntax.type_references.type_reference(type_reference)
             && self.type_reference_has_nested_policy(element_type)
@@ -3045,9 +3171,7 @@ impl<'a> SideTableContext<'a> {
             let formatted_args: Vec<String> = type_args
                 .iter()
                 .map(|&raw_arg| {
-                    if let Some(arg_ty) = TypeId::new(raw_arg)
-                        && let Some(const_val) = self.typed.type_pool.const_u64_value(arg_ty)
-                    {
+                    if let Some(const_val) = self.resolve_raw_const_arg_u64(raw_arg) {
                         const_val.to_string()
                     } else {
                         format!("#{raw_arg}")
@@ -3113,10 +3237,9 @@ impl<'a> SideTableContext<'a> {
         cache_type_id: Option<TypeId>,
     ) -> Checked<StructuralTypeId> {
         if !type_args.is_empty()
-            && let Some(&(_, _, id)) = self
-                .data_instances
-                .iter()
-                .find(|(owner, args, _)| *owner == owner_symbol && args == type_args)
+            && let Some(&(_, _, id)) = self.data_instances.iter().find(|(owner, args, _)| {
+                *owner == owner_symbol && self.generic_type_args_match(args, type_args)
+            })
         {
             if let Some(type_id) = cache_type_id {
                 self.bind_type_record(type_id, id);
