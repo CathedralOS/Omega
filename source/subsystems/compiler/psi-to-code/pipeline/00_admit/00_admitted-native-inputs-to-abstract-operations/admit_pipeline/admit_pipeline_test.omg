@@ -284,6 +284,55 @@ public machine test_refuses_target_mismatch_and_invalid_arithmetic(
     require_ok(!bufs.abstract_program.admitted);
 }
 
+machine checked_entry(
+) -> |publication|::PublishedEntry {
+    mutable published: |publication|::PublishedEntry = |publication|::PublishedEntry { target_profile: 1, .. };
+    published.terminal.vocabulary_marker = 143;
+    published.terminal.program_fingerprint[31] = 51;
+    published
+}
+
+public machine test_exact_cast_requires_a_bound_source_and_operation(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    let published: |publication|::PublishedEntry = checked_entry();
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
+    mutable bundle: [u8; 32];
+    bundle[0] = 73;
+    let fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(published.terminal, bundle, 1, 2, 4294967313);
+    bufs.input_program.operations[1] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
+        psi_operation: 2,
+        result_value_id: 2,
+        left_value_id: 1,
+        conversion_source_type: |abstract_ir|::SCALAR_TYPE_U64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I8,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        obligation: fact.obligation,
+        ..
+    };
+    bufs.input_program.evidence[1] = |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: fact.identity };
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    let cast: |abstract_ir|::IntegerConversion = bufs.abstract_program.operations[1].conversion;
+    require_ok(cast.source_type == |abstract_ir|::SCALAR_TYPE_U64 && cast.obligation == fact.obligation && bufs.abstract_program.facts.count == 1);
+    bufs.input_program.operations[1].psi_operation = 3;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION);
+    bufs.input_program.operations[1].psi_operation = 2;
+    bufs.input_program.operations[1].obligation = 0;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) != |abstract_ir|::ADMIT_OK);
+    bufs.input_program.operations[1].operation_kind = |abstract_ir|::ADMIT_OP_INTEGER_WIDEN;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) != |abstract_ir|::ADMIT_OK);
+    bufs.input_program.operations[1].conversion_source_type = |abstract_ir|::SCALAR_TYPE_U8;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) != |abstract_ir|::ADMIT_OK);
+    bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I16;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.facts.count == 0);
+}
+
 public machine test_operation_facts_belong_to_the_checked_psi(
     bufs: @mutable AdmitTestBufs
 )
@@ -291,9 +340,7 @@ public machine test_operation_facts_belong_to_the_checked_psi(
     crashes? Trap
 {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
-    mutable published: |publication|::PublishedEntry = |publication|::PublishedEntry { target_profile: 1, .. };
-    published.terminal.vocabulary_marker = 143;
-    published.terminal.program_fingerprint[31] = 51;
+    mutable published: |publication|::PublishedEntry = checked_entry();
     mutable bundle: [u8; 32];
     bundle[31] = 99;
     let fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(published.terminal, bundle, 1, 2, 4294967313);
@@ -332,9 +379,7 @@ public machine test_integer_policies_carry_the_machine_obligation(
     crashes? Trap
 {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
-    mutable published: |publication|::PublishedEntry = |publication|::PublishedEntry { target_profile: 1, .. };
-    published.terminal.vocabulary_marker = 143;
-    published.terminal.program_fingerprint[31] = 51;
+    let published: |publication|::PublishedEntry = checked_entry();
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
     let id: u64 = 4294967313u64;
     mutable bundle: [u8; 32];
