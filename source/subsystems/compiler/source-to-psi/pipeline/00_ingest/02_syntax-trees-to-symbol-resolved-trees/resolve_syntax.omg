@@ -319,12 +319,22 @@ machine insert_unique_symbol(
     span_end: u64
 ) -> u32 {
     let duplicate: u32 = find_direct_child_in_namespace(resolved, parent_symbol, name_id, namespace_mask);
-    transition duplicate != SYMBOL_NONE {
-        true -> {
+    let slot: u64 = (duplicate as u64) -| 1;
+    transition {
+        duplicate == SYMBOL_NONE -> insert_symbol_raw(resolved, kind, parent_symbol, name_id, is_public, decl_index, span_start, span_end),
+        // A standalone file shares the root with the implicit core names.
+        // Its own data declaration wins there, just as it does inside a
+        // source module. Keep one binding for both direct and lexical lookup.
+        parent_symbol == ROOT_SYMBOL && kind == |rside|::KIND_DATA && slot < |rside|::MAX_SYMBOLS && resolved.symbol_kind[slot] == |rside|::KIND_BUILTIN_TYPE && resolved.symbol_decl_index[slot] == |rside|::NO_ROOT_DECLARATION && (|rside|::name_equals(@resolved.names, name_id, "Never") || |rside|::name_equals(@resolved.names, name_id, "Unit")) -> {
+            resolved.symbol_kind[slot] = kind;
+            resolved.symbol_is_public[slot] = is_public;
+            resolved.symbol_decl_index[slot] = decl_index;
+            duplicate
+        },
+        _ -> {
             record_refusal(resolved, REFUSAL_DUPLICATE_DECLARATION, span_start, span_end, duplicate, SYMBOL_NONE);
             SYMBOL_NONE
-        },
-        false -> insert_symbol_raw(resolved, kind, parent_symbol, name_id, is_public, decl_index, span_start, span_end)
+        }
     }
 }
 

@@ -708,6 +708,42 @@ machine reflection(
     }
 }
 
+public machine test_root_data_overrides_implicit_core_type()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    mutable tables: |trees|::SyntaxTreeTables;
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let root: u32 = |resolver|::ROOT_SYMBOL;
+    let name: u32 = |resolver|::lookup_name_id(@resolved.names, "Never");
+    let initial: u32 = |resolver|::lookup_lexical(@resolved, root, name, |resolver|::NS_TYPE);
+    require_ok(initial != 0);
+    let definition: |decl|::DataDefinition = |decl|::DataDefinition { name: make_ident(0, 5), .. };
+    let symbol: u32 = |resolver|::index_data_definition("Never", @tables, definition, 9, @mutable resolved);
+    require_ok(symbol != 0 && |resolver|::is_ok(@resolved));
+    require_ok(|resolver|::lookup_lexical(@resolved, root, name, |resolver|::NS_TYPE) == symbol);
+    require_ok(|rside|::find_direct_child_in_namespace(@resolved, root, name, |resolver|::NS_TYPE) == symbol);
+    require_ok(|rside|::find_direct_child_in_namespace(@resolved, root, name, |resolver|::NS_VALUE) == symbol);
+    match symbol > 0 && (symbol as u64) <= |rside|::MAX_SYMBOLS {
+        true -> {
+            let slot: u64 = (symbol - 1) as u64;
+            require_ok(resolved.symbol_kind[slot] == |rside|::KIND_DATA && resolved.symbol_decl_index[slot] == 9 && !resolved.symbol_is_public[slot]);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    require_ok(|resolver|::index_data_definition("Never", @tables, definition, 10, @mutable resolved) == 0);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_DUPLICATE_DECLARATION && resolved.refusal.existing_symbol == symbol);
+
+    |resolver|::init_side_table(@mutable resolved);
+    let unit: |decl|::DataDefinition = |decl|::DataDefinition { name: make_ident(0, 4), is_public: true, .. };
+    require_ok(|resolver|::index_data_definition("Unit", @tables, unit, 0, @mutable resolved) != 0);
+    require_ok(|resolver|::index_data_definition("bool", @tables, unit, 1, @mutable resolved) == 0);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_BINDING_NAME_CONFLICT);
+}
+
 public machine test_standard_builtins_and_conformance_member_lookup()
     satisfies ResolveSyntaxTests::run
     crashes? Trap
