@@ -2309,13 +2309,14 @@ machine write_scalar_types(
 
 machine write_word_suffix(
     writer: @mutable |wire|::WireWriter,
-    buffer: @mutable [u8]
+    buffer: @mutable [u8],
+    element: u64
 ) {
     write_op_header_struct(writer, buffer, 606u64, 2u64, 33u64);
     _ = |wire|::write_u8(writer, buffer, 79u8);
     _ = |wire|::write_id(writer, buffer, 2u64);
     write_whole_struct_arg(writer, buffer, 1u64, 2u8);
-    _ = |wire|::write_id(writer, buffer, 34u64);
+    _ = |wire|::write_id(writer, buffer, element);
     _ = |wire|::write_u8(writer, buffer, 0u8);
     write_op_trailer(writer, buffer);
     write_op_header_struct(writer, buffer, 607u64, 3u64, 33u64);
@@ -2332,6 +2333,58 @@ machine write_word_suffix(
     _ = |wire|::write_id(writer, buffer, 3u64);
     _ = |wire|::write_u32(writer, buffer, 0u32);
     write_op_trailer(writer, buffer);
+}
+
+// Slice [[27,42],[42,27]] at 1 and copy a row through a local alias.
+// A relative index of zero must select the second backing row.
+machine copy_suffix_row(
+    bufs: @mutable EngineTestBufs,
+    index: u64
+) -> |eng|::RunEvent
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 11);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 600, 1, scalar_u32_type(), 27, 0);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 601, 2, scalar_u32_type(), 42, 0);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 602, 3, scalar_u64_type(), 1, 0);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 603, 4, scalar_u64_type(), 2, 0);
+    write_word_pair(@mutable writer, @mutable bufs.semantic[..], 604, 5, 1, 2, false);
+    write_word_pair(@mutable writer, @mutable bufs.semantic[..], 605, 6, 2, 1, false);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 610, 1, 32);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 107);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 5, |tags|::ACCESS_OWNED);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 6, |tags|::ACCESS_OWNED);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_word_suffix(@mutable writer, @mutable bufs.semantic[..], 31);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 616, 7, 31);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 84);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 8);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 2);
+    _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], index);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    run_module(bufs, writer.offset, 0, 0)
+}
+
+public machine test_structural_copy_respects_the_slice_window(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    require_ok(is_complete_unit(copy_suffix_row(bufs, 0)));
+    let row: |st|::PlaceBinding = bufs.vm.place_bindings[6];
+    let first: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, row.root_id, |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_INDEX, 0));
+    require_ok(first.found && first.val.lo == 42);
+    require_ok(is_malformed(copy_suffix_row(bufs, 1)));
 }
 
 machine write_word_field(
@@ -2571,7 +2624,7 @@ machine run_scalar_representation(
     write_word_pair(@mutable writer, @mutable bufs.semantic[..], 605u64, 1u64, 1u64, 2u64, records);
     match suffix {
         true -> {
-            write_word_suffix(@mutable writer, @mutable bufs.semantic[..]);
+            write_word_suffix(@mutable writer, @mutable bufs.semantic[..], 34);
         },
         false -> {}
     };
