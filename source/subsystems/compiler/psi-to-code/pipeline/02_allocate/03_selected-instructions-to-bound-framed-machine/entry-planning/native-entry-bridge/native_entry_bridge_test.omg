@@ -517,3 +517,213 @@ public machine test_installed_fatal_context_bridge_and_guards()
     };
     assert_true(|neb|::plan_installed_fatal_entry_bridge(zero_granule_req, ok_fatal_plan, src, dst, join, 1u64, @mutable ops[..]).status == |pr|::NEB_INVALID_INSTALLED_GEOMETRY);
 }
+
+public machine test_aligned_slot_offsets_indirect_copy_and_stack_touches()
+    satisfies NativeEntryBridgeTests::run
+    crashes? Trap
+{
+    mutable ops: [|neb|::BridgeOpRow; 96];
+    let no_params: [|pr|::ValuePlacementSpec; 1] = [empty_placement()];
+    let no_joins: [|neb|::ParameterJoinSpec; 1] = [|neb|::ParameterJoinSpec { inbound_ordinal: 0u32, scalar_codec: 0u64 }];
+
+    // 1. Unaligned initial cursor (4B shadow): AArch64 LR and preserved GPR must be saved at 8-byte aligned offsets (8 and 16), not 4.
+    let a64_unaligned: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
+        arch: |pr|::ARCH_AARCH64,
+        internal_arch: |pr|::ARCH_AARCH64,
+        inbound_arch: |pr|::ARCH_AARCH64,
+        internal_control: |pr|::CTRL_CALL_RETURN,
+        inbound_control: |pr|::CTRL_CALL_RETURN,
+        internal_stack_align: 16u16,
+        inbound_stack_align: 16u16,
+        internal_shadow_bytes: 4u16,
+        internal_has_callbacks: false,
+        inbound_has_callbacks: false,
+        internal_ordinary_clobbers: |pr|::reg_bit(19u64),
+        inbound_ordinary_clobbers: |pr|::reg_bit(16u64) | |pr|::reg_bit(17u64),
+        has_result: false,
+        internal_has_result: false,
+        inbound_has_result: false,
+        internal_result: empty_placement(),
+        inbound_result: empty_placement(),
+        inbound_state: empty_state(|pr|::ARCH_AARCH64),
+        body_footprint: |pr|::BodyFootprintSpec {
+            present: false,
+            registers_mask: 0u64,
+            machine_state: 0u16,
+            clobbered_state: 0u16
+        },
+        stack_commit_granule: 4096u64
+    };
+    let a64_res: |neb|::BridgePlanResult = |neb|::plan_native_entry_bridge(a64_unaligned, @no_params[..], @no_params[..], @no_joins[..], 0u64, @mutable ops[..]);
+    assert_true(a64_res.status == |pr|::NEB_OK);
+    assert_true(ops[1u64].op_kind == |pr|::OP_MEMORY && ops[1u64].reg_id == |pr|::REG_A64_X30 && ops[1u64].offset == 8u32);
+    assert_true(ops[2u64].op_kind == |pr|::OP_MEMORY && ops[2u64].reg_id == 19u64 && ops[2u64].offset == 16u32);
+
+    // 2. Installed active bridge reserves indirect dst copy_offset + ACK_BYTES and computes stack probe touches.
+    let active_req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
+        arch: |pr|::ARCH_X86_64,
+        internal_arch: |pr|::ARCH_X86_64,
+        inbound_arch: |pr|::ARCH_X86_64,
+        internal_control: |pr|::CTRL_CALL_RETURN,
+        inbound_control: |pr|::CTRL_INTERRUPT_RETURN,
+        internal_stack_align: 16u16,
+        inbound_stack_align: 16u16,
+        internal_shadow_bytes: 0u16,
+        internal_has_callbacks: false,
+        inbound_has_callbacks: false,
+        internal_ordinary_clobbers: 0u64,
+        inbound_ordinary_clobbers: 0u64,
+        has_result: false,
+        internal_has_result: false,
+        inbound_has_result: false,
+        internal_result: empty_placement(),
+        inbound_result: empty_placement(),
+        inbound_state: |pr|::InboundStateSpec {
+            initial_arch: |pr|::ARCH_X86_64,
+            saved_state: |pr|::ST_INTERRUPT_RESTORED,
+            restored_state: |pr|::ST_INTERRUPT_RESTORED,
+            interrupted_state: |pr|::ST_INTERRUPT_RESTORED,
+            permitted_transitive_use: |pr|::ST_INTERRUPT_RESTORED,
+            stack_kind: |pr|::STACK_DEDICATED,
+            preemption: |pr|::PREEMPT_MASKED
+        },
+        body_footprint: |pr|::BodyFootprintSpec {
+            present: true,
+            registers_mask: |pr|::reg_bit(|pr|::REG_X86_RAX),
+            machine_state: |pr|::ST_GPRS | |pr|::ST_FLAGS,
+            clobbered_state: |pr|::ST_GPRS | |pr|::ST_FLAGS
+        },
+        stack_commit_granule: 128u64
+    };
+    let active_plan: |neb|::InstalledInterruptPlanSpec = |neb|::InstalledInterruptPlanSpec {
+        canonical_geometry: true,
+        protocol_kind: |pr|::PROTO_ACTIVE,
+        frame_kind: |pr|::FRAME_NO_ERROR_CODE,
+        hardware_frame_bytes: 40u32,
+        root_slot_from_top: 56u32,
+        saved_register_bytes: 120u32,
+        anchor_gate_byte_offset: 0u32,
+        table_bytes: 4096u32
+    };
+    let ack_src: |pr|::ValuePlacementSpec = |pr|::ValuePlacementSpec {
+        class_kind: |pr|::CLASS_INTEGER_AGG,
+        byte_size: |pr|::ACK_BYTES,
+        alignment: |pr|::ACK_ALIGNMENT,
+        is_indirect: false,
+        has_copy_offset: false,
+        copy_offset: 0u32,
+        reg_mask: |pr|::reg_bit(|pr|::REG_X86_RDI),
+        has_stack_piece: false,
+        max_stack_end: 0u32,
+        primary_reg: |pr|::REG_X86_RDI,
+        pointer_in_reg: false,
+        pointer_reg: 0u64,
+        pointer_stack_offset: 0u32
+    };
+    let ack_dst_indirect: |pr|::ValuePlacementSpec = |pr|::ValuePlacementSpec {
+        class_kind: |pr|::CLASS_INTEGER_AGG,
+        byte_size: |pr|::ACK_BYTES,
+        alignment: |pr|::ACK_ALIGNMENT,
+        is_indirect: true,
+        has_copy_offset: true,
+        copy_offset: 32u32,
+        reg_mask: |pr|::reg_bit(|pr|::REG_X86_RCX),
+        has_stack_piece: false,
+        max_stack_end: 0u32,
+        primary_reg: |pr|::REG_X86_RCX,
+        pointer_in_reg: true,
+        pointer_reg: |pr|::REG_X86_RCX,
+        pointer_stack_offset: 0u32
+    };
+    let join0: |neb|::ParameterJoinSpec = |neb|::ParameterJoinSpec { inbound_ordinal: 0u32, scalar_codec: 0u64 };
+    let act_res: |neb|::BridgePlanResult = |neb|::plan_installed_interrupt_entry_bridge(
+        active_req,
+        active_plan,
+        ack_src,
+        ack_dst_indirect,
+        join0,
+        1u64,
+        @mutable ops[..]
+    );
+    assert_true(act_res.status == |pr|::NEB_OK);
+    // Indirect copy reserves 32 + 40 = 72, plus 40 + 8 + 168 = 288 (aligned 16). Touches for 288 / 128 = 3.
+    assert_true(act_res.local_bytes == 288u32);
+    assert_true(ops[17u64].op_kind == |pr|::OP_FRAME_PROLOGUE && ops[17u64].size_or_val == 3u32);
+
+    // 3. Installed fatal bridge with unaligned shadow (4B) aligns IDTR to 8 and GDTR to 24 and computes touches.
+    let fatal_req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
+        arch: |pr|::ARCH_X86_64,
+        internal_arch: |pr|::ARCH_X86_64,
+        inbound_arch: |pr|::ARCH_X86_64,
+        internal_control: |pr|::CTRL_CALL_RETURN,
+        inbound_control: |pr|::CTRL_INTERRUPT_RETURN,
+        internal_stack_align: 16u16,
+        inbound_stack_align: 16u16,
+        internal_shadow_bytes: 4u16,
+        internal_has_callbacks: false,
+        inbound_has_callbacks: false,
+        internal_ordinary_clobbers: 0u64,
+        inbound_ordinary_clobbers: 0u64,
+        has_result: false,
+        internal_has_result: false,
+        inbound_has_result: false,
+        internal_result: empty_placement(),
+        inbound_result: empty_placement(),
+        inbound_state: |pr|::InboundStateSpec {
+            initial_arch: |pr|::ARCH_X86_64,
+            saved_state: 0u16,
+            restored_state: 0u16,
+            interrupted_state: 0u16,
+            permitted_transitive_use: |pr|::ST_GPRS | |pr|::ST_FLAGS,
+            stack_kind: |pr|::STACK_INTERRUPTED,
+            preemption: |pr|::PREEMPT_MASKED
+        },
+        body_footprint: |pr|::BodyFootprintSpec {
+            present: true,
+            registers_mask: |pr|::reg_bit(|pr|::REG_X86_RAX),
+            machine_state: |pr|::ST_GPRS | |pr|::ST_FLAGS,
+            clobbered_state: |pr|::ST_GPRS | |pr|::ST_FLAGS
+        },
+        stack_commit_granule: 32u64
+    };
+    let fatal_plan: |neb|::InstalledInterruptPlanSpec = |neb|::InstalledInterruptPlanSpec {
+        canonical_geometry: true,
+        protocol_kind: |pr|::PROTO_FATAL,
+        frame_kind: |pr|::FRAME_OPAQUE_FATAL,
+        hardware_frame_bytes: 48u32,
+        root_slot_from_top: 0u32,
+        saved_register_bytes: 120u32,
+        anchor_gate_byte_offset: 512u32,
+        table_bytes: 4096u32
+    };
+    let fatal_dst: |pr|::ValuePlacementSpec = |pr|::ValuePlacementSpec {
+        class_kind: |pr|::CLASS_BORROWED,
+        byte_size: 8u32,
+        alignment: 8u16,
+        is_indirect: false,
+        has_copy_offset: false,
+        copy_offset: 0u32,
+        reg_mask: |pr|::reg_bit(|pr|::REG_X86_RDI),
+        has_stack_piece: false,
+        max_stack_end: 0u32,
+        primary_reg: |pr|::REG_X86_RDI,
+        pointer_in_reg: false,
+        pointer_reg: 0u64,
+        pointer_stack_offset: 0u32
+    };
+    let fat_res: |neb|::BridgePlanResult = |neb|::plan_installed_fatal_entry_bridge(
+        fatal_req,
+        fatal_plan,
+        empty_placement(),
+        fatal_dst,
+        join0,
+        1u64,
+        @mutable ops[..]
+    );
+    assert_true(fat_res.status == |pr|::NEB_OK);
+    // 4B shadow aligns up to 8 -> IDTR at 8..24, GDTR at 24..40, words at 40..64 -> local_bytes = 64, touches = 2 (64/32).
+    assert_true(fat_res.local_bytes == 64u32);
+    assert_true(ops[17u64].op_kind == |pr|::OP_FRAME_PROLOGUE && ops[17u64].size_or_val == 2u32);
+    assert_true(ops[18u64].op_kind == |pr|::OP_X86_DESCRIPTOR_STORE && ops[18u64].offset == 8u32);
+    assert_true(ops[19u64].op_kind == |pr|::OP_X86_DESCRIPTOR_STORE && ops[19u64].offset == 24u32);
+}

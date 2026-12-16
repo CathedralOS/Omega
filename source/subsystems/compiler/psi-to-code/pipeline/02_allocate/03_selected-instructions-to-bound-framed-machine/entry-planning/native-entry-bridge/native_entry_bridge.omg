@@ -128,11 +128,17 @@ machine align_up_16_u32(
     }
 }
 
-machine alloc_home_cursor(
+data HomeAlloc [copy] {
+    ok: bool;
+    offset: u32;
+    next_cursor: u32;
+}
+
+machine alloc_home(
     cursor: u32,
     byte_size: u32,
     alignment: u16
-) -> |pr|::CheckedU32 {
+) -> HomeAlloc {
     let align_u64: u64 = alignment as u64;
     let base_align: u64 = match align_u64 < 8u64 {
         true -> 8u64,
@@ -145,7 +151,7 @@ machine alloc_home_cursor(
     };
     let add1: |pr|::CheckedU32 = |pr|::checked_add_u32(cursor, (base_align - 1u64) as u32);
     match add1.ok {
-        false -> add1,
+        false -> HomeAlloc { ok: false, offset: 0u32, next_cursor: 0u32 },
         true -> {
             let offset: u32 = match base_align == 16u64 {
                 true -> add1.value & 4294967280u32,
@@ -153,23 +159,56 @@ machine alloc_home_cursor(
             };
             let end1: |pr|::CheckedU32 = |pr|::checked_add_u32(offset, byte_size);
             match end1.ok {
-                false -> end1,
+                false -> HomeAlloc { ok: false, offset: 0u32, next_cursor: 0u32 },
                 true -> {
                     let slack: u32 = match align_u64 > 16u64 {
                         true -> (align_u64 - 16u64) as u32,
                         false -> 0u32
                     };
-                    |pr|::checked_add_u32(end1.value, slack)
+                    let end2: |pr|::CheckedU32 = |pr|::checked_add_u32(end1.value, slack);
+                    match end2.ok {
+                        false -> HomeAlloc { ok: false, offset: 0u32, next_cursor: 0u32 },
+                        true -> HomeAlloc { ok: true, offset: offset, next_cursor: end2.value }
+                    }
                 }
             }
         }
     }
 }
 
+machine alloc_home_cursor(
+    cursor: u32,
+    byte_size: u32,
+    alignment: u16
+) -> |pr|::CheckedU32 {
+    let res: HomeAlloc = alloc_home(cursor, byte_size, alignment);
+    |pr|::CheckedU32 { ok: res.ok, value: res.next_cursor }
+}
+
+machine alloc_word(
+    cursor: u32
+) -> HomeAlloc {
+    alloc_home(cursor, 8u32, 8u16)
+}
+
 machine alloc_word_cursor(
     cursor: u32
 ) -> |pr|::CheckedU32 {
     alloc_home_cursor(cursor, 8u32, 8u16)
+}
+
+machine stack_touches_u32(
+    frame_bytes: u32,
+    commit_granule: u64
+) -> u32
+    requires commit_granule > 0u64
+{
+    let fb_u64: u64 = frame_bytes as u64;
+    let touches_u64: u64 = match fb_u64 > commit_granule {
+        false -> 0u64,
+        true -> ((fb_u64 - 1u64) / commit_granule) + 1u64
+    };
+    touches_u64 as u32
 }
 
 machine scan_params_step(
@@ -483,15 +522,19 @@ machine alloc_preserved_step(
                                         true -> 16u8,
                                         false -> 8u8
                                     };
-                                    let next_cur: |pr|::CheckedU32 = alloc_home_cursor(aligned.value, bsize, 8u16);
-                                    match next_cur.ok {
+                                    let slot_alloc: HomeAlloc = alloc_home(aligned.value, bsize, 8u16);
+                                    match slot_alloc.ok {
                                         false -> PreservedScanResult {
                                                 status: |pr|::NEB_FRAME_OVERFLOW,
                                                 cursor: frame_cursor,
                                                 count: count
                                             },
                                         true -> {
-                                            preserved_out[count] = PreservedSlot { reg_id: reg_id, offset: aligned.value, byte_size: bsize_u8 };
+                                            preserved_out[count] = PreservedSlot {
+                                                reg_id: reg_id,
+                                                offset: slot_alloc.offset,
+                                                byte_size: bsize_u8
+                                            };
                                             alloc_preserved_step(
                                                 arch,
                                                 reg_id + 1u64,
@@ -499,7 +542,7 @@ machine alloc_preserved_step(
                                                 protocol_preserved_mask,
                                                 inbound_clobbers_mask,
                                                 result_output_mask,
-                                                next_cur.value,
+                                                slot_alloc.next_cursor,
                                                 preserved_out,
                                                 count + 1u64
                                             )
@@ -721,12 +764,12 @@ machine plan_ordinary_tail(
                 false -> fail_plan(|pr|::NEB_FRAME_OVERFLOW),
                 true -> {
                     let has_lr: bool = req.arch == |pr|::ARCH_AARCH64;
-                    let lr_offset: u32 = c_sret.value;
-                    let c_lr: |pr|::CheckedU32 = match has_lr {
-                        true -> alloc_word_cursor(c_sret.value),
-                        false -> c_sret
+                    let lr_alloc: HomeAlloc = match has_lr {
+                        true -> alloc_word(c_sret.value),
+                        false -> HomeAlloc { ok: true, offset: c_sret.value, next_cursor: c_sret.value }
                     };
-                    match c_lr.ok {
+                    let lr_offset: u32 = lr_alloc.offset;
+                    match lr_alloc.ok {
                         false -> fail_plan(|pr|::NEB_FRAME_OVERFLOW),
                         true -> {
                             let res_src_mask: u64 = match req.internal_has_result {
@@ -760,7 +803,7 @@ machine plan_ordinary_tail(
                                         proto.preserved_registers_mask,
                                         req.inbound_ordinary_clobbers,
                                         result_out_mask,
-                                        c_lr.value,
+                                        lr_alloc.next_cursor,
                                         @mutable preserved[..],
                                         0u64
                                     );
@@ -775,11 +818,7 @@ machine plan_ordinary_tail(
                                                     match fb.ok && (fb.value as u64) <= |pr|::MAX_I32_U64 {
                                                         false -> fail_plan(|pr|::NEB_FRAME_OVERFLOW),
                                                         true -> {
-                                                            let fb_u64: u64 = fb.value as u64;
-                                                            let touches_u64: u64 = match fb_u64 > req.stack_commit_granule {
-                                                                false -> 0u64,
-                                                                true -> ((fb_u64 - 1u64) / req.stack_commit_granule) + 1u64
-                                                            };
+                                                            let touches_u32: u32 = stack_touches_u32(fb.value, req.stack_commit_granule);
                                                             let e0: EmitOpResult = push_op(
                                                                 ops_out,
                                                                 0u64,
@@ -787,7 +826,7 @@ machine plan_ordinary_tail(
                                                                     op_kind: |pr|::OP_FRAME_PROLOGUE,
                                                                     reg_id: 0u64,
                                                                     offset: fb.value,
-                                                                    size_or_val: touches_u64 as u32,
+                                                                    size_or_val: touches_u32,
                                                                     flag: true,
                                                                     const_val: req.stack_commit_granule
                                                                 }
@@ -874,7 +913,7 @@ machine plan_ordinary_tail(
                                                                             op_kind: |pr|::OP_FRAME_EPILOGUE,
                                                                             reg_id: 0u64,
                                                                             offset: fb.value,
-                                                                            size_or_val: touches_u64 as u32,
+                                                                            size_or_val: touches_u32,
                                                                             flag: false,
                                                                             const_val: req.stack_commit_granule
                                                                         }
@@ -1182,213 +1221,241 @@ machine plan_installed_active_body(
     dst_param: |pr|::ValuePlacementSpec,
     scr: |pr|::ScratchPairResult,
     ops_out: @mutable [BridgeOpRow]
-) -> BridgePlanResult {
+) -> BridgePlanResult
+    requires req.stack_commit_granule > 0u64
+{
     let base_cur: u32 = req.internal_shadow_bytes as u32;
-    let c0: u32 = match dst_param.has_stack_piece && dst_param.max_stack_end > base_cur {
-        true -> dst_param.max_stack_end,
-        false -> base_cur
+    let copy_end: |pr|::CheckedU32 = match dst_param.is_indirect && dst_param.has_copy_offset {
+        false -> |pr|::CheckedU32 { ok: true, value: base_cur },
+        true -> |pr|::checked_add_u32(dst_param.copy_offset, |pr|::ACK_BYTES)
     };
-    let c1: |pr|::CheckedU32 = alloc_home_cursor(c0, |pr|::ACK_BYTES, 8u16);
-    match c1.ok {
+    match copy_end.ok {
         false -> fail_plan(|pr|::NEB_FRAME_OVERFLOW),
         true -> {
-            let c2: |pr|::CheckedU32 = alloc_word_cursor(c1.value);
-            match c2.ok {
+            let c_copy: u32 = match copy_end.value > base_cur {
+                true -> copy_end.value,
+                false -> base_cur
+            };
+            let c0: u32 = match dst_param.has_stack_piece && dst_param.max_stack_end > c_copy {
+                true -> dst_param.max_stack_end,
+                false -> c_copy
+            };
+            let c1: HomeAlloc = alloc_home(c0, |pr|::ACK_BYTES, 8u16);
+            match c1.ok {
                 false -> fail_plan(|pr|::NEB_FRAME_OVERFLOW),
                 true -> {
-                    let arrival_frame: u32 = c2.value;
-                    let c3: |pr|::CheckedU32 = alloc_home_cursor(c2.value, 168u32, 8u16);
-                    match c3.ok {
+                    let c2: HomeAlloc = alloc_word(c1.next_cursor);
+                    match c2.ok {
                         false -> fail_plan(|pr|::NEB_FRAME_OVERFLOW),
                         true -> {
-                            let local_res: |pr|::CheckedU32 = align_up_16_u32(c3.value);
-                            match local_res.ok && (local_res.value as u64) <= |pr|::MAX_I32_U64 {
+                            let c3: HomeAlloc = alloc_home(c2.next_cursor, 168u32, 8u16);
+                            match c3.ok {
                                 false -> fail_plan(|pr|::NEB_FRAME_OVERFLOW),
                                 true -> {
-                                    let local_bytes: u32 = local_res.value;
-                                    let fb1: |pr|::CheckedU32 = |pr|::checked_add_u32(plan.root_slot_from_top, plan.saved_register_bytes);
-                                    let root_off: |pr|::CheckedU32 = |pr|::checked_add_u32(local_bytes, plan.saved_register_bytes);
-                                    match fb1.ok && root_off.ok {
+                                    let arrival_frame: u32 = c3.offset;
+                                    let local_res: |pr|::CheckedU32 = align_up_16_u32(c3.next_cursor);
+                                    match local_res.ok && (local_res.value as u64) <= |pr|::MAX_I32_U64 {
                                         false -> fail_plan(|pr|::NEB_FRAME_OVERFLOW),
                                         true -> {
-                                            let fb2: |pr|::CheckedU32 = |pr|::checked_add_u32(fb1.value, local_bytes);
-                                            let gap_ok: bool = plan.root_slot_from_top >= plan.hardware_frame_bytes && ((plan.root_slot_from_top as u64) - (plan.hardware_frame_bytes as u64)) <= 255u64;
-                                            let frame_ok: bool = plan.frame_kind == |pr|::FRAME_NO_ERROR_CODE || plan.frame_kind == |pr|::FRAME_ERROR_CODE;
-                                            match fb2.ok && gap_ok && frame_ok {
-                                                false -> fail_plan(|pr|::NEB_INVALID_INSTALLED_GEOMETRY),
+                                            let local_bytes: u32 = local_res.value;
+                                            let touches_u32: u32 = stack_touches_u32(local_bytes, req.stack_commit_granule);
+                                            let fb1: |pr|::CheckedU32 = |pr|::checked_add_u32(plan.root_slot_from_top, plan.saved_register_bytes);
+                                            let root_off: |pr|::CheckedU32 = |pr|::checked_add_u32(local_bytes, plan.saved_register_bytes);
+                                            match fb1.ok && root_off.ok {
+                                                false -> fail_plan(|pr|::NEB_FRAME_OVERFLOW),
                                                 true -> {
-                                                    let gap: u32 = ((plan.root_slot_from_top as u64) - (plan.hardware_frame_bytes as u64)) as u32;
-                                                    let e0: EmitOpResult = push_op(
-                                                        ops_out,
-                                                        0u64,
-                                                        BridgeOpRow {
-                                                            op_kind: |pr|::OP_X86_ADJUST_STACK,
-                                                            reg_id: 0u64,
-                                                            offset: 0u32,
-                                                            size_or_val: gap,
-                                                            flag: true,
-                                                            const_val: 0u64
-                                                        }
-                                                    );
-                                                    let e1: EmitOpResult = match e0.status == |pr|::NEB_OK {
-                                                        false -> e0,
-                                                        true -> emit_push_saved_gprs_step(0u64, ops_out, e0.op_count)
-                                                    };
-                                                    let e2: EmitOpResult = match e1.status == |pr|::NEB_OK {
-                                                        false -> e1,
-                                                        true ->
-                                                            push_op(
-                                                                ops_out,
-                                                                e1.op_count,
-                                                                BridgeOpRow {
-                                                                    op_kind: |pr|::OP_CLEAR_DIRECTION,
-                                                                    reg_id: 0u64,
-                                                                    offset: 0u32,
-                                                                    size_or_val: 0u32,
-                                                                    flag: false,
-                                                                    const_val: 0u64
-                                                                }
-                                                            )
-                                                    };
-                                                    let e3: EmitOpResult = match e2.status == |pr|::NEB_OK {
-                                                        false -> e2,
-                                                        true ->
-                                                            push_op(
-                                                                ops_out,
-                                                                e2.op_count,
-                                                                BridgeOpRow {
-                                                                    op_kind: |pr|::OP_FRAME_PROLOGUE,
-                                                                    reg_id: 0u64,
-                                                                    offset: local_bytes,
-                                                                    size_or_val: 0u32,
-                                                                    flag: true,
-                                                                    const_val: req.stack_commit_granule
-                                                                }
-                                                            )
-                                                    };
-                                                    let e4: EmitOpResult = match e3.status == |pr|::NEB_OK {
-                                                        false -> e3,
-                                                        true -> emit_arrival_gprs_step(0u64, local_bytes, arrival_frame, scr.scratch, ops_out, e3.op_count)
-                                                    };
-                                                    let err_dest: |pr|::CheckedU32 = |pr|::checked_add_u32(arrival_frame, 120u32);
-                                                    let e5: EmitOpResult = match e4.status == |pr|::NEB_OK && err_dest.ok {
-                                                        false -> e4,
+                                                    let fb2: |pr|::CheckedU32 = |pr|::checked_add_u32(fb1.value, local_bytes);
+                                                    let gap_ok: bool = plan.root_slot_from_top >= plan.hardware_frame_bytes && ((plan.root_slot_from_top as u64) - (plan.hardware_frame_bytes as u64)) <= 255u64;
+                                                    let frame_ok: bool = plan.frame_kind == |pr|::FRAME_NO_ERROR_CODE || plan.frame_kind == |pr|::FRAME_ERROR_CODE;
+                                                    match fb2.ok && gap_ok && frame_ok {
+                                                        false -> fail_plan(|pr|::NEB_INVALID_INSTALLED_GEOMETRY),
                                                         true -> {
-                                                            match plan.frame_kind == |pr|::FRAME_NO_ERROR_CODE {
-                                                                true ->
-                                                                    push_op(
-                                                                        ops_out,
-                                                                        e4.op_count,
-                                                                        BridgeOpRow {
-                                                                            op_kind: |pr|::OP_CONSTANT,
-                                                                            reg_id: scr.scratch,
-                                                                            offset: err_dest.value,
-                                                                            size_or_val: 8u32,
-                                                                            flag: false,
-                                                                            const_val: 0u64
-                                                                        }
-                                                                    ),
-                                                                false ->
-                                                                    push_op(
-                                                                        ops_out,
-                                                                        e4.op_count,
-                                                                        BridgeOpRow {
-                                                                            op_kind: |pr|::OP_MEMORY,
-                                                                            reg_id: scr.scratch,
-                                                                            offset: err_dest.value,
-                                                                            size_or_val: 8u32,
-                                                                            flag: false,
-                                                                            const_val: 0u64
-                                                                        }
-                                                                    )
-                                                            }
-                                                        }
-                                                    };
-                                                    let e6: EmitOpResult = match e5.status == |pr|::NEB_OK {
-                                                        false -> e5,
-                                                        true ->
-                                                            emit_arrival_hw_words_step(0u64, root_off.value, arrival_frame, scr.scratch, ops_out, e5.op_count)
-                                                    };
-                                                    let e7: EmitOpResult = match e6.status == |pr|::NEB_OK {
-                                                        false -> e6,
-                                                        true ->
-                                                            push_op(
+                                                            let gap: u32 = ((plan.root_slot_from_top as u64) - (plan.hardware_frame_bytes as u64)) as u32;
+                                                            let e0: EmitOpResult = push_op(
                                                                 ops_out,
-                                                                e6.op_count,
-                                                                BridgeOpRow {
-                                                                    op_kind: |pr|::OP_CALL,
-                                                                    reg_id: 0u64,
-                                                                    offset: 0u32,
-                                                                    size_or_val: 0u32,
-                                                                    flag: false,
-                                                                    const_val: 0u64
-                                                                }
-                                                            )
-                                                    };
-                                                    let e8: EmitOpResult = match e7.status == |pr|::NEB_OK {
-                                                        false -> e7,
-                                                        true ->
-                                                            push_op(
-                                                                ops_out,
-                                                                e7.op_count,
-                                                                BridgeOpRow {
-                                                                    op_kind: |pr|::OP_FRAME_EPILOGUE,
-                                                                    reg_id: 0u64,
-                                                                    offset: local_bytes,
-                                                                    size_or_val: 0u32,
-                                                                    flag: false,
-                                                                    const_val: req.stack_commit_granule
-                                                                }
-                                                            )
-                                                    };
-                                                    let e9: EmitOpResult = match e8.status == |pr|::NEB_OK {
-                                                        false -> e8,
-                                                        true -> emit_pop_saved_gprs_step(15u64, ops_out, e8.op_count)
-                                                    };
-                                                    let e10: EmitOpResult = match e9.status == |pr|::NEB_OK {
-                                                        false -> e9,
-                                                        true ->
-                                                            push_op(
-                                                                ops_out,
-                                                                e9.op_count,
+                                                                0u64,
                                                                 BridgeOpRow {
                                                                     op_kind: |pr|::OP_X86_ADJUST_STACK,
                                                                     reg_id: 0u64,
                                                                     offset: 0u32,
-                                                                    size_or_val: 16u32,
-                                                                    flag: false,
+                                                                    size_or_val: gap,
+                                                                    flag: true,
                                                                     const_val: 0u64
                                                                 }
-                                                            )
-                                                    };
-                                                    let e11: EmitOpResult = match e10.status == |pr|::NEB_OK {
-                                                        false -> e10,
-                                                        true ->
-                                                            push_op(
-                                                                ops_out,
-                                                                e10.op_count,
-                                                                BridgeOpRow {
-                                                                    op_kind: |pr|::OP_INTERRUPT_RETURN,
-                                                                    reg_id: 0u64,
-                                                                    offset: 0u32,
-                                                                    size_or_val: 0u32,
-                                                                    flag: false,
-                                                                    const_val: 0u64
-                                                                }
-                                                            )
-                                                    };
-                                                    match e11.status == |pr|::NEB_OK {
-                                                        false -> fail_plan(e11.status),
-                                                        true ->
-                                                            BridgePlanResult {
-                                                                status: |pr|::NEB_OK,
-                                                                frame_bytes: fb2.value,
-                                                                local_bytes: local_bytes,
-                                                                scratch: scr.scratch,
-                                                                address_scratch: scr.address_scratch,
-                                                                preserved_count: 15u64,
-                                                                op_count: e11.op_count
+                                                            );
+                                                            let e1: EmitOpResult = match e0.status == |pr|::NEB_OK {
+                                                                false -> e0,
+                                                                true -> emit_push_saved_gprs_step(0u64, ops_out, e0.op_count)
+                                                            };
+                                                            let e2: EmitOpResult = match e1.status == |pr|::NEB_OK {
+                                                                false -> e1,
+                                                                true ->
+                                                                    push_op(
+                                                                        ops_out,
+                                                                        e1.op_count,
+                                                                        BridgeOpRow {
+                                                                            op_kind: |pr|::OP_CLEAR_DIRECTION,
+                                                                            reg_id: 0u64,
+                                                                            offset: 0u32,
+                                                                            size_or_val: 0u32,
+                                                                            flag: false,
+                                                                            const_val: 0u64
+                                                                        }
+                                                                    )
+                                                            };
+                                                            let e3: EmitOpResult = match e2.status == |pr|::NEB_OK {
+                                                                false -> e2,
+                                                                true ->
+                                                                    push_op(
+                                                                        ops_out,
+                                                                        e2.op_count,
+                                                                        BridgeOpRow {
+                                                                            op_kind: |pr|::OP_FRAME_PROLOGUE,
+                                                                            reg_id: 0u64,
+                                                                            offset: local_bytes,
+                                                                            size_or_val: touches_u32,
+                                                                            flag: true,
+                                                                            const_val: req.stack_commit_granule
+                                                                        }
+                                                                    )
+                                                            };
+                                                            let e4: EmitOpResult = match e3.status == |pr|::NEB_OK {
+                                                                false -> e3,
+                                                                true ->
+                                                                    emit_arrival_gprs_step(0u64, local_bytes, arrival_frame, scr.scratch, ops_out, e3.op_count)
+                                                            };
+                                                            let err_dest: |pr|::CheckedU32 = |pr|::checked_add_u32(arrival_frame, 120u32);
+                                                            let e5: EmitOpResult = match e4.status == |pr|::NEB_OK {
+                                                                false -> e4,
+                                                                true ->
+                                                                    match err_dest.ok {
+                                                                        false -> EmitOpResult { status: |pr|::NEB_FRAME_OVERFLOW, op_count: e4.op_count },
+                                                                        true -> {
+                                                                            match plan.frame_kind == |pr|::FRAME_NO_ERROR_CODE {
+                                                                                true ->
+                                                                                    push_op(
+                                                                                        ops_out,
+                                                                                        e4.op_count,
+                                                                                        BridgeOpRow {
+                                                                                            op_kind: |pr|::OP_CONSTANT,
+                                                                                            reg_id: scr.scratch,
+                                                                                            offset: err_dest.value,
+                                                                                            size_or_val: 8u32,
+                                                                                            flag: false,
+                                                                                            const_val: 0u64
+                                                                                        }
+                                                                                    ),
+                                                                                false ->
+                                                                                    push_op(
+                                                                                        ops_out,
+                                                                                        e4.op_count,
+                                                                                        BridgeOpRow {
+                                                                                            op_kind: |pr|::OP_MEMORY,
+                                                                                            reg_id: scr.scratch,
+                                                                                            offset: err_dest.value,
+                                                                                            size_or_val: 8u32,
+                                                                                            flag: false,
+                                                                                            const_val: 0u64
+                                                                                        }
+                                                                                    )
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            };
+                                                            let e6: EmitOpResult = match e5.status == |pr|::NEB_OK {
+                                                                false -> e5,
+                                                                true ->
+                                                                    emit_arrival_hw_words_step(
+                                                                        0u64,
+                                                                        root_off.value,
+                                                                        arrival_frame,
+                                                                        scr.scratch,
+                                                                        ops_out,
+                                                                        e5.op_count
+                                                                    )
+                                                            };
+                                                            let e7: EmitOpResult = match e6.status == |pr|::NEB_OK {
+                                                                false -> e6,
+                                                                true ->
+                                                                    push_op(
+                                                                        ops_out,
+                                                                        e6.op_count,
+                                                                        BridgeOpRow {
+                                                                            op_kind: |pr|::OP_CALL,
+                                                                            reg_id: 0u64,
+                                                                            offset: 0u32,
+                                                                            size_or_val: 0u32,
+                                                                            flag: false,
+                                                                            const_val: 0u64
+                                                                        }
+                                                                    )
+                                                            };
+                                                            let e8: EmitOpResult = match e7.status == |pr|::NEB_OK {
+                                                                false -> e7,
+                                                                true ->
+                                                                    push_op(
+                                                                        ops_out,
+                                                                        e7.op_count,
+                                                                        BridgeOpRow {
+                                                                            op_kind: |pr|::OP_FRAME_EPILOGUE,
+                                                                            reg_id: 0u64,
+                                                                            offset: local_bytes,
+                                                                            size_or_val: touches_u32,
+                                                                            flag: false,
+                                                                            const_val: req.stack_commit_granule
+                                                                        }
+                                                                    )
+                                                            };
+                                                            let e9: EmitOpResult = match e8.status == |pr|::NEB_OK {
+                                                                false -> e8,
+                                                                true -> emit_pop_saved_gprs_step(15u64, ops_out, e8.op_count)
+                                                            };
+                                                            let e10: EmitOpResult = match e9.status == |pr|::NEB_OK {
+                                                                false -> e9,
+                                                                true ->
+                                                                    push_op(
+                                                                        ops_out,
+                                                                        e9.op_count,
+                                                                        BridgeOpRow {
+                                                                            op_kind: |pr|::OP_X86_ADJUST_STACK,
+                                                                            reg_id: 0u64,
+                                                                            offset: 0u32,
+                                                                            size_or_val: 16u32,
+                                                                            flag: false,
+                                                                            const_val: 0u64
+                                                                        }
+                                                                    )
+                                                            };
+                                                            let e11: EmitOpResult = match e10.status == |pr|::NEB_OK {
+                                                                false -> e10,
+                                                                true ->
+                                                                    push_op(
+                                                                        ops_out,
+                                                                        e10.op_count,
+                                                                        BridgeOpRow {
+                                                                            op_kind: |pr|::OP_INTERRUPT_RETURN,
+                                                                            reg_id: 0u64,
+                                                                            offset: 0u32,
+                                                                            size_or_val: 0u32,
+                                                                            flag: false,
+                                                                            const_val: 0u64
+                                                                        }
+                                                                    )
+                                                            };
+                                                            match e11.status == |pr|::NEB_OK {
+                                                                false -> fail_plan(e11.status),
+                                                                true ->
+                                                                    BridgePlanResult {
+                                                                        status: |pr|::NEB_OK,
+                                                                        frame_bytes: fb2.value,
+                                                                        local_bytes: local_bytes,
+                                                                        scratch: scr.scratch,
+                                                                        address_scratch: scr.address_scratch,
+                                                                        preserved_count: 15u64,
+                                                                        op_count: e11.op_count
+                                                                    }
                                                             }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1439,18 +1506,18 @@ public machine plan_installed_fatal_entry_bridge(
                                         true -> dst_param.max_stack_end,
                                         false -> base_cur
                                     };
-                                    let c1: |pr|::CheckedU32 = alloc_home_cursor(c0, 16u32, 8u16);
-                                    let c2: |pr|::CheckedU32 = match c1.ok {
-                                        false -> c1,
-                                        true -> alloc_home_cursor(c1.value, 16u32, 8u16)
+                                    let idtr: HomeAlloc = alloc_home(c0, 16u32, 8u16);
+                                    let gdtr: HomeAlloc = match idtr.ok {
+                                        false -> idtr,
+                                        true -> alloc_home(idtr.next_cursor, 16u32, 8u16)
                                     };
-                                    let c3: |pr|::CheckedU32 = match c2.ok {
-                                        false -> c2,
-                                        true -> alloc_home_cursor(c2.value, 24u32, 8u16)
+                                    let words: HomeAlloc = match gdtr.ok {
+                                        false -> gdtr,
+                                        true -> alloc_home(gdtr.next_cursor, 24u32, 8u16)
                                     };
-                                    let local_res: |pr|::CheckedU32 = match c3.ok {
-                                        false -> c3,
-                                        true -> align_up_16_u32(c3.value)
+                                    let local_res: |pr|::CheckedU32 = match words.ok {
+                                        false -> |pr|::CheckedU32 { ok: false, value: 0u32 },
+                                        true -> align_up_16_u32(words.next_cursor)
                                     };
                                     let cpu_align: u32 = match req.inbound_state.stack_kind == |pr|::STACK_INTERRUPTED {
                                         true -> 15u32,
@@ -1460,6 +1527,7 @@ public machine plan_installed_fatal_entry_bridge(
                                         false -> fail_plan(|pr|::NEB_FRAME_OVERFLOW),
                                         true -> {
                                             let local_bytes: u32 = local_res.value;
+                                            let touches_u32: u32 = stack_touches_u32(local_bytes, req.stack_commit_granule);
                                             let f1: |pr|::CheckedU32 = |pr|::checked_add_u32(plan.hardware_frame_bytes, cpu_align);
                                             let f2: |pr|::CheckedU32 = match f1.ok {
                                                 false -> f1,
@@ -1519,7 +1587,7 @@ public machine plan_installed_fatal_entry_bridge(
                                                                     op_kind: |pr|::OP_FRAME_PROLOGUE,
                                                                     reg_id: 0u64,
                                                                     offset: local_bytes,
-                                                                    size_or_val: 0u32,
+                                                                    size_or_val: touches_u32,
                                                                     flag: true,
                                                                     const_val: req.stack_commit_granule
                                                                 }
@@ -1534,7 +1602,7 @@ public machine plan_installed_fatal_entry_bridge(
                                                                 BridgeOpRow {
                                                                     op_kind: |pr|::OP_X86_DESCRIPTOR_STORE,
                                                                     reg_id: 0u64,
-                                                                    offset: c0,
+                                                                    offset: idtr.offset,
                                                                     size_or_val: 0u32,
                                                                     flag: false,
                                                                     const_val: 0u64
@@ -1550,7 +1618,7 @@ public machine plan_installed_fatal_entry_bridge(
                                                                 BridgeOpRow {
                                                                     op_kind: |pr|::OP_X86_DESCRIPTOR_STORE,
                                                                     reg_id: 1u64,
-                                                                    offset: c1.value,
+                                                                    offset: gdtr.offset,
                                                                     size_or_val: 1u32,
                                                                     flag: false,
                                                                     const_val: 0u64
