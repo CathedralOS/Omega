@@ -4542,3 +4542,80 @@ public machine test_parameter_field_bound_callee_and_caller_precondition_twins()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
 }
+
+public machine test_mutable_window_borrowed_case_test_and_nested_zero_structural()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let inner_arr: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U64, |tside|::FixedArrayLength::Literal { value: 2 });
+    let nested_arr: u32 = |tside|::intern_array(@mutable typed.pool, inner_arr, |tside|::FixedArrayLength::Literal { value: 2 });
+    let slice_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U64, 0, 0);
+    let shared_slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u64, |tside|::REF_ACCESS_SHARED, 0);
+    let mut_slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u64, |tside|::REF_ACCESS_MUTABLE, 0);
+    let ref_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_SHARED, 0);
+
+    // Sum type `Choice` (sym 10) with variant `Choice::A` (sym 11) and unrelated `Other::B` (sym 12 -> owner 13).
+    let choice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10, 0, 0);
+    let ref_choice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, choice_ty, |tside|::REF_ACCESS_SHARED, 0);
+    typed.variant_owner[10] = 10u32;
+    typed.variant_arity[10] = 0u32;
+    typed.sym_types[10] = choice_ty;
+    typed.variant_owner[11] = 13u32;
+    typed.variant_arity[11] = 0u32;
+    typed.sym_types[11] = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 13, 0, 0);
+
+    // Positive: nested array zero-init + mutable slice window + borrowed sum case test.
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let l_mut: u32 = |lpir|::append_local(@mutable program, 1u32, mut_slice, true, false);
+    let l_sum: u32 = |lpir|::append_local(@mutable program, 2u32, ref_choice_ty, true, false);
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 4i128, maximum: 4i128 };
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    let p_mut: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, mut_slice, l_mut, 0u32, 0u64);
+    let p_sum: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_PARAM, ref_choice_ty, l_sum, 0u32, 0u64);
+    let c0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 0u64);
+    let c2: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 2u64);
+    let win: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_COLLECTION_WINDOW, mut_slice, p_mut, c0, c2 as u64);
+    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_INDEX_READ, |tside|::TYPE_U64, win, c0, 0u64);
+    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL, nested_arr, 0u32, 0u32, 0u64);
+    let is_a: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CASE_TEST, |tside|::TYPE_BOOL, p_sum, 0u32, 11u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, is_a, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 2u32,
+        return_type: |tside|::TYPE_BOOL,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 2u32
+    };
+    program.machine_count = 1u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: mutable window over a shared `@[u64]` slice must refuse fail-closed.
+    program.locals[0].type_id = shared_slice;
+    program.insts[0].type_id = shared_slice;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // Negative twin 2: `OP_ESTABLISH_ZEROED_STRUCTURAL` on a reference `@u64` must refuse fail-closed.
+    program.locals[0].type_id = mut_slice;
+    program.insts[0].type_id = mut_slice;
+    program.insts[6].type_id = ref_u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    // Negative twin 3: `OP_CASE_TEST` on `@Choice` with unrelated variant `Other::B` must refuse fail-closed.
+    program.insts[6].type_id = nested_arr;
+    program.insts[7].imm_u64 = 12u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+}

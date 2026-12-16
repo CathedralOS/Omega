@@ -1791,20 +1791,29 @@ machine initialize_local(
         false -> {},
         true -> {
             let node: |references|::TypeReferenceNode = tables.type_references.nodes[index - 1];
+            let ty_kind: u8 = |tside|::type_kind(@typed.pool, ty);
             let structural: bool = match node {
                 |references|::TypeReferenceNode::Named { .. } -> {
                     let owner: u32 = |tside|::type_data_a(@typed.pool, ty);
-                    |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA && index <= resolved.type_syms.length && resolved.type_syms[index - 1] == owner
-                        && |lpir|::can_zero_record(program, owner)
+                    ty_kind == |tside|::TY_KIND_DATA && index <= resolved.type_syms.length && resolved.type_syms[index - 1] == owner && |lpir|::can_zero_record(
+                        program,
+                        owner
+                    )
                 },
+                |references|::TypeReferenceNode::Generic { .. } ->
+                    ty_kind == |tside|::TY_KIND_GENERIC_INSTANCE && |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, ty)),
                 |references|::TypeReferenceNode::FixedArray { element_type, length } ->
                     statement.generation != 0 && element_type.generation == statement.generation && index <= typed.type_ref_types.length && typed.type_ref_types[index - 1] == ty
-                        && plain_array(tables, resolved, typed, element_type, length, ty),
+                        && (plain_array(tables, resolved, typed, element_type, length, ty) || (ty_kind == |tside|::TY_KIND_ARRAY && (|tside|::array_length(
+                        @typed.pool,
+                        ty
+                    ) in |tside|::FixedArrayLength::Literal) && can_zero_array_element(program, typed, |tside|::type_data_a(@typed.pool, ty), 8u32))),
                 _ -> false
             };
             let zero: u32 = match {
                 structural -> |lpir|::append_inst(program, block, |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL, ty, 0, 0, 0),
                 node in |references|::TypeReferenceNode::Named -> local_zero(tables, resolved, typed, local.type_reference, ty, block, program),
+                node in |references|::TypeReferenceNode::Constrained && ty_kind == |tside|::TY_KIND_POLICY_INTEGER -> scalar_zero(typed, ty, block, program),
                 _ -> |lpir|::VALUE_NONE
             };
             match zero != |lpir|::VALUE_NONE {
@@ -1856,6 +1865,30 @@ machine plain_array(
                 }
             }
         }
+    }
+}
+
+machine can_zero_array_element(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32,
+    depth: u32
+) -> bool
+    terminates by depth
+{
+    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+    transition {
+        depth == 0u32 -> false,
+        kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_POLICY_INTEGER || |tside|::is_numeric_type(@typed.pool, ty) ->
+            true,
+        kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE -> |lpir|::can_zero_record(program, |tside|::type_data_a(@typed.pool, ty)),
+        kind == |tside|::TY_KIND_ARRAY -> {
+            transition |tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal {
+                true -> can_zero_array_element(program, typed, |tside|::type_data_a(@typed.pool, ty), depth - 1u32),
+                false -> false
+            }
+        },
+        _ -> false
     }
 }
 
