@@ -277,15 +277,15 @@ public machine normalize_static_invocation(
 }
 
 public machine scope_contains_binder_loop(
-    scope: @[ScopeEntry; 16],
+    scope: @[ScopeEntry],
     count: u64,
     index: u64,
     binder: u64
 ) -> bool
-    requires index <= 16u64
-    terminates by 16u64 - index
+    requires index <= scope.length
+    terminates by scope.length - index
 {
-    match index >= count || index >= 16u64 {
+    match index >= count || index >= scope.length {
         true -> false,
         false ->
             match scope[index].binder == binder {
@@ -296,16 +296,16 @@ public machine scope_contains_binder_loop(
 }
 
 public machine has_unbound_type_param_loop(
-    params: @[StaticParamDecl; 8],
+    params: @[StaticParamDecl],
     param_count: u64,
     index: u64,
-    scope: @[ScopeEntry; 16],
+    scope: @[ScopeEntry],
     scope_count: u64
 ) -> bool
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= params.length
+    terminates by params.length - index
 {
-    match index >= param_count || index >= 8u64 {
+    match index >= param_count || index >= params.length {
         true -> false,
         false -> {
             let p: StaticParamDecl = params[index];
@@ -324,17 +324,17 @@ public data BindingMatch [copy] {
 }
 
 public machine count_matching_bindings_loop(
-    bindings: @[StaticAppBinding; 8],
+    bindings: @[StaticAppBinding],
     binding_count: u64,
     index: u64,
     param_symbol: u64,
     found_count: u64,
     matched_idx: u64
 ) -> BindingMatch
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= bindings.length
+    terminates by bindings.length - index
 {
-    match index >= binding_count || index >= 8u64 {
+    match index >= binding_count || index >= bindings.length {
         true -> BindingMatch { count: found_count, matched_idx: matched_idx },
         false ->
             match bindings[index].parameter == param_symbol {
@@ -352,16 +352,16 @@ public machine count_matching_bindings_loop(
 
 public machine step_callable_param_binding(
     param: StaticParamDecl,
-    bindings: @[StaticAppBinding; 8],
+    bindings: @[StaticAppBinding],
     binding_count: u64,
-    supplied_types: @mutable [ScopeEntry; 8],
+    supplied_types: @mutable [ScopeEntry],
     supplied_type_count: @mutable u64,
-    value_args: @mutable [u64; 8],
+    value_args: @mutable [u64],
     value_arg_count: @mutable u64
 ) -> u64 {
     // Returns 0 = ok, 201 = missing/duplicate binder, 202 = kind mismatch, 301 = unserved param kind.
     let found: BindingMatch = count_matching_bindings_loop(bindings, binding_count, 0u64, param.symbol, 0u64, 0u64);
-    match found.count == 1u64 && found.matched_idx < 8u64 {
+    match found.count == 1u64 && found.matched_idx < bindings.length {
         false -> 201u64,
         true -> {
             let b: StaticAppBinding = bindings[found.matched_idx];
@@ -370,7 +370,7 @@ public machine step_callable_param_binding(
                     match b.value_kind == binding_val_type() {
                         true -> {
                             let cur: u64 = $supplied_type_count;
-                            match cur < 8u64 {
+                            match cur < supplied_types.length {
                                 true -> {
                                     supplied_types[cur] = ScopeEntry { binder: param.symbol, value_type: b.value_ref };
                                     $supplied_type_count = cur + 1u64;
@@ -387,7 +387,7 @@ public machine step_callable_param_binding(
                             match b.value_kind == binding_val_const() {
                                 true -> {
                                     let cur: u64 = $value_arg_count;
-                                    match cur < 8u64 {
+                                    match cur < value_args.length {
                                         true -> {
                                             value_args[cur] = b.value_ref;
                                             $value_arg_count = cur + 1u64;
@@ -406,20 +406,20 @@ public machine step_callable_param_binding(
 }
 
 public machine bind_callable_params_loop(
-    params: @[StaticParamDecl; 8],
+    params: @[StaticParamDecl],
     param_count: u64,
     index: u64,
-    bindings: @[StaticAppBinding; 8],
+    bindings: @[StaticAppBinding],
     binding_count: u64,
-    supplied_types: @mutable [ScopeEntry; 8],
+    supplied_types: @mutable [ScopeEntry],
     supplied_type_count: @mutable u64,
-    value_args: @mutable [u64; 8],
+    value_args: @mutable [u64],
     value_arg_count: @mutable u64
 ) -> u64
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= params.length
+    terminates by params.length - index
 {
-    match index >= param_count || index >= 8u64 {
+    match index >= param_count || index >= params.length {
         true -> 0u64,
         false -> {
             let step: u64 = step_callable_param_binding(
@@ -452,15 +452,15 @@ public machine bind_callable_params_loop(
 
 public machine read_callable_parameter_arguments(
     requirement_symbol: u64,
-    params: @[StaticParamDecl; 8],
+    params: @[StaticParamDecl],
     param_count: u64,
     app: StaticApplication,
-    bindings: @[StaticAppBinding; 8],
+    bindings: @[StaticAppBinding],
     binding_count: u64,
     authored_arg_count: u64,
     authored_arg_hash: u64,
-    supplied_types: @mutable [ScopeEntry; 8],
-    value_args: @mutable [u64; 8]
+    supplied_types: @mutable [ScopeEntry],
+    value_args: @mutable [u64]
 ) -> CallableParamArgsResult {
     match app.handle == invalid_handle() {
         true -> CallableParamArgsResult {
@@ -567,17 +567,17 @@ public machine read_callable_parameter_arguments(
 }
 
 public machine find_symbol_meta_loop(
-    metas: @[SymbolMeta; 16],
+    metas: @[SymbolMeta],
     meta_count: u64,
     index: u64,
     symbol: u64
 ) -> u64
-    requires index <= 16u64
-    terminates by 16u64 - index
+    requires index <= metas.length
+    terminates by metas.length - index
 {
-    // Returns index, or 16 if not found.
-    match index >= meta_count || index >= 16u64 {
-        true -> 16u64,
+    // Returns index, or metas.length if not found.
+    match index >= meta_count || index >= metas.length {
+        true -> metas.length,
         false ->
             match metas[index].symbol == symbol {
                 true -> index,
@@ -592,7 +592,7 @@ public data ReachResult [copy] {
 }
 
 public machine find_static_reach_owner_loop(
-    metas: @[SymbolMeta; 16],
+    metas: @[SymbolMeta],
     meta_count: u64,
     current: u64,
     visited_mask: u64,
@@ -605,7 +605,7 @@ public machine find_static_reach_owner_loop(
         true -> ReachResult { found: false, position: 0u64 },
         false -> {
             let idx: u64 = find_symbol_meta_loop(metas, meta_count, 0u64, current);
-            match idx >= 16u64 {
+            match idx >= metas.length || idx >= 64u64 {
                 true -> ReachResult { found: false, position: 0u64 },
                 false -> {
                     let bit: u64 = 1u64 << idx;
@@ -626,20 +626,20 @@ public machine find_static_reach_owner_loop(
 }
 
 public machine extend_scope_loop(
-    scope: @mutable [ScopeEntry; 16],
+    scope: @mutable [ScopeEntry],
     scope_count: @mutable u64,
-    entries: @[ScopeEntry; 8],
+    entries: @[ScopeEntry],
     entry_count: u64,
     index: u64
 ) -> bool
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= entries.length
+    terminates by entries.length - index
 {
-    match index >= entry_count || index >= 8u64 {
+    match index >= entry_count || index >= entries.length {
         true -> true,
         false -> {
             let cur: u64 = $scope_count;
-            match cur < 16u64 {
+            match cur < scope.length {
                 true -> {
                     scope[cur] = entries[index];
                     $scope_count = cur + 1u64;
@@ -670,14 +670,14 @@ public data RigidLookupContext [copy] {
 public machine evaluate_rigid_call(
     inv: StaticInvocation,
     ctx: RigidLookupContext,
-    params: @[StaticParamDecl; 8],
+    params: @[StaticParamDecl],
     param_count: u64,
     app: StaticApplication,
-    bindings: @[StaticAppBinding; 8],
+    bindings: @[StaticAppBinding],
     binding_count: u64,
-    metas: @[SymbolMeta; 16],
+    metas: @[SymbolMeta],
     meta_count: u64,
-    scope: @mutable [ScopeEntry; 16],
+    scope: @mutable [ScopeEntry],
     scope_count: @mutable u64
 ) -> RigidCallResult {
     let source_kind: u64 = match ctx.has_record_req {
@@ -780,7 +780,7 @@ public machine evaluate_rigid_call(
                                         false -> {
                                             mutable supplied_types: [ScopeEntry; 8];
                                             mutable value_args: [u64; 8];
-                                            let unbound: bool = has_unbound_type_param_loop(params, param_count, 0u64, @$scope, $scope_count);
+                                            let unbound: bool = has_unbound_type_param_loop(params, param_count, 0u64, @scope[..], $scope_count);
                                             let arg_res: CallableParamArgsResult = match unbound {
                                                 true ->
                                                     read_callable_parameter_arguments(
@@ -792,8 +792,8 @@ public machine evaluate_rigid_call(
                                                         binding_count,
                                                         inv.authored_arg_count,
                                                         inv.authored_arg_hash,
-                                                        @mutable supplied_types,
-                                                        @mutable value_args
+                                                        @mutable supplied_types[..],
+                                                        @mutable value_args[..]
                                                     ),
                                                 false ->
                                                     CallableParamArgsResult {
@@ -820,7 +820,7 @@ public machine evaluate_rigid_call(
                                                     let saved_scope: u64 = $scope_count;
                                                     // Extend scope only when supplied types are non-empty, then restore via truncate.
                                                     let _extended: bool = match arg_res.supplied_type_count > 0u64 {
-                                                        true -> extend_scope_loop(scope, scope_count, @supplied_types, arg_res.supplied_type_count, 0u64),
+                                                        true -> extend_scope_loop(scope, scope_count, @supplied_types[..], arg_res.supplied_type_count, 0u64),
                                                         false -> true
                                                     };
                                                     let callee_id: u64 = match source_kind == rigid_source_record_req() {
