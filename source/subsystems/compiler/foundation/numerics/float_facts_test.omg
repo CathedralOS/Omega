@@ -1,0 +1,119 @@
+use numerics/float_facts.omg as ff;
+
+public trait FloatFactsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_ieee_bit_classification_f32_and_f64()
+    satisfies FloatFactsTests::run
+    crashes? Trap
+{
+    // f32 canonical IEEE-754 patterns (M15 §1.1)
+    let pos_zero_32: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(0u32);
+    let neg_zero_32: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(2147483648u32);
+    let pos_inf_32: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(2139095040u32);
+    let qnan_32: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(2143289344u32);
+    let one_32: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(1065353216u32);
+
+    assert_true(|ff|::is_known_finite(pos_zero_32) && |ff|::is_known_zero(pos_zero_32) && |ff|::is_known_const(pos_zero_32));
+    assert_true(!|ff|::is_known_nonzero(pos_zero_32) && !|ff|::is_contradictory(pos_zero_32));
+    assert_true(|ff|::is_known_finite(neg_zero_32) && |ff|::is_known_zero(neg_zero_32));
+    assert_true(|ff|::is_known_inf(pos_inf_32) && |ff|::is_known_nonzero(pos_inf_32) && !|ff|::is_known_finite(pos_inf_32));
+    assert_true(|ff|::is_known_nan(qnan_32) && !|ff|::is_known_finite(qnan_32) && !|ff|::allows_unqualified_int_conversion(qnan_32));
+    assert_true(|ff|::is_known_finite(one_32) && |ff|::is_known_nonzero(one_32) && |ff|::allows_unqualified_int_conversion(one_32));
+
+    // f64 canonical IEEE-754 patterns
+    let pos_zero_64: |ff|::FloatFactFlags = |ff|::float_facts_from_f64_bits(0u64);
+    let neg_inf_64: |ff|::FloatFactFlags = |ff|::float_facts_from_f64_bits(18442240474082181120u64);
+    let qnan_64: |ff|::FloatFactFlags = |ff|::float_facts_from_f64_bits(9221120237041090560u64);
+    let subnormal_64: |ff|::FloatFactFlags = |ff|::float_facts_from_f64_bits(1u64);
+
+    assert_true(|ff|::is_known_finite(pos_zero_64) && |ff|::is_known_zero(pos_zero_64));
+    assert_true(|ff|::is_known_inf(neg_inf_64) && |ff|::is_known_nonzero(neg_inf_64) && !|ff|::is_known_finite(neg_inf_64));
+    assert_true(|ff|::is_known_nan(qnan_64) && !|ff|::is_known_finite(qnan_64));
+    assert_true(|ff|::is_known_finite(subnormal_64) && |ff|::is_known_nonzero(subnormal_64));
+}
+
+public machine test_lattice_join_meet_and_contradiction()
+    satisfies FloatFactsTests::run
+    crashes? Trap
+{
+    let zero_val: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(0u32);
+    let one_val: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(1065353216u32);
+    let inf_val: |ff|::FloatFactFlags = |ff|::float_facts_from_f32_bits(2139095040u32);
+
+    // Join of 0.0 and 1.0 keeps FINITE and CONST, drops ZERO and NONZERO.
+    let joined_finite: |ff|::FloatFactFlags = |ff|::float_facts_join(zero_val, one_val);
+    assert_true(|ff|::is_known_finite(joined_finite) && |ff|::is_known_const(joined_finite));
+    assert_true(!|ff|::is_known_zero(joined_finite) && !|ff|::is_known_nonzero(joined_finite));
+
+    // Join of 1.0 and +Inf keeps NONZERO and CONST, drops FINITE and INF.
+    let joined_nz: |ff|::FloatFactFlags = |ff|::float_facts_join(one_val, inf_val);
+    assert_true(|ff|::is_known_nonzero(joined_nz) && !|ff|::is_known_finite(joined_nz) && !|ff|::is_known_inf(joined_nz));
+
+    // Meet closes ZERO => FINITE and detects FINITE + NAN contradiction.
+    let refined_zero: |ff|::FloatFactFlags = |ff|::float_facts_meet(|ff|::float_facts_unknown(), |ff|::float_facts_from_bits(|ff|::FLT_KNOWN_ZERO));
+    assert_true(|ff|::is_known_zero(refined_zero) && |ff|::is_known_finite(refined_zero) && !|ff|::is_contradictory(refined_zero));
+
+    let impossible: |ff|::FloatFactFlags = |ff|::float_facts_meet(one_val, |ff|::float_facts_from_bits(|ff|::FLT_KNOWN_NAN));
+    assert_true(|ff|::is_contradictory(impossible));
+    assert_true(!|ff|::allows_unqualified_int_conversion(impossible));
+}
+
+public machine test_policy_and_conversion_transfers()
+    satisfies FloatFactsTests::run
+    crashes? Trap
+{
+    let finite_nz: |ff|::FloatFactFlags = |ff|::float_facts_from_bits(|ff|::FLT_KNOWN_FINITE | |ff|::FLT_KNOWN_NONZERO);
+    let finite_maybe_zero: |ff|::FloatFactFlags = |ff|::float_facts_from_bits(|ff|::FLT_KNOWN_FINITE);
+    let nan_val: |ff|::FloatFactFlags = |ff|::float_facts_from_bits(|ff|::FLT_KNOWN_NAN);
+
+    // Quiet add/mul can overflow finite inputs to Inf, so does NOT claim FINITE.
+    let quiet_add: |ff|::FloatFactFlags = |ff|::transfer_add_sub(finite_nz, finite_nz, |ff|::FLT_POLICY_QUIET);
+    assert_true(!|ff|::is_known_finite(quiet_add));
+
+    // Saturating add/mul clamps finite overflow => FINITE; NaN still propagates.
+    let sat_add: |ff|::FloatFactFlags = |ff|::transfer_add_sub(finite_nz, finite_maybe_zero, |ff|::FLT_POLICY_SATURATING);
+    assert_true(|ff|::is_known_finite(sat_add));
+    let sat_nan: |ff|::FloatFactFlags = |ff|::transfer_mul(finite_nz, nan_val, |ff|::FLT_POLICY_SATURATING);
+    assert_true(|ff|::is_known_nan(sat_nan) && !|ff|::is_known_finite(sat_nan));
+
+    // Saturating division requires proven NONZERO divisor to guarantee FINITE.
+    let sat_div_safe: |ff|::FloatFactFlags = |ff|::transfer_div(finite_maybe_zero, finite_nz, |ff|::FLT_POLICY_SATURATING);
+    assert_true(|ff|::is_known_finite(sat_div_safe));
+    let sat_div_unsafe: |ff|::FloatFactFlags = |ff|::transfer_div(finite_nz, finite_maybe_zero, |ff|::FLT_POLICY_SATURATING);
+    assert_true(!|ff|::is_known_finite(sat_div_unsafe));
+
+    // Trapping operations guarantee surviving results are FINITE.
+    let trap_div: |ff|::FloatFactFlags = |ff|::transfer_div(|ff|::float_facts_unknown(), |ff|::float_facts_unknown(), |ff|::FLT_POLICY_TRAPPING);
+    assert_true(|ff|::is_known_finite(trap_div));
+
+    // Conversions: f32->f64 preserves FINITE+NONZERO; f64->f32 drops FINITE+NONZERO (can overflow/underflow).
+    let widened: |ff|::FloatFactFlags = |ff|::transfer_f32_to_f64(finite_nz);
+    assert_true(|ff|::is_known_finite(widened) && |ff|::is_known_nonzero(widened));
+    let narrowed: |ff|::FloatFactFlags = |ff|::transfer_f64_to_f32(finite_nz);
+    assert_true(!|ff|::is_known_finite(narrowed) && !|ff|::is_known_nonzero(narrowed));
+    let narrowed_zero: |ff|::FloatFactFlags = |ff|::transfer_f64_to_f32(|ff|::float_facts_from_f64_bits(0u64));
+    assert_true(|ff|::is_known_zero(narrowed_zero) && |ff|::is_known_finite(narrowed_zero));
+
+    // Branch refinements: is_finite(x) true establishes FINITE; !is_nan(x) does NOT establish FINITE.
+    let after_finite: |ff|::FloatFactFlags = |ff|::transfer_branch_is_finite(|ff|::float_facts_unknown(), true);
+    assert_true(|ff|::is_known_finite(after_finite));
+    let after_not_nan: |ff|::FloatFactFlags = |ff|::transfer_branch_is_nan(|ff|::float_facts_unknown(), false);
+    assert_true(!|ff|::is_known_finite(after_not_nan));
+}
