@@ -2,6 +2,9 @@
 // A service description shares the activation's tickets with every other
 // selection. Pair by source occurrence in the emitted machine, even when
 // other requests intervene or the same service is described twice.
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {wire}/codec_bytes.omg as codec;
+use {build_host_requests}/workspace_catalogs.omg as paths;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use host/dependency_requests.omg as dependencies;
@@ -21,7 +24,9 @@ public machine install(
     host: @mutable |tickets|::Activation,
     publication: @|source|::Companions,
     summary: @|inspection|::ModuleSummary,
-    tables: @|catalog|::ModuleCatalogTables
+    tables: @|catalog|::ModuleCatalogTables,
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot]
 ) -> bool {
     let services: u64 = summary.counts.service_count;
     let parents: u64 = summary.counts.service_parent_count;
@@ -32,16 +37,66 @@ public machine install(
         publication.refused || publication.count > publication.calls.length || !|closed|::digest32_eq(@publication.fingerprint, @host.owner.fingerprint) ->
             false,
         !|closed|::digest32_eq(@host.owner.fingerprint, @summary.identity.program_fingerprint) -> false,
+        semantic.length != summary.sections.semantic_len || names.length != summary.identity_count -> false,
         services > tables.services.length || parents > tables.service_parents.length -> false,
         !|reflection|::load(@mutable host.catalog, @tables.services[..services], @tables.service_parents[..parents], summary.identity_count) -> false,
-        pair(host, @publication.calls[..publication.count], @publication.service_names, 0, 0, 0) -> true,
+        retain_names(host, semantic, names, 0) && pair(host, @publication.calls[..publication.count], @publication.service_names, 0, 0, 0) -> true,
         _ -> {
-            // Installation only appends pairs. Keep earlier bindings intact.
+            // Discard appended names and pairs together. Keep earlier bindings intact.
             host.count = first;
             host.service_bytes = prior_bytes;
             host.catalog.count = 0;
             host.catalog.parent_count = 0;
             false
+        }
+    }
+}
+
+// Service markers and parent links use module-local indices. Preserve
+// each declared name once, including parents without a description call.
+machine retain_names(
+    host: @mutable |tickets|::Activation,
+    semantic: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    slot: u64
+) -> bool
+    requires slot <= host.catalog.names.length
+    terminates by host.catalog.names.length - slot
+{
+    transition {
+        slot == host.catalog.count -> true,
+        slot >= host.catalog.names.length || slot >= host.catalog.services.length -> false,
+        _ -> {
+            let index: u64 = host.catalog.services[slot].identity_index as u64;
+            transition {
+                index == 0 || index >= names.length || !retain_name(host, semantic, names[index], slot) -> false,
+                _ -> retain_names(host, semantic, names, slot + 1)
+            }
+        }
+    }
+}
+
+machine retain_name(
+    host: @mutable |tickets|::Activation,
+    semantic: @[u8],
+    span: |prefix|::IdentitySlot,
+    slot: u64
+) -> bool
+    requires slot < host.catalog.names.length
+{
+    let start: u64 = host.service_bytes;
+    transition {
+        span.start >= span.end || span.end > semantic.length -> false,
+        _ -> {
+            let result: |codec|::WriteResult = |codec|::write_bytes(@mutable host.service_paths[..], start, @semantic[span.start..span.end]);
+            match result.ok {
+                false -> false,
+                true -> {
+                    host.catalog.names[slot] = |paths|::PathSpan { offset: start, len: span.end - span.start };
+                    host.service_bytes = result.next_pos;
+                    true
+                }
+            }
         }
     }
 }
