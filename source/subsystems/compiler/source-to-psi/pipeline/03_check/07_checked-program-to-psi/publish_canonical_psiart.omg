@@ -131,7 +131,6 @@ data MachineBlockState [copy] {
     next_value_id: u64;
     next_edge_id: u64;
     crash_mask: u8;
-    return_value_id: u64;
 }
 
 machine block_state_error(
@@ -154,13 +153,11 @@ machine block_state_with_op_and_value(
 machine block_state_after_exit(
     state: MachineBlockState,
     next_edge_id: u64,
-    crash_mask: u8,
-    return_value_id: u64
+    crash_mask: u8
 ) -> MachineBlockState {
     mutable next: MachineBlockState = state;
     next.next_edge_id = next_edge_id;
     next.crash_mask = crash_mask;
-    next.return_value_id = return_value_id;
     next
 }
 
@@ -2076,6 +2073,12 @@ machine publish_selected(
                                                 transition first_output_block > |scalar_body|::MAX_BLOCKS || block_count > |scalar_body|::MAX_BLOCKS - first_output_block {
                                                     true -> CANONICAL_PUB_CAPACITY,
                                                     false -> {
+                                                        // The declared result follows the scalar formals. Each
+                                                        // return still names its own value in the body.
+                                                        let declared_result_id: u64 = match return_is_unit {
+                                                            true -> 0,
+                                                            false -> scalars +| 1
+                                                        };
                                                         let initial_state: MachineBlockState = MachineBlockState {
                                                             pending_views: 0,
                                                             machine_id: machine_id,
@@ -2085,10 +2088,12 @@ machine publish_selected(
                                                             first_op: workspace.input.op_count,
                                                             first_block: first_output_block,
                                                             has_structural_join: false,
-                                                            next_value_id: scalars +| 1u64,
+                                                            next_value_id: match return_is_unit {
+                                                                true -> scalars +| 1,
+                                                                false -> declared_result_id +| 1
+                                                            },
                                                             next_edge_id: 1u64,
-                                                            crash_mask: 0u8,
-                                                            return_value_id: 0u64
+                                                            crash_mask: 0u8
                                                         };
                                                         let final_state: MachineBlockState = translate_machine_blocks(
                                                             resolved,
@@ -2116,14 +2121,6 @@ machine publish_selected(
                                                             (final_state.crash_mask & declared_mask) != final_state.crash_mask && !|canonical_publish|::guarded_crash_sites(@workspace.input, |scalar_body|::ScalarBodyResult { first_block: first_output_block, block_count: block_count, entry_block: local_entry_block, crash_mask: declared_mask,.. }, block_count) ->
                                                                 CANONICAL_PUB_INVALID_CFG,
                                                             _ -> {
-                                                                let declared_result_id: u64 = match return_is_unit {
-                                                                    true -> 0u64,
-                                                                    false ->
-                                                                        match final_state.return_value_id != 0u64 {
-                                                                            true -> final_state.return_value_id,
-                                                                            false -> 1u64
-                                                                        }
-                                                                };
                                                                 workspace.input.machines[machine_slot] = |canonical_publish|::PublishedMachineSpec {
                                                                     package_key: custody.package_key,
                                                                     derived_termination: program.progress[machine_slot].derive_termination && !program.progress[machine_slot].may_diverge,
@@ -2407,15 +2404,10 @@ machine publish_selected(
                                                     }
                                                 };
                                                 workspace.input.blocks.count = output_block_slot + 1u64;
-                                                let recorded_return: u64 = match !unit && ops_state.return_value_id == 0 {
-                                                    true -> value,
-                                                    false -> ops_state.return_value_id
-                                                };
                                                 let next_state: MachineBlockState = block_state_after_exit(
                                                     ops_state,
                                                     increment_u64_clamped(edge_id),
-                                                    ops_state.crash_mask,
-                                                    recorded_return
+                                                    ops_state.crash_mask
                                                 );
                                                 translate_machine_blocks(
                                                     resolved,
@@ -2496,8 +2488,7 @@ machine publish_selected(
                                                                 let next_state: MachineBlockState = block_state_after_exit(
                                                                     ops_state,
                                                                     next_edge_id,
-                                                                    ops_state.crash_mask,
-                                                                    ops_state.return_value_id
+                                                                    ops_state.crash_mask
                                                                 );
                                                                 translate_machine_blocks(
                                                                     resolved,
@@ -2571,8 +2562,7 @@ machine publish_selected(
                                                         let next_state: MachineBlockState = block_state_after_exit(
                                                             ops_state,
                                                             next_edge_id,
-                                                            ops_state.crash_mask,
-                                                            ops_state.return_value_id
+                                                            ops_state.crash_mask
                                                         );
                                                         translate_machine_blocks(
                                                             resolved,
@@ -2620,8 +2610,7 @@ machine publish_selected(
                                                 let next_state: MachineBlockState = block_state_after_exit(
                                                     ops_state,
                                                     next_edge_id,
-                                                    ops_state.crash_mask | crash_bit,
-                                                    ops_state.return_value_id
+                                                    ops_state.crash_mask | crash_bit
                                                 );
                                                 translate_machine_blocks(
                                                     resolved,
