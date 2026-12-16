@@ -28,6 +28,10 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
     let reads = |files: &[&str]| imported.is_none_or(|name| files.contains(&name));
     let fixture = |files: &[&str]| imported.is_none() || (test && reads(files));
 
+    let reads_from = |consumer: &str, module: &str| {
+        imported.is_none_or(|name| file.strip_prefix(owner) == Some(consumer) && name == module)
+    };
+
     if owner == "source/subsystems/interpreter" {
         return provider == "source/subsystems/compiler/psi/semantics/work"
             && reads(&["meter.omg", "schedule.omg"]);
@@ -123,6 +127,9 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
 
         // Checked publication encodes declarations, blocks and storage. Earlier
         // source stages never get these writer inputs.
+        (PUBLISH, "psi/identities/applications") => {
+            reads_from("/production/boundary_identity.omg", "encoding.omg")
+        }
         (PUBLISH, "psi/artifact/wire/codecs/structural/type_wire") => {
             reads(&["structural_type_wire.omg"])
         }
@@ -146,6 +153,9 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         }
         (WIRE, SCALARS) => reads(&["proof_bearing_scalar.omg"]),
         (CODEC, SCALARS) => reads(&["canonical_goal.omg"]),
+        (CODEC, "psi/types/portable-propositions") => {
+            reads_from("/publication/canonical_publish.omg", "unsigned_bounds.omg")
+        }
         (CODEC, "psi/semantics/structural/projections") => {
             reads(&["primitive_place.omg"]) || fixture(&["static_path.omg"])
         }
@@ -322,6 +332,37 @@ mod tests {
             assert!(permits(&owner, &provider, "build.omg", None));
             assert!(permits(&owner, &provider, "read.omg", Some(allowed)));
             assert!(!permits(&owner, &provider, "read.omg", Some(forbidden)));
+        }
+    }
+
+    #[test]
+    fn publication_dependencies_are_scoped_to_the_consuming_file_and_import() {
+        for (consumer, input, path, module) in [
+            (
+                CODEC,
+                "psi/types/portable-propositions",
+                "publication/canonical_publish.omg",
+                "unsigned_bounds.omg",
+            ),
+            (
+                PUBLISH,
+                "psi/identities/applications",
+                "production/boundary_identity.omg",
+                "encoding.omg",
+            ),
+        ] {
+            let owner = format!("{COMPILER}{consumer}");
+            let provider = format!("{COMPILER}{input}");
+            let file = format!("{owner}/{path}");
+            assert!(permits(&owner, &provider, "build.omg", None));
+            assert!(permits(&owner, &provider, &file, Some(module)));
+            assert!(!permits(&owner, &provider, &file, Some("other.omg")));
+            assert!(!permits(
+                &owner,
+                &provider,
+                &format!("{owner}/sibling.omg"),
+                Some(module)
+            ));
         }
     }
 
