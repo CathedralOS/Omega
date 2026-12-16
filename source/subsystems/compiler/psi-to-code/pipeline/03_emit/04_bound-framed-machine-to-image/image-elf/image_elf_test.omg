@@ -1,3 +1,4 @@
+use version_requirements.omg as requirements;
 use {wire}/codec_bytes.omg as cb;
 use {backend_target}/target_profile.omg as tp;
 use static_executable.omg as se;
@@ -1572,4 +1573,222 @@ public machine test_image_elf_fail_closed_tables_relocs_and_shared_headers(
     require_ok(|sc|::encode_rela_dyn_entry(@mutable bufs.table_buf[0..24], 8192u64, 4294967296u64, 0u64) == |sc|::SHARED_ERR_INVALID);
     require_ok(|sc|::encode_rela_plt_entry(@mutable bufs.table_buf[0..24], 8192u64, 0u32, |sc|::R_X86_64_JUMP_SLOT) == |sc|::SHARED_ERR_INVALID);
     require_ok(|sc|::encode_rela_plt_entry(@mutable bufs.table_buf[0..24], 8192u64, 1u32, 4294967296u64) == |sc|::SHARED_ERR_INVALID);
+}
+
+public machine version_requirements_group_interleaved_imports(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap
+{
+    // Canonical .dynstr for the same four imports as the Rust image test.
+    let strings: @[u8] = "\0GLIBC_2.2.5\0GLIBC_2.34\0LIBFFI_BASE_8.0\0dlopen\0dlsym\0ffi_call\0libc.so.6\0libffi.so.8\0strlen\0";
+    let libc: |dt|::NameSpan = |dt|::NameSpan { start: 62, len: 9 };
+    let libffi: |dt|::NameSpan = |dt|::NameSpan { start: 72, len: 11 };
+    let current: |dt|::NameSpan = |dt|::NameSpan { start: 13, len: 10 };
+    let dlopen: |imp|::ElfImportRequest = |imp|::ElfImportRequest {
+        object: libc,
+        symbol: |dt|::NameSpan { start: 40, len: 6 },
+        version: current,
+        ..
+    };
+    let dlsym: |imp|::ElfImportRequest = |imp|::ElfImportRequest {
+        object: libc,
+        symbol: |dt|::NameSpan { start: 47, len: 5 },
+        version: current,
+        ..
+    };
+    let ffi_call: |imp|::ElfImportRequest = |imp|::ElfImportRequest {
+        object: libffi,
+        symbol: |dt|::NameSpan { start: 53, len: 8 },
+        version: |dt|::NameSpan { start: 24, len: 15 },
+        ..
+    };
+    let strlen: |imp|::ElfImportRequest = |imp|::ElfImportRequest {
+        object: libc,
+        symbol: |dt|::NameSpan { start: 84, len: 6 },
+        version: |dt|::NameSpan { start: 1, len: 11 },
+        ..
+    };
+    let requests: [|imp|::ElfImportRequest; 4] = [dlopen, dlsym, ffi_call, strlen];
+    mutable pairs: [|requirements|::VersionPair; 3];
+    mutable versions: [u16; 5];
+    mutable needs: [|dt|::ElfVersionNeed; 2];
+    mutable auxiliaries: [|dt|::ElfVersionNeedAuxiliary; 3];
+
+    let plan: |requirements|::VersionPlan = |requirements|::plan_version_needs(
+        strings,
+        @requests[..],
+        @mutable pairs[..],
+        @mutable versions[..],
+        @mutable needs[..],
+        @mutable auxiliaries[..]
+    );
+    require_ok(plan.ok && plan.need_count == 2 && plan.auxiliary_count == 3);
+    require_ok(versions[0] == 0 && versions[1] == 3 && versions[2] == 3 && versions[3] == 4 && versions[4] == 2);
+    let expected: [u8; 80] = [
+        1,
+        0,
+        2,
+        0,
+        62,
+        0,
+        0,
+        0,
+        16,
+        0,
+        0,
+        0,
+        48,
+        0,
+        0,
+        0,
+        117,
+        26,
+        105,
+        9,
+        0,
+        0,
+        2,
+        0,
+        1,
+        0,
+        0,
+        0,
+        16,
+        0,
+        0,
+        0,
+        180,
+        145,
+        150,
+        6,
+        0,
+        0,
+        3,
+        0,
+        13,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        1,
+        0,
+        72,
+        0,
+        0,
+        0,
+        16,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        160,
+        234,
+        209,
+        0,
+        0,
+        0,
+        4,
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+    ];
+    let written: |cb|::WriteResult = |dt|::encode_verneed(@mutable bufs.table_buf[..], 0, @needs[..], @auxiliaries[..]);
+    require_ok(written.ok && written.next_pos == 80 && |tp|::bytes_eq(@bufs.table_buf[..80], @expected[..]));
+    require_ok(!|dt|::encode_verneed(@mutable bufs.table_buf[..79], 0, @needs[..], @auxiliaries[..]).ok);
+
+    let reversed: [|imp|::ElfImportRequest; 4] = [strlen, ffi_call, dlsym, dlopen];
+    require_ok(|requirements|::plan_version_needs(
+        strings,
+        @reversed[..],
+        @mutable pairs[..],
+        @mutable versions[..],
+        @mutable needs[..],
+        @mutable auxiliaries[..]
+    ).ok);
+    require_ok(versions[1] == 2 && versions[2] == 4 && versions[3] == 3 && versions[4] == 3);
+    require_ok(|dt|::encode_verneed(@mutable bufs.table_buf[..], 80, @needs[..], @auxiliaries[..]).ok);
+    require_ok(|tp|::bytes_eq(@bufs.table_buf[80..160], @expected[..]));
+
+    require_ok(!|requirements|::plan_version_needs(
+        strings,
+        @requests[..],
+        @mutable pairs[..2],
+        @mutable versions[..],
+        @mutable needs[..],
+        @mutable auxiliaries[..]
+    ).ok);
+    require_ok(!|requirements|::plan_version_needs(
+        strings,
+        @requests[..],
+        @mutable pairs[..],
+        @mutable versions[..4],
+        @mutable needs[..],
+        @mutable auxiliaries[..]
+    ).ok);
+    require_ok(!|requirements|::plan_version_needs(
+        strings,
+        @requests[..],
+        @mutable pairs[..],
+        @mutable versions[..],
+        @mutable needs[..1],
+        @mutable auxiliaries[..]
+    ).ok);
+    require_ok(!|requirements|::plan_version_needs(
+        strings,
+        @requests[..],
+        @mutable pairs[..],
+        @mutable versions[..],
+        @mutable needs[..],
+        @mutable auxiliaries[..2]
+    ).ok);
+
+    let invalid: [|imp|::ElfImportRequest; 1] = [|imp|::ElfImportRequest { object: |dt|::NameSpan { start: 63, len: 8 }, version: current,.. }];
+    require_ok(!|requirements|::plan_version_needs(
+        strings,
+        @invalid[..],
+        @mutable pairs[..],
+        @mutable versions[..],
+        @mutable needs[..],
+        @mutable auxiliaries[..]
+    ).ok);
+    let plain: [|imp|::ElfImportRequest; 1] = [|imp|::ElfImportRequest { object: libc,.. }];
+    let none: |requirements|::VersionPlan = |requirements|::plan_version_needs(
+        strings,
+        @plain[..],
+        @mutable pairs[..0],
+        @mutable versions[..],
+        @mutable needs[..0],
+        @mutable auxiliaries[..0]
+    );
+    require_ok(none.ok && none.need_count == 0 && none.auxiliary_count == 0 && versions[0] == 0 && versions[1] == 1);
+
+    // Sharing a version string does not merge independent libraries.
+    let another: |imp|::ElfImportRequest = |imp|::ElfImportRequest { object: libffi, version: current, .. };
+    let mixed: [|imp|::ElfImportRequest; 3] = [another, plain[0], dlopen];
+    let split: |requirements|::VersionPlan = |requirements|::plan_version_needs(
+        strings,
+        @mixed[..],
+        @mutable pairs[..],
+        @mutable versions[..],
+        @mutable needs[..],
+        @mutable auxiliaries[..]
+    );
+    require_ok(split.ok && split.need_count == 2 && split.auxiliary_count == 2);
+    require_ok(versions[1] == 3 && versions[2] == 1 && versions[3] == 2);
 }
