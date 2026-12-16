@@ -1422,6 +1422,94 @@ machine main() -> i32 {
 }
 
 #[test]
+fn zero_omitted_literals_nested_policy_arrays_and_float_casts_foreign_identity_fixes() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+
+    let positive_samples = [
+        "samples/programs/text/parse_number/main.omg",
+        "samples/programs/text/text_padding/main.omg",
+    ];
+    for sample in positive_samples {
+        let artifact = publish_sample_entry_with_imports(&root, sample, &library_root)
+            .unwrap_or_else(|diags| {
+                let details: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+                panic!(
+                    "positive sample `{sample}` must publish cleanly, got: {} ({})",
+                    classify_side_table_failure(&diags),
+                    details.join(" | ")
+                )
+            });
+        assert!(
+            artifact.semantic_bytes().starts_with(b"PSITERM\0"),
+            "{sample} must seal canonical PSITERM"
+        );
+    }
+
+    // Positive nested fixed-array literal (`[[u32; 2]; 2]` with unsuffixed inner literals).
+    let nested_array_source = "\
+data Grid { cells: [[u32; 2]; 2]; }
+machine main() -> u32 {
+    mutable grid: Grid;
+    grid.cells = [[1, 2], [3, 4]];
+    grid.cells[1][1]
+}
+";
+    let nested_psi = publish_additive_portable(nested_array_source, false)
+        .expect("nested fixed-array literal must coerce inner elements and publish");
+    assert_sealed_psi_artifact(&nested_psi);
+
+    // Positive integer-to-float cast (`u8 as f64`) with imported `float_operations.omg`
+    // (must retain `F64::from_u8` boundary without an explicit call).
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let temp_dir = std::env::temp_dir().join(format!("omega_float_cast_pos_{unique}"));
+    std::fs::create_dir_all(&temp_dir).expect("create temp float cast dir");
+    let float_cast_source = "\
+use {omega}/language/core/float/float_operations.omg;
+
+machine main() -> f64 {
+    let byte: u8 = 48;
+    (byte as f64) + 2.0
+}
+";
+    let float_cast_path = temp_dir.join("main.omg");
+    std::fs::write(&float_cast_path, float_cast_source).expect("write float cast test");
+    let import_roots = super::SideTableImportRoots::with_library_root(&library_root);
+    let float_cast_result = super::SideTablePipelineRequest::from_entry_file_with_imports(
+        &float_cast_path,
+        &import_roots,
+        &mut crate::CompileTimings::default(),
+    )
+    .and_then(publish_syntax_via_side_tables);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    let float_cast_artifact = float_cast_result
+        .expect("`u8 as f64` with imported `float_operations.omg` must lower via F64::from_u8")
+        .into_portable_publication()
+        .expect("seal float cast portable artifact");
+    assert!(
+        float_cast_artifact
+            .semantic_bytes()
+            .starts_with(b"PSITERM\0"),
+        "float cast artifact must seal canonical PSITERM"
+    );
+
+    // Fail-closed negative twin: omitting a record field without `..` must still be refused.
+    let invalid_source = "\
+data Pair { first: u64; second: u64; }
+machine main() -> u64 {
+    let pair: Pair = Pair { first: 1 };
+    pair.first
+}
+";
+    assert!(
+        publish_additive_portable(invalid_source, false).is_err(),
+        "struct literal omitting a field without `..` must fail closed"
+    );
+}
+
+#[test]
 #[ignore]
 fn full_samples_standalone_side_table_sweep() {
     let root = repo_root();

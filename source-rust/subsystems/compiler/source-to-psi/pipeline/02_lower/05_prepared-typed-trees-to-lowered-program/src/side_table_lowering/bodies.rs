@@ -575,6 +575,70 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         false
     }
 
+    fn type_has_zero_representation(&self, value_type: ValueType) -> bool {
+        match value_type {
+            ValueType::Scalar(
+                ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_),
+                _,
+            ) => true,
+            ValueType::Scalar(ScalarType::Callable(_), _) | ValueType::Rigid(_) => false,
+            ValueType::Record(record_id, _, _) => self.record_has_zero_representation(record_id, 0),
+        }
+    }
+
+    fn record_has_zero_representation(
+        &self,
+        record_id: semantic_vocabulary::StructuralTypeId,
+        depth: usize,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        let Some(record) = self.context.records.get(record_id) else {
+            return false;
+        };
+        if !record.requires.is_empty() {
+            return false;
+        }
+        match &record.shape {
+            StorageShape::PrimitiveScalar {
+                scalar_type: ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_),
+                ..
+            } => true,
+            StorageShape::FixedArray { element, .. } => {
+                self.record_has_zero_representation(*element, depth + 1)
+            }
+            StorageShape::Record(fields) => fields
+                .iter()
+                .all(|field| self.type_has_zero_representation(field.value_type)),
+            _ => false,
+        }
+    }
+
+    fn zero_default_expression(&self, value_type: ValueType, source: SourceOrigin) -> Expression {
+        if let ValueType::Scalar(scalar, qual) = value_type
+            && !qual.is_none()
+        {
+            return Expression {
+                call_context: None,
+                kind: ExpressionKind::Requalify(Box::new(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Zero,
+                    result: Some(ValueType::plain(scalar)),
+                    source,
+                })),
+                result: Some(value_type),
+                source,
+            };
+        }
+        Expression {
+            call_context: None,
+            kind: ExpressionKind::Zero,
+            result: Some(value_type),
+            source,
+        }
+    }
+
     pub(super) fn coerce_literal_expression(
         &mut self,
         handle: ExpressionHandle,
@@ -647,25 +711,32 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
             (ExpressionNode::ArrayLiteral(elements_span), ValueType::Record(record_id, _, _)) => {
-                let elem_scalar_ty = self
-                    .context
-                    .records
-                    .get(record_id)
-                    .and_then(|record| match record.shape {
-                        StorageShape::FixedArray { element, .. } => {
-                            self.context.records.get(element)
-                        }
-                        _ => None,
-                    })
-                    .and_then(|elem_rec| match elem_rec.shape {
-                        StorageShape::PrimitiveScalar {
-                            scalar_type,
-                            qualification,
-                        } => Some(ValueType::Scalar(scalar_type, qualification)),
-                        _ => None,
-                    });
+                let elem_target_ty =
+                    self.context
+                        .records
+                        .get(record_id)
+                        .and_then(|record| match record.shape {
+                            StorageShape::FixedArray {
+                                element,
+                                qualification,
+                                ..
+                            } => self.context.records.get(element).map(|elem_rec| {
+                                match elem_rec.shape {
+                                    StorageShape::PrimitiveScalar {
+                                        scalar_type,
+                                        qualification: elem_qual,
+                                    } => ValueType::Scalar(scalar_type, elem_qual),
+                                    _ => ValueType::Record(
+                                        element,
+                                        qualification,
+                                        crate::body::Regions::NONE,
+                                    ),
+                                }
+                            }),
+                            _ => None,
+                        });
                 if let ExpressionKind::Array { elements } = &mut expr.kind {
-                    if let Some(elem_target) = elem_scalar_ty {
+                    if let Some(elem_target) = elem_target_ty {
                         let handles = self
                             .context
                             .syntax
@@ -3732,10 +3803,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         fields.push((field_index, value));
                     }
+                    let authored_count = fields.len();
+                    let has_omissions = authored_count < case_field_types.len();
+                    let mutable_omission = if literal.zero_omitted_fields && has_omissions {
+                        for (field_index, expected) in case_field_types.iter().enumerate() {
+                            if fields.iter().any(|(present, _)| *present == field_index) {
+                                continue;
+                            }
+                            if let Some(expected_ty) = *expected
+                                && self.type_has_zero_representation(expected_ty)
+                            {
+                                fields.push((
+                                    field_index,
+                                    self.zero_default_expression(expected_ty, source),
+                                ));
+                            }
+                        }
+                        Some(authored_count)
+                    } else {
+                        None
+                    };
                     Ok(Expression {
                         call_context: None,
                         kind: ExpressionKind::Case {
-                            mutable_omission: None,
+                            mutable_omission,
                             case: case_index,
                             fields,
                             erased: Vec::new(),
@@ -3861,10 +3952,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         fields.push((field_index, value));
                     }
+                    let authored_count = fields.len();
+                    let has_omissions = authored_count < record_field_types.len();
+                    let mutable_omission = if literal.zero_omitted_fields && has_omissions {
+                        for (field_index, expected) in record_field_types.iter().enumerate() {
+                            if fields.iter().any(|(present, _)| *present == field_index) {
+                                continue;
+                            }
+                            if let Some(expected_ty) = *expected
+                                && self.type_has_zero_representation(expected_ty)
+                            {
+                                fields.push((
+                                    field_index,
+                                    self.zero_default_expression(expected_ty, source),
+                                ));
+                            }
+                        }
+                        Some(authored_count)
+                    } else {
+                        None
+                    };
                     Ok(Expression {
                         call_context: None,
                         kind: ExpressionKind::Record {
-                            mutable_omission: None,
+                            mutable_omission,
                             package_witnesses: Vec::new(),
                             fields,
                             erased: Vec::new(),
