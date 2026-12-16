@@ -257,37 +257,33 @@ impl PreparedBuildExecution {
         // Keep the authored source coordinate from the judgment itself. A
         // later acquisition can qualify its owner and allocate new symbols.
         let source = self.accepted.source();
-        let accepted_build_bodies = self
-            .accepted
-            .closure()
-            .elaboration()
-            .machines
-            .iter()
-            .filter_map(|(body, &symbol)| {
-                let machine = source.machine(symbol)?;
-                if !machine.is_public
-                    || !machine.supplies_checked_body()
-                    || !source
+        let accepted_build_bodies = collect_accepted_build_bodies(
+            &activation,
+            self.accepted
+                .closure()
+                .elaboration()
+                .machines
+                .iter()
+                .filter_map(|(body, &symbol)| {
+                    let machine = source.machine(symbol)?;
+                    let is_instantiated = !source
                         .machine_instantiation(symbol)
-                        .is_ok_and(|application| application.is_none())
-                {
-                    return None;
-                }
-                let declaration =
-                    source_compiler::representations::source_symbols::retain_declaration(
-                        &source.symbols,
-                        symbol,
-                    )
-                    .ok()?;
-                let file = declaration.source();
-                let entry_file = activation.source();
-                (file.package_root == entry_file.package_root
-                    && file.package_identity == entry_file.package_identity
-                    && file.dependency_scope == entry_file.dependency_scope)
-                    .then_some((declaration, body))
-            })
-            .collect::<Vec<_>>()
-            .into();
+                        .is_ok_and(|application| application.is_none());
+                    let declaration =
+                        source_compiler::representations::source_symbols::retain_declaration(
+                            &source.symbols,
+                            symbol,
+                        )
+                        .ok()?;
+                    Some((
+                        body,
+                        machine.is_public,
+                        machine.supplies_checked_body(),
+                        is_instantiated,
+                        declaration,
+                    ))
+                }),
+        );
         let selected_build_declaration =
             source_admission::RetainedDeclaration::from_retained_parts(
                 activation.source().clone(),
@@ -413,6 +409,42 @@ fn export_pe_ordinal(locator: &semantic_vocabulary::ForeignExportCandidate) -> O
         semantic_vocabulary::ForeignExportCandidate::PeByOrdinal { ordinal, .. } => Some(*ordinal),
         _ => None,
     }
+}
+
+fn collect_accepted_build_bodies(
+    activation: &source_admission::RetainedDeclaration,
+    candidates: impl IntoIterator<
+        Item = (
+            semantic_vocabulary::MachineId,
+            bool,
+            bool,
+            bool,
+            source_admission::RetainedDeclaration,
+        ),
+    >,
+) -> std::sync::Arc<
+    [(
+        source_admission::RetainedDeclaration,
+        semantic_vocabulary::MachineId,
+    )],
+> {
+    let entry_file = activation.source();
+    candidates
+        .into_iter()
+        .filter_map(
+            |(body, is_public, supplies_checked_body, is_instantiated, declaration)| {
+                if !is_public || !supplies_checked_body || is_instantiated {
+                    return None;
+                }
+                let file = declaration.source();
+                (file.package_root == entry_file.package_root
+                    && file.package_identity == entry_file.package_identity
+                    && file.dependency_scope == entry_file.dependency_scope)
+                    .then_some((declaration, body))
+            },
+        )
+        .collect::<Vec<_>>()
+        .into()
 }
 
 fn validate_native_exports(
@@ -695,5 +727,63 @@ mod tests {
             },
         ));
         assert!(validate_native_exports(Some(&shared), &reversed_exports).is_err());
+    }
+
+    #[test]
+    fn collect_accepted_build_bodies_filters_visibility_instantiation_and_package_scope() {
+        use source_admission::{SourceOrigin, SourceResolutionStratum};
+        use source_provenance::DependencyScope;
+        use source_text::Span;
+        use std::path::PathBuf;
+
+        let owner = semantic_vocabulary::PackageKeyIdentity::from_digest([3; 32]).unwrap();
+        let other_owner = semantic_vocabulary::PackageKeyIdentity::from_digest([4; 32]).unwrap();
+        let mut sources = source_compiler::representations::source_inputs::SourceMap::default();
+        let build_file = sources
+            .add_checked_instance(
+                PathBuf::from("pkg/build.omg"),
+                "machine build() {}".to_owned(),
+                PathBuf::from("pkg"),
+                Some(owner),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .clone();
+        let other_file = sources
+            .add_checked_instance(
+                PathBuf::from("other/build.omg"),
+                "machine helper() {}".to_owned(),
+                PathBuf::from("other"),
+                Some(other_owner),
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .clone();
+
+        let decl = |file: &source_admission::SourceFile| {
+            source_admission::RetainedDeclaration::from_source_occurrence(
+                file.clone(),
+                Span::new(8, 13),
+                symbols::SymbolKind::Machine,
+            )
+        };
+        let activation = decl(&build_file);
+        let machine_id = |raw: u64| semantic_vocabulary::MachineId::new(raw).unwrap();
+        let retained = super::collect_accepted_build_bodies(
+            &activation,
+            [
+                (machine_id(1), true, true, false, decl(&build_file)),
+                // Private machine excluded.
+                (machine_id(2), false, true, false, decl(&build_file)),
+                // Generic instantiation excluded.
+                (machine_id(3), true, true, true, decl(&build_file)),
+                // Foreign package excluded.
+                (machine_id(4), true, true, false, decl(&other_file)),
+            ],
+        );
+        assert_eq!(retained.len(), 1);
+        assert_eq!(retained[0].1, machine_id(1));
     }
 }

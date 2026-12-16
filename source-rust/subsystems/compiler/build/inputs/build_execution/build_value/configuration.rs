@@ -266,8 +266,8 @@ mod tests {
                 },
             )
             .unwrap();
-        let typed = interval.program.as_ref();
-        let admission = BuildValueAdmission::admit(typed).expect("real Build admission");
+        let admission =
+            BuildValueAdmission::admit_from_interval(&interval).expect("real Build admission");
         drop(interval);
         let value = admission.initial_value();
         (admission, value)
