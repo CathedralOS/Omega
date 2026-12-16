@@ -222,3 +222,140 @@ public machine test_fail_closed_malformed_cfg_unsorted_calls_and_inconsistent_ho
     ];
     require_ok(!|ccs|::candidate_eligible_for_cold_split(@inconsistent_sites[..], gpr_class));
 }
+
+public machine test_find_conditional_cold_call_blocks_with_scratch_above_64_blocks()
+    satisfies ColdCallSplitTests::run
+    crashes? Trap
+{
+    // 70-block CFG (> 64 blocks, 2 dominance words per block = 140 u64 words):
+    // Linear entry chain 0 -> 1 -> ... -> 65 (loop header)
+    // 65 -> 66 (cold call block, does NOT dominate latch 67), 65 -> 67 (latch)
+    // 66 -> 67, 67 -> 65 (back-edge), 67 -> 68 -> 69 (exit outside loop).
+    mutable edges: [|ccs|::CfgEdge; 71];
+    mutable dom_words: [u64; 140];
+    mutable has_call: [bool; 70];
+    mutable is_latch: [bool; 70];
+    mutable in_loop: [bool; 70];
+    mutable seen: [bool; 70];
+    mutable stack: [u32; 70];
+    mutable cold_out: [bool; 70];
+    init_large_cfg(@mutable edges[..], @mutable dom_words[..], @mutable has_call[..], @mutable is_latch[..], @mutable in_loop[..], @mutable seen[..], 0u64);
+    edges[65u64] = |ccs|::CfgEdge { src: 65u32, dst: 66u32 };
+    edges[66u64] = |ccs|::CfgEdge { src: 65u32, dst: 67u32 };
+    edges[67u64] = |ccs|::CfgEdge { src: 66u32, dst: 67u32 };
+    edges[68u64] = |ccs|::CfgEdge { src: 67u32, dst: 65u32 };
+    edges[69u64] = |ccs|::CfgEdge { src: 67u32, dst: 68u32 };
+    edges[70u64] = |ccs|::CfgEdge { src: 68u32, dst: 69u32 };
+    // High-word dominators (word 1 covers blocks 64..69 -> bits 0..5):
+    // 65 dominates {65,66,67,68,69} = bits 1..5 = 62
+    // 66 dominates {66} = bit 2 = 4 (does NOT dominate latch 67!)
+    // 67 dominates {67,68,69} = bits 3..5 = 56
+    // 68 dominates {68,69} = bits 4..5 = 48
+    // 69 dominates {69} = bit 5 = 32
+    dom_words[65u64 * 2u64 + 1u64] = 62u64;
+    dom_words[66u64 * 2u64 + 1u64] = 4u64;
+    dom_words[67u64 * 2u64 + 1u64] = 56u64;
+    dom_words[68u64 * 2u64 + 1u64] = 48u64;
+    dom_words[69u64 * 2u64 + 1u64] = 32u64;
+    has_call[65u64] = true;
+    has_call[66u64] = true;
+    has_call[67u64] = true;
+    has_call[68u64] = true;
+
+    let status: u32 = |ccs|::find_conditional_cold_call_blocks_with_scratch(
+        70u64,
+        2u64,
+        @edges[..],
+        @dom_words[..],
+        @has_call[..],
+        @mutable is_latch[..],
+        @mutable in_loop[..],
+        @mutable seen[..],
+        @mutable stack[..],
+        @mutable cold_out[..]
+    );
+    require_ok(status == |ccs|::INTERVAL_OK);
+    require_ok(!cold_out[65u64] && cold_out[66u64] && !cold_out[67u64] && !cold_out[68u64] && !cold_out[69u64]);
+
+    // Negative twin 1: wrong dominance stride (1 instead of 2) fails closed and zeroes cold_out.
+    let bad_stride: u32 = |ccs|::find_conditional_cold_call_blocks_with_scratch(
+        70u64,
+        1u64,
+        @edges[..],
+        @dom_words[..],
+        @has_call[..],
+        @mutable is_latch[..],
+        @mutable in_loop[..],
+        @mutable seen[..],
+        @mutable stack[..],
+        @mutable cold_out[..]
+    );
+    require_ok(bad_stride == |ccs|::INTERVAL_REJECTED && !cold_out[66u64]);
+
+    // Negative twin 2: undersized stack scratch (< 70) fails closed.
+    mutable short_stack: [u32; 69];
+    let bad_stack: u32 = |ccs|::find_conditional_cold_call_blocks_with_scratch(
+        70u64,
+        2u64,
+        @edges[..],
+        @dom_words[..],
+        @has_call[..],
+        @mutable is_latch[..],
+        @mutable in_loop[..],
+        @mutable seen[..],
+        @mutable short_stack[..],
+        @mutable cold_out[..]
+    );
+    require_ok(bad_stack == |ccs|::INTERVAL_REJECTED);
+
+    machine init_large_cfg(
+        edges: @mutable [|ccs|::CfgEdge],
+        dom_words: @mutable [u64],
+        has_call: @mutable [bool],
+        is_latch: @mutable [bool],
+        in_loop: @mutable [bool],
+        seen: @mutable [bool],
+        block_index: u64
+    )
+        requires edges.length == 71u64
+            && dom_words.length == 140u64
+            && has_call.length == 70u64
+            && is_latch.length == 70u64
+            && in_loop.length == 70u64
+            && seen.length == 70u64
+            && block_index <= 70u64
+        terminates by 70u64 - block_index
+    {
+        transition block_index < 70u64 {
+            true -> {
+                // Pre-dirty scratch buffers to verify O(block_count) reset clears them cleanly.
+                is_latch[block_index] = true;
+                in_loop[block_index] = true;
+                seen[block_index] = true;
+                has_call[block_index] = false;
+                let row: u64 = block_index * 2u64;
+                match block_index < 65u64 {
+                    true -> {
+                        edges[block_index] = |ccs|::CfgEdge { src: block_index as u32, dst: (block_index + 1u64) as u32 };
+                        match block_index < 64u64 {
+                            true -> {
+                                dom_words[row] = 1u64 << block_index;
+                                dom_words[row + 1u64] = 63u64;
+                            },
+                            false -> {
+                                dom_words[row] = 0u64;
+                                dom_words[row + 1u64] = 63u64;
+                            }
+                        }
+                    },
+                    false -> {
+                        dom_words[row] = 0u64;
+                        dom_words[row + 1u64] = 0u64;
+                    }
+                };
+                init_large_cfg(edges, dom_words, has_call, is_latch, in_loop, seen, block_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}

@@ -1289,3 +1289,12 @@ machine finish_layout_checks(
         }
     }
 }
+
+// Returns true when an admitted function frame layout is a frameless leaf
+// (0 committed stack bytes, 0 probe touches, and no saved link register slot),
+// covering both zero-byte frames and SysV AMD64 red-zone-resident leaves.
+public machine is_frameless_leaf_layout(
+    layout: FunctionFrameLayoutResult
+) -> bool {
+    layout.status == LAYOUT_OK && layout.committed_bytes == 0u64 && layout.probe_touches == 0u32 && layout.return_custody_kind != RET_SAVED_LINK
+}

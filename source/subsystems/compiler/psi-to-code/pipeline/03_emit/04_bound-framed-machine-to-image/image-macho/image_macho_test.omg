@@ -2049,3 +2049,71 @@ public machine test_emit_macho_and_imports_fail_closed(
     };
     assert_true(!|mplan|::plan_macho_container(plan_bad_rebase).ok);
 }
+
+public machine test_zero_page_sha256_fast_path_and_non_zero_fallback(
+    bufs: @mutable MachoTestBufs
+)
+    satisfies ImageMachoTests::run
+    crashes? Trap
+{
+    // 1. Precomputed 4 KiB and 16 KiB zero-page SHA-256 constants match live core SHA-256 byte-for-byte.
+    let live_4k: [u8; 32] = |cs|::sha256_bytes(@mutable bufs.sha_state, @bufs.code[0..4096]);
+    assert_true(bytes_eq(@live_4k[..], @|cs|::ZERO_4K_PAGE_SHA256[..]));
+
+    let live_16k: [u8; 32] = |cs|::sha256_bytes(@mutable bufs.sha_state, @bufs.arm64_code[0..16384]);
+    assert_true(bytes_eq(@live_16k[..], @|cs|::ZERO_16K_PAGE_SHA256[..]));
+
+    // 2. sha256_macho_page takes the fast path on all-zero 4 KiB and 16 KiB pages.
+    assert_true(|cs|::slice_is_all_zero(@bufs.code[0..4096]));
+    assert_true(|cs|::slice_is_all_zero(@bufs.arm64_code[0..16384]));
+    let fast_4k: [u8; 32] = |cs|::sha256_macho_page(@mutable bufs.sha_state, @bufs.code[0..4096]);
+    assert_true(bytes_eq(@fast_4k[..], @live_4k[..]));
+    let fast_16k: [u8; 32] = |cs|::sha256_macho_page(@mutable bufs.sha_state, @bufs.arm64_code[0..16384]);
+    assert_true(bytes_eq(@fast_16k[..], @live_16k[..]));
+
+    // 3. Negative twins: flipping the very last byte of a 4 KiB or 16 KiB page disables the fast path
+    //    and matches live SHA-256 (never falsely returning the zero-page digest).
+    bufs.code[4095u64] = 0x01u8;
+    assert_true(!|cs|::slice_is_all_zero(@bufs.code[0..4096]));
+    let mutated_4k_fast: [u8; 32] = |cs|::sha256_macho_page(@mutable bufs.sha_state, @bufs.code[0..4096]);
+    let mutated_4k_live: [u8; 32] = |cs|::sha256_bytes(@mutable bufs.sha_state, @bufs.code[0..4096]);
+    assert_true(bytes_eq(@mutated_4k_fast[..], @mutated_4k_live[..]));
+    assert_true(!bytes_eq(@mutated_4k_fast[..], @|cs|::ZERO_4K_PAGE_SHA256[..]));
+    bufs.code[4095u64] = 0u8;
+
+    bufs.arm64_code[16383u64] = 0x80u8;
+    assert_true(!|cs|::slice_is_all_zero(@bufs.arm64_code[0..16384]));
+    let mutated_16k_fast: [u8; 32] = |cs|::sha256_macho_page(@mutable bufs.sha_state, @bufs.arm64_code[0..16384]);
+    let mutated_16k_live: [u8; 32] = |cs|::sha256_bytes(@mutable bufs.sha_state, @bufs.arm64_code[0..16384]);
+    assert_true(bytes_eq(@mutated_16k_fast[..], @mutated_16k_live[..]));
+    assert_true(!bytes_eq(@mutated_16k_fast[..], @|cs|::ZERO_16K_PAGE_SHA256[..]));
+    bufs.arm64_code[16383u64] = 0u8;
+
+    // 4. Multi-page ARM64 (16 KiB) code signature with page 0 non-zero and page 1 all-zero
+    //    emits exact per-page digests matching live SHA-256.
+    bufs.arm64_out[0u64] = 0xc0u8;
+    bufs.arm64_out[1u64] = 0x03u8;
+    bufs.arm64_out[2u64] = 0x5fu8;
+    bufs.arm64_out[3u64] = 0xd6u8;
+    let ident: @[u8] = "omega-zero-page";
+    let layout: |cs|::CodeSignatureLayout = |cs|::code_signature_layout(32768u64, ident.length, |misa|::MACHO_ISA_AARCH64);
+    let sig_len: u64 = |cs|::write_ad_hoc_code_signature(
+        @mutable bufs.sha_state,
+        @bufs.arm64_out[0..32768],
+        32768u64,
+        ident,
+        |misa|::MACHO_ISA_AARCH64,
+        true,
+        @mutable bufs.sig_blob[..]
+    );
+    assert_true(sig_len == layout.blob_length && sig_len > 0u64 && layout.hash_offset <= 400u64);
+    let page0_off: u64 = |cs|::SUPER_BLOB_HEADER_SIZE + layout.hash_offset;
+    let page1_off: u64 = page0_off + 32u64;
+    let expected_page0: [u8; 32] = |cs|::sha256_bytes(@mutable bufs.sha_state, @bufs.arm64_out[0..16384]);
+    assert_true(bytes_eq(@bufs.sig_blob[page0_off..page0_off + 32u64], @expected_page0[..]));
+    assert_true(bytes_eq(@bufs.sig_blob[page1_off..page1_off + 32u64], @|cs|::ZERO_16K_PAGE_SHA256[..]));
+    bufs.arm64_out[0u64] = 0u8;
+    bufs.arm64_out[1u64] = 0u8;
+    bufs.arm64_out[2u64] = 0u8;
+    bufs.arm64_out[3u64] = 0u8;
+}

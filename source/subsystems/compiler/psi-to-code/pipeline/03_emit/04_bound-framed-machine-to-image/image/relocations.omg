@@ -30,6 +30,7 @@ public const SEC_DATA: u8 = 2u8;
 public const SEC_BSS: u8 = 3u8;
 
 public const MAX_ENVELOPE_RELOCS: u64 = 64u64;
+public const RELOC_WINDOW_BYTES: u64 = 65536u64;
 
 public data RelocationFieldGeometry [copy] {
     byte_width: u64;
@@ -756,4 +757,269 @@ public machine validate_final_text_relocation_envelope(
 ) -> u8 {
     mutable spans: [SpanEntry; 64];
     validate_final_text_relocation_envelope_with_scratch(encoded, final_bytes, relocations, @mutable spans[..])
+}
+
+// =========================================================================
+// 64 KiB sliding-window relocation patcher (Mark 3 streaming relocation win).
+//
+// Patches an arbitrarily large backing section through a bounded caller-owned
+// window scratch slice (default 64 KiB `RELOC_WINDOW_BYTES`, minimum 8 bytes).
+// When a relocation site lies outside or straddles the end of the active
+// window, the current dirty window is flushed back to `backing` and a new
+// window is loaded starting at `site.offset` so cross-boundary sites never
+// split across two windows.
+// =========================================================================
+
+public data RelocationPatchSite [copy] {
+    kind: u8;
+    offset: u64;
+    target_addr: u64;
+}
+
+public data SlidingWindowState [copy] {
+    base: u64;
+    length: u64;
+    dirty: bool;
+    window_loads: u64;
+    window_flushes: u64;
+}
+
+public data SlidingWindowResult [copy] {
+    status: u8;
+    patched_count: u64;
+    window_loads: u64;
+    window_flushes: u64;
+}
+
+machine copy_exact_bytes(
+    source: @[u8],
+    destination: @mutable [u8]
+)
+    requires source.length == destination.length
+{
+    copy_step(source, destination, 0u64)
+
+    machine copy_step(
+        src: @[u8],
+        dst: @mutable [u8],
+        index: u64
+    )
+        requires src.length == dst.length && index <= src.length
+        terminates by src.length - index
+    {
+        transition index < src.length {
+            true -> {
+                dst[index] = src[index];
+                copy_step(src, dst, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+machine sat_inc_u64(
+    value: u64
+) -> u64 {
+    match value < 18446744073709551615u64 {
+        true -> value + 1u64,
+        false -> value
+    }
+}
+
+machine flush_relocation_window(
+    backing: @mutable [u8],
+    window: @[u8],
+    state: @mutable SlidingWindowState
+) -> u8 {
+    match !state.dirty || state.length == 0u64 {
+        true -> REL_OK,
+        false ->
+            match state.length <= window.length && state.length <= backing.length && state.base <= backing.length - state.length {
+                false -> REL_ERR_OOB,
+                true -> {
+                    copy_exact_bytes(@window[0u64..state.length], @mutable backing[state.base..state.base + state.length]);
+                    state.dirty = false;
+                    state.window_flushes = sat_inc_u64(state.window_flushes);
+                    REL_OK
+                }
+            }
+    }
+}
+
+machine cover_relocation_window(
+    backing: @mutable [u8],
+    window: @mutable [u8],
+    state: @mutable SlidingWindowState,
+    site_offset: u64,
+    site_width: u64
+) -> u8 {
+    match site_width == 0u64 || site_width > window.length || site_width > backing.length || site_offset > backing.length - site_width {
+        true -> REL_ERR_OOB,
+        false -> {
+            let already_covered: bool = state.length > 0u64 && site_offset >= state.base && site_offset - state.base <= state.length && site_width <= state.length - (site_offset - state.base);
+            match already_covered {
+                true -> REL_OK,
+                false -> {
+                    let flush_status: u8 = flush_relocation_window(backing, @window[..], state);
+                    match flush_status != REL_OK {
+                        true -> flush_status,
+                        false -> {
+                            let remaining: u64 = backing.length - site_offset;
+                            match remaining < window.length {
+                                true -> {
+                                    copy_exact_bytes(@backing[site_offset..backing.length], @mutable window[0u64..remaining]);
+                                    state.base = site_offset;
+                                    state.length = remaining;
+                                    state.dirty = false;
+                                    state.window_loads = sat_inc_u64(state.window_loads);
+                                    REL_OK
+                                },
+                                false -> {
+                                    let load_len: u64 = window.length;
+                                    copy_exact_bytes(@backing[site_offset..site_offset + load_len], @mutable window[0u64..load_len]);
+                                    state.base = site_offset;
+                                    state.length = load_len;
+                                    state.dirty = false;
+                                    state.window_loads = sat_inc_u64(state.window_loads);
+                                    REL_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_relocation_in_window(
+    window: @mutable [u8],
+    window_length: u64,
+    window_vaddr: u64,
+    local_offset: u64,
+    site: RelocationPatchSite
+) -> u8
+    requires window_length <= window.length
+{
+    match site.kind {
+        0u8 -> patch_absolute64(@mutable window[0u64..window_length], local_offset, site.target_addr),
+        1u8 -> patch_x86_64_relative32(@mutable window[0u64..window_length], local_offset, window_vaddr, site.target_addr),
+        2u8 ->
+            match window_vaddr <= 18446744073709551615u64 - local_offset {
+                true -> patch_aarch64_adrp(@mutable window[0u64..window_length], local_offset, window_vaddr + local_offset, site.target_addr),
+                false -> REL_ERR_RANGE
+            },
+        3u8 -> patch_aarch64_add_page_offset(@mutable window[0u64..window_length], local_offset, site.target_addr),
+        4u8 ->
+            match window_vaddr <= 18446744073709551615u64 - local_offset {
+                true -> patch_aarch64_branch26(@mutable window[0u64..window_length], local_offset, window_vaddr + local_offset, site.target_addr),
+                false -> REL_ERR_RANGE
+            },
+        _ -> REL_ERR_ARCH_MISMATCH
+    }
+}
+
+public machine patch_relocations_sliding_window(
+    backing: @mutable [u8],
+    window: @mutable [u8],
+    section_addr: u64,
+    arch: u8,
+    sites: @[RelocationPatchSite]
+) -> SlidingWindowResult {
+    match window.length < 8u64 {
+        true -> SlidingWindowResult {
+                status: REL_ERR_RANGE,
+                patched_count: 0u64,
+                window_loads: 0u64,
+                window_flushes: 0u64
+            },
+        false -> {
+            mutable state: SlidingWindowState = SlidingWindowState {
+                base: 0u64,
+                length: 0u64,
+                dirty: false,
+                window_loads: 0u64,
+                window_flushes: 0u64
+            };
+            walk_sites(backing, window, section_addr, arch, sites, 0u64, @mutable state)
+        }
+    }
+
+    machine walk_sites(
+        backing: @mutable [u8],
+        window: @mutable [u8],
+        section_addr: u64,
+        arch: u8,
+        sites: @[RelocationPatchSite],
+        site_index: u64,
+        state: @mutable SlidingWindowState
+    ) -> SlidingWindowResult
+        requires site_index <= sites.length
+        terminates by sites.length - site_index
+    {
+        transition site_index < sites.length {
+            false -> {
+                let final_flush: u8 = flush_relocation_window(backing, @window[..], state);
+                SlidingWindowResult {
+                    status: final_flush,
+                    patched_count: site_index,
+                    window_loads: state.window_loads,
+                    window_flushes: state.window_flushes
+                }
+            },
+            true -> {
+                let site: RelocationPatchSite = sites[site_index];
+                match !relocation_kind_arch_ok(site.kind, arch) {
+                    true ->
+                        SlidingWindowResult {
+                            status: REL_ERR_ARCH_MISMATCH,
+                            patched_count: site_index,
+                            window_loads: state.window_loads,
+                            window_flushes: state.window_flushes
+                        },
+                    false -> {
+                        let geom: RelocationFieldGeometry = relocation_field_geometry(site.kind);
+                        let cover_status: u8 = cover_relocation_window(backing, window, state, site.offset, geom.byte_width);
+                        match cover_status != REL_OK {
+                            true ->
+                                SlidingWindowResult {
+                                    status: cover_status,
+                                    patched_count: site_index,
+                                    window_loads: state.window_loads,
+                                    window_flushes: state.window_flushes
+                                },
+                            false ->
+                                match site.offset >= state.base && state.length <= window.length && section_addr <= 18446744073709551615u64 - state.base {
+                                    false ->
+                                        SlidingWindowResult {
+                                            status: REL_ERR_RANGE,
+                                            patched_count: site_index,
+                                            window_loads: state.window_loads,
+                                            window_flushes: state.window_flushes
+                                        },
+                                    true -> {
+                                        let local_offset: u64 = site.offset - state.base;
+                                        let window_vaddr: u64 = section_addr + state.base;
+                                        let patch_status: u8 = apply_relocation_in_window(window, state.length, window_vaddr, local_offset, site);
+                                        match patch_status != REL_OK {
+                                            true ->
+                                                SlidingWindowResult {
+                                                    status: patch_status,
+                                                    patched_count: site_index,
+                                                    window_loads: state.window_loads,
+                                                    window_flushes: state.window_flushes
+                                                },
+                                            false -> {
+                                                state.dirty = true;
+                                                walk_sites(backing, window, section_addr, arch, sites, site_index + 1u64, state)
+                                            }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

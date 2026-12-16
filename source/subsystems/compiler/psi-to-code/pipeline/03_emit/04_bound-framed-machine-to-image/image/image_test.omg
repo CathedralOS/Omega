@@ -1,6 +1,7 @@
 use {wire}/hashes/digest_encoder.omg as de;
 use {backend_target}/target_profile.omg as tp;
 use relocations.omg as rel;
+use dirty_buffer.omg as db;
 use region_extent.omg as re;
 use imports_and_thunks.omg as it;
 use symbol_digest_and_builder.omg as sdb;
@@ -942,6 +943,196 @@ public machine test_relocation_envelope_above_64_dirty_scratch_and_fail_closed(
                 init_text_case(enc, fin, relocs, spans, i + 1u64)
             },
             _ -> {}
+        }
+    }
+}
+
+public machine test_dirty_range_high_water_mark_reset_and_sliding_window_relocs(
+    bufs: @mutable ImageTestBufs
+)
+    satisfies ImageTests::run
+    crashes? Trap
+{
+    // 1. High-water-mark dirty_end reset clears strictly [0..dirty_end] in O(dirty_end),
+    //    leaving sentinel bytes beyond dirty_end untouched.
+    mutable scratch: [u8; 256];
+    scratch[200u64] = 0xaau8;
+    mutable state: |db|::DirtyRangeState = |db|::dirty_range_init();
+    let payload: [u8; 19] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8,
+        17u8,
+        18u8,
+        19u8
+    ];
+    require_ok(|db|::dirty_range_write_bytes(@mutable state, @mutable scratch[..], 4u64, @payload[..]));
+    require_ok(state.dirty_end == 23u64 && state.len == 23u64 && scratch[4u64] == 1u8 && scratch[22u64] == 19u8);
+    // Negative twin: OOB write fails closed without mutating dirty_end.
+    require_ok(!|db|::dirty_range_write_bytes(@mutable state, @mutable scratch[..], 250u64, @payload[..]));
+    require_ok(state.dirty_end == 23u64);
+    let cleared: u64 = |db|::dirty_range_reset(@mutable state, @mutable scratch[..]);
+    require_ok(cleared == 23u64 && state.dirty_end == 0u64 && state.len == 0u64);
+    require_ok(scratch[4u64] == 0u8 && scratch[22u64] == 0u8 && scratch[200u64] == 0xaau8);
+
+    // 2. Sliding-window relocation patching across window boundaries (including a straddling
+    //    relocation at offset 30 when window.length == 32) matches direct patching byte-for-byte.
+    mutable win_backing: [u8; 128];
+    mutable ref_backing: [u8; 128];
+    mutable window: [u8; 32];
+    win_backing[2u64] = 0xe8u8;
+    ref_backing[2u64] = 0xe8u8;
+    win_backing[29u64] = 0xe8u8;
+    ref_backing[29u64] = 0xe8u8;
+    win_backing[96u64] = 0xe9u8;
+    ref_backing[96u64] = 0xe9u8;
+    let section_addr: u64 = 0x401000u64;
+    let sites_x64: [|rel|::RelocationPatchSite; 4] = [
+        |rel|::RelocationPatchSite {
+            kind: |rel|::REL_KIND_X86_64_RELATIVE32,
+            offset: 3u64,
+            target_addr: 0x401080u64
+        },
+        |rel|::RelocationPatchSite {
+            kind: |rel|::REL_KIND_ABSOLUTE64,
+            offset: 16u64,
+            target_addr: 0x0123456789abcdefu64
+        },
+        // Straddles the first 32-byte window boundary [3..35): must flush + slide!
+        |rel|::RelocationPatchSite {
+            kind: |rel|::REL_KIND_X86_64_RELATIVE32,
+            offset: 34u64,
+            target_addr: 0x401000u64
+        },
+        // Far window slide across the 64-byte mark.
+        |rel|::RelocationPatchSite {
+            kind: |rel|::REL_KIND_X86_64_RELATIVE32,
+            offset: 97u64,
+            target_addr: 0x401010u64
+        }
+    ];
+    let res_x64: |rel|::SlidingWindowResult = |rel|::patch_relocations_sliding_window(
+        @mutable win_backing[..],
+        @mutable window[..],
+        section_addr,
+        |tp|::ARCH_X86_64,
+        @sites_x64[..]
+    );
+    require_ok(res_x64.status == |rel|::REL_OK && res_x64.patched_count == 4u64 && res_x64.window_loads == 3u64 && res_x64.window_flushes == 3u64);
+    require_ok(|rel|::patch_x86_64_relative32(@mutable ref_backing[..], 3u64, section_addr, 0x401080u64) == |rel|::REL_OK);
+    require_ok(|rel|::patch_absolute64(@mutable ref_backing[..], 16u64, 0x0123456789abcdefu64) == |rel|::REL_OK);
+    require_ok(|rel|::patch_x86_64_relative32(@mutable ref_backing[..], 34u64, section_addr, 0x401000u64) == |rel|::REL_OK);
+    require_ok(|rel|::patch_x86_64_relative32(@mutable ref_backing[..], 97u64, section_addr, 0x401010u64) == |rel|::REL_OK);
+    require_ok(buf_eq_128(@win_backing[..], @ref_backing[..], 0u64));
+
+    // 3. AArch64 ADRP + ADD page offset + BL26 through sliding window matches direct patching.
+    mutable a64_win: [u8; 64];
+    mutable a64_ref: [u8; 64];
+    let sites_a64: [|rel|::RelocationPatchSite; 3] = [
+        |rel|::RelocationPatchSite {
+            kind: |rel|::REL_KIND_AARCH64_PAGE21,
+            offset: 0u64,
+            target_addr: 0x404123u64
+        },
+        |rel|::RelocationPatchSite {
+            kind: |rel|::REL_KIND_AARCH64_PAGE_OFFSET12,
+            offset: 4u64,
+            target_addr: 0x404123u64
+        },
+        |rel|::RelocationPatchSite {
+            kind: |rel|::REL_KIND_AARCH64_BRANCH26,
+            offset: 40u64,
+            target_addr: 0x401000u64
+        }
+    ];
+    let res_a64: |rel|::SlidingWindowResult = |rel|::patch_relocations_sliding_window(
+        @mutable a64_win[..],
+        @mutable window[..],
+        section_addr,
+        |tp|::ARCH_AARCH64,
+        @sites_a64[..]
+    );
+    require_ok(res_a64.status == |rel|::REL_OK && res_a64.patched_count == 3u64 && res_a64.window_loads == 2u64);
+    require_ok(|rel|::patch_aarch64_adrp(@mutable a64_ref[..], 0u64, section_addr, 0x404123u64) == |rel|::REL_OK);
+    require_ok(|rel|::patch_aarch64_add_page_offset(@mutable a64_ref[..], 4u64, 0x404123u64) == |rel|::REL_OK);
+    require_ok(|rel|::patch_aarch64_branch26(@mutable a64_ref[..], 40u64, section_addr + 40u64, 0x401000u64) == |rel|::REL_OK);
+    require_ok(buf_eq_64(@a64_win[..], @a64_ref[..], 0u64));
+
+    // 4. Negative twins: arch mismatch, undersized window (< 8B), and OOB site all fail closed.
+    let bad_arch: |rel|::SlidingWindowResult = |rel|::patch_relocations_sliding_window(
+        @mutable a64_win[..],
+        @mutable window[..],
+        section_addr,
+        |tp|::ARCH_X86_64,
+        @sites_a64[0..1]
+    );
+    require_ok(bad_arch.status == |rel|::REL_ERR_ARCH_MISMATCH);
+    mutable tiny_win: [u8; 4];
+    let bad_win: |rel|::SlidingWindowResult = |rel|::patch_relocations_sliding_window(
+        @mutable win_backing[..],
+        @mutable tiny_win[..],
+        section_addr,
+        |tp|::ARCH_X86_64,
+        @sites_x64[0..1]
+    );
+    require_ok(bad_win.status == |rel|::REL_ERR_RANGE);
+    let oob_site: [|rel|::RelocationPatchSite; 1] = [|rel|::RelocationPatchSite { kind: |rel|::REL_KIND_X86_64_RELATIVE32, offset: 126u64, target_addr: section_addr }];
+    let bad_oob: |rel|::SlidingWindowResult = |rel|::patch_relocations_sliding_window(
+        @mutable win_backing[..],
+        @mutable window[..],
+        section_addr,
+        |tp|::ARCH_X86_64,
+        @oob_site[..]
+    );
+    require_ok(bad_oob.status == |rel|::REL_ERR_OOB);
+    bufs.seen_slots[0u64] = 0u8;
+
+    machine buf_eq_128(
+        a: @[u8],
+        b: @[u8],
+        index: u64
+    ) -> bool
+        requires a.length == 128u64 && b.length == 128u64 && index <= 128u64
+        terminates by 128u64 - index
+    {
+        transition index < 128u64 {
+            false -> true,
+            true ->
+                match a[index] == b[index] {
+                    true -> buf_eq_128(a, b, index + 1u64),
+                    false -> false
+                }
+        }
+    }
+
+    machine buf_eq_64(
+        a: @[u8],
+        b: @[u8],
+        index: u64
+    ) -> bool
+        requires a.length == 64u64 && b.length == 64u64 && index <= 64u64
+        terminates by 64u64 - index
+    {
+        transition index < 64u64 {
+            false -> true,
+            true ->
+                match a[index] == b[index] {
+                    true -> buf_eq_64(a, b, index + 1u64),
+                    false -> false
+                }
         }
     }
 }

@@ -1057,4 +1057,10 @@ public machine test_local_alignment_padding_reuse()
     assert_eq_u64(placed[3u64].frame_offset_bytes, 32u64);
     assert_eq_u64(placed[4u64].frame_offset_bytes, 8u64);
     assert_eq_u64(res.frame_size_bytes, 40u64);
+    match |fl|::is_frameless_leaf_layout(res) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
 }

@@ -47,6 +47,34 @@ machine bit_dominates(
     }
 }
 
+// Multi-word dominance lookup supporting arbitrary block counts (`dom_stride_words == (block_count + 63) / 64`),
+// with a fast path when `dom_stride_words == 1` (`<= 64` blocks).
+machine bit_dominates_words(
+    dominates_words: @[u64],
+    dom_stride_words: u64,
+    dominator: u64,
+    dominated: u64
+) -> bool
+    requires dom_stride_words >= 1u64
+{
+    let word_in_row: u64 = dominated >> 6u64;
+    let bit_in_word: u64 = dominated & 63u64;
+    match word_in_row < dom_stride_words && dominator <= 268435456u64 && dom_stride_words <= 4194304u64 {
+        false -> false,
+        true -> {
+            let row_base: u64 = match dom_stride_words == 1u64 {
+                true -> dominator,
+                false -> dominator * dom_stride_words
+            };
+            let word_index: u64 = row_base + word_in_row;
+            match word_index < dominates_words.length {
+                true -> (dominates_words[word_index] & (1u64 << bit_in_word)) != 0u64,
+                false -> false
+            }
+        }
+    }
+}
+
 machine mark_latches_loop(
     block_count: u64,
     edges: @[CfgEdge],
@@ -377,6 +405,219 @@ public machine find_conditional_cold_call_blocks(
             mark_latches_loop(block_count, edges, dominates_mask, 0u64, @mutable is_latch[..]);
             mark_loops_from_back_edges(block_count, edges, dominates_mask, 0u64, @mutable seen[..], @mutable in_loop[..], @mutable stack[..]);
             classify_cold_blocks_loop(block_count, dominates_mask, @in_loop[..], @is_latch[..], has_clobber_call, cold_out, 0u64);
+        }
+    }
+}
+
+// =========================================================================
+// Growable-scratch cold-call block finder (zero hard caps on block_count).
+// Uses multi-word dominance bitsets (`dom_stride_words == (block_count + 63) / 64`,
+// fast-path 1 word for `<= 64` blocks) and O(block_count) dirty-range resets on
+// caller-supplied reusable scratch slices.
+// =========================================================================
+
+machine dominance_words_reflexive(
+    block_count: u64,
+    dom_stride_words: u64,
+    dominates_words: @[u64],
+    block_index: u64
+) -> bool
+    requires dom_stride_words >= 1u64 && block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        true ->
+            match bit_dominates_words(dominates_words, dom_stride_words, block_index, block_index) {
+                false -> false,
+                true -> dominance_words_reflexive(block_count, dom_stride_words, dominates_words, block_index + 1u64)
+            },
+        false -> true
+    }
+}
+
+machine mark_latches_words_loop(
+    block_count: u64,
+    dom_stride_words: u64,
+    edges: @[CfgEdge],
+    dominates_words: @[u64],
+    edge_index: u64,
+    is_latch: @mutable [bool]
+)
+    requires dom_stride_words >= 1u64 && edge_index <= edges.length && block_count <= is_latch.length
+    terminates by edges.length - edge_index
+{
+    transition edge_index < edges.length {
+        true -> {
+            let edge: CfgEdge = edges[edge_index];
+            let latch: u64 = edge.src as u64;
+            let header: u64 = edge.dst as u64;
+            match latch < block_count && header < block_count {
+                true ->
+                    match bit_dominates_words(dominates_words, dom_stride_words, header, latch) {
+                        true -> {
+                            is_latch[latch] = true;
+                        },
+                        false -> {}
+                    },
+                false -> {}
+            };
+            mark_latches_words_loop(block_count, dom_stride_words, edges, dominates_words, edge_index + 1u64, is_latch)
+        },
+        false -> {}
+    }
+}
+
+machine mark_loops_words_loop(
+    block_count: u64,
+    dom_stride_words: u64,
+    edges: @[CfgEdge],
+    dominates_words: @[u64],
+    edge_index: u64,
+    seen: @mutable [bool],
+    in_loop: @mutable [bool],
+    stack: @mutable [u32]
+)
+    requires dom_stride_words >= 1u64
+        && edge_index <= edges.length
+        && block_count <= seen.length
+        && block_count <= in_loop.length
+        && block_count <= stack.length
+    terminates by edges.length - edge_index
+{
+    transition edge_index < edges.length {
+        true -> {
+            let edge: CfgEdge = edges[edge_index];
+            let latch: u64 = edge.src as u64;
+            let header: u64 = edge.dst as u64;
+            match latch < block_count && header < block_count && block_count > 0u64 {
+                true ->
+                    match bit_dominates_words(dominates_words, dom_stride_words, header, latch) {
+                        true -> {
+                            clear_bools(seen, block_count, 0u64);
+                            seen[header] = true;
+                            in_loop[header] = true;
+                            match !seen[latch] {
+                                true -> {
+                                    seen[latch] = true;
+                                    in_loop[latch] = true;
+                                    stack[0u64] = edge.src;
+                                    walk_loop_preds(block_count, edges, seen, in_loop, stack, 1u64, block_count);
+                                },
+                                false -> {}
+                            }
+                        },
+                        false -> {}
+                    },
+                false -> {}
+            };
+            mark_loops_words_loop(block_count, dom_stride_words, edges, dominates_words, edge_index + 1u64, seen, in_loop, stack)
+        },
+        false -> {}
+    }
+}
+
+machine dominates_any_latch_words_loop(
+    block_count: u64,
+    dom_stride_words: u64,
+    block_index: u64,
+    dominates_words: @[u64],
+    is_latch: @[bool],
+    scan_index: u64
+) -> bool
+    requires dom_stride_words >= 1u64 && block_count <= is_latch.length && scan_index <= block_count
+    terminates by block_count - scan_index
+{
+    transition scan_index < block_count {
+        true ->
+            match is_latch[scan_index] && bit_dominates_words(dominates_words, dom_stride_words, block_index, scan_index) {
+                true -> true,
+                false -> dominates_any_latch_words_loop(block_count, dom_stride_words, block_index, dominates_words, is_latch, scan_index + 1u64)
+            },
+        false -> false
+    }
+}
+
+machine classify_cold_blocks_words_loop(
+    block_count: u64,
+    dom_stride_words: u64,
+    dominates_words: @[u64],
+    in_loop: @[bool],
+    is_latch: @[bool],
+    has_clobber_call: @[bool],
+    cold_out: @mutable [bool],
+    block_index: u64
+)
+    requires dom_stride_words >= 1u64
+        && block_index <= block_count
+        && block_count <= in_loop.length
+        && block_count <= is_latch.length
+        && block_count <= has_clobber_call.length
+        && block_count <= cold_out.length
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        true -> {
+            let is_cold: bool = in_loop[block_index] && has_clobber_call[block_index] && !dominates_any_latch_words_loop(
+                block_count,
+                dom_stride_words,
+                block_index,
+                dominates_words,
+                is_latch,
+                0u64
+            );
+            cold_out[block_index] = is_cold;
+            classify_cold_blocks_words_loop(block_count, dom_stride_words, dominates_words, in_loop, is_latch, has_clobber_call, cold_out, block_index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+// Finds conditional cold-call blocks over an arbitrary `block_count` using
+// caller-owned reusable scratch slices (`is_latch`, `in_loop`, `seen`, `stack`)
+// and multi-word dominance rows (`dom_stride_words == (block_count + 63) / 64`).
+// Fails closed with `INTERVAL_REJECTED` (and clears `cold_out[0..block_count]`)
+// on undersized scratch, out-of-bounds edges, or non-reflexive dominance.
+public machine find_conditional_cold_call_blocks_with_scratch(
+    block_count: u64,
+    dom_stride_words: u64,
+    edges: @[CfgEdge],
+    dominates_words: @[u64],
+    has_clobber_call: @[bool],
+    is_latch: @mutable [bool],
+    in_loop: @mutable [bool],
+    seen: @mutable [bool],
+    stack: @mutable [u32],
+    cold_out: @mutable [bool]
+) -> u32
+    requires block_count <= has_clobber_call.length && block_count <= cold_out.length
+{
+    match block_count == 0u64 {
+        true -> INTERVAL_OK,
+        false -> {
+            let expected_stride: u64 = ((block_count - 1u64) >> 6u64) + 1u64;
+            match dom_stride_words >= 1u64 && dom_stride_words == expected_stride && block_count <= 268435456u64 && dom_stride_words <= 4194304u64
+                    && dominates_words.length >= block_count * dom_stride_words && block_count <= is_latch.length && block_count <= in_loop.length
+                    && block_count <= seen.length && block_count <= stack.length {
+                false -> {
+                    clear_bools(cold_out, block_count, 0u64);
+                    INTERVAL_REJECTED
+                },
+                true ->
+                    match !edges_in_bounds(block_count, edges, 0u64) || !dominance_words_reflexive(block_count, dom_stride_words, dominates_words, 0u64) {
+                        true -> {
+                            clear_bools(cold_out, block_count, 0u64);
+                            INTERVAL_REJECTED
+                        },
+                        false -> {
+                            clear_bools(is_latch, block_count, 0u64);
+                            clear_bools(in_loop, block_count, 0u64);
+                            mark_latches_words_loop(block_count, dom_stride_words, edges, dominates_words, 0u64, is_latch);
+                            mark_loops_words_loop(block_count, dom_stride_words, edges, dominates_words, 0u64, seen, in_loop, stack);
+                            classify_cold_blocks_words_loop(block_count, dom_stride_words, dominates_words, in_loop, is_latch, has_clobber_call, cold_out, 0u64);
+                            INTERVAL_OK
+                        }
+                    }
+            }
         }
     }
 }
