@@ -8,6 +8,7 @@
 // with zero heap allocations and zero `crashes?`.
 
 use {psi_declaration_encoding}/error.omg as codec;
+use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
@@ -1168,40 +1169,28 @@ machine emit_trapping_integer_row(
     machine_id: u64,
     block_id: u64,
     op_id: u64,
-    prim: u8,
+    trap: |machine_body|::TrappingIntegerRead,
     has_res_scalar: bool,
     res_ty: |places|::ScalarTypeWire,
-    op0_id: u64,
-    op1_id: u64,
     ws: @mutable ObservationProfileWorkspace
 ) -> u8 {
     transition has_res_scalar && is_fixed_integer_wire(res_ty) && (ws.g_trap_count as u64) < MAX_U32_AS_U64 {
         false -> PROFILE_ERR_INVALID_SCHEMA,
         true -> {
-            let l0: ScalarLookup = lookup_value_type(ws, op0_id, 0u64);
-            let op_ty_res: ScalarLookup = match l0.found {
-                false -> ScalarLookup { found: false, ty: res_ty },
-                true ->
-                    match prim {
-                        8u8 -> l0,
-                        6u8 ->
-                            match scalar_type_eq(l0.ty, res_ty) {
-                                true -> lookup_value_type(ws, op1_id, 0u64),
-                                false -> ScalarLookup { found: false, ty: res_ty }
-                            },
-                        7u8 ->
-                            match scalar_type_eq(l0.ty, res_ty) {
-                                true -> lookup_value_type(ws, op1_id, 0u64),
-                                false -> ScalarLookup { found: false, ty: res_ty }
-                            },
-                        _ -> {
-                            let l1: ScalarLookup = lookup_value_type(ws, op1_id, 0u64);
-                            match l1.found && scalar_type_eq(l0.ty, res_ty) && scalar_type_eq(l1.ty, res_ty) {
-                                true -> ScalarLookup { found: true, ty: res_ty },
-                                false -> ScalarLookup { found: false, ty: res_ty }
-                            }
-                        }
+            // Rust failure_carriers uses the right operand, shift count or
+            // conversion source. For a binary primitive only the count may differ.
+            let left: ScalarLookup = lookup_value_type(ws, trap.inputs.first, 0u64);
+            let shape: u8 = trap.exact.operands;
+            let op_ty_res: ScalarLookup = match {
+                !left.found || shape == |scalar|::OPERANDS_EXACT_CAST -> left,
+                !scalar_type_eq(left.ty, res_ty) -> ScalarLookup { found: false, ty: res_ty },
+                _ -> {
+                    let right: ScalarLookup = lookup_value_type(ws, trap.inputs.second, 0u64);
+                    match shape == |scalar|::OPERANDS_SHIFT || scalar_type_eq(right.ty, res_ty) {
+                        true -> right,
+                        false -> ScalarLookup { found: false, ty: res_ty }
                     }
+                }
             };
             transition op_ty_res.found && is_fixed_integer_wire(op_ty_res.ty) {
                 false -> PROFILE_ERR_INVALID_SCHEMA,
@@ -1225,7 +1214,7 @@ machine emit_trapping_integer_row(
                         false -> s3
                     };
                     let s5: u8 = match s4 == |codec|::CODEC_OK {
-                        true -> |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], prim),
+                        true -> |wire|::write_u8(@mutable wr, @mutable ws.g_trap_buf[..], trap.primitive),
                         false -> s4
                     };
                     let s6: u8 = match s5 == |codec|::CODEC_OK {
@@ -1629,52 +1618,11 @@ machine emit_ops_loop(
                                                     }
                                                 },
                                                 91u8 -> {
-                                                    let prim: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-                                                    match prim.status != |codec|::CODEC_OK || prim.value < 1u8 || prim.value > 8u8 {
-                                                        true -> PROFILE_ERR_MALFORMED_MODULE,
-                                                        false ->
-                                                            match prim.value == 8u8 {
-                                                                true -> {
-                                                                    let a0: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-                                                                    match a0.status != |codec|::CODEC_OK {
-                                                                        true -> PROFILE_ERR_MALFORMED_MODULE,
-                                                                        false ->
-                                                                            emit_trapping_integer_row(
-                                                                                machine_id,
-                                                                                block_id,
-                                                                                op_id.value,
-                                                                                prim.value,
-                                                                                has_res_scalar,
-                                                                                res_decl.ty,
-                                                                                a0.value,
-                                                                                0u64,
-                                                                                ws
-                                                                            )
-                                                                    }
-                                                                },
-                                                                false -> {
-                                                                    let a0: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-                                                                    let a1: |wire|::ReadU64Result = match a0.status == |codec|::CODEC_OK {
-                                                                        true -> |wire|::read_id(reader, semantic),
-                                                                        false -> |wire|::ReadU64Result { status: a0.status, value: 0u64 }
-                                                                    };
-                                                                    match a1.status != |codec|::CODEC_OK {
-                                                                        true -> PROFILE_ERR_MALFORMED_MODULE,
-                                                                        false ->
-                                                                            emit_trapping_integer_row(
-                                                                                machine_id,
-                                                                                block_id,
-                                                                                op_id.value,
-                                                                                prim.value,
-                                                                                has_res_scalar,
-                                                                                res_decl.ty,
-                                                                                a0.value,
-                                                                                a1.value,
-                                                                                ws
-                                                                            )
-                                                                    }
-                                                                }
-                                                            }
+                                                    let trap: |machine_body|::TrappingIntegerRead = |machine_body|::decode_trapping_integer(reader, semantic);
+                                                    match trap.inputs.status == |codec|::CODEC_OK {
+                                                        false -> PROFILE_ERR_MALFORMED_MODULE,
+                                                        true ->
+                                                            emit_trapping_integer_row(machine_id, block_id, op_id.value, trap, has_res_scalar, res_decl.ty, ws)
                                                     }
                                                 },
                                                 99u8 -> {

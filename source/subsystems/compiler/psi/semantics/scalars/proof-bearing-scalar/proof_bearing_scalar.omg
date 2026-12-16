@@ -1,5 +1,5 @@
 // The proof-bearing scalar rows use the operation tags of Terminal Psi.
-// The trapping operation ordinal is separate from the operation tag.
+// Trapping primitives 1..8 select the Exact row that defines normal return.
 use canonical_goal.omg as cg;
 use {compiler_foundation}/numerics/integer_policy.omg as policy;
 use {compiler_foundation}/numerics/arithmetic.omg;
@@ -22,14 +22,14 @@ public const OPERANDS_EXACT_CAST: u8 = 0u8;
 public const OPERANDS_SHIFT: u8 = 1u8;
 public const OPERANDS_BINARY_INT: u8 = 2u8;
 
-public const TRAP_ADD: u8 = 0u8;
-public const TRAP_SUB: u8 = 1u8;
-public const TRAP_MUL: u8 = 2u8;
-public const TRAP_DIV: u8 = 3u8;
-public const TRAP_REM: u8 = 4u8;
-public const TRAP_SHL: u8 = 5u8;
-public const TRAP_SHR: u8 = 6u8;
-public const TRAP_CONVERT: u8 = 7u8;
+public const TRAP_ADD: u8 = 1u8;
+public const TRAP_SUB: u8 = 2u8;
+public const TRAP_MUL: u8 = 3u8;
+public const TRAP_DIV: u8 = 4u8;
+public const TRAP_REM: u8 = 5u8;
+public const TRAP_SHL: u8 = 6u8;
+public const TRAP_SHR: u8 = 7u8;
+public const TRAP_CONVERT: u8 = 8u8;
 
 public data PolicyBinding [copy] {
     has_binding: bool;
@@ -127,10 +127,10 @@ public machine validate_cohort_tag(
     row_for_tag(tag).valid
 }
 
-public machine trapping_to_exact_tag(
+public machine trapping_row(
     operation: u8
-) -> u8 {
-    transition {
+) -> ProofBearingRow {
+    let exact: u8 = match {
         operation == TRAP_ADD -> TAG_EXACT_ADD,
         operation == TRAP_SUB -> TAG_EXACT_SUB,
         operation == TRAP_MUL -> TAG_EXACT_MUL,
@@ -140,7 +140,8 @@ public machine trapping_to_exact_tag(
         operation == TRAP_SHR -> TAG_EXACT_SHR,
         operation == TRAP_CONVERT -> TAG_INTEGER_EXACT_CAST,
         _ -> TAG_NONE
-    }
+    };
+    row_for_tag(exact)
 }
 
 public machine validate_rows(

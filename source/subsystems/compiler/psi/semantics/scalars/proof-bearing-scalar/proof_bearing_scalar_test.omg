@@ -161,12 +161,16 @@ machine test_proof_bearing_cohort_and_trapping_dispatch()
     assert_true(!|pbs|::validate_cohort_tag(|pbs|::TAG_NONE));
 
     // All 8 trapping integer operations map to their canonical Exact counterpart.
-    assert_true(|pbs|::trapping_to_exact_tag(|pbs|::TRAP_ADD) == |pbs|::TAG_EXACT_ADD);
-    assert_true(|pbs|::trapping_to_exact_tag(|pbs|::TRAP_SUB) == |pbs|::TAG_EXACT_SUB);
-    assert_true(|pbs|::trapping_to_exact_tag(|pbs|::TRAP_MUL) == |pbs|::TAG_EXACT_MUL);
-    assert_true(|pbs|::trapping_to_exact_tag(|pbs|::TRAP_DIV) == |pbs|::TAG_EXACT_DIV);
-    assert_true(|pbs|::trapping_to_exact_tag(|pbs|::TRAP_REM) == |pbs|::TAG_EXACT_REM);
-    assert_true(|pbs|::trapping_to_exact_tag(|pbs|::TRAP_SHL) == |pbs|::TAG_EXACT_SHL);
-    assert_true(|pbs|::trapping_to_exact_tag(|pbs|::TRAP_SHR) == |pbs|::TAG_EXACT_SHR);
-    assert_true(|pbs|::trapping_to_exact_tag(|pbs|::TRAP_CONVERT) == |pbs|::TAG_INTEGER_EXACT_CAST);
+    assert_true(|pbs|::trapping_row(|pbs|::TRAP_ADD).tag == |pbs|::TAG_EXACT_ADD);
+    assert_true(|pbs|::trapping_row(|pbs|::TRAP_SUB).tag == |pbs|::TAG_EXACT_SUB);
+    assert_true(|pbs|::trapping_row(|pbs|::TRAP_MUL).tag == |pbs|::TAG_EXACT_MUL);
+    assert_true(|pbs|::trapping_row(|pbs|::TRAP_DIV).tag == |pbs|::TAG_EXACT_DIV);
+    assert_true(|pbs|::trapping_row(|pbs|::TRAP_REM).tag == |pbs|::TAG_EXACT_REM);
+    assert_true(|pbs|::trapping_row(|pbs|::TRAP_SHL).tag == |pbs|::TAG_EXACT_SHL);
+    assert_true(|pbs|::trapping_row(|pbs|::TRAP_SHR).tag == |pbs|::TAG_EXACT_SHR);
+    assert_true(|pbs|::trapping_row(|pbs|::TRAP_CONVERT).tag == |pbs|::TAG_INTEGER_EXACT_CAST);
+    assert_true(!|pbs|::trapping_row(0).valid && !|pbs|::trapping_row(9).valid);
+    assert_true(|pbs|::trapping_row(1).operands == |pbs|::OPERANDS_BINARY_INT);
+    assert_true(|pbs|::trapping_row(6).operands == |pbs|::OPERANDS_SHIFT && |pbs|::trapping_row(7).operands == |pbs|::OPERANDS_SHIFT);
+    assert_true(|pbs|::trapping_row(8).operands == |pbs|::OPERANDS_EXACT_CAST);
 }

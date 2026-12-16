@@ -8,6 +8,7 @@
 // and `machine_body_catalog.omg`.
 
 use {psi_declaration_encoding}/error.omg as codec;
+use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as fields;
 use {psi_declaration_encoding}/tags.omg;
@@ -95,14 +96,14 @@ public const FLOAT_POLICY_TRAPPING: u8 = 1u8;
 public const FLOAT_POLICY_SATURATING: u8 = 4u8;
 
 // `TrappingIntegerOperation` tags for operation 91 (`scalar_operations.rs`).
-public const TRAPPING_ADD: u8 = 1u8;
-public const TRAPPING_SUBTRACT: u8 = 2u8;
-public const TRAPPING_MULTIPLY: u8 = 3u8;
-public const TRAPPING_DIVIDE: u8 = 4u8;
-public const TRAPPING_REMAINDER: u8 = 5u8;
-public const TRAPPING_SHIFT_LEFT: u8 = 6u8;
-public const TRAPPING_SHIFT_RIGHT: u8 = 7u8;
-public const TRAPPING_CONVERT: u8 = 8u8;
+public const TRAPPING_ADD: u8 = |scalar|::TRAP_ADD;
+public const TRAPPING_SUBTRACT: u8 = |scalar|::TRAP_SUB;
+public const TRAPPING_MULTIPLY: u8 = |scalar|::TRAP_MUL;
+public const TRAPPING_DIVIDE: u8 = |scalar|::TRAP_DIV;
+public const TRAPPING_REMAINDER: u8 = |scalar|::TRAP_REM;
+public const TRAPPING_SHIFT_LEFT: u8 = |scalar|::TRAP_SHL;
+public const TRAPPING_SHIFT_RIGHT: u8 = |scalar|::TRAP_SHR;
+public const TRAPPING_CONVERT: u8 = |scalar|::TRAP_CONVERT;
 
 // `ScalarBitOperation` tags for operation 155 (`wire_fields.rs`).
 public const BIT_OP_TRAILING_ZEROS: u8 = 0u8;
@@ -1470,60 +1471,39 @@ public machine encode_trapping_integer(
     buf: @mutable [u8],
     op: TrappingIntegerWire
 ) -> u8 {
-    match {
-        op.primitive >= TRAPPING_ADD && op.primitive <= TRAPPING_SHIFT_RIGHT ->
-            match {
-                op.first == 0u64 || op.second == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
-                !has_capacity(writer.offset, buf.length, 18u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
-                _ -> {
-                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
-                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_TRAPPING_INTEGER);
-                    let s1: u8 = match s0 == |codec|::CODEC_OK {
-                        true -> |wire|::write_u8(@mutable cursor, buf, op.primitive),
-                        false -> s0
-                    };
-                    let s2: u8 = match s1 == |codec|::CODEC_OK {
-                        true -> |wire|::write_id(@mutable cursor, buf, op.first),
-                        false -> s1
-                    };
-                    let s3: u8 = match s2 == |codec|::CODEC_OK {
-                        true -> |wire|::write_id(@mutable cursor, buf, op.second),
-                        false -> s2
-                    };
-                    match s3 == |codec|::CODEC_OK {
-                        true -> {
-                            writer.offset = cursor.offset;
-                            |codec|::CODEC_OK
-                        },
-                        false -> s3
-                    }
-                }
-            },
-        op.primitive == TRAPPING_CONVERT ->
-            match {
-                op.first == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
-                !has_capacity(writer.offset, buf.length, 10u64) -> |codec|::CODEC_ERR_UNEXPECTED_END,
-                _ -> {
-                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
-                    let s0: u8 = |wire|::write_u8(@mutable cursor, buf, OP_TRAPPING_INTEGER);
-                    let s1: u8 = match s0 == |codec|::CODEC_OK {
-                        true -> |wire|::write_u8(@mutable cursor, buf, TRAPPING_CONVERT),
-                        false -> s0
-                    };
-                    let s2: u8 = match s1 == |codec|::CODEC_OK {
-                        true -> |wire|::write_id(@mutable cursor, buf, op.first),
-                        false -> s1
-                    };
-                    match s2 == |codec|::CODEC_OK {
-                        true -> {
-                            writer.offset = cursor.offset;
-                            |codec|::CODEC_OK
-                        },
-                        false -> s2
-                    }
-                }
-            },
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
+    let row: |scalar|::ProofBearingRow = |scalar|::trapping_row(op.primitive);
+    let unary: bool = row.operands == |scalar|::OPERANDS_EXACT_CAST;
+    let size: u64 = match unary {
+        true -> 10,
+        false -> 18
+    };
+    transition {
+        !row.valid -> |codec|::CODEC_ERR_INVALID_TAG,
+        op.first == 0 || (!unary && op.second == 0) -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        !has_capacity(writer.offset, buf.length, size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        _ -> {
+            mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+            let tag: u8 = |wire|::write_u8(@mutable cursor, buf, OP_TRAPPING_INTEGER);
+            let primitive: u8 = match tag == |codec|::CODEC_OK {
+                true -> |wire|::write_u8(@mutable cursor, buf, op.primitive),
+                false -> tag
+            };
+            let left: u8 = match primitive == |codec|::CODEC_OK {
+                true -> |wire|::write_id(@mutable cursor, buf, op.first),
+                false -> primitive
+            };
+            let status: u8 = match left == |codec|::CODEC_OK && !unary {
+                true -> |wire|::write_id(@mutable cursor, buf, op.second),
+                false -> left
+            };
+            match status == |codec|::CODEC_OK {
+                true -> {
+                    writer.offset = cursor.offset;
+                },
+                false -> {}
+            };
+            status
+        }
     }
 }
 
