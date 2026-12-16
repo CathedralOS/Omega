@@ -794,3 +794,101 @@ fn x64_push_pop_registers_emit_uwop_push_nonvol_and_round_trip() {
         .is_err()
     );
 }
+
+#[test]
+fn unwind_reader_rejects_out_of_range_arm64_save_reg_bad_x64_chain_and_truncated_sections() {
+    // 1. ARM64 `save_reg` (`0xd0..=0xd3`): index 11 (`X30`) is valid; index 12 (`0xd3 0x00`) must error.
+    {
+        let frame = FunctionFrameUnwind {
+            prologue: vec![
+                step(4, FrameProtocolEffect::AdjustStack { bytes: 32 }),
+                step(8, saved(MachineRegister::Aarch64X(30), 24)),
+            ],
+            epilogue: vec![
+                step(4, saved(MachineRegister::Aarch64X(30), 24)),
+                step(8, FrameProtocolEffect::AdjustStack { bytes: 32 }),
+            ],
+            epilogue_offsets: vec![16],
+        };
+        let output = emit_pe_executable(
+            image_with(NativeTarget::windows_arm64(), 32, frame),
+            3,
+            target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+        )
+        .expect("emit arm64 image");
+        assert!(read_pe_function_frames(&output.bytes).is_ok());
+
+        let mut bad = output.bytes.to_vec();
+        let (dir_rva, _) = exception_directory(&bad);
+        let row = file_offset(&bad, dir_rva);
+        let xdata = file_offset(&bad, u32_at(&bad, row + 4));
+        // Header (4 bytes) + 1 epilogue scope (4 bytes) = code bytes start at xdata + 8.
+        // First code is `save_reg lr @24` = `[0xd2, 0xc3]` (index = 11). Mutate to index 12 (`0xd3, 0x03`).
+        assert_eq!(bad[xdata + 8], 0xd2);
+        bad[xdata + 8] = 0xd3;
+        bad[xdata + 9] = 0x03;
+        let err = read_pe_function_frames(&bad).expect_err("save_reg index 12 must be rejected");
+        assert!(err.contains("save_reg index 12"), "unexpected error: {err}");
+    }
+
+    // 2. x64 chained `UNWIND_INFO`: inverted parent range (`parent_begin >= parent_end`) or
+    //    truncated 3rd parent word must be rejected cleanly.
+    {
+        let mut prologue = Vec::new();
+        for page in 0..24 {
+            prologue.push(step(
+                11 * page + 7,
+                FrameProtocolEffect::AdjustStack { bytes: 4_096 },
+            ));
+            prologue.push(step(11 * page + 11, FrameProtocolEffect::Unchanged));
+        }
+        let frame = FunctionFrameUnwind {
+            prologue,
+            epilogue: Vec::new(),
+            epilogue_offsets: Vec::new(),
+        };
+        let output = emit_pe_executable(
+            image_with(NativeTarget::windows_x64(), 320, frame),
+            3,
+            target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+        )
+        .expect("emit chained x64 image");
+        assert!(read_pe_function_frames(&output.bytes).is_ok());
+
+        let mut inverted_parent = output.bytes.to_vec();
+        let (dir_rva, dir_size) = exception_directory(&inverted_parent);
+        assert_eq!(dir_size, 2 * 12);
+        let second_row = file_offset(&inverted_parent, dir_rva) + 12;
+        let chained_info = file_offset(&inverted_parent, u32_at(&inverted_parent, second_row + 8));
+        let slot_count = usize::from(inverted_parent[chained_info + 2]);
+        let parent_off = chained_info + 4 + 2 * slot_count.next_multiple_of(2);
+        let parent_end = u32_at(&inverted_parent, parent_off + 4);
+        // Set parent_begin == parent_end (empty/inverted parent range).
+        inverted_parent[parent_off..parent_off + 4].copy_from_slice(&parent_end.to_le_bytes());
+        assert!(
+            read_pe_function_frames(&inverted_parent).is_err(),
+            "empty chained parent range must be rejected"
+        );
+    }
+
+    // 3. Truncated image where a section header's `raw + raw_size` exceeds file length must
+    //    return `Err` without panicking.
+    {
+        let frame = FunctionFrameUnwind {
+            prologue: vec![step(4, FrameProtocolEffect::AdjustStack { bytes: 40 })],
+            epilogue: Vec::new(),
+            epilogue_offsets: Vec::new(),
+        };
+        let output = emit_pe_executable(
+            image_with(NativeTarget::windows_x64(), 32, frame),
+            3,
+            target::WINDOWS_LOADER_STACK_RESERVE_BYTES,
+        )
+        .expect("emit x64 image");
+        let truncated = &output.bytes[..output.bytes.len() - 64];
+        assert!(
+            read_pe_function_frames(truncated).is_err(),
+            "truncated section backing bytes must return Err rather than panicking"
+        );
+    }
+}

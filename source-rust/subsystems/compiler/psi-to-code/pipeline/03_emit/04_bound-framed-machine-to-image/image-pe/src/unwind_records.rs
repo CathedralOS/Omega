@@ -53,22 +53,63 @@ impl<'a> PeView<'a> {
         let u16_at = |offset: usize| read_u16(bytes, offset);
         let u32_at = |offset: usize| read_u32(bytes, offset);
         let pe = u32_at(0x3c)? as usize;
-        if bytes.get(pe..pe + 4) != Some(b"PE\0\0") {
+        let pe_sig_end = pe
+            .checked_add(4)
+            .ok_or_else(|| "PE header offset overflows".to_owned())?;
+        if bytes.get(pe..pe_sig_end) != Some(b"PE\0\0") {
             return Err("image has no PE signature".into());
         }
-        let machine = u16_at(pe + 4)?;
-        let section_count = usize::from(u16_at(pe + 6)?);
-        let optional_size = usize::from(u16_at(pe + 20)?);
-        let optional_header = pe + 24;
-        let mut sections = Vec::with_capacity(section_count);
+        let machine = u16_at(pe_sig_end)?;
+        let section_count = usize::from(u16_at(
+            pe.checked_add(6)
+                .ok_or_else(|| "PE section count offset overflows".to_owned())?,
+        )?);
+        let optional_size =
+            usize::from(u16_at(pe.checked_add(20).ok_or_else(|| {
+                "PE optional header size offset overflows".to_owned()
+            })?)?);
+        let optional_header = pe
+            .checked_add(24)
+            .ok_or_else(|| "PE optional header offset overflows".to_owned())?;
+        let section_table = optional_header
+            .checked_add(optional_size)
+            .ok_or_else(|| "PE section table offset overflows".to_owned())?;
+        let mut sections = Vec::with_capacity(section_count.min(bytes.len() / 40));
         for index in 0..section_count {
-            let header = optional_header + optional_size + 40 * index;
-            sections.push((
-                u32_at(header + 12)?,
-                u32_at(header + 8)?,
-                u32_at(header + 20)? as usize,
-                u32_at(header + 16)? as usize,
-            ));
+            let header = index
+                .checked_mul(40)
+                .and_then(|delta| section_table.checked_add(delta))
+                .ok_or_else(|| "PE section header offset overflows".to_owned())?;
+            let address = u32_at(
+                header
+                    .checked_add(12)
+                    .ok_or_else(|| "PE section header overflows".to_owned())?,
+            )?;
+            let virtual_size = u32_at(
+                header
+                    .checked_add(8)
+                    .ok_or_else(|| "PE section header overflows".to_owned())?,
+            )?;
+            let raw = u32_at(
+                header
+                    .checked_add(20)
+                    .ok_or_else(|| "PE section header overflows".to_owned())?,
+            )? as usize;
+            let raw_size = u32_at(
+                header
+                    .checked_add(16)
+                    .ok_or_else(|| "PE section header overflows".to_owned())?,
+            )? as usize;
+            if raw_size > 0
+                && raw
+                    .checked_add(raw_size)
+                    .is_none_or(|end| end > bytes.len())
+            {
+                return Err(format!(
+                    "PE section {index} raw range {raw:#x}+{raw_size:#x} runs past image end"
+                ));
+            }
+            sections.push((address, virtual_size, raw, raw_size));
         }
         Ok(Self {
             bytes,
@@ -79,10 +120,16 @@ impl<'a> PeView<'a> {
     }
 
     fn directory(&self, index: usize) -> Result<(u32, u32), String> {
-        let entry = self.optional_header + 112 + 8 * index;
+        let entry = index
+            .checked_mul(8)
+            .and_then(|delta| self.optional_header.checked_add(112)?.checked_add(delta))
+            .ok_or_else(|| "PE data directory offset overflows".to_owned())?;
+        let size_offset = entry
+            .checked_add(4)
+            .ok_or_else(|| "PE data directory size offset overflows".to_owned())?;
         Ok((
             read_u32(self.bytes, entry)?,
-            read_u32(self.bytes, entry + 4)?,
+            read_u32(self.bytes, size_offset)?,
         ))
     }
 
@@ -93,8 +140,16 @@ impl<'a> PeView<'a> {
                 continue;
             };
             let offset = offset as usize;
-            if offset + length <= virtual_size as usize && offset + length <= raw_size {
-                return Ok(&self.bytes[raw + offset..raw + offset + length]);
+            let Some(section_end) = offset.checked_add(length) else {
+                continue;
+            };
+            if section_end <= virtual_size as usize
+                && section_end <= raw_size
+                && let Some(file_start) = raw.checked_add(offset)
+                && let Some(file_end) = file_start.checked_add(length)
+                && let Some(slice) = self.bytes.get(file_start..file_end)
+            {
+                return Ok(slice);
             }
         }
         Err(format!("RVA {rva:#x}+{length} is outside every section"))
@@ -106,15 +161,21 @@ impl<'a> PeView<'a> {
 }
 
 fn read_u16(bytes: &[u8], offset: usize) -> Result<u16, String> {
+    let end = offset
+        .checked_add(2)
+        .ok_or_else(|| format!("read past the image at {offset:#x}"))?;
     bytes
-        .get(offset..offset + 2)
+        .get(offset..end)
         .map(|word| u16::from_le_bytes([word[0], word[1]]))
         .ok_or_else(|| format!("read past the image at {offset:#x}"))
 }
 
 fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, String> {
+    let end = offset
+        .checked_add(4)
+        .ok_or_else(|| format!("read past the image at {offset:#x}"))?;
     bytes
-        .get(offset..offset + 4)
+        .get(offset..end)
         .map(|word| u32::from_le_bytes([word[0], word[1], word[2], word[3]]))
         .ok_or_else(|| format!("read past the image at {offset:#x}"))
 }
@@ -130,7 +191,10 @@ fn sorted_rows(
     }
     let mut rows = Vec::with_capacity((size / row_size) as usize);
     for index in 0..size / row_size {
-        let row = rva + index * row_size;
+        let row = index
+            .checked_mul(row_size)
+            .and_then(|delta| rva.checked_add(delta))
+            .ok_or_else(|| "exception directory row RVA overflows".to_owned())?;
         rows.push((row, pe.u32_at(row)?));
     }
     if rows.windows(2).any(|pair| pair[0].1 >= pair[1].1) {
@@ -143,8 +207,14 @@ fn read_x64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>
     let mut frames: Vec<PeFunctionFrame> = Vec::with_capacity((size / 12) as usize);
     let mut previous_end = 0;
     for (row, begin) in sorted_rows(pe, rva, size, 12)? {
-        let end = pe.u32_at(row + 4)?;
-        let info = pe.u32_at(row + 8)?;
+        let end_rva = row
+            .checked_add(4)
+            .ok_or_else(|| format!("x64 row at {begin:#x} overflows RVA"))?;
+        let info_rva = row
+            .checked_add(8)
+            .ok_or_else(|| format!("x64 row at {begin:#x} overflows RVA"))?;
+        let end = pe.u32_at(end_rva)?;
+        let info = pe.u32_at(info_rva)?;
         if end <= begin || begin < previous_end {
             return Err(format!("x64 row at {begin:#x} is empty or overlaps"));
         }
@@ -221,7 +291,10 @@ fn decode_x64_info(pe: &PeView<'_>, info: u32) -> Result<X64Info, String> {
             "x64 UNWIND_INFO at {info:#x} has an unexpected header"
         ));
     }
-    let slots_bytes = pe.at(info + 4, 2 * count)?;
+    let slots_rva = info
+        .checked_add(4)
+        .ok_or_else(|| format!("x64 UNWIND_INFO at {info:#x} overflows RVA"))?;
+    let slots_bytes = pe.at(slots_rva, 2 * count)?;
     let slot =
         |index: usize| u16::from_le_bytes([slots_bytes[2 * index], slots_bytes[2 * index + 1]]);
     let mut frame_bytes = 0_u64;
@@ -286,8 +359,27 @@ fn decode_x64_info(pe: &PeView<'_>, info: u32) -> Result<X64Info, String> {
         };
     }
     let parent = if flags & 4 != 0 {
-        let parent = info + 4 + 2 * count.next_multiple_of(2) as u32;
-        Some((pe.u32_at(parent)?, pe.u32_at(parent + 4)?))
+        let parent_offset = 2_u32
+            .checked_mul(count.next_multiple_of(2) as u32)
+            .and_then(|bytes| slots_rva.checked_add(bytes))
+            .ok_or_else(|| format!("x64 chained UNWIND_INFO at {info:#x} overflows RVA"))?;
+        let parent_begin = pe.u32_at(parent_offset)?;
+        let parent_end = pe.u32_at(
+            parent_offset
+                .checked_add(4)
+                .ok_or_else(|| format!("x64 chained UNWIND_INFO at {info:#x} overflows RVA"))?,
+        )?;
+        let _parent_info = pe.u32_at(
+            parent_offset
+                .checked_add(8)
+                .ok_or_else(|| format!("x64 chained UNWIND_INFO at {info:#x} overflows RVA"))?,
+        )?;
+        if parent_begin >= parent_end {
+            return Err(format!(
+                "x64 chained UNWIND_INFO at {info:#x} has invalid parent range {parent_begin:#x}..{parent_end:#x}"
+            ));
+        }
+        Some((parent_begin, parent_end))
     } else {
         None
     };
@@ -327,7 +419,10 @@ fn x64_register(number: u8) -> Result<MachineRegister, String> {
 fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFrame>, String> {
     let mut frames: Vec<PeFunctionFrame> = Vec::with_capacity((size / 8) as usize);
     for (row, begin) in sorted_rows(pe, rva, size, 8)? {
-        let data = pe.u32_at(row + 4)?;
+        let data_rva = row
+            .checked_add(4)
+            .ok_or_else(|| format!("ARM64 row at {begin:#x} overflows RVA"))?;
+        let data = pe.u32_at(data_rva)?;
         if data & 3 != 0 {
             return Err(format!("ARM64 row at {begin:#x} uses packed unwind data"));
         }
@@ -337,7 +432,9 @@ fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFram
             return Err(format!("ARM64 row at {begin:#x} has an unexpected header"));
         }
         let (mut epilogues, mut words) = ((header >> 22) & 31, (header >> 27) & 31);
-        let mut cursor = data + 4;
+        let mut cursor = data
+            .checked_add(4)
+            .ok_or_else(|| format!("ARM64 row at {begin:#x} overflows unwind data RVA"))?;
         if epilogues == 0 && words == 0 {
             let extension = pe.u32_at(cursor)?;
             if extension >> 24 != 0 {
@@ -347,7 +444,9 @@ fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFram
             }
             epilogues = extension & 0xffff;
             words = (extension >> 16) & 0xff;
-            cursor += 4;
+            cursor = cursor
+                .checked_add(4)
+                .ok_or_else(|| format!("ARM64 row at {begin:#x} overflows unwind data RVA"))?;
         }
         let mut scopes = Vec::with_capacity(epilogues as usize);
         let mut previous_offset: Option<u32> = None;
@@ -366,10 +465,14 @@ fn read_arm64(pe: &PeView<'_>, rva: u32, size: u32) -> Result<Vec<PeFunctionFram
             }
             previous_offset = Some(offset);
             scopes.push((offset, (scope >> 22) as usize));
-            cursor += 4;
+            cursor = cursor.checked_add(4).ok_or_else(|| {
+                format!("ARM64 epilogue scope at {begin:#x} overflows unwind data RVA")
+            })?;
         }
         let codes = pe.at(cursor, 4 * words as usize)?;
-        let end = begin + length;
+        let end = begin
+            .checked_add(length)
+            .ok_or_else(|| format!("ARM64 row at {begin:#x} overflows end RVA"))?;
         if frames
             .last()
             .is_some_and(|previous| previous.end_rva > begin)
@@ -427,8 +530,10 @@ fn arm64_codes(codes: &[u8], start: usize) -> Result<Arm64Frame, String> {
     loop {
         let byte = *codes.get(index).ok_or("ARM64 unwind codes have no end")?;
         let next = |count: usize| -> Result<&[u8], String> {
-            codes
-                .get(index + 1..index + 1 + count)
+            index
+                .checked_add(1)
+                .and_then(|start| start.checked_add(count).map(|end| (start, end)))
+                .and_then(|(start, end)| codes.get(start..end))
                 .ok_or_else(|| "ARM64 unwind code runs past its words".to_owned())
         };
         index += match byte {
@@ -466,7 +571,11 @@ fn arm64_codes(codes: &[u8], start: usize) -> Result<Arm64Frame, String> {
                 let low = next(1)?[0];
                 let offset = u64::from(low & 63) * 8;
                 let register = if byte <= 0xd3 {
-                    MachineRegister::Aarch64X(19 + ((byte & 3) << 2 | low >> 6))
+                    let reg_index = (byte & 3) << 2 | low >> 6;
+                    if reg_index > 11 {
+                        return Err(format!("ARM64 save_reg index {reg_index} is out of range"));
+                    }
+                    MachineRegister::Aarch64X(19 + reg_index)
                 } else {
                     MachineRegister::Aarch64V(8 + ((byte & 1) << 2 | low >> 6))
                 };
