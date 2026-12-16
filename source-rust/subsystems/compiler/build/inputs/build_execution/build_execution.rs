@@ -26,6 +26,7 @@ mod snapshot_request;
 pub use build_admission::{
     SelectedBuildMachine, admit_build_machine_with_timings, select_build_machine,
     select_build_machine_from_entries, select_build_machine_from_interval,
+    select_build_machine_from_side_table_interval,
 };
 pub use completed_outputs::RetainedBuildOutputs;
 pub use execution_inputs::{BuildExecutionContract, BuildExecutionInputs, BuildNetworkInvocation};
