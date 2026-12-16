@@ -5436,3 +5436,503 @@ fn side_table_boundary_declaration_populates_non_empty_coordinates_and_empty_sta
     let empty = crate::declare::BoundaryDeclarationSource::empty();
     assert!(empty.callable.is_empty());
 }
+
+#[test]
+fn existential_some_data_record_lowers_opaque_witness_and_generic_data_fails_closed() {
+    use syntax_trees::item::{TypeParameter, TypeParameterKind};
+    use syntax_trees::types::TypeReferenceNode;
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let s_ref = make_named_type(&mut syntax, "S");
+    let mut_s_ref = syntax.type_references.insert(TypeReferenceNode::Reference {
+        referee: s_ref,
+        access: language_core::ReferenceAccess::Mutable,
+        lifetime: None,
+    });
+    let some_param_handle = syntax.items.append_type_parameter(TypeParameter {
+        name: make_ident("S", 5),
+        kind: TypeParameterKind::SomeType,
+        bounds: DataProperties::default(),
+    });
+    let some_param = HandleSpan::from_parts(some_param_handle, 1);
+    let stepper_members = push_data_members(
+        &mut syntax,
+        vec![DataMember::Field(DataField {
+            name: make_ident("state", 10),
+            type_reference: mut_s_ref,
+            ..Default::default()
+        })],
+    );
+    let stepper_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("Stepper", 1),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: some_param,
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Affine,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+        members: stepper_members,
+    }));
+
+    let stepper_ref = make_named_type(&mut syntax, "Stepper");
+    let param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("s", 20),
+            type_reference: stepper_ref,
+            relevance: language_core::BindingRelevance::Relevant,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param]);
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("accept_stepper", 20),
+        parameters: params,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("accept_stepper", 20),
+        is_public: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let stepper_sym = SymbolId::new(1).unwrap();
+    let s_sym = SymbolId::new(2).unwrap();
+    let machine_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, stepper_item, stepper_sym);
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+
+    let s_param_ty = typed
+        .type_pool
+        .intern(TypeKind::GenericParam, s_sym.raw(), 0, 0);
+    let mut_s_ty = typed.type_pool.intern_reference(
+        s_param_ty,
+        typed_trees::side_table::REFERENCE_ACCESS_MUTABLE,
+    );
+    let stepper_ty = typed.type_pool.intern_data(stepper_sym.raw());
+    typed.bind_type_reference_type(dense_index.type_reference_slot(s_ref).unwrap(), s_param_ty);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(mut_s_ref).unwrap(),
+        mut_s_ty,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(stepper_ref).unwrap(),
+        stepper_ty,
+    );
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("existential `data Stepper<some S>` must lower cleanly");
+    assert!(
+        elaboration
+            .module
+            .types
+            .structural_types
+            .iter()
+            .any(|row| matches!(row.shape, terminal_psi::StructuralTypeShape::Opaque)),
+        "existential `some S` binder must materialize a distinct opaque witness record"
+    );
+
+    // Fail-closed negative twin: an ordinary non-existential generic `data Box<T>` used
+    // without type arguments (`TypeKind::Data`) must STILL be refused fail-closed.
+    let mut neg_syntax = SyntaxTrees::new(SourceId(1));
+    let t_ref = make_named_type(&mut neg_syntax, "T");
+    let t_param_handle = neg_syntax.items.append_type_parameter(TypeParameter {
+        name: make_ident("T", 5),
+        kind: TypeParameterKind::Type,
+        bounds: DataProperties::default(),
+    });
+    let t_param = HandleSpan::from_parts(t_param_handle, 1);
+    let box_members = push_data_members(
+        &mut neg_syntax,
+        vec![DataMember::Field(DataField {
+            name: make_ident("value", 10),
+            type_reference: t_ref,
+            ..Default::default()
+        })],
+    );
+    let box_item = neg_syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("Box", 1),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: t_param,
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+        members: box_members,
+    }));
+    let box_ref = make_named_type(&mut neg_syntax, "Box");
+    let neg_param = neg_syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("b", 20),
+            type_reference: box_ref,
+            relevance: language_core::BindingRelevance::Relevant,
+            ..Default::default()
+        });
+    let neg_params = push_params(&mut neg_syntax, &[neg_param]);
+    let neg_state = neg_syntax.items.insert_state(&State {
+        name: make_ident("reject_uninstantiated_box", 20),
+        parameters: neg_params,
+        ..Default::default()
+    });
+    let neg_states = push_states(&mut neg_syntax, &[neg_state]);
+    let neg_machine = neg_syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("reject_uninstantiated_box", 20),
+        is_public: true,
+        states: neg_states,
+        ..Default::default()
+    }));
+    let (neg_dense, mut neg_resolved, mut neg_typed, mut neg_prepared) =
+        build_side_tables(&neg_syntax, 32);
+    let box_sym = SymbolId::new(1).unwrap();
+    let t_sym = SymbolId::new(2).unwrap();
+    let neg_machine_sym = SymbolId::new(3).unwrap();
+    neg_resolved.bind_item_symbol(&neg_dense, box_item, box_sym);
+    neg_resolved.bind_item_symbol(&neg_dense, neg_machine, neg_machine_sym);
+    let t_param_ty = neg_typed
+        .type_pool
+        .intern(TypeKind::GenericParam, t_sym.raw(), 0, 0);
+    let box_ty = neg_typed.type_pool.intern_data(box_sym.raw());
+    neg_typed.bind_type_reference_type(neg_dense.type_reference_slot(t_ref).unwrap(), t_param_ty);
+    neg_typed.bind_type_reference_type(neg_dense.type_reference_slot(box_ref).unwrap(), box_ty);
+    neg_prepared.register_monomorphic_specialization(
+        neg_machine_sym.raw(),
+        0,
+        false,
+        0,
+        neg_dense.expressions.len() as u32,
+    );
+    let refusal = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &neg_syntax,
+        dense_index: &neg_dense,
+        resolved: &neg_resolved,
+        typed: &neg_typed,
+        prepared: &neg_prepared,
+        entry_specialization: None,
+    })
+    .expect_err("uninstantiated non-existential `data Box<T>` must fail closed");
+    assert_eq!(
+        refusal.reason,
+        terminal_check_tables::RefusalReason::Unsupported
+    );
+}
+
+#[test]
+fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fails_closed() {
+    use syntax_trees::expression::{StaticMachineArgument, TableCallExpression};
+    use syntax_trees::item::{StateSignature, TraitDefinition, TypeParameter, TypeParameterKind};
+    use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u8_ref = make_named_type(&mut syntax, "u8");
+    let u64_ref = make_named_type(&mut syntax, "u64");
+    let count_name_ref = make_named_type(&mut syntax, "Count");
+    let arr_count_ref = syntax
+        .type_references
+        .insert(TypeReferenceNode::FixedArray {
+            element_type: u8_ref,
+            length: FixedArrayLength::Expression(count_name_ref),
+        });
+    let ref_arr_count = syntax.type_references.insert(TypeReferenceNode::Reference {
+        referee: arr_count_ref,
+        access: language_core::ReferenceAccess::Shared,
+        lifetime: None,
+    });
+    let const_count_handle = syntax.items.append_type_parameter(TypeParameter {
+        name: make_ident("Count", 5),
+        kind: TypeParameterKind::Const {
+            type_reference: u64_ref,
+        },
+        bounds: DataProperties::default(),
+    });
+    let const_count_param = HandleSpan::from_parts(const_count_handle, 1);
+    let sig_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("text", 10),
+            type_reference: ref_arr_count,
+            relevance: language_core::BindingRelevance::Relevant,
+            ..Default::default()
+        });
+    let sig_params = push_params(&mut syntax, &[sig_param]);
+    let length_sig = syntax.items.insert_state_signature(&StateSignature {
+        name: make_ident("length", 10),
+        type_parameters: const_count_param,
+        parameters: sig_params,
+        return_type: u64_ref,
+        ..Default::default()
+    });
+    let length_sig_slot = syntax.items.append_state_signature_handle(length_sig);
+    let trait_machines = HandleSpan::from_parts(length_sig_slot, 1);
+    let trait_item = syntax.push_root_item(Item::Trait(TraitDefinition {
+        is_boundary: true,
+        is_public: true,
+        name: make_ident("CText", 1),
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::empty(),
+        conformance_bounds: Vec::new(),
+        parents: HandleSpan::empty(),
+        requires: HandleSpan::empty(),
+        machines: trait_machines,
+        fields: HandleSpan::empty(),
+        requires_facts: HandleSpan::empty(),
+        refines: None,
+        refinement_clauses: Vec::new(),
+    }));
+
+    let arr4_ref = syntax.type_references.insert_fixed_array(u8_ref, 4usize);
+    let ref_arr4 = syntax.type_references.insert(TypeReferenceNode::Reference {
+        referee: arr4_ref,
+        access: language_core::ReferenceAccess::Shared,
+        lifetime: None,
+    });
+    let caller_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("buf", 30),
+            type_reference: ref_arr4,
+            relevance: language_core::BindingRelevance::Relevant,
+            ..Default::default()
+        });
+    let caller_params = push_params(&mut syntax, &[caller_param]);
+
+    // Call 1: explicit `CText::length::<4>(buf)`
+    let callee1 = make_name_expr(&mut syntax, &["CText", "length"]);
+    let arg1 = make_name_expr(&mut syntax, &["buf"]);
+    let args1 = syntax.expressions.insert_expression_handles([arg1]);
+    let call1 = syntax
+        .expressions
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+            callee: callee1,
+            receiver: ExpressionHandle::invalid(),
+            target: Default::default(),
+            target_is_static: false,
+            lifetime_arguments: Box::new([]),
+            machine_arguments: vec![StaticMachineArgument {
+                const_literal: Some(IntegerLiteral::from_value(4)),
+                ..Default::default()
+            }]
+            .into_boxed_slice(),
+            arguments: args1,
+            evidence_arguments: HandleSpan::empty(),
+            operational_acknowledgement: Default::default(),
+        })));
+    // Call 2: inferred `CText::length(buf)`
+    let callee2 = make_name_expr(&mut syntax, &["CText", "length"]);
+    let arg2 = make_name_expr(&mut syntax, &["buf"]);
+    let args2 = syntax.expressions.insert_expression_handles([arg2]);
+    let call2 = syntax
+        .expressions
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+            callee: callee2,
+            receiver: ExpressionHandle::invalid(),
+            target: Default::default(),
+            target_is_static: false,
+            lifetime_arguments: Box::new([]),
+            machine_arguments: Box::new([]),
+            arguments: args2,
+            evidence_arguments: HandleSpan::empty(),
+            operational_acknowledgement: Default::default(),
+        })));
+    let sum_expr = syntax.expressions.insert(ExpressionNode::Binary(
+        syntax_trees::expression::TableBinaryExpression {
+            left: call1,
+            operator: syntax_trees::expression::BinaryOperator::Add,
+            right: call2,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        },
+    ));
+    let stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(sum_expr));
+    let stmts = push_statements(&mut syntax, &[stmt]);
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("measure", 30),
+        parameters: caller_params,
+        return_type: u64_ref,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("measure", 30),
+        is_public: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let trait_sym = SymbolId::new(1).unwrap();
+    let count_sym = SymbolId::new(2).unwrap();
+    let machine_sym = SymbolId::new(3).unwrap();
+    let buf_sym = SymbolId::new(4).unwrap();
+    resolved.bind_item_symbol(&dense_index, trait_item, trait_sym);
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    resolved.bind_expression_symbol(&dense_index, arg1, buf_sym);
+    resolved.bind_expression_symbol(&dense_index, arg2, buf_sym);
+
+    let arr_count_ty = typed
+        .type_pool
+        .intern_array(
+            TypeId::U8,
+            typed_trees::side_table::FixedArrayExtent::ConstParameter {
+                symbol_slot: count_sym.raw(),
+            },
+        )
+        .expect("intern [u8; Count]");
+    let ref_arr_count_ty = typed.type_pool.intern_reference(
+        arr_count_ty,
+        typed_trees::side_table::REFERENCE_ACCESS_SHARED,
+    );
+    let arr4_ty = typed
+        .type_pool
+        .intern_array(
+            TypeId::U8,
+            typed_trees::side_table::FixedArrayExtent::Literal(4),
+        )
+        .expect("intern [u8; 4]");
+    let ref_arr4_ty = typed
+        .type_pool
+        .intern_reference(arr4_ty, typed_trees::side_table::REFERENCE_ACCESS_SHARED);
+
+    typed.bind_type_reference_type(dense_index.type_reference_slot(u8_ref).unwrap(), TypeId::U8);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(u64_ref).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(arr_count_ref).unwrap(),
+        arr_count_ty,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(ref_arr_count).unwrap(),
+        ref_arr_count_ty,
+    );
+    typed.bind_type_reference_type(dense_index.type_reference_slot(arr4_ref).unwrap(), arr4_ty);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(ref_arr4).unwrap(),
+        ref_arr4_ty,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(arg1).unwrap(), ref_arr4_ty);
+    typed.bind_expression_type(dense_index.expression_slot(arg2).unwrap(), ref_arr4_ty);
+    typed.bind_expression_type(dense_index.expression_slot(call1).unwrap(), TypeId::U64);
+    typed.bind_expression_type(dense_index.expression_slot(call2).unwrap(), TypeId::U64);
+    typed.bind_expression_type(dense_index.expression_slot(sum_expr).unwrap(), TypeId::U64);
+
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("explicit `CText::length::<4>` and inferred `CText::length` must both lower");
+    assert_eq!(
+        elaboration.module.interfaces.boundary_machines.len(),
+        1,
+        "explicit and inferred calls with the same specialization must deduplicate to one BoundaryMachineId"
+    );
+
+    // Fail-closed negative twin: removing the argument type and explicit static argument
+    // leaves `Count` unresolved, so lowering must fail closed instead of registering a bogus boundary.
+    typed.bind_expression_type(dense_index.expression_slot(arg2).unwrap(), TypeId::U64);
+    let mut neg_syntax = syntax;
+    let neg_callee = make_name_expr(&mut neg_syntax, &["CText", "length"]);
+    let neg_arg = make_name_expr(&mut neg_syntax, &["buf"]);
+    let neg_args = neg_syntax.expressions.insert_expression_handles([neg_arg]);
+    let neg_call =
+        neg_syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: neg_callee,
+                receiver: ExpressionHandle::invalid(),
+                target: Default::default(),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: neg_args,
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let neg_stmt = neg_syntax
+        .statements
+        .insert(StatementNode::Expression(neg_call));
+    let neg_stmts = push_statements(&mut neg_syntax, &[neg_stmt]);
+    let neg_state = neg_syntax.items.insert_state(&State {
+        name: make_ident("uninstantiated", 60),
+        return_type: u64_ref,
+        statements: neg_stmts,
+        ..Default::default()
+    });
+    let neg_states = push_states(&mut neg_syntax, &[neg_state]);
+    let neg_machine = neg_syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("uninstantiated", 60),
+        is_public: true,
+        states: neg_states,
+        ..Default::default()
+    }));
+    let (neg_dense, mut neg_resolved, mut neg_typed, mut neg_prepared) =
+        build_side_tables(&neg_syntax, 32);
+    neg_resolved.bind_item_symbol(&neg_dense, trait_item, trait_sym);
+    neg_resolved.bind_item_symbol(&neg_dense, neg_machine, machine_sym);
+    neg_typed
+        .bind_type_reference_type(neg_dense.type_reference_slot(u64_ref).unwrap(), TypeId::U64);
+    neg_prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        neg_dense.expressions.len() as u32,
+    );
+    let refusal = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &neg_syntax,
+        dense_index: &neg_dense,
+        resolved: &neg_resolved,
+        typed: &neg_typed,
+        prepared: &neg_prepared,
+        entry_specialization: None,
+    })
+    .expect_err("uninstantiated generic boundary call must fail closed");
+    assert_eq!(
+        refusal.reason,
+        terminal_check_tables::RefusalReason::Unsupported
+    );
+}
