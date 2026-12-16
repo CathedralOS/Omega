@@ -349,13 +349,15 @@ impl Audit {
         sort_unique(&mut inputs);
         sort_unique(&mut outputs);
         sort_unique(&mut self.visits);
-        let mut visited = 0;
-        let mut nested = 0;
-        let mut hops = 0;
-        let mut published = 0;
+        let mut total_visited = 0;
+        let mut total_published = 0;
         let (pairs, extra) = plans.as_chunks::<2>();
         assert!(extra.is_empty());
         for [input, output] in pairs {
+            let mut visited = 0;
+            let mut nested = 0;
+            let mut hops = 0;
+            let mut published = 0;
             let roster = |serial| {
                 let start = functions.partition_point(|row| row.serial < serial);
                 let end = functions.partition_point(|row| row.serial <= serial);
@@ -471,13 +473,18 @@ impl Audit {
                     incoming.forwarded(input.serial, &removed, &calls, &routes, psi, sealed);
                 }
             }
+            let input_count = inputs.partition_point(|row| row.serial <= input.serial)
+                - inputs.partition_point(|row| row.serial < input.serial);
+            eprintln!(
+                "DAG call origins {} stage={} input={input_count} visited={visited} nested={nested} hops={hops} output={published}",
+                super::TARGETS[input.target],
+                input.serial
+            );
+            total_visited += visited;
+            total_published += published;
         }
-        assert_eq!(visited, self.visits.len(), "orphan visit contract");
-        assert_eq!(published, outputs.len(), "unvisited output call");
-        eprintln!(
-            "DAG call origins input={} visited={visited} nested={nested} hops={hops} output={published}",
-            inputs.len()
-        );
+        assert_eq!(total_visited, self.visits.len(), "orphan visit contract");
+        assert_eq!(total_published, outputs.len(), "unvisited output call");
     }
 }
 

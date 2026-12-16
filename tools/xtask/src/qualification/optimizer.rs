@@ -355,6 +355,22 @@ fn check_inventory(log: &str) -> Result<(), String> {
             both!("visits=32 bound=35 bypassed_visits=1 bypassed_calls=0"),
         ),
         (
+            "DAG inline arguments ",
+            both!(
+                "stage=0 scalar=33 forwarded=4 observed_slots=0 copies=0 without_inline_copy=33 unresolved_copies=0 unresolved_differences=0 disagreements=0"
+            ),
+        ),
+        (
+            "DAG call origins ",
+            both!("stage=0 input=35 visited=35 nested=0 hops=0 output=35"),
+        ),
+        (
+            // Three opaque targets are unresolved in Psi. The retained call
+            // check below independently requires their installed boundaries.
+            "DAG sealed invocations ",
+            both!("serial=0 entries=0 calls=37 slots=33 unresolved=3 opaque_with_boundary=3"),
+        ),
+        (
             "DAG retained calls ",
             both!(
                 "stage=0 calls=37 boundary_resolved=3 foreign=2 foreign_pointers=2 slots=33 forwarded=4 substitutions=3"
@@ -730,6 +746,13 @@ mod tests {
         log.push_str("DAG functions X86_64 input=32 unvisited=0 revisited=0\n");
         log.push_str("DAG provenance X86_64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130\n");
         log.push_str("DAG inventory X86_64 input=416 output=364 visits=32 admitted=161 barriers=163 settlements=1 unavailable=0 no_registers=0 terminators=63\n");
+        for target in ["Aarch64", "X86_64"] {
+            log.push_str(&format!("DAG inline arguments {target} stage=0 scalar=33 forwarded=4 observed_slots=0 copies=0 without_inline_copy=33 unresolved_copies=0 unresolved_differences=0 disagreements=0\n"));
+            log.push_str(&format!(
+                "DAG call origins {target} stage=0 input=35 visited=35 nested=0 hops=0 output=35\n"
+            ));
+            log.push_str(&format!("DAG sealed invocations {target} serial=0 entries=0 calls=37 slots=33 unresolved=3 opaque_with_boundary=3\n"));
+        }
         for isa in ["x86_64", "arm64"] {
             log.push_str(&format!(
                 "DAG matrix {isa} checked=990/1492992 pairs=932 triples=10904 elapsed=1s\n"
@@ -779,6 +802,16 @@ mod tests {
             log.replacen("Aarch64", "X86_64", 1),
             log.replace("Aarch64", "X86_64"),
             log.replace("bindings Aarch64", "bindings X86_64"),
+            log.replace("call origins X86_64", "call origins Aarch64"),
+            log.replace("inline arguments Aarch64", "inline arguments X86_64"),
+            log.replace("sealed invocations X86_64", "sealed invocations Aarch64"),
+            log.replace("sealed invocations Aarch64 ", "sealed invocations "),
+            log.replacen("opaque_with_boundary=3", "opaque_with_boundary=2", 1),
+            log.replacen("unresolved=3", "unresolved=4", 1),
+            log.replacen("unresolved_copies=0", "unresolved_copies=1", 1),
+            log.replacen("unresolved_differences=0", "unresolved_differences=1", 1),
+            log.replacen("visited=35", "visited=34", 1),
+            log.replacen("output=35", "output=34", 1),
             log.replace("retained calls X86_64", "retained calls Aarch64"),
             log.replace("operands X86_64", "operands Aarch64"),
             log.replace("bindings Aarch64 ", "bindings "),

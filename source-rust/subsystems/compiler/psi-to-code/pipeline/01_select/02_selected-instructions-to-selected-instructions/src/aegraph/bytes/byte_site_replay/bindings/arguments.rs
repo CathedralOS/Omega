@@ -312,7 +312,7 @@ impl Arguments {
         );
     }
 
-    pub(in super::super) fn report(&self, serial: usize) {
+    pub(in super::super) fn report(&self, serial: usize, architecture: &str) {
         let checked = self
             .slots
             .iter()
@@ -324,7 +324,7 @@ impl Arguments {
             .map(|item| item.observations)
             .sum::<usize>();
         eprintln!(
-            "DAG inline arguments stage={serial} scalar={} forwarded={} observed_slots={checked} copies={observations} without_inline_copy={} unresolved_copies={} unresolved_differences={} disagreements={}",
+            "DAG inline arguments {architecture} stage={serial} scalar={} forwarded={} observed_slots={checked} copies={observations} without_inline_copy={} unresolved_copies={} unresolved_differences={} disagreements={}",
             self.total,
             self.slots.len(),
             self.total - checked,
