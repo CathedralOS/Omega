@@ -8148,8 +8148,10 @@ machine validate_machine_effects_and_ranks(
         }
     }
 
-    // Recheck the witness against the actual emitted value. An interval
-    // inferred from a parameter or one branch is insufficient.
+    // Start at every normal return. When a value is a block parameter,
+    // check every incoming argument, including arms the caller never takes.
+    // Source jumps carry one scalar and branches carry none. Each demanded
+    // block therefore feeds only one target. Slot zero denotes the returns.
     machine valid_literal_guarantee(
         input: @CanonicalPublishInput,
         spec: PublishedMachineSpec,
@@ -8157,29 +8159,129 @@ machine validate_machine_effects_and_ranks(
     ) -> bool {
         transition {
             bound.value_id == 0 -> bound.width == 0 && bound.literal == 0 && !bound.literal_first && !bound.strict,
-            spec.block_count != 1 || spec.block_ext_count != 0 || spec.first_block >= input.blocks.rows.length -> false,
-            spec.result.id != bound.value_id || spec.result.scalar_type.tag != |places|::SCALAR_INTEGER || spec.result.scalar_type.signed || spec.result.scalar_type.width != bound.width ->
-                false,
+            bound.width == 0 || bound.width > 64 || spec.block_ext_count != 0 -> false,
+            spec.result.id != bound.value_id || !|scalar|::same_type(spec.result.scalar_type, |scalar|::unsigned_type(bound.width)) -> false,
+            spec.first_block > input.blocks.rows.length || spec.block_count > input.blocks.rows.length - spec.first_block -> false,
             _ -> {
-                let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block];
-                let slot: u64 = row.first_op;
-                transition slot < input.ops.length && slot < input.op_count && row.id == spec.entry_block && row.op_count == 1 {
-                    false -> false,
-                    true -> {
-                        let op: |scalar|::ScalarOperation = input.ops[slot];
-                        let returns_literal: bool = match row.exit {
-                            |scalar|::ScalarExit::Return { value,.. } -> value == op.result.id && value != bound.value_id && value != 0,
-                            _ -> false
-                        };
-                        transition {
-                            !returns_literal || op.kind != |scalar|::INTEGER_CONSTANT || op.constant_high != 0 || op.obligation != 0 -> false,
-                            op.result.scalar_type.tag != |places|::SCALAR_INTEGER || op.result.scalar_type.signed || op.result.scalar_type.width != bound.width ->
-                                false,
-                            bound.width == 0 || bound.width > 64 || (bound.width < 64 && (op.constant >>((bound.width as u64) & 63u64)) != 0) -> false,
-                            op.constant == bound.literal -> !bound.strict,
-                            bound.literal_first -> bound.literal < op.constant,
-                            _ -> op.constant < bound.literal
-                        }
+                mutable targets: [u64; 513];
+                targets[0] = 0;
+                prove(input, spec, bound, @mutable targets[..], 0, 1)
+            }
+        }
+
+        machine prove(
+            input: @CanonicalPublishInput,
+            spec: PublishedMachineSpec,
+            bound: |bounds|::UnsignedBound,
+            targets: @mutable [u64],
+            current: u64,
+            count: u64
+        ) -> bool
+            requires current <= count, count <= targets.length
+            requires spec.first_block <= input.
+            blocks.rows.length, spec.block_count <= input.
+            blocks.rows.length - spec.first_block
+            terminates by targets.length - current
+        {
+            transition current == count {
+                true -> true,
+                false -> {
+                    let target: u64 = targets[current];
+                    let next: u64 = incoming(input, spec, bound, target, targets, count, 0, false);
+                    transition {
+                        next < count || next > targets.length -> false,
+                        _ -> prove(input, spec, bound, targets, current + 1, next)
+                    }
+                }
+            }
+        }
+
+        machine incoming(
+            input: @CanonicalPublishInput,
+            spec: PublishedMachineSpec,
+            bound: |bounds|::UnsignedBound,
+            target: u64,
+            targets: @mutable [u64],
+            count: u64,
+            index: u64,
+            found: bool
+        ) -> u64
+            requires spec.first_block <= input.
+            blocks.rows.length, spec.block_count <= input.
+            blocks.rows.length - spec.first_block
+            requires index <= spec.block_count, count <= targets.length
+            terminates by spec.block_count - index
+        {
+            transition {
+                index == spec.block_count && found -> count,
+                index == spec.block_count -> 0,
+                _ -> {
+                    let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block + index];
+                    let value: u64 = match row.exit {
+                        |scalar|::ScalarExit::Return { value,.. } ->
+                            match target == 0 {
+                                true -> value,
+                                false -> 0
+                            },
+                        |scalar|::ScalarExit::Jump { successor } ->
+                            match target != 0 && successor.target == target && successor.argument_count == 1 && successor.argument_start < input.arg_count
+                                    && successor.argument_start < input.args.length {
+                                true -> input.args[successor.argument_start],
+                                false -> 0
+                            },
+                        _ -> 0
+                    };
+                    let required: bool = match row.exit {
+                        |scalar|::ScalarExit::Return { .. } -> target == 0,
+                        |scalar|::ScalarExit::ReturnUnit { .. } -> true,
+                        |scalar|::ScalarExit::Jump { successor } -> successor.target == target,
+                        |scalar|::ScalarExit::Conditional { when_true, when_false,.. } -> when_true.target == target || when_false.target == target,
+                        _ -> false
+                    };
+                    transition {
+                        !required -> incoming(input, spec, bound, target, targets, count, index + 1, found),
+                        value == 0 || value == bound.value_id -> 0,
+                        row.param_count == 1 && row.first_param < input.blocks.param_count && row.first_param < input.blocks.params.length && input.blocks.params[row.first_param].id == value -> {
+                            transition row.id != 0 && row.id != spec.entry_block && count < targets.length && |scalar|::same_type(
+                                    input.blocks.params[row.first_param].scalar_type,
+                                    spec.result.scalar_type
+                                ) {
+                                true -> {
+                                    targets[count] = row.id;
+                                    incoming(input, spec, bound, target, targets, count + 1, index + 1, true)
+                                },
+                                false -> 0
+                            }
+                        },
+                        literal(input, bound, row, value, row.op_count) -> incoming(input, spec, bound, target, targets, count, index + 1, true),
+                        _ -> 0
+                    }
+                }
+            }
+        }
+
+        machine literal(
+            input: @CanonicalPublishInput,
+            bound: |bounds|::UnsignedBound,
+            row: |scalar|::ScalarBlock,
+            value: u64,
+            remaining: u64
+        ) -> bool
+            terminates by remaining
+        {
+            let slot: u64 = row.first_op +| (remaining -| 1);
+            transition {
+                remaining == 0 || slot >= input.op_count || slot >= input.ops.length -> false,
+                _ -> {
+                    let op: |scalar|::ScalarOperation = input.ops[slot];
+                    transition {
+                        op.result.id != value -> literal(input, bound, row, value, remaining - 1),
+                        op.kind != |scalar|::INTEGER_CONSTANT || op.constant_high != 0 || op.obligation != 0 -> false,
+                        !|scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(bound.width)) -> false,
+                        bound.width < 64 && (op.constant >>((bound.width as u64) & 63u64)) != 0 -> false,
+                        op.constant == bound.literal -> !bound.strict,
+                        bound.literal_first -> bound.literal < op.constant,
+                        _ -> op.constant < bound.literal
                     }
                 }
             }

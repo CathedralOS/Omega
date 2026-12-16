@@ -459,6 +459,50 @@ public machine test_checked_literal_result_publication()
     check(last.ok && last.written > 0 && last.written < second.written);
 }
 
+public machine test_joined_literal_result_publication()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    mutable output: |pipeline|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 65536];
+    expect(
+        "machine pick(flag: bool) -> u64 ensures result < 69u64 { match flag { true -> 7u64, false -> 68u64 } } machine main() { let n: u64 = pick(true); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    let published: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(published.ok && published.written > 0 && published.written <= bytes.length);
+
+    // The false arm is never selected by this caller. It still belongs to
+    // the callee's promise, even if the original admission is reused.
+    let index: u64 = find_literal(@workspace.lowered, 0);
+    match index < workspace.lowered.insts.length {
+        true -> {
+            workspace.lowered.insts[index].imm_u64 = 69;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(!stale.ok && stale.written == 0);
+
+    machine find_literal(
+        program: @|ir|::LoweredProgram,
+        index: u64
+    ) -> u64
+        requires index <= program.insts.length
+        terminates by program.insts.length - index
+    {
+        transition {
+            index == program.insts.length || index >= (program.inst_count as u64) -> program.insts.length,
+            program.insts[index].op == |ir|::OP_CONST_UINT && program.insts[index].imm_u64 == 68 -> index,
+            _ -> find_literal(program, index + 1)
+        }
+    }
+}
+
 public machine test_result_below_limit()
     satisfies ParameterBoundsTests::run
     crashes? Trap
