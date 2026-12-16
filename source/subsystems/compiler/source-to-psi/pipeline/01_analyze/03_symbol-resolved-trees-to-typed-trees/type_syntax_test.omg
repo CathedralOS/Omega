@@ -2553,3 +2553,106 @@ public machine test_scalar_domains_and_unbounded_integers_twins()
     |typer|::type_const_declaration(source, @tables, @resolved, c_sum_decl, c_sum_sym, @mutable typed);
     require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
 }
+
+public machine test_record_destination_admits_bounded_type_parameter_data_case()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "value";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    |tside|::init_typed_side_table(@mutable typed);
+
+    let choice_name: u32 = |rside|::intern_name(@mutable resolved.names, "Choice");
+    let choice_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, choice_name, true, 0u32, 0u64, 1u64);
+    let choice_t_name: u32 = |rside|::intern_name(@mutable resolved.names, "T");
+    let choice_t_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, choice_sym, choice_t_name, false, 0u32, 0u64, 1u64);
+    let case_name: u32 = |rside|::intern_name(@mutable resolved.names, "Value");
+    let case_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_VARIANT, choice_sym, case_name, true, 0u32, 0u64, 1u64);
+    let field_name: u32 = |rside|::intern_name(@mutable resolved.names, "value");
+    let field_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, case_sym, field_name, false, 0u32, 0u64, 1u64);
+
+    let wrap_name: u32 = |rside|::intern_name(@mutable resolved.names, "wrap");
+    let wrap_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, wrap_name, true, 0u32, 0u64, 1u64);
+    let wrap_t_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, wrap_sym, choice_t_name, false, 1u32, 0u64, 1u64);
+    let param_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, wrap_sym, field_name, false, 0u32, 0u64, 1u64);
+
+    match choice_sym > 0u32 && (choice_sym as u64) <= resolved.type_parameters.length && (choice_sym as u64) <= resolved.generic_binders.length
+            && (choice_sym as u64) <= typed.data_parameters.length && case_sym > 0u32 && (case_sym as u64) <= typed.variant_owner.length && (case_sym as u64) <= typed.variant_arity.length {
+        true -> {
+            resolved.type_parameters[(choice_sym - 1u32) as u64] = make_span(0, 1);
+            // Bounded type parameter `T [copy]` on `data Choice<T [copy]>` sets plain_types = false, bounded = true.
+            resolved.generic_binders[(choice_sym - 1u32) as u64] = |rside|::GenericBinders { plain_types: false, bounded: true, lifetimes: 0u32 };
+            typed.data_parameters[(choice_sym - 1u32) as u64] = |tside|::DataParameters { arguments: 1u32, lifetimes: 0u32 };
+            typed.variant_owner[(case_sym - 1u32) as u64] = choice_sym;
+            typed.variant_arity[(case_sym - 1u32) as u64] = 1u32;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let choice_data_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, choice_sym, 0u32, 0u32);
+    let choice_t_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, choice_t_sym, 0u32, 0u32);
+    let wrap_t_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, wrap_t_sym, 0u32, 0u32);
+    let inst_args_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, wrap_t_ty);
+    let choice_wrap_t_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_INSTANCE, choice_sym, inst_args_start, 1u32);
+    let fn_params_start: u32 = typed.pool.args_count;
+    _ = |tside|::append_type_arg(@mutable typed.pool, wrap_t_ty);
+    let wrap_fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, fn_params_start, 1u32, choice_wrap_t_ty);
+
+    |type_declarations|::set_sym_type(@mutable typed, choice_sym, choice_data_ty);
+    |type_declarations|::set_sym_type(@mutable typed, choice_t_sym, choice_t_ty);
+    |type_declarations|::set_sym_type(@mutable typed, case_sym, choice_data_ty);
+    |type_declarations|::set_sym_type(@mutable typed, field_sym, choice_t_ty);
+    |type_declarations|::set_sym_type(@mutable typed, wrap_sym, wrap_fn_ty);
+    |type_declarations|::set_sym_type(@mutable typed, wrap_t_sym, wrap_t_ty);
+    |type_declarations|::set_sym_type(@mutable typed, param_sym, wrap_t_ty);
+
+    let value_ident: |ids|::Identifier = |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |rel|::SyntaxSourceSpan {
+            source_id: 0u64,
+            span: |rel|::SyntaxSpan { start: 0u64, end: 5u64 }
+        },
+        ..
+    };
+    tables.expressions.path_members[0] = value_ident;
+    tables.expressions.path_count = 1u32;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: value_ident, members: make_span(0, 1), .. };
+    tables.expressions.fields[0] = |exprs|::TableStructLiteralField { name: value_ident, value: make_handle(0), .. };
+    tables.expressions.field_count = 1u32;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::StructLiteral {
+        value: |exprs|::TableStructLiteral { fields: make_span(0, 1), .. }
+    };
+    tables.expressions.count = 2u64;
+    resolved.expr_syms[0] = param_sym;
+    resolved.expr_syms[1] = case_sym;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1) };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.count = 1u32;
+    tables.statements.handle_count = 1u32;
+
+    mutable params: |machines|::ParameterPage;
+    params.items[0] = |machines|::StateParameterNode { name: value_ident, .. };
+    params.used = 1u32;
+    mutable clauses: |machines|::ClausePage;
+    let wrap_decl: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 1), statements: make_span(0, 1), .. };
+
+    |typer|::type_machine_body(source, @tables, @resolved, @params, @clauses, wrap_decl, wrap_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+    // Positive: `Choice::Value { value: value }` selects `Choice<T>` (`TY_KIND_GENERIC_INSTANCE`), not unapplied `TY_KIND_DATA(Choice)`.
+    require_ok(typed.expr_types[1] == choice_wrap_t_ty);
+
+    // Negative twin: non-type-param `TYPE_U64` width parameter supplied with non-literal `wrap_t_ty` must NOT select `Choice<T>`.
+    |type_declarations|::set_sym_type(@mutable typed, choice_t_sym, |tside|::TYPE_U64);
+    typed.expr_types[1] = |tside|::TYPE_NONE;
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |typer|::type_machine_body(source, @tables, @resolved, @params, @clauses, wrap_decl, wrap_sym, @mutable typed);
+    require_ok(typed.expr_types[1] != choice_wrap_t_ty);
+}

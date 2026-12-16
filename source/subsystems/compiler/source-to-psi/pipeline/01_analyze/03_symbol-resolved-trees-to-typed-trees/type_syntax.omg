@@ -3960,7 +3960,10 @@ machine record_destination(
             param == 0 || param > 4294967295u64 || slot >= typed.pool.args.length || slot >= (typed.pool.args_count as u64) -> false,
             _ -> {
                 let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, (param - 1) as u32, |rside|::KIND_GENERIC_PARAM);
-                transition |type_declarations|::get_sym_type(typed, symbol) == |tside|::TYPE_U64 && |tside|::argument_extent(@typed.pool, typed.pool.args[slot]) in |tside|::FixedArrayLength::Literal {
+                let param_ty: u32 = |type_declarations|::get_sym_type(typed, symbol);
+                let accepted_arg: bool = |tside|::type_kind(@typed.pool, param_ty) == |tside|::TY_KIND_GENERIC_PARAM || (param_ty == |tside|::TYPE_U64
+                    && |tside|::argument_extent(@typed.pool, typed.pool.args[slot]) in |tside|::FixedArrayLength::Literal);
+                transition accepted_arg {
                     true -> widths(resolved, typed, owner, formals, start, remaining - 1),
                     false -> false
                 }

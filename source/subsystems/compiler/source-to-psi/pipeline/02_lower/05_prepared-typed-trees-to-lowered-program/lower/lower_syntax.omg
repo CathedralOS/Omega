@@ -1397,22 +1397,33 @@ machine ident_matches(
 machine ordering_literal_code(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
+    name: |ids|::Identifier,
     members: |rel|::PageHandleSpan
 ) -> u8 {
-    let idx: u64 = members.start.arena_index as u64;
-    transition members.count == 1u32 && idx > 0u64 && idx <= (tables.expressions.path_count as u64) && idx <= tables.expressions.path_members.length {
-        false -> 0u8,
-        true -> {
-            let ident: |ids|::Identifier = tables.expressions.path_members[idx - 1u64];
-            let arena: @|ids|::IdentifierTextArena = @tables.expressions.path_text;
-            match {
-                ident_matches(source, arena, ident, "NoOrdering") -> 1u8,
-                ident_matches(source, arena, ident, "Receive") -> 2u8,
-                ident_matches(source, arena, ident, "Publish") -> 3u8,
-                ident_matches(source, arena, ident, "ReceivePublish") -> 4u8,
-                ident_matches(source, arena, ident, "GlobalOrder") -> 5u8,
-                _ -> 0u8
+    let arena: @|ids|::IdentifierTextArena = @tables.expressions.path_text;
+    match members.count == 0u32 {
+        true -> match_ordering_ident(source, arena, name),
+        false -> {
+            let idx: u64 = members.start.arena_index as u64;
+            transition members.count == 1u32 && idx > 0u64 && idx <= (tables.expressions.path_count as u64) && idx <= tables.expressions.path_members.length {
+                false -> 0u8,
+                true -> match_ordering_ident(source, arena, tables.expressions.path_members[idx - 1u64])
             }
+        }
+    }
+
+    machine match_ordering_ident(
+        source: @[u8],
+        arena: @|ids|::IdentifierTextArena,
+        ident: |ids|::Identifier
+    ) -> u8 {
+        match {
+            ident_matches(source, arena, ident, "NoOrdering") -> 1u8,
+            ident_matches(source, arena, ident, "Receive") -> 2u8,
+            ident_matches(source, arena, ident, "Publish") -> 3u8,
+            ident_matches(source, arena, ident, "ReceivePublish") -> 4u8,
+            ident_matches(source, arena, ident, "GlobalOrder") -> 5u8,
+            _ -> 0u8
         }
     }
 }
@@ -2353,10 +2364,12 @@ machine finish_lower_expr(
                                         }
                                     }
                                 },
-                                |exprs|::ExpressionNode::Name { members,.. } -> {
+                                |exprs|::ExpressionNode::Name { name, members,.. } -> {
                                     let sym: u32 = resolved.expr_syms[slot];
-                                    let ordering_code: u8 = match sym == |rside|::SYMBOL_NONE && expr_ty == |tside|::TYPE_U8 {
-                                        true -> ordering_literal_code(source, tables, members),
+                                    let is_builtin_ordering_sym: bool = sym == |rside|::SYMBOL_NONE || (sym > 0u32 && ((sym - 1u32) as u64) < |rside|::MAX_SYMBOLS
+                                        && resolved.symbol_kind[(sym - 1u32) as u64] == |rside|::KIND_CONSTANT && resolved.symbol_decl_index[(sym - 1u32) as u64] == |rside|::NO_ROOT_DECLARATION);
+                                    let ordering_code: u8 = match is_builtin_ordering_sym && expr_ty == |tside|::TYPE_U8 {
+                                        true -> ordering_literal_code(source, tables, name, members),
                                         false -> 0u8
                                     };
                                     let name_policy: u8 = get_sym_policy(val_map, sym);
@@ -3944,36 +3957,53 @@ machine drain_lower_worklist(
                                             let stmt: |flow|::StatementNode = tables.statements.statements[stmt_slot];
                                             match stmt {
                                                 |flow|::StatementNode::LocalData { value } -> {
-                                                    let local_sym: u32 = |rside|::local_symbol(resolved, stmt_slot);
-                                                    let local_ty: u32 = instance_type(@val_map.substitutions, get_sym_type(typed, local_sym), program);
-                                                    let local_pol: u8 = numeric_policy_from_type_ref(source, tables, value.type_reference);
-                                                    set_sym_policy(
-                                                        val_map,
-                                                        local_sym,
-                                                        match local_pol != 0u8 {
-                                                            true -> local_pol,
-                                                            false -> numeric_policy_from_type_id(resolved, typed, local_ty)
-                                                        }
-                                                    );
-                                                    let local_id: u32 = |lpir|::append_local(program, local_sym, local_ty, false, value.is_mutable);
-                                                    match value.initial_value.arena_index != 0u32 {
-                                                        true -> {
-                                                            push_work_ext(
-                                                                stack,
-                                                                WORK_STORE_LOCAL,
-                                                                value.initial_value,
-                                                                |rel|::PageHandle { .. },
-                                                                local_id,
-                                                                local_ty,
-                                                                program
+                                                    // A record-pattern destructuring marker binds no storage; the
+                                                    // following field projection bindings read the subject directly.
+                                                    match value.role == |semantics|::ROLE_RECORD_PATTERN {
+                                                        true -> {},
+                                                        false -> {
+                                                            let local_sym: u32 = |rside|::local_symbol(resolved, stmt_slot);
+                                                            let local_ty: u32 = instance_type(@val_map.substitutions, get_sym_type(typed, local_sym), program);
+                                                            let local_pol: u8 = numeric_policy_from_type_ref(source, tables, value.type_reference);
+                                                            set_sym_policy(
+                                                                val_map,
+                                                                local_sym,
+                                                                match local_pol != 0u8 {
+                                                                    true -> local_pol,
+                                                                    false -> numeric_policy_from_type_id(resolved, typed, local_ty)
+                                                                }
                                                             );
-                                                            // Only the initializer subtree belongs to this binding.
-                                                            // The store and pending siblings keep the enclosing owner.
-                                                            stack.initializer = local_id;
-                                                            push_work(stack, WORK_SUSPENSION_ROOT, value.initial_value, 0u32, program);
-                                                        },
-                                                        false ->
-                                                            initialize_local(tables, resolved, typed, work.handle, value, block_id, local_id, local_ty, program)
+                                                            let local_id: u32 = |lpir|::append_local(program, local_sym, local_ty, false, value.is_mutable);
+                                                            match value.initial_value.arena_index != 0u32 {
+                                                                true -> {
+                                                                    push_work_ext(
+                                                                        stack,
+                                                                        WORK_STORE_LOCAL,
+                                                                        value.initial_value,
+                                                                        |rel|::PageHandle { .. },
+                                                                        local_id,
+                                                                        local_ty,
+                                                                        program
+                                                                    );
+                                                                    // Only the initializer subtree belongs to this binding.
+                                                                    // The store and pending siblings keep the enclosing owner.
+                                                                    stack.initializer = local_id;
+                                                                    push_work(stack, WORK_SUSPENSION_ROOT, value.initial_value, 0u32, program);
+                                                                },
+                                                                false ->
+                                                                    initialize_local(
+                                                                        tables,
+                                                                        resolved,
+                                                                        typed,
+                                                                        work.handle,
+                                                                        value,
+                                                                        block_id,
+                                                                        local_id,
+                                                                        local_ty,
+                                                                        program
+                                                                    )
+                                                            };
+                                                        }
                                                     };
                                                 },
                                                 |flow|::StatementNode::Assignment { value } -> {
