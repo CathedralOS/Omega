@@ -31,6 +31,7 @@ public const INST_PACKED_BIT_AND_U8X16: u8 = 8u8;
 public const INST_PACKED_TBL_U8X16: u8 = 9u8;
 public const INST_PACKED_TBL_U8X16_RAW: u8 = 10u8;
 public const INST_PACKED_SANITIZE_TBL_U8X16: u8 = 11u8;
+public const INST_PACKED_WIDEN_U8X8_TO_I16X8: u8 = 12u8;
 
 // Terminator kinds.
 public const TERM_OTHER: u8 = 0u8;
@@ -161,6 +162,7 @@ public data TblFunction [copy] {
 public data SplitTblResult [copy] {
     changed: bool;
     sanitizers_inserted: u64;
+    widens_rewritten: u64;
     next_instruction_id: u32;
     next_vreg_id: u32;
 }
@@ -554,11 +556,12 @@ machine seed_block_sanitized_loop(
     def_sites: @[DefSiteInfo],
     already_sanitized: @mutable [bool],
     low_nibbles: @mutable [bool],
+    widening_masks: @mutable [bool],
     any_seeded: bool
 ) -> bool
     requires inst_count <= MAX_BLOCK_INSTS && inst_index <= inst_count
     requires vregs.length <= const_gprs.length && vregs.length <= def_sites.length
-    requires vregs.length <= already_sanitized.length && vregs.length <= low_nibbles.length
+    requires vregs.length <= already_sanitized.length && vregs.length <= low_nibbles.length && vregs.length <= widening_masks.length
     terminates by inst_count - inst_index
 {
     transition inst_index < inst_count {
@@ -615,6 +618,12 @@ machine seed_block_sanitized_loop(
                                                     && |cp|::bytes_already_valid_for_x86_tbl(c_hi.bits) {
                                                 true -> {
                                                     already_sanitized[dst] = true;
+                                                    match |cp|::bytes_are_zero_interleaving_widen_u8x8(c_lo.bits, c_hi.bits) {
+                                                        true -> {
+                                                            widening_masks[dst] = true;
+                                                        },
+                                                        false -> {}
+                                                    };
                                                     match ((c_lo.bits | c_hi.bits) & HIGH_NIBBLE_BITS) == 0u64 {
                                                         true -> {
                                                             low_nibbles[dst] = true;
@@ -644,6 +653,7 @@ machine seed_block_sanitized_loop(
                 def_sites,
                 already_sanitized,
                 low_nibbles,
+                widening_masks,
                 any_seeded || did_seed
             )
         },
@@ -659,12 +669,13 @@ machine seed_all_blocks_sanitized_loop(
     def_sites: @[DefSiteInfo],
     already_sanitized: @mutable [bool],
     low_nibbles: @mutable [bool],
+    widening_masks: @mutable [bool],
     any_seeded: bool
 ) -> bool
     requires block_index <=
     blocks.length
     requires vregs.length <= const_gprs.length && vregs.length <= def_sites.length
-    requires vregs.length <= already_sanitized.length && vregs.length <= low_nibbles.length
+    requires vregs.length <= already_sanitized.length && vregs.length <= low_nibbles.length && vregs.length <= widening_masks.length
     terminates by
     blocks.length - block_index
 {
@@ -672,7 +683,19 @@ machine seed_all_blocks_sanitized_loop(
         true -> {
             let raw_len: u64 = blocks[block_index].instruction_count;
             let next_seeded: bool = match raw_len <= MAX_BLOCK_INSTS {
-                true -> seed_block_sanitized_loop(@blocks[block_index], raw_len, 0u64, vregs, const_gprs, def_sites, already_sanitized, low_nibbles, any_seeded),
+                true ->
+                    seed_block_sanitized_loop(
+                        @blocks[block_index],
+                        raw_len,
+                        0u64,
+                        vregs,
+                        const_gprs,
+                        def_sites,
+                        already_sanitized,
+                        low_nibbles,
+                        widening_masks,
+                        any_seeded
+                    ),
                 false ->
                     seed_block_sanitized_loop(
                         @blocks[block_index],
@@ -683,10 +706,21 @@ machine seed_all_blocks_sanitized_loop(
                         def_sites,
                         already_sanitized,
                         low_nibbles,
+                        widening_masks,
                         any_seeded
                     )
             };
-            seed_all_blocks_sanitized_loop(blocks, block_index + 1u64, vregs, const_gprs, def_sites, already_sanitized, low_nibbles, next_seeded)
+            seed_all_blocks_sanitized_loop(
+                blocks,
+                block_index + 1u64,
+                vregs,
+                const_gprs,
+                def_sites,
+                already_sanitized,
+                low_nibbles,
+                widening_masks,
+                next_seeded
+            )
         },
         _ -> any_seeded
     }
@@ -920,15 +954,10 @@ machine plan_sanitizers_loop(
                                         insert_position: site.insert_position,
                                         instruction: san_inst
                                     };
-                                    match site.block_index < blocks.length {
+                                    let cur_planned: u64 = planned_per_block[site.block_index];
+                                    match cur_planned < MAX_BLOCK_INSTS {
                                         true -> {
-                                            let cur_planned: u64 = planned_per_block[site.block_index];
-                                            match cur_planned < MAX_BLOCK_INSTS {
-                                                true -> {
-                                                    planned_per_block[site.block_index] = cur_planned + 1u64;
-                                                },
-                                                _ -> {}
-                                            };
+                                            planned_per_block[site.block_index] = cur_planned + 1u64;
                                         },
                                         _ -> {}
                                     };
@@ -1062,6 +1091,11 @@ machine all_blocks_within_cap(
     }
 }
 
+data RewriteTblOutcome [copy] {
+    changed: bool;
+    widens_rewritten: u64;
+}
+
 machine rewrite_block_tbl_insts_loop(
     block: @mutable TblBlock,
     inst_count: u64,
@@ -1069,32 +1103,64 @@ machine rewrite_block_tbl_insts_loop(
     vreg_count: u64,
     sanitized_map_valid: @[bool],
     sanitized_map_vreg: @[u32],
-    changed: bool
-) -> bool
+    widening_masks: @[bool],
+    changed: bool,
+    widens_rewritten: u64
+) -> RewriteTblOutcome
     requires inst_count <= MAX_BLOCK_INSTS && inst_index <= inst_count
-    requires vreg_count <= sanitized_map_valid.length && vreg_count <= sanitized_map_vreg.length
+    requires vreg_count <= sanitized_map_valid.length && vreg_count <= sanitized_map_vreg.length && vreg_count <= widening_masks.length
     terminates by inst_count - inst_index
 {
     transition inst_index < inst_count {
         true -> {
             let inst: TblInstruction = block.instructions[inst_index];
             let idx_reg: u64 = inst.operand_1 as u64;
-            let did_rewrite: bool = match inst.kind_tag == INST_PACKED_TBL_U8X16 && idx_reg < vreg_count {
+            let step: RewriteTblOutcome = match inst.kind_tag == INST_PACKED_TBL_U8X16 && idx_reg < vreg_count {
                 true -> {
                     match sanitized_map_valid[idx_reg] {
                         true -> {
-                            block.instructions[inst_index].kind_tag = INST_PACKED_TBL_U8X16_RAW;
-                            block.instructions[inst_index].operand_1 = sanitized_map_vreg[idx_reg];
-                            true
+                            let mapped_idx: u32 = sanitized_map_vreg[idx_reg];
+                            let mapped_u64: u64 = mapped_idx as u64;
+                            let is_widen: bool = match mapped_u64 < vreg_count {
+                                true -> widening_masks[mapped_u64],
+                                false -> false
+                            };
+                            match is_widen {
+                                true -> {
+                                    block.instructions[inst_index].kind_tag = INST_PACKED_WIDEN_U8X8_TO_I16X8;
+                                    block.instructions[inst_index].operand_1 = inst.operand_2;
+                                    block.instructions[inst_index].operand_2 = 0u32;
+                                    let next_widens: u64 = match widens_rewritten < 18446744073709551615u64 {
+                                        true -> widens_rewritten + 1u64,
+                                        false -> widens_rewritten
+                                    };
+                                    RewriteTblOutcome { changed: true, widens_rewritten: next_widens }
+                                },
+                                false -> {
+                                    block.instructions[inst_index].kind_tag = INST_PACKED_TBL_U8X16_RAW;
+                                    block.instructions[inst_index].operand_1 = mapped_idx;
+                                    RewriteTblOutcome { changed: true, widens_rewritten: widens_rewritten }
+                                }
+                            }
                         },
-                        false -> false
+                        false -> RewriteTblOutcome { changed: changed, widens_rewritten: widens_rewritten }
                     }
                 },
-                false -> false
+                false -> RewriteTblOutcome { changed: changed, widens_rewritten: widens_rewritten }
             };
-            rewrite_block_tbl_insts_loop(block, inst_count, inst_index + 1u64, vreg_count, sanitized_map_valid, sanitized_map_vreg, changed || did_rewrite)
+            rewrite_block_tbl_insts_loop(
+                block,
+                inst_count,
+                inst_index + 1u64,
+                vreg_count,
+                sanitized_map_valid,
+                sanitized_map_vreg,
+                widening_masks,
+                changed || step.changed,
+                step.widens_rewritten
+            )
         },
-        _ -> changed
+        _ -> RewriteTblOutcome { changed: changed, widens_rewritten: widens_rewritten }
     }
 }
 
@@ -1104,23 +1170,45 @@ machine rewrite_all_blocks_tbl_loop(
     vreg_count: u64,
     sanitized_map_valid: @[bool],
     sanitized_map_vreg: @[u32],
-    changed: bool
-) -> bool
+    widening_masks: @[bool],
+    changed: bool,
+    widens_rewritten: u64
+) -> RewriteTblOutcome
     requires block_index <=
-    blocks.length && vreg_count <= sanitized_map_valid.length && vreg_count <= sanitized_map_vreg.length
+    blocks.length && vreg_count <= sanitized_map_valid.length && vreg_count <= sanitized_map_vreg.length && vreg_count <= widening_masks.length
     terminates by
     blocks.length - block_index
 {
     transition block_index < blocks.length {
         true -> {
             let raw_len: u64 = blocks[block_index].instruction_count;
-            let next_changed: bool = match raw_len <= MAX_BLOCK_INSTS {
-                true -> rewrite_block_tbl_insts_loop(@mutable blocks[block_index], raw_len, 0u64, vreg_count, sanitized_map_valid, sanitized_map_vreg, changed),
-                false -> changed
+            let step: RewriteTblOutcome = match raw_len <= MAX_BLOCK_INSTS {
+                true ->
+                    rewrite_block_tbl_insts_loop(
+                        @mutable blocks[block_index],
+                        raw_len,
+                        0u64,
+                        vreg_count,
+                        sanitized_map_valid,
+                        sanitized_map_vreg,
+                        widening_masks,
+                        changed,
+                        widens_rewritten
+                    ),
+                false -> RewriteTblOutcome { changed: changed, widens_rewritten: widens_rewritten }
             };
-            rewrite_all_blocks_tbl_loop(blocks, block_index + 1u64, vreg_count, sanitized_map_valid, sanitized_map_vreg, next_changed)
+            rewrite_all_blocks_tbl_loop(
+                blocks,
+                block_index + 1u64,
+                vreg_count,
+                sanitized_map_valid,
+                sanitized_map_vreg,
+                widening_masks,
+                step.changed,
+                step.widens_rewritten
+            )
         },
-        _ -> changed
+        _ -> RewriteTblOutcome { changed: changed, widens_rewritten: widens_rewritten }
     }
 }
 
@@ -1193,6 +1281,7 @@ public machine split_x86_tbl_u8x16_blocks_into(
     tbl_index_used: @mutable [bool],
     already_sanitized: @mutable [bool],
     low_nibbles: @mutable [bool],
+    widening_masks: @mutable [bool],
     planned_per_block: @mutable [u64],
     sanitized_map_valid: @mutable [bool],
     sanitized_map_vreg: @mutable [u32],
@@ -1201,19 +1290,24 @@ public machine split_x86_tbl_u8x16_blocks_into(
     let block_count: u64 = blocks.length;
     let vreg_count: u64 = vregs.length;
     let scratch_ok: bool = const_gprs.length >= vreg_count && def_sites.length >= vreg_count && tbl_index_used.length >= vreg_count && already_sanitized.length >= vreg_count
-        && low_nibbles.length >= vreg_count && sanitized_map_valid.length >= vreg_count && sanitized_map_vreg.length >= vreg_count && planned_per_block.length >= block_count;
+        && low_nibbles.length >= vreg_count && widening_masks.length >= vreg_count && sanitized_map_valid.length >= vreg_count && sanitized_map_vreg.length >= vreg_count
+        && planned_per_block.length >= block_count;
     match block_count == 0u64 || entry_block_index >= block_count || vreg_count > 4294967295u64 || (next_vreg_id as u64) < vreg_count || !scratch_ok {
-        true -> SplitTblResult {
+        true ->
+            SplitTblResult {
                 changed: false,
                 sanitizers_inserted: 0u64,
+                widens_rewritten: 0u64,
                 next_instruction_id: next_instruction_id,
                 next_vreg_id: next_vreg_id
             },
         false ->
             match !all_blocks_within_cap(blocks, 0u64) {
-                true -> SplitTblResult {
+                true ->
+                    SplitTblResult {
                         changed: false,
                         sanitizers_inserted: 0u64,
+                        widens_rewritten: 0u64,
                         next_instruction_id: next_instruction_id,
                         next_vreg_id: next_vreg_id
                     },
@@ -1226,6 +1320,7 @@ public machine split_x86_tbl_u8x16_blocks_into(
                             SplitTblResult {
                                 changed: false,
                                 sanitizers_inserted: 0u64,
+                                widens_rewritten: 0u64,
                                 next_instruction_id: next_instruction_id,
                                 next_vreg_id: next_vreg_id
                             },
@@ -1233,6 +1328,7 @@ public machine split_x86_tbl_u8x16_blocks_into(
                             clear_def_sites_prefix(def_sites, 0u64, vreg_count);
                             clear_bool_prefix(already_sanitized, 0u64, vreg_count);
                             clear_bool_prefix(low_nibbles, 0u64, vreg_count);
+                            clear_bool_prefix(widening_masks, 0u64, vreg_count);
                             seed_param_def_sites_loop(vregs, 0u64, entry_block_index, block_count, def_sites);
                             collect_block_def_sites_blocks_loop(blocks, 0u64, vregs, def_sites);
                             collect_const_gprs_blocks_loop(blocks, 0u64, vregs, def_sites, const_gprs);
@@ -1244,6 +1340,7 @@ public machine split_x86_tbl_u8x16_blocks_into(
                                 def_sites,
                                 already_sanitized,
                                 low_nibbles,
+                                widening_masks,
                                 false
                             );
                             // Skip fixpoint propagation completely when nothing was seeded.
@@ -1274,6 +1371,7 @@ public machine split_x86_tbl_u8x16_blocks_into(
                                     SplitTblResult {
                                         changed: false,
                                         sanitizers_inserted: 0u64,
+                                        widens_rewritten: 0u64,
                                         next_instruction_id: plan.next_instruction_id,
                                         next_vreg_id: plan.next_vreg_id
                                     },
@@ -1282,11 +1380,21 @@ public machine split_x86_tbl_u8x16_blocks_into(
                                         true -> sort_insertions_loop(insertions, plan.insertion_count, 1u64),
                                         false -> {}
                                     };
-                                    let changed: bool = rewrite_all_blocks_tbl_loop(blocks, 0u64, vreg_count, sanitized_map_valid, sanitized_map_vreg, false);
+                                    let rewritten: RewriteTblOutcome = rewrite_all_blocks_tbl_loop(
+                                        blocks,
+                                        0u64,
+                                        vreg_count,
+                                        sanitized_map_valid,
+                                        sanitized_map_vreg,
+                                        widening_masks,
+                                        false,
+                                        0u64
+                                    );
                                     apply_insertions_rev_loop(blocks, insertions, plan.insertion_count);
                                     SplitTblResult {
-                                        changed: changed,
+                                        changed: rewritten.changed,
                                         sanitizers_inserted: plan.insertion_count,
+                                        widens_rewritten: rewritten.widens_rewritten,
                                         next_instruction_id: plan.next_instruction_id,
                                         next_vreg_id: plan.next_vreg_id
                                     }
@@ -1307,9 +1415,11 @@ public machine split_x86_tbl_u8x16_function(
     let block_count: u64 = function.block_count;
     let vreg_count: u64 = function.vreg_count;
     match block_count == 0u64 || block_count > MAX_BLOCKS || vreg_count > MAX_VREGS {
-        true -> SplitTblResult {
+        true ->
+            SplitTblResult {
                 changed: false,
                 sanitizers_inserted: 0u64,
+                widens_rewritten: 0u64,
                 next_instruction_id: next_instruction_id,
                 next_vreg_id: next_vreg_id
             },
@@ -1319,6 +1429,7 @@ public machine split_x86_tbl_u8x16_function(
             mutable tbl_index_used: [bool; 32];
             mutable already_sanitized: [bool; 32];
             mutable low_nibbles: [bool; 32];
+            mutable widening_masks: [bool; 32];
             mutable planned_per_block: [u64; 4];
             mutable sanitized_map_valid: [bool; 32];
             mutable sanitized_map_vreg: [u32; 32];
@@ -1334,6 +1445,7 @@ public machine split_x86_tbl_u8x16_function(
                 @mutable tbl_index_used[..],
                 @mutable already_sanitized[..],
                 @mutable low_nibbles[..],
+                @mutable widening_masks[..],
                 @mutable planned_per_block[..],
                 @mutable sanitized_map_valid[..],
                 @mutable sanitized_map_vreg[..],
