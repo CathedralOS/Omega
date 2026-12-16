@@ -1,11 +1,12 @@
 use legalized_operations::{
-    LegalizedExactIntegerOperator as Operator, LegalizedScalarComparison as Comparison,
+    LegalizedExactIntegerOperator as Operator, LegalizedSaturatingOperator as SaturatingOperator,
+    LegalizedScalarComparison as Comparison,
 };
 use semantic_vocabulary::{ClosedScalarType, IntegerSign};
 
 use super::{
     AUXILIARY, Instruction, IntegerType, RIGHT_SCRATCH, SCRATCH, Selector, TEMP1, TEMP2, TEMP3,
-    TEMP4, TEMP5, Value, ValueId,
+    TEMP4, TEMP5, TEMP6, TEMP7, Value, ValueId,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -469,5 +470,360 @@ impl Selector {
                 Instruction::Label(done),
             ]);
         }
+    }
+
+    pub(super) fn saturating_binary(
+        &mut self,
+        operator: SaturatingOperator,
+        integer: IntegerType,
+        result: ValueId,
+        left: ValueId,
+        right: ValueId,
+    ) -> Result<(), String> {
+        let bits = width(integer)?;
+        let signed = integer.sign() == IntegerSign::Signed;
+        let (min, max) = carrier_bounds(bits, signed);
+        self.code.extend([
+            Instruction::Mov(SCRATCH, Value(left)),
+            Instruction::Mov(RIGHT_SCRATCH, Value(right)),
+        ]);
+        match operator {
+            SaturatingOperator::Add | SaturatingOperator::Subtract => {
+                let is_sub = matches!(operator, SaturatingOperator::Subtract);
+                if bits == 64 {
+                    self.add_sub_64_checked(is_sub, signed, false);
+                } else if bits == 63 && !signed {
+                    // u63 inputs lie in [0, 2^63 - 1]: sum wraps negative iff > max;
+                    // difference underflows iff a < b (both signed nonnegative).
+                    let done = self.label();
+                    if !is_sub {
+                        let nonneg = self.label();
+                        self.code.extend([
+                            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                            Instruction::Imm(AUXILIARY, u64::MAX),
+                            Instruction::JumpLess(AUXILIARY, SCRATCH, nonneg),
+                            Instruction::Imm(SCRATCH, max),
+                            Instruction::Label(nonneg),
+                        ]);
+                    } else {
+                        let ok = self.label();
+                        self.code.extend([
+                            Instruction::JumpLess(SCRATCH, RIGHT_SCRATCH, ok),
+                            Instruction::Sub(SCRATCH, RIGHT_SCRATCH),
+                            Instruction::Jump(done),
+                            Instruction::Label(ok),
+                            Instruction::Imm(SCRATCH, 0),
+                            Instruction::Label(done),
+                        ]);
+                    }
+                } else {
+                    self.code.push(if is_sub {
+                        Instruction::Sub(SCRATCH, RIGHT_SCRATCH)
+                    } else {
+                        Instruction::Add(SCRATCH, RIGHT_SCRATCH)
+                    });
+                    self.clamp_signed_range(min, max);
+                }
+            }
+            SaturatingOperator::Multiply => {
+                if (!signed && bits <= 31) || (signed && bits <= 32) {
+                    // Product fits in signed 64-bit without overflow.
+                    self.code.push(Instruction::Mul(SCRATCH, RIGHT_SCRATCH));
+                    self.clamp_signed_range(min, max);
+                } else {
+                    self.mul_wide_checked(bits, signed, false);
+                }
+            }
+            SaturatingOperator::Divide { .. } | SaturatingOperator::Remainder { .. } => {
+                let is_rem = matches!(operator, SaturatingOperator::Remainder { .. });
+                if !signed {
+                    if bits == 64 {
+                        self.div_rem_u64(is_rem);
+                    } else {
+                        self.code.push(if is_rem {
+                            Instruction::Mod(SCRATCH, RIGHT_SCRATCH)
+                        } else {
+                            Instruction::Div(SCRATCH, RIGHT_SCRATCH)
+                        });
+                    }
+                } else {
+                    // Signed division only overflows on MIN / -1 -> MAX;
+                    // remainder by -1 is always 0 without invoking Alpha's MIN % -1 trap.
+                    let minus_one = self.label();
+                    let not_min = self.label();
+                    let done = self.label();
+                    self.code.extend([
+                        Instruction::Imm(AUXILIARY, u64::MAX),
+                        Instruction::JumpEqual(RIGHT_SCRATCH, AUXILIARY, minus_one),
+                        if is_rem {
+                            Instruction::Mod(SCRATCH, RIGHT_SCRATCH)
+                        } else {
+                            Instruction::Div(SCRATCH, RIGHT_SCRATCH)
+                        },
+                        Instruction::Jump(done),
+                        Instruction::Label(minus_one),
+                    ]);
+                    if is_rem {
+                        self.code.push(Instruction::Imm(SCRATCH, 0));
+                    } else {
+                        self.code.extend([
+                            Instruction::Imm(TEMP1, min),
+                            Instruction::JumpEqual(SCRATCH, TEMP1, not_min),
+                            Instruction::Mul(SCRATCH, AUXILIARY),
+                            Instruction::Jump(done),
+                            Instruction::Label(not_min),
+                            Instruction::Imm(SCRATCH, max),
+                        ]);
+                    }
+                    self.code.push(Instruction::Label(done));
+                }
+            }
+        }
+        self.code.push(Instruction::Mov(Value(result), SCRATCH));
+        Ok(())
+    }
+
+    fn clamp_signed_range(&mut self, min: u64, max: u64) {
+        let not_low = self.label();
+        let not_high = self.label();
+        self.code.extend([
+            Instruction::Imm(AUXILIARY, min),
+            Instruction::JumpLess(SCRATCH, AUXILIARY, not_low),
+            Instruction::Jump(not_high),
+            Instruction::Label(not_low),
+            Instruction::Mov(SCRATCH, AUXILIARY),
+            Instruction::Label(not_high),
+        ]);
+        let ok_high = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Imm(AUXILIARY, max),
+            Instruction::JumpLess(AUXILIARY, SCRATCH, ok_high),
+            Instruction::Jump(done),
+            Instruction::Label(ok_high),
+            Instruction::Mov(SCRATCH, AUXILIARY),
+            Instruction::Label(done),
+        ]);
+    }
+
+    fn add_sub_64_checked(&mut self, is_sub: bool, signed: bool, trap_on_overflow: bool) {
+        let done = self.label();
+        if !signed {
+            let overflow = self.label();
+            if !is_sub {
+                self.code.extend([
+                    Instruction::Mov(TEMP1, SCRATCH),
+                    Instruction::Add(TEMP1, RIGHT_SCRATCH),
+                    Instruction::Imm(AUXILIARY, 1u64 << 63),
+                    Instruction::Mov(TEMP2, TEMP1),
+                    Instruction::Add(TEMP2, AUXILIARY),
+                    Instruction::Mov(TEMP3, SCRATCH),
+                    Instruction::Add(TEMP3, AUXILIARY),
+                    Instruction::JumpLess(TEMP2, TEMP3, overflow),
+                    Instruction::Mov(SCRATCH, TEMP1),
+                    Instruction::Jump(done),
+                    Instruction::Label(overflow),
+                    if trap_on_overflow {
+                        Instruction::Trap
+                    } else {
+                        Instruction::Imm(SCRATCH, u64::MAX)
+                    },
+                    Instruction::Label(done),
+                ]);
+            } else {
+                self.code.extend([
+                    Instruction::Imm(AUXILIARY, 1u64 << 63),
+                    Instruction::Mov(TEMP2, SCRATCH),
+                    Instruction::Add(TEMP2, AUXILIARY),
+                    Instruction::Mov(TEMP3, RIGHT_SCRATCH),
+                    Instruction::Add(TEMP3, AUXILIARY),
+                    Instruction::JumpLess(TEMP2, TEMP3, overflow),
+                    Instruction::Sub(SCRATCH, RIGHT_SCRATCH),
+                    Instruction::Jump(done),
+                    Instruction::Label(overflow),
+                    if trap_on_overflow {
+                        Instruction::Trap
+                    } else {
+                        Instruction::Imm(SCRATCH, 0)
+                    },
+                    Instruction::Label(done),
+                ]);
+            }
+            return;
+        }
+        let rhs_neg = self.label();
+        let pos_overflow = self.label();
+        let neg_overflow = self.label();
+        self.code.extend([
+            Instruction::Imm(TEMP1, 0),
+            Instruction::JumpLess(RIGHT_SCRATCH, TEMP1, rhs_neg),
+        ]);
+        if !is_sub {
+            self.code.extend([
+                Instruction::Imm(AUXILIARY, i64::MAX as u64),
+                Instruction::Sub(AUXILIARY, RIGHT_SCRATCH),
+                Instruction::JumpLess(AUXILIARY, SCRATCH, pos_overflow),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                Instruction::Jump(done),
+                Instruction::Label(rhs_neg),
+                Instruction::Imm(AUXILIARY, i64::MIN as u64),
+                Instruction::Sub(AUXILIARY, RIGHT_SCRATCH),
+                Instruction::JumpLess(SCRATCH, AUXILIARY, neg_overflow),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                Instruction::Jump(done),
+            ]);
+        } else {
+            self.code.extend([
+                Instruction::Imm(AUXILIARY, i64::MIN as u64),
+                Instruction::Add(AUXILIARY, RIGHT_SCRATCH),
+                Instruction::JumpLess(SCRATCH, AUXILIARY, neg_overflow),
+                Instruction::Sub(SCRATCH, RIGHT_SCRATCH),
+                Instruction::Jump(done),
+                Instruction::Label(rhs_neg),
+                Instruction::Imm(AUXILIARY, i64::MAX as u64),
+                Instruction::Add(AUXILIARY, RIGHT_SCRATCH),
+                Instruction::JumpLess(AUXILIARY, SCRATCH, pos_overflow),
+                Instruction::Sub(SCRATCH, RIGHT_SCRATCH),
+                Instruction::Jump(done),
+            ]);
+        }
+        self.code.extend([
+            Instruction::Label(pos_overflow),
+            if trap_on_overflow {
+                Instruction::Trap
+            } else {
+                Instruction::Imm(SCRATCH, i64::MAX as u64)
+            },
+            Instruction::Jump(done),
+            Instruction::Label(neg_overflow),
+            if trap_on_overflow {
+                Instruction::Trap
+            } else {
+                Instruction::Imm(SCRATCH, i64::MIN as u64)
+            },
+            Instruction::Label(done),
+        ]);
+    }
+
+    // Overflow-checked multiplication for wide carriers (u32..u64, i33..i64)
+    // via |a| * |b| <= limit <=> |a| <= floor(limit / |b|).
+    fn mul_wide_checked(&mut self, bits: u16, signed: bool, trap_on_overflow: bool) {
+        let (min, max) = carrier_bounds(bits, signed);
+        let zero_out = self.label();
+        let overflow = self.label();
+        let done = self.label();
+
+        self.code.extend([
+            Instruction::JumpZero(SCRATCH, zero_out),
+            Instruction::JumpZero(RIGHT_SCRATCH, zero_out),
+            Instruction::Mov(TEMP5, SCRATCH),
+            Instruction::Mov(TEMP6, RIGHT_SCRATCH),
+            Instruction::Imm(TEMP7, 0),
+        ]);
+        if signed {
+            let left_nonneg = self.label();
+            let right_nonneg = self.label();
+            self.code.extend([
+                Instruction::Imm(TEMP1, 0),
+                Instruction::Imm(TEMP2, 1),
+                Instruction::JumpLess(TEMP5, TEMP1, left_nonneg),
+                Instruction::Jump(right_nonneg),
+                Instruction::Label(left_nonneg),
+                Instruction::Imm(AUXILIARY, 0),
+                Instruction::Sub(AUXILIARY, TEMP5),
+                Instruction::Mov(TEMP5, AUXILIARY),
+                Instruction::Mov(AUXILIARY, TEMP2),
+                Instruction::Sub(AUXILIARY, TEMP7),
+                Instruction::Mov(TEMP7, AUXILIARY),
+                Instruction::Label(right_nonneg),
+            ]);
+            let right_is_neg = self.label();
+            let magnitudes_ready = self.label();
+            self.code.extend([
+                Instruction::JumpLess(TEMP6, TEMP1, right_is_neg),
+                Instruction::Jump(magnitudes_ready),
+                Instruction::Label(right_is_neg),
+                Instruction::Imm(AUXILIARY, 0),
+                Instruction::Sub(AUXILIARY, TEMP6),
+                Instruction::Mov(TEMP6, AUXILIARY),
+                Instruction::Mov(AUXILIARY, TEMP2),
+                Instruction::Sub(AUXILIARY, TEMP7),
+                Instruction::Mov(TEMP7, AUXILIARY),
+                Instruction::Label(magnitudes_ready),
+            ]);
+            let pos_limit = max;
+            let neg_limit = 1u64 << (bits - 1);
+            let use_pos = self.label();
+            let limit_ready = self.label();
+            self.code.extend([
+                Instruction::JumpZero(TEMP7, use_pos),
+                Instruction::Imm(SCRATCH, neg_limit),
+                Instruction::Jump(limit_ready),
+                Instruction::Label(use_pos),
+                Instruction::Imm(SCRATCH, pos_limit),
+                Instruction::Label(limit_ready),
+            ]);
+        } else {
+            self.code.push(Instruction::Imm(SCRATCH, max));
+        }
+
+        // Compute q = floor(limit / |b|); overflow iff q < |a| (unsigned).
+        self.code.push(Instruction::Mov(RIGHT_SCRATCH, TEMP6));
+        self.div_rem_u64(false);
+        self.code.extend([
+            Instruction::Imm(AUXILIARY, 1u64 << 63),
+            Instruction::Mov(TEMP1, SCRATCH),
+            Instruction::Add(TEMP1, AUXILIARY),
+            Instruction::Mov(TEMP2, TEMP5),
+            Instruction::Add(TEMP2, AUXILIARY),
+            Instruction::JumpLess(TEMP1, TEMP2, overflow),
+            Instruction::Mov(SCRATCH, TEMP5),
+            Instruction::Mul(SCRATCH, TEMP6),
+        ]);
+        if signed {
+            self.code.extend([
+                Instruction::JumpZero(TEMP7, done),
+                Instruction::Imm(AUXILIARY, 0),
+                Instruction::Sub(AUXILIARY, SCRATCH),
+                Instruction::Mov(SCRATCH, AUXILIARY),
+            ]);
+        }
+        self.code
+            .extend([Instruction::Jump(done), Instruction::Label(overflow)]);
+        if trap_on_overflow {
+            self.code.push(Instruction::Trap);
+        } else if signed {
+            let sat_pos = self.label();
+            self.code.extend([
+                Instruction::JumpZero(TEMP7, sat_pos),
+                Instruction::Imm(SCRATCH, min),
+                Instruction::Jump(done),
+                Instruction::Label(sat_pos),
+                Instruction::Imm(SCRATCH, max),
+            ]);
+        } else {
+            self.code.push(Instruction::Imm(SCRATCH, max));
+        }
+        self.code.extend([
+            Instruction::Jump(done),
+            Instruction::Label(zero_out),
+            Instruction::Imm(SCRATCH, 0),
+            Instruction::Label(done),
+        ]);
+    }
+}
+
+fn carrier_bounds(bits: u16, signed: bool) -> (u64, u64) {
+    if signed {
+        if bits == 64 {
+            (i64::MIN as u64, i64::MAX as u64)
+        } else {
+            let half = 1i64 << (bits - 1);
+            ((-half) as u64, (half - 1) as u64)
+        }
+    } else if bits == 64 {
+        (0, u64::MAX)
+    } else {
+        (0, (1u64 << bits) - 1)
     }
 }

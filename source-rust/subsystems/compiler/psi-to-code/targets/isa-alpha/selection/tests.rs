@@ -443,6 +443,165 @@ fn shifts_handle_64_bit_signed_unsigned_and_non_power_of_two_wrapping_counts() {
 }
 
 #[test]
+fn saturating_arithmetic_executes_all_operators_and_carriers() {
+    use legalized_operations::LegalizedSaturatingOperator as Sat;
+    use optimization_core::AcceptedObligationFactIdentity;
+    use semantic_vocabulary::ObligationId;
+
+    let left = ValueId::new(1).unwrap();
+    let right = ValueId::new(2).unwrap();
+    let out = ValueId::new(3).unwrap();
+    let dummy_div = Sat::Divide {
+        obligation: ObligationId::new(1).unwrap(),
+        accepted_fact: AcceptedObligationFactIdentity::from_canonical_bytes(b"nz"),
+    };
+    let dummy_rem = Sat::Remainder {
+        obligation: ObligationId::new(1).unwrap(),
+        accepted_fact: AcceptedObligationFactIdentity::from_canonical_bytes(b"nz"),
+    };
+
+    let run = |op: Sat, signed: bool, bits: u16, a: u64, b: u64| {
+        let sign = if signed {
+            IntegerSign::Signed
+        } else {
+            IntegerSign::Unsigned
+        };
+        let ty = IntegerType::new(sign, bits).unwrap();
+        let mut sel = selector();
+        sel.saturating_binary(op, ty, out, left, right).unwrap();
+        eval_selected(&sel.code, &[(left, a), (right, b)], out).unwrap()
+    };
+
+    // Narrow u8 & i8
+    assert_eq!(run(Sat::Add, false, 8, 250, 20), 255);
+    assert_eq!(run(Sat::Subtract, false, 8, 5, 20), 0);
+    assert_eq!(run(Sat::Multiply, false, 8, 20, 20), 255);
+    assert_eq!(run(Sat::Add, true, 8, 120, 20), 127);
+    assert_eq!(
+        run(Sat::Subtract, true, 8, (-120i64) as u64, 20),
+        (-128i64) as u64
+    );
+    assert_eq!(
+        run(Sat::Multiply, true, 8, (-128i64) as u64, (-1i64) as u64),
+        127
+    );
+    assert_eq!(
+        run(dummy_div, true, 8, (-128i64) as u64, (-1i64) as u64),
+        127
+    );
+    assert_eq!(run(dummy_rem, true, 8, (-128i64) as u64, (-1i64) as u64), 0);
+
+    // u32 (uses wide mul_wide_checked) & i32 (fits in signed i64)
+    assert_eq!(
+        run(Sat::Multiply, false, 32, 100_000, 100_000),
+        u64::from(u32::MAX)
+    );
+    assert_eq!(
+        run(Sat::Multiply, false, 32, 65_535, 65_535),
+        65_535 * 65_535
+    );
+    assert_eq!(
+        run(
+            Sat::Multiply,
+            true,
+            32,
+            i64::from(i32::MIN) as u64,
+            (-1i64) as u64
+        ),
+        i64::from(i32::MAX) as u64
+    );
+
+    // u63 & i63
+    let u63_max = (1u64 << 63) - 1;
+    assert_eq!(run(Sat::Add, false, 63, u63_max, 1), u63_max);
+    assert_eq!(run(Sat::Add, false, 63, u63_max - 5, 3), u63_max - 2);
+    assert_eq!(run(Sat::Subtract, false, 63, 3, 10), 0);
+    assert_eq!(run(Sat::Subtract, false, 63, 10, 3), 7);
+    assert_eq!(
+        run(Sat::Multiply, false, 63, 1u64 << 32, 1u64 << 32),
+        u63_max
+    );
+    let i63_max = ((1i64 << 62) - 1) as u64;
+    let i63_min = (-(1i64 << 62)) as u64;
+    assert_eq!(run(Sat::Add, true, 63, i63_max, 1), i63_max);
+    assert_eq!(run(Sat::Subtract, true, 63, i63_min, 1), i63_min);
+    assert_eq!(
+        run(Sat::Multiply, true, 63, i63_min, (-1i64) as u64),
+        i63_max
+    );
+
+    // u64
+    assert_eq!(run(Sat::Add, false, 64, u64::MAX, 1), u64::MAX);
+    assert_eq!(run(Sat::Add, false, 64, u64::MAX - 5, 5), u64::MAX);
+    assert_eq!(run(Sat::Subtract, false, 64, 10, 20), 0);
+    assert_eq!(run(Sat::Subtract, false, 64, u64::MAX, 1), u64::MAX - 1);
+    assert_eq!(run(Sat::Multiply, false, 64, u64::MAX, 1), u64::MAX);
+    assert_eq!(run(Sat::Multiply, false, 64, u64::MAX, 2), u64::MAX);
+    assert_eq!(run(Sat::Multiply, false, 64, u64::MAX, 0), 0);
+    assert_eq!(
+        run(Sat::Multiply, false, 64, 1u64 << 32, 1u64 << 32),
+        u64::MAX
+    );
+    assert_eq!(run(dummy_div, false, 64, u64::MAX, 2), u64::MAX / 2);
+    assert_eq!(run(dummy_rem, false, 64, u64::MAX, 3), 0);
+
+    // i64
+    assert_eq!(run(Sat::Add, true, 64, i64::MAX as u64, 1), i64::MAX as u64);
+    assert_eq!(
+        run(Sat::Add, true, 64, i64::MIN as u64, (-1i64) as u64),
+        i64::MIN as u64
+    );
+    assert_eq!(run(Sat::Add, true, 64, 0, i64::MIN as u64), i64::MIN as u64);
+    assert_eq!(
+        run(Sat::Subtract, true, 64, i64::MIN as u64, 1),
+        i64::MIN as u64
+    );
+    assert_eq!(
+        run(Sat::Subtract, true, 64, 0, i64::MIN as u64),
+        i64::MAX as u64
+    );
+    assert_eq!(
+        run(Sat::Subtract, true, 64, (-1i64) as u64, i64::MIN as u64),
+        i64::MAX as u64
+    );
+    assert_eq!(
+        run(Sat::Multiply, true, 64, i64::MIN as u64, (-1i64) as u64),
+        i64::MAX as u64
+    );
+    assert_eq!(
+        run(Sat::Multiply, true, 64, i64::MIN as u64, 1),
+        i64::MIN as u64
+    );
+    assert_eq!(run(Sat::Multiply, true, 64, i64::MIN as u64, 0), 0);
+    assert_eq!(
+        run(
+            Sat::Multiply,
+            true,
+            64,
+            (-(1i64 << 32)) as u64,
+            (-(1i64 << 31)) as u64
+        ),
+        i64::MAX as u64
+    );
+    assert_eq!(
+        run(
+            Sat::Multiply,
+            true,
+            64,
+            (-(1i64 << 32)) as u64,
+            (1i64 << 31) as u64
+        ),
+        i64::MIN as u64
+    );
+    assert_eq!(
+        run(dummy_div, true, 64, i64::MIN as u64, (-1i64) as u64),
+        i64::MAX as u64
+    );
+    assert_eq!(run(dummy_div, true, 64, (-7i64) as u64, (-1i64) as u64), 7);
+    assert_eq!(run(dummy_rem, true, 64, i64::MIN as u64, (-1i64) as u64), 0);
+}
+
+#[test]
 fn allocation_sees_rewritten_successors_and_preserves_parallel_copies() {
     let machine = selector().machine;
     let id = |index| BlockId::new(index).unwrap();
