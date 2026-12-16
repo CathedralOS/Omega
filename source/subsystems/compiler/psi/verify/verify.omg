@@ -431,7 +431,7 @@ machine verify_scalar_program_bodies(
             @mutable workspace.inspection
         ) {
         |scalar_inspection|::InspectionStatus::Program -> {
-            let audit: BodyAuditTotals = audit_all_machines(@workspace.inspection.summary, @workspace.scalar_operations[..]);
+            let audit: BodyAuditTotals = audit_all_machines(@workspace.inspection.summary, @workspace.scalar_operations[..], native_admission);
             transition !audit.ok {
                 true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: audit.refusal },
                 false ->
@@ -464,13 +464,19 @@ machine verify_scalar_program_bodies(
     }
 }
 
-machine operation_kind_is_admitted(
-    operation_kind: u8
+// For a named host target, inspect_program has already matched each
+// obligation to its machine, operation and canonical goal. Preserve that
+// distinction here. A checked integer is never an ordinary scalar leaf.
+machine operation_is_admitted(
+    operation: @|scalar_body|::ScalarOperation,
+    native_admission: bool
 ) -> bool {
-    match |scalar_body|::direct_call(operation_kind) || |scalar_body|::local_record_operation(operation_kind) {
-        true -> true,
-        false ->
-            match |scalar_body|::leaf_operands(operation_kind) {
+    let kind: u8 = operation.kind;
+    transition {
+        operation.obligation != 0 -> native_admission && |scalar_body|::native_checked_integer(kind),
+        |scalar_body|::direct_call(kind) || |scalar_body|::local_record_operation(kind) -> true,
+        _ ->
+            match |scalar_body|::leaf_operands(kind) {
                 |scalar_body|::ScalarLeafOperands::Unsupported -> false,
                 _ -> true
             }
@@ -505,7 +511,8 @@ machine audit_machine_operations(
     operations: @[|scalar_body|::ScalarOperation],
     first_operation: u64,
     operation_count: u64,
-    operation_offset: u64
+    operation_offset: u64,
+    native_admission: bool
 ) -> BodyAuditTotals
     requires machine_count <= 128u64
     requires operation_offset <= operation_count
@@ -529,7 +536,7 @@ machine audit_machine_operations(
                     },
                 false -> {
                     let operation: |scalar_body|::ScalarOperation = operations[first_operation + operation_offset];
-                    transition !operation_kind_is_admitted(operation.kind) {
+                    transition !operation_is_admitted(@operation, native_admission) {
                         true ->
                             BodyAuditTotals {
                                 ok: false,
@@ -554,7 +561,8 @@ machine audit_machine_operations(
                                         operations,
                                         first_operation,
                                         operation_count,
-                                        operation_offset + 1u64
+                                        operation_offset + 1u64,
+                                        native_admission
                                     )
                             }
                         }
@@ -635,7 +643,8 @@ machine audit_machine_cfg(
 
 machine audit_all_machines(
     program: @|scalar_inspection|::ScalarProgram,
-    operations: @[|scalar_body|::ScalarOperation]
+    operations: @[|scalar_body|::ScalarOperation],
+    native_admission: bool
 ) -> BodyAuditTotals {
     transition program.count > 128u64 {
         true -> BodyAuditTotals {
@@ -644,7 +653,7 @@ machine audit_all_machines(
                 block_count: 0u64,
                 operation_count: 0u64
             },
-        false -> audit_machine_step(program, program.count, 0u64, operations, 0u64, 0u64)
+        false -> audit_machine_step(program, program.count, 0u64, operations, 0u64, 0u64, native_admission)
     }
 
     machine audit_machine_step(
@@ -653,7 +662,8 @@ machine audit_all_machines(
         machine_index: u64,
         operations: @[|scalar_body|::ScalarOperation],
         total_blocks: u64,
-        total_operations: u64
+        total_operations: u64,
+        native_admission: bool
     ) -> BodyAuditTotals
         requires machine_count <= 128u64
         requires machine_index <= machine_count
@@ -686,7 +696,8 @@ machine audit_all_machines(
                             operations,
                             machine_row.first_operation,
                             machine_row.body.operation_count,
-                            0u64
+                            0u64,
+                            native_admission
                         );
                         transition !op_audit.ok {
                             true -> op_audit,
@@ -708,7 +719,8 @@ machine audit_all_machines(
                                             machine_index + 1u64,
                                             operations,
                                             total_blocks + row_blocks,
-                                            total_operations + row_ops
+                                            total_operations + row_ops,
+                                            native_admission
                                         )
                                 }
                             }

@@ -7,6 +7,7 @@ use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_execution}/roots.omg as execution_roots;
 use {psi_execution}/callable_reach.omg;
 use {psi_interfaces_service_contracts}/services.omg as service_contracts;
@@ -420,6 +421,29 @@ machine aspect_refusal_code(
         |refusals|::AspectVerifyOutcome::Admitted -> 0u8,
         |refusals|::AspectVerifyOutcome::Refused { reason } -> |refusals|::refusal_code(reason)
     }
+}
+
+public machine test_native_audit_keeps_checked_integers_separate_from_leaves(
+    buffers: @mutable VerifyTestBuffers
+)
+    satisfies PsiVerifyTests::run
+    crashes? Trap
+{
+    require_true(publish_arithmetic_module(buffers, 40, 2, true).ok);
+    mutable op: |scalar_body|::ScalarOperation = buffers.publish_input.ops[2];
+    require_true(|verify|::operation_is_admitted(@op, true));
+    require_true(|verify|::operation_is_admitted(@op, false));
+    op.kind = |structural|::OP_EXACT_INTEGER_ADD;
+    require_true(!|verify|::operation_is_admitted(@op, true));
+    op.obligation = 1;
+    require_true(|verify|::operation_is_admitted(@op, true));
+    require_true(!|verify|::operation_is_admitted(@op, false));
+    op.kind = |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT;
+    require_true(|verify|::operation_is_admitted(@op, true));
+    op.kind = |structural|::OP_INTEGER_EXACT_CAST;
+    require_true(!|verify|::operation_is_admitted(@op, true));
+    op.kind = |scalar_body|::WRAPPING_INTEGER_ADD;
+    require_true(!|verify|::operation_is_admitted(@op, true));
 }
 
 // Positive twin tests: real published PSIART v4 modules (arithmetic, diamond CFG
