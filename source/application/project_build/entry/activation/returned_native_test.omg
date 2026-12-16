@@ -146,6 +146,8 @@ public machine test_repeated_native_selection_keeps_each_target_locator_and_the_
     check(buffers.session.native.owner.fingerprint[7] == 27 && buffers.session.native.names.count == 1);
     let first: |returned|::Binding = buffers.session.native.rows[0];
     let second: |returned|::Binding = buffers.session.native.rows[1];
+    check(buffers.session.native.formation_count == 1 && first.formation == 0 && second.formation == 0);
+    check(buffers.session.native.formations[0].declaration.occurrence == first.declaration.occurrence);
     check(first.target == |catalog|::TARGET_WINDOWS_X86_64 && second.target == |catalog|::TARGET_WINDOWS_ARM64);
     check(|requests|::imported(first.locator).ordinal == 42 && |requests|::imported(second.locator).ordinal == 53 && |requests|::imported(second.locator).part0.offset == 1);
     check(buffers.session.native.pool.used == 2 && buffers.session.native.pool.bytes[1] == 66);
@@ -154,7 +156,7 @@ public machine test_repeated_native_selection_keeps_each_target_locator_and_the_
     let name: u32 = |symbols|::lookup_name_id(@buffers.session.native.names, "|io|::Read");
     check(name != 0 && first.declaration.operand.subject.name == name && second.declaration.operand.subject.name == name);
     |installed|::clear(@mutable buffers.session);
-    check(buffers.session.native.count == 0 && buffers.session.native.owner.invocation == 0);
+    check(buffers.session.native.formation_count == 0 && buffers.session.native.count == 0 && buffers.session.native.owner.invocation == 0);
     check(buffers.session.native.names.count == 0 && buffers.session.native.names.byte_len == 0 && buffers.session.native.pool.used == 0);
 }
 
@@ -168,6 +170,10 @@ public machine test_dormant_selection_and_live_syscall_require_a_clean_return_to
     begin(buffers, 0);
     finish(@mutable buffers.session.host.roots);
     check(retain(buffers, 2, 7) && buffers.session.native.count == 0);
+    check(buffers.session.native.formation_count == 1 && buffers.session.native.owner.invocation == buffers.session.last_activation);
+    check(!retain(buffers, 2, 8) && buffers.session.native.formation_count == 0);
+    buffers.session.host.native_bindings.selections[0].site.operation_id = 11;
+    check(!retain(buffers, 2, 7) && buffers.session.native.formation_count == 0 && buffers.session.native.names.count == 0);
     begin(buffers, 0);
     execute(@mutable buffers.session.host.roots, |catalog|::TARGET_LINUX_X86_64, 1);
     buffers.session.host.native_bindings.locators[0] = |adapter|::Locator::Import {
@@ -222,4 +228,29 @@ public machine test_invalid_second_import_discards_the_entire_result(
     check(retain(buffers, 2, 7));
     buffers.session.host.native_bindings.names.count = 0;
     check(!retain(buffers, 2, 7) && buffers.session.native.owner.invocation == 0);
+}
+
+public machine test_unpaused_native_declaration_keeps_no_execution_ticket(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ReturnedNativeTests::run
+    terminates?
+    crashes? Trap
+{
+    |requests|::publish(@mutable buffers.companion, 5, 1, 1);
+    buffers.companion.entry_id = 1;
+    buffers.companion.fingerprint[7] = 27;
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    check(|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session));
+    let owner: u64 = buffers.session.last_activation;
+    check(|sites|::dormant(@mutable buffers.session.host.native_bindings, @mutable buffers.session.host.roots, @buffers.companion, owner, 2, 7));
+    check(!retain(buffers, 2, 7));
+    finish(@mutable buffers.session.host.roots);
+    check(retain(buffers, 2, 7));
+    |sites|::clear(@mutable buffers.session.host.native_bindings);
+    check(buffers.session.native.count == 0 && buffers.session.native.formation_count == 1);
+    check(buffers.session.native.owner.invocation == owner && buffers.session.host.roots.issued == 0);
+    let name: u32 = |symbols|::lookup_name_id(@buffers.session.native.names, "|io|::Read");
+    check(name != 0 && buffers.session.native.formations[0].declaration.operand.subject.name == name);
+    check(buffers.session.native.formations[0].preparation == 1 && buffers.session.native.formations[0].site.operation_id == 9);
 }

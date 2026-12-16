@@ -8,15 +8,16 @@ use host/bundled_consumption.omg as consumed;
 use host/staged_children.omg as children;
 use host/dependency_requests.omg as requests;
 use host/bundled_query_identity.omg as identity;
-use {build_host_requests}/registrations.omg;
+use host/successor_supply.omg as registered;
+use {wire}/hashes/digest_encoder.omg as hashes;
 use {build_inputs_product_queries}/checked_sources.omg as checked;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {build_inputs_declarations_and_library}/build_declarations.omg as purpose;
 use {build_inputs_declarations_and_library}/build_library.omg as supplied;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {pm_bundled_build_store}/member.omg;
 use {wire}/record_views.omg as views;
-use {wire}/hashes/digest_encoder.omg as hashes;
 
 public data Library [copy] {
     record: |leaf|::Record;
@@ -32,18 +33,6 @@ public data Selection [copy] {
     case Supplied(value: Library);
 }
 
-machine issued(
-    record: |leaf|::Record,
-    host: @|requests|::Host
-) -> bool {
-    let slot: u64 = record.slot;
-    transition |registrations|::lookup(@host.registrations, @host.issued[..], record.marker.opaque_identity, record.marker.structural_type) {
-        |registrations|::Lookup::Registered { slot as index, dependency, prepared } ->
-            index == slot && !prepared && dependency.purpose in |registrations|::Purpose::Product && dependency.request_ordinal == slot,
-        _ -> false
-    }
-}
-
 // For a single-package closure the unique issued coordinate addresses
 // the package, its singleton closure and its sealed source commitment
 // in the same record. No digest is cast to an integer. Without that
@@ -57,7 +46,7 @@ machine supply(
 ) -> Selection {
     let handle: u64 = record.marker.opaque_identity;
     transition {
-        owner == 0 || handle != owner || record.units < 2 -> Selection::Refused,
+        owner == 0 || handle != owner || !|leaf|::valid_counts(record) -> Selection::Refused,
         _ -> {
             let build: |checked|::BuildSourceCustody = |checked|::BuildSourceCustody {
                 source_file_count: record.units,
@@ -74,7 +63,7 @@ machine supply(
                 handle,
                 handle,
                 handle,
-                record.units - 2
+                |prelude|::PRELUDE_UNIT_COUNT
             );
             let handoff: |checked|::HandoffBuildResult = |checked|::custody_build_handoff(custody, profile == record.profile, profile as u64);
             let spec: |supplied|::SuppliedLibrarySpec = |supplied|::SuppliedLibrarySpec {
@@ -126,41 +115,19 @@ public machine select(
 ) -> Selection {
     let used: u64 = plan.normalized_pool_len;
     transition {
-        plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> Selection::Refused,
-        batch.pending != plan.dependency_count || batch.pending != host.registrations.count || slot >= batch.pending -> Selection::Refused,
-        slot >= host.issued.length || slot >= host.dependencies.length || slot >= batch.bindings.length || slot >= plan.resolved_dependencies.length ->
+        slot >= batch.pending || slot >= host.issued.length || slot >= host.dependencies.length || slot >= plan.resolved_dependencies.length ->
             Selection::Refused,
-        !|leaf|::current(record, slot, batch, profile, entry, seed) || !issued(record, host) -> Selection::Refused,
-        used > plan.normalized_pool.length || batch.used > batch.names.length || host.used > host.text.length || record.directory >= inventory.length ->
-            Selection::Refused,
+        used > plan.normalized_pool.length || !|leaf|::current(record, slot, batch, profile, entry, seed) -> Selection::Refused,
         _ -> {
             let request: |requests|::Dependency = host.dependencies[slot];
             let row: |planner|::ResolvedDependencyPlan = plan.resolved_dependencies[slot];
             let alias: |planner|::ManifestTextSpan = row.alias;
-            let locator: |planner|::ManifestTextSpan = row.normalized_locator;
             let pool: @[u8] = @plan.normalized_pool[..used];
-            let original: |views|::FieldSpan = batch.bindings[slot].name;
             transition {
-                !batch.bindings[slot].supply_library || !batch.bindings[slot].retain_input || batch.bindings[slot].prepared_index != slot -> Selection::Refused,
-                !(request.source in |requests|::Source::Bundled) || row.source_kind != |planner|::DEP_SOURCE_BUNDLED || row.purpose != |purpose|::PURPOSE_PRODUCT ->
-                    Selection::Refused,
                 request.service_count != 0 || request.deferred_count != 0 || row.service_count != 0 -> Selection::Pending,
+                !|registered|::matches_closed_bundles(plan, host, batch, digest, bytes, inventory) -> Selection::Refused,
                 alias.offset > pool.length || alias.length > pool.length - alias.offset -> Selection::Refused,
-                locator.offset > pool.length || locator.length > pool.length - locator.offset -> Selection::Refused,
-                _ -> {
-                    let name: @[u8] = @pool[alias.offset..alias.offset + alias.length];
-                    let source: @[u8] = @pool[locator.offset..locator.offset + locator.length];
-                    let matched: bool = match batch.bindings[slot].explicit {
-                        true -> |views|::view_bytes_equal(@host.text[..host.used], original, name),
-                        false -> |views|::view_bytes_equal(@batch.names[..batch.used], original, name)
-                    };
-                    transition {
-                        !matched || !|views|::view_bytes_equal(@host.text[..host.used], request.locator, source) -> Selection::Refused,
-                        !|identity|::matches(@record.key, digest, inventory[record.directory], bytes, |project|::PRODUCT_VARIANT_PACKAGE, source) ->
-                            Selection::Refused,
-                        _ -> supply(record, host.issued[slot].marker.opaque_identity, alias, name, profile)
-                    }
-                }
+                _ -> supply(record, host.issued[slot].marker.opaque_identity, alias, @pool[alias.offset..alias.offset + alias.length], profile)
             }
         }
     }
@@ -202,6 +169,7 @@ public machine current(
         slot >= plan.dependency_count || slot >= plan.resolved_dependencies.length || record.directory >= inventory.length || used > plan.normalized_pool.length ->
             false,
         !|leaf|::current(record, slot, batch, profile, entry, seed) -> false,
+        value.custody.build.source_file_count != record.units || value.custody.toolchain_source_count != |prelude|::PRELUDE_UNIT_COUNT -> false,
         _ -> {
             let row: |planner|::ResolvedDependencyPlan = plan.resolved_dependencies[slot];
             let pool: @[u8] = @plan.normalized_pool[..used];

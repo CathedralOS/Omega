@@ -473,7 +473,7 @@ public machine test_default_dependencies_cross_source_pages()
     prepare_pair(bytes, split, false, @mutable pair);
     mutable program: |ir|::LoweredProgram;
     check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
-    check(program.default_candidate_count == 0 && program.locals[0].defaulted && program.insts[0].op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+    check(program.record_candidate_count == 0 && program.locals[0].defaulted && program.insts[0].op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
     check(|ir|::can_zero_record(@program, pair.bindings[0].root_syms[1]));
     check(|ir|::can_zero_record(@program, pair.bindings[1].root_syms[0]));
     check(|ir|::can_zero_record(@program, pair.bindings[1].root_syms[1]));
@@ -684,6 +684,75 @@ public machine test_wide_integer_literals_retain_both_words()
         check((literal.arg_a as u64) == high % 4294967296u64 && (literal.arg_b as u64) == high / 4294967296u64);
         check(!work.verdict.ranges[0].known);
     }
+}
+
+public machine test_application_preserves_open_termination()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine main() terminates? {}";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let opened: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    check(opened.ok && opened.written > 0 && opened.written <= bytes.length && opened.entry_machine_id == 1);
+    check(publication.publication.input.machine_count == 1 && !publication.publication.input.machines[0].promises.termination);
+
+    let finite: @[u8] = "machine main() {}";
+    check(|envelope|::parse_through_check_text(finite, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let closed: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, @mutable publication, @mutable bytes[..]);
+    check(closed.ok && closed.written > 0 && closed.written <= bytes.length && closed.entry_machine_id == 1);
+    check(publication.publication.input.machine_count == 1 && publication.publication.input.machines[0].promises.termination);
+}
+
+public machine test_publish_bound_cli_requires_the_checked_process_list()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine start(arguments: @[@[u8]]) { let count: u64 = arguments.length; }";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.machine_count == 1);
+    check(!|envelope|::has_checked_application_entry(@work, "start"));
+    let launch: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("start", 1, 1, @work, @mutable publication, @mutable bytes[..]);
+    check(launch.ok && launch.entry_machine_id == 1 && launch.written > 0 && launch.written <= bytes.length);
+    let other: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("main", 1, 1, @work, @mutable publication, @mutable bytes[..]);
+    check(!other.ok && other.written == 0);
+    let missing: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application(
+        "start",
+        2,
+        1,
+        @work,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(!missing.ok && missing.written == 0);
+
+    let scalar: @[u8] = "machine start(arguments: @[u8]) {}";
+    check(|envelope|::parse_through_check_text(scalar, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let single: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("start", 1, 1, @work, @mutable publication, @mutable bytes[..]);
+    check(!single.ok && single.written == 0);
+}
+
+public machine test_publish_guarded_cli_elements()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let guarded: @[u8] = "machine start(arguments: @[@[u8]]) crashes? Trap { transition arguments.length { 4 -> { let first: @[u8] = arguments[0]; let last: @[u8] = arguments[3]; match first.length == last.length { true -> {}, false -> { crash Trap; } } }, _ -> { crash Trap; } } }";
+    check(|envelope|::parse_through_check_text(guarded, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let launch: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("start", 1, 1, @work, @mutable publication, @mutable bytes[..]);
+    check(launch.ok && launch.entry_machine_id == 1 && launch.written > 0 && launch.written <= bytes.length);
+
+    let past_end: @[u8] = "machine start(arguments: @[@[u8]]) crashes? Trap { transition arguments.length { 4 -> { let past: @[u8] = arguments[4]; }, _ -> { crash Trap; } } }";
+    check(|envelope|::parse_through_check_text(past_end, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let too_wide: @[u8] = "machine start(arguments: @[@[u8]]) { let first: @[u8] = arguments[18446744073709551616]; }";
+    check(|envelope|::parse_through_check_text(too_wide, @mutable work) in |envelope|::ParseThroughCheckResult::TypeRefused);
 }
 
 public machine test_publish_with_unused_imports()

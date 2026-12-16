@@ -1,0 +1,256 @@
+// Dependency Builds observe the full sealed package inventory, including
+// files that neither the Build nor the Product imported. The caller binds
+// this member to the installed catalog and proves the activation had no
+// filesystem effects, generated sources, output obligations or log.
+use project_build/bundled_input.omg as bundle;
+use {pm_bundled_build_store}/member.omg;
+use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as tree;
+use {package_manager_source_acquisition_local}/local_lineage_and_digests.omg as paths;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {build_inputs_source_snapshot}/source_snapshot_core.omg as capture;
+use {build_input_trees}/staged_output_tree.omg as staged;
+use {compiler_build_inputs_build_observations}/observations.omg;
+use {build_filesystem_authority}/filesystem_authority.omg as filesystem;
+use {backend_target}/target_profile.omg as targets;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {wire}/hashes/digest_encoder.omg as digest;
+
+// Keep in the child workspace. The compiler's canonical inventory adds
+// the root directory to the member rows from bundled_input::Batch.
+public data Workspace {
+    entries: [|capture|::CapturedMetadataRow; 4096];
+    inventory: [|capture|::CapturedMetadataRow; 4097];
+    member_tree: |tree|::TreeIdentity;
+    encoder: |digest|::DomainDigestEncoder;
+}
+
+public data Result [copy] {
+    case Unsupported;
+    case Invalid;
+    case Observed(digest: [u8; 32]);
+}
+
+public machine compute(
+    snapshot: @[u8],
+    members: @[|member|::Entry],
+    row: |bundle|::Source,
+    profile: u8,
+    work: @mutable Workspace
+) -> Result {
+    transition {
+        !|targets|::profile_is_valid(profile) -> Result::Unsupported,
+        !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: row.package_key }) -> Result::Invalid,
+        row.count == 0 || row.count != members.length || row.byte_count == 0 || row.byte_count > snapshot.length -> Result::Invalid,
+        members.length > work.entries.length -> Result::Unsupported,
+        row.first > work.entries.length - members.length -> Result::Invalid,
+        row.entry in |member|::EntryPath::Missing -> Result::Invalid,
+        !(row.entry in |member|::EntryPath::Build) -> Result::Unsupported,
+        _ -> {
+            |tree|::begin(@mutable work.member_tree, row.count);
+            transition {
+                !collect(snapshot, members, @mutable work.entries[..], @mutable work.member_tree, 0) -> Result::Invalid,
+                !same_entry(snapshot, members, row.entry) || !same_content(@work.member_tree, @row.content, @mutable work.encoder) -> Result::Invalid,
+                _ -> {
+                    let sealed: |capture|::RetainedInputResult = |capture|::build_retained_entries_input(
+                        @mutable work.encoder,
+                        snapshot,
+                        @work.entries[..],
+                        members.length,
+                        @mutable work.inventory[..],
+                        |capture|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
+                    );
+                    transition {
+                        sealed.status != |capture|::SNAP_OK || sealed.row_count != members.length +| 1 -> Result::Invalid,
+                        sealed.aggregate_content_bytes != row.byte_count -> Result::Invalid,
+                        _ -> observe(row.package_key, profile, sealed, @mutable work.encoder)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine same_entry(
+    snapshot: @[u8],
+    members: @[|member|::Entry],
+    entry: |member|::EntryPath
+) -> bool {
+    match entry {
+        |member|::EntryPath::Build { file } -> matches_file(file, |member|::file(snapshot, members, "build.omg")),
+        _ -> false
+    }
+
+    machine matches_file(
+        selected: |member|::Entry,
+        found: |member|::FileLookup
+    ) -> bool {
+        match found {
+            |member|::FileLookup::Found { file } ->
+                !selected.directory && selected.body < selected.limit && selected.start == file.start && selected.end == file.end && selected.body == file.body
+                    && selected.limit == file.limit && selected.executable == file.executable,
+            _ -> false
+        }
+    }
+}
+
+// Reproduce bundled-build-store/member.omg::finish. This checks the
+// package manager's seal. It is distinct from the metadata commitment.
+machine same_content(
+    state: @|tree|::TreeIdentity,
+    expected: @[u8; 32],
+    encoder: @mutable |digest|::DomainDigestEncoder
+) -> bool {
+    let identity: [u8; 32] = |tree|::finish(state);
+    let hex: [u8; 64] = |paths|::encode_domain_digest_hex(@identity);
+    |digest|::dde_init(encoder, "");
+    |digest|::dde_bytes(encoder, "omega-source-content-v1");
+    |digest|::dde_bytes(encoder, @hex[..]);
+    let actual: [u8; 32] = |digest|::dde_finish(encoder);
+    |closed|::digest32_eq(@actual, expected)
+}
+
+// The captured rows are strictly ordered, so the immediate parent of
+// a nested file or directory must already have been authenticated.
+machine has_parent(
+    snapshot: @[u8],
+    prior: @[|capture|::CapturedMetadataRow],
+    start: u64,
+    end: u64
+) -> bool
+    requires start <= end, end <= snapshot.length
+    terminates by end - start
+{
+    transition {
+        start == end -> true,
+        snapshot[end - 1] != 47 -> has_parent(snapshot, prior, start, end - 1),
+        _ -> {
+            let name: |capture|::NameSpan = |capture|::NameSpan { offset: start, len: end - start - 1 };
+            let parent: |capture|::LookupResult = |capture|::lookup_sorted_row(snapshot, prior, prior.length, name);
+            parent.found && parent.index < prior.length && prior[parent.index].kind == |capture|::ROW_KIND_DIRECTORY
+        }
+    }
+}
+
+machine collect(
+    snapshot: @[u8],
+    members: @[|member|::Entry],
+    entries: @mutable [|capture|::CapturedMetadataRow],
+    state: @mutable |tree|::TreeIdentity,
+    index: u64
+) -> bool
+    requires index <= members.length
+    terminates by members.length - index
+{
+    transition {
+        index == members.length -> true,
+        index >= entries.length -> false,
+        _ -> {
+            let file: |member|::Entry = members[index];
+            transition {
+                file.start >= file.end || file.end > snapshot.length || file.body > file.limit || file.limit > snapshot.length -> false,
+                file.directory && (file.body != file.limit || file.executable) -> false,
+                _ -> {
+                    let path: @[u8] = @snapshot[file.start..file.end];
+                    let name: |capture|::NameSpan = |capture|::NameSpan { offset: file.start, len: path.length };
+                    transition {
+                        !|paths|::valid_source_relative_path(path) -> false,
+                        index != 0 && |capture|::compare_spans(snapshot, entries[index - 1].name, name) != -1i8 -> false,
+                        !has_parent(snapshot, @entries[..index], file.start, file.end) -> false,
+                        _ -> {
+                            mutable metadata: |capture|::CapturedMetadataRow;
+                            metadata.name = name;
+                            match file.directory {
+                                true -> {
+                                    |tree|::add_directory(state, path);
+                                    metadata.kind = |capture|::ROW_KIND_DIRECTORY;
+                                },
+                                false -> {
+                                    let bytes: @[u8] = @snapshot[file.body..file.limit];
+                                    |tree|::add_file(state, path, file.executable, bytes);
+                                    metadata.kind = |capture|::ROW_KIND_FILE;
+                                    metadata.executable = file.executable;
+                                    metadata.logical_byte_length = bytes.length;
+                                    metadata.has_digest = true;
+                                    metadata.content_digest = |digest|::content_identity(bytes);
+                                }
+                            };
+                            entries[index] = metadata;
+                            collect(snapshot, members, entries, state, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine observe(
+    key: [u8; 32],
+    profile: u8,
+    sealed: |capture|::RetainedInputResult,
+    encoder: @mutable |digest|::DomainDigestEncoder
+) -> Result {
+    // An unreachable filesystem settles to Some(empty()), even with no
+    // staging operations. No Product source directory was selected.
+    mutable outputs: [|staged|::TreeEntryRef; 0];
+    mutable digests: [[u8; 32]; 0];
+    mutable lengths: [u64; 0];
+    let empty: |staged|::CommitmentResult = |staged|::checked_retained_commitment(@outputs[..], "", "", @mutable digests[..], @mutable lengths[..]);
+    transition !empty.ok || empty.status != |staged|::TREE_OK {
+        true -> Result::Invalid,
+        false -> {
+            mutable header: |observations|::BuildObservationHeader;
+            header.schema_version = |observations|::BUILD_OBSERVATION_SCHEMA_VERSION;
+            header.filesystem_operation_schema_version = |filesystem|::FILESYSTEM_OPERATION_ATTEMPT_SCHEMA_VERSION;
+            header.canonical_source_metadata = |observations|::CanonicalSourceMetadataIdentity {
+                present: true,
+                policy_version: |capture|::CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION,
+                source_content_commitment: sealed.commitment
+            };
+            header.activation = |observations|::BuildActivation {
+                has_root_package_identity: true,
+                root_package_identity: key,
+                root_role: |observations|::DECL_ROLE_PACKAGE,
+                has_build_execution_profile: true,
+                build_execution_profile: profile
+            };
+            header.captured_source_inventory = |observations|::CapturedSourceInventory {
+                present: true,
+                entry_count: sealed.row_count,
+                file_bytes: sealed.aggregate_content_bytes,
+                policy_version: |capture|::CANONICAL_FILESYSTEM_METADATA_POLICY_VERSION,
+                source_content_commitment: sealed.commitment
+            };
+            header.staged_output_tree = |observations|::RetainedTreeSummary {
+                present: true,
+                digest: empty.commitment.digest,
+                entry_count: empty.commitment.entry_count,
+                file_bytes: empty.commitment.file_bytes
+            };
+            mutable generated: [|observations|::GeneratedSourceRow; 0];
+            mutable settlements: [|observations|::RequiredOutputSettlementRow; 0];
+            mutable attempts: [|observations|::FilesystemOperationAttemptRow; 0];
+            mutable grants: [|observations|::AuthorizedGrantEntryRow; 0];
+            mutable handles: [|observations|::LogicalHandleInputRow; 0];
+            mutable retired: [u64; 0];
+            mutable refusals: [|observations|::GrantRefusalRow; 0];
+            let result: |observations|::ObservationIdentityResult = |observations|::compute_build_observation_identity(
+                encoder,
+                header,
+                "",
+                @generated[..],
+                @settlements[..],
+                "",
+                @attempts[..],
+                @grants[..],
+                @handles[..],
+                @retired[..],
+                @refusals[..]
+            );
+            transition result.ok {
+                true -> Result::Observed { digest: result.digest },
+                false -> Result::Invalid
+            }
+        }
+    }
+}

@@ -24,6 +24,7 @@ use driver/source_batch/lower_source_batch.omg as lower_batch;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 use {checked_program_to_psi}/production/build_requests.omg;
+use {checked_program_to_psi}/production/stored_views.omg as views;
 
 public data ParseAndResolveResult [copy] {
     case Complete;
@@ -1364,6 +1365,61 @@ machine whole_array_window(
     }
 }
 
+// Typing resolves the built-in length to a u64 with no field symbol.
+// Keep this read separate from direct_field, which also admits stores.
+machine argument_length(
+    roots: @|parser|::ParsedRootItems,
+    typed: @|tside|::TypedSyntaxSideTable,
+    index: u64,
+    member: |values|::TableMemberExpression
+) -> bool {
+    let id: u64 = member.receiver.arena_index as u64;
+    transition {
+        index >= typed.expr_types.length || index >= typed.member_fields.length || typed.member_fields[index] != 0 || typed.expr_types[index] != |tside|::TYPE_U64 ->
+            false,
+        member.selector.tag != |semantics|::PATTERN_SELECTOR_NAME || member.qualifier.start != member.qualifier.end || member.file_qualifier.start != member.file_qualifier.end ->
+            false,
+        id == 0 || id > roots.tables.expressions.count || id > roots.tables.expressions.nodes.length || id > typed.expr_types.length -> false,
+        _ -> {
+            let ty: u32 = typed.expr_types[id - 1];
+            let receiver: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
+            (receiver in |values|::ExpressionNode::Name && |views|::shared_byte_list(@typed.pool, ty)) || ((receiver in |values|::ExpressionNode::Name
+                || receiver in |values|::ExpressionNode::Indexed) && |views|::shared_bytes(@typed.pool, ty))
+        }
+    }
+}
+
+// The checked selector must be a scalar element index. Stage 07 measures
+// this exact place and must bind the checked minimum to the read. A slice
+// window, store or different result type cannot consume that evidence.
+machine argument_read(
+    roots: @|parser|::ParsedRootItems,
+    typed: @|tside|::TypedSyntaxSideTable,
+    expression: |values|::TableIndexedExpression,
+    result_type: u32
+) -> bool {
+    let source: u64 = expression.collection.arena_index as u64;
+    let selector: u64 = expression.index.arena_index as u64;
+    transition {
+        source == 0 || source > roots.tables.expressions.count || source > roots.tables.expressions.nodes.length || source > typed.expr_types.length -> false,
+        selector == 0 || selector > roots.tables.expressions.count || selector > roots.tables.expressions.nodes.length || selector > typed.expr_types.length ->
+            false,
+        typed.expr_types[selector - 1] != |tside|::TYPE_U64 || roots.tables.expressions.nodes[selector - 1] in |values|::ExpressionNode::Range -> false,
+        _ -> {
+            let ty: u32 = typed.expr_types[source - 1];
+            let slice: u32 = |tside|::reference_carrier(@typed.pool, ty);
+            let receiver: |values|::ExpressionNode = roots.tables.expressions.nodes[source - 1];
+            transition {
+                |tside|::type_data_a(@typed.pool, slice) != result_type -> false,
+                |views|::shared_byte_list(@typed.pool, ty) -> receiver in |values|::ExpressionNode::Name && |views|::shared_bytes(@typed.pool, result_type),
+                |views|::shared_bytes(@typed.pool, ty) ->
+                    result_type == |tside|::TYPE_U8 && (receiver in |values|::ExpressionNode::Name || receiver in |values|::ExpressionNode::Indexed),
+                _ -> false
+            }
+        }
+    }
+}
+
 machine supported_expressions(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1388,7 +1444,7 @@ machine supported_expressions(
                         typed,
                         value,
                         index
-                    )),
+                    ) || argument_length(roots, typed, index, value)),
                 // Stage 05 orders operands and Stage 07 binds the exact case or
                 // record fields. The declaration gate admits only plain storage.
                 |values|::ExpressionNode::StructLiteral { .. } ->
@@ -1433,7 +1489,12 @@ machine supported_expressions(
                                 |tside|::type_data_a(@typed.pool, collection)
                             );
                             ((direct_value(typed, typed.expr_types[index]) || fixed_scalar_array(typed, typed.expr_types[index])) && (is_fixed || is_slice_ref))
-                                || whole_array_window(roots, typed, expression, collection, typed.expr_types[index])
+                                || whole_array_window(roots, typed, expression, collection, typed.expr_types[index]) || argument_read(
+                                roots,
+                                typed,
+                                expression,
+                                typed.expr_types[index]
+                            )
                         }
                     }
                 },
@@ -1545,6 +1606,63 @@ public machine has_checked_application_entry(
     entry_name: @[u8]
 ) -> bool {
     |stage07_canonical|::select_application_entry(@workspace.resolved, @workspace.typed, @workspace.lowered, entry_name) != 0
+}
+
+// A bound Linux CLI entry has one process argument. Resolve the original
+// free symbol again and require its exact checked specialization. Ordinary
+// source runs still select a nullary entry through publish_for_entry.
+public machine publish_checked_cli_application(
+    entry_name: @[u8],
+    expected: u64,
+    target: u8,
+    workspace: @Stage06Workspace,
+    publish_workspace: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> ApplicationPublication
+    crashes? Trap
+{
+    let entries: [|tests|::Entry; 0] = [];
+    let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
+    let symbol: u32 = |rside|::lookup_lexical(@workspace.resolved, |rside|::ROOT_SYMBOL, name_id, |rside|::NS_VALUE);
+    transition {
+        entry_name.length == 0 || target == 0 || symbol == |rside|::SYMBOL_NONE -> ApplicationPublication { .. },
+        expected == 0 || expected > workspace.lowered.machines.length || expected >(workspace.lowered.machine_count as u64) -> ApplicationPublication { .. },
+        _ -> {
+            let row: |lpir|::LoweredMachine = workspace.lowered.machines[expected - 1];
+            let parameter: u64 = row.param_start as u64;
+            let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
+            transition {
+                spec == |pside|::SPEC_NONE || row.spec_id != spec || row.sym_id != symbol || row.return_type != |tside|::TYPE_UNIT ->
+                    ApplicationPublication { .. },
+                row.param_count != 1 || parameter >= workspace.lowered.locals.length || parameter >= (workspace.lowered.local_count as u64) ->
+                    ApplicationPublication { .. },
+                !|views|::shared_byte_list(@workspace.typed.pool, workspace.lowered.locals[parameter].type_id) -> ApplicationPublication { .. },
+                !direct_application(@entries[..], @workspace.parsed.roots, workspace, 0) -> ApplicationPublication { .. },
+                _ -> {
+                    mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
+                    custody.requested_target_id = target as u32;
+                    custody.selection_target_id = target as u32;
+                    let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_checked_callable(
+                        @workspace.resolved,
+                        @workspace.typed,
+                        @workspace.lowered,
+                        @workspace.verdict,
+                        @custody,
+                        expected as u32,
+                        symbol,
+                        @mutable publish_workspace.publication,
+                        output
+                    );
+                    ApplicationPublication {
+                        ok: published.result.ok && published.result.entry_machine_id == expected,
+                        written: published.result.written,
+                        entry_machine_id: published.result.entry_machine_id,
+                        fingerprint: published.fingerprint
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine publish_checked_application(

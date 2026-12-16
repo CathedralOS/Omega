@@ -195,6 +195,25 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     check(output.count == 0 && output.local_count == 0 && output.used == 0);
     check(|product|::select_query(source, 0, 2, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
     operand.subject.applied = true;
+    let applied: @[u8] = "use old.omg; use src/main.omg as app; Build::bind_native::<|app|::Ops::run < |app|::Work::call >>(builder, target, locator);";
+    mutable binding: |types|::ProductOperands = operand;
+    binding.subject.name = |symbols|::intern_name(@mutable names, "|app|::Ops::run");
+    binding.source_span = span(38, 56);
+    binding.subject.written = |rel|::SyntaxSpan { start: 59, end: 96 };
+    let target: |product|::Selection = |product|::select_requirement(applied, 0, 1, @items[..], @members[..], binding, @names, @mutable output);
+    check(
+        match target {
+            |product|::Selection::Local { ordinal } -> ordinal == 1,
+            _ -> false
+        }
+    );
+    check(|product|::select_query(applied, 0, 1, @items[..], @members[..], binding, @names, @mutable output) in |product|::Selection::Refused);
+    binding.subject.written.end = 95;
+    check(|product|::select_requirement(applied, 0, 1, @items[..], @members[..], binding, @names, @mutable output) in |product|::Selection::Refused);
+    binding.subject.written.end = 96;
+    binding.subject.name = |symbols|::intern_name(@mutable names, "|old|::Ops::run");
+    check(|product|::select_requirement(applied, 0, 1, @items[..], @members[..], binding, @names, @mutable output) in |product|::Selection::Refused);
+    check(output.count == 0 && output.local_count == 0 && output.used == 0);
     check(|product|::select_query(source, 0, 1, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
     operand.subject.applied = false;
     items[1].root = name(17, 20);

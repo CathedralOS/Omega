@@ -82,6 +82,7 @@ public machine diagnostic(
     result: |receiver|::Invocation
 ) -> @[u8] {
     match result {
+        |receiver|::Invocation::PackageRoot -> "a package Product cannot bind an executable root",
         |receiver|::Invocation::MissingQueryProduct -> "Build query requires a selected named Product",
         |receiver|::Invocation::ChangedQueryProduct { returned } ->
             match returned {

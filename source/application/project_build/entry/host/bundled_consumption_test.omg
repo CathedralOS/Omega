@@ -1,4 +1,6 @@
 use host/bundled_consumption.omg as consumed;
+use {build_inputs_declarations_and_library}/build_library.omg as vocabulary;
+use {build_inputs_build_execution_inputs}/build_imports.omg as imports;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {symbol_table}/source_selection.omg as sources;
 use host/bundled_entry.omg as entered;
@@ -7,6 +9,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {pm_bundled_build_store}/member.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {source_admission}/custody.omg;
+use {wire}/record_views.omg as views;
 
 public trait BundledConsumptionTests {
     machine run()
@@ -159,4 +162,287 @@ public machine test_child_must_retain_entry_bytes_and_valid_installed_ids()
     // authored files are joined and before a digest can be issued.
     check(|consumed|::capture(snapshot(), @rows[..], key(), evidence, @files[..], page_bytes(), @units, @selection, @mutable work) in |consumed|::Seed::Invalid);
     check(work.count == 2 && work.length == 2 && work.used == 17);
+}
+
+// The same two authored Product files occur in different orders and with
+// different source IDs across the checked batches.
+machine extended(
+) -> @[u8] {
+    "system/build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"system\" }; }\nsystem/main.omg// Ordinary package review entry for the portable standard-library surface.\n// Its declarations share the package-root logical module with sibling sources.\np/a.omg//az.omg//z"
+}
+
+machine inventory(
+) -> [|member|::Entry; 4] {
+    let base: [|member|::Entry; 2] = members();
+    [
+        base[0],
+        base[1],
+        |member|::Entry { start: 294, end: 301, body: 301, limit: 304, .. },
+        |member|::Entry { start: 304, end: 309, body: 309, limit: 312, .. }
+    ]
+}
+
+machine product(
+    id: u64,
+    start: u64,
+    size: u64
+) -> |custody|::SourceFile {
+    mutable file: |custody|::SourceFile = |custody|::SourceFile {
+        path: |custody|::TextSpan { start: start, len: size },
+        source: |custody|::TextSpan { start: start +| size, len: 3 },
+        origin: |custody|::SOURCE_ORIGIN_USER,
+        dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+        resolution_stratum: |custody|::STRATUM_BASE,
+        has_package_identity: true,
+        package_identity: |provenance|::PackageKeyIdentity { digest: key() },
+        ..
+    };
+    file.source_id.index = id;
+    file
+}
+
+machine copy(
+    input: @[u8],
+    out: @mutable [u8]
+) -> bool {
+    |views|::view_copy_slice(input, |views|::FieldSpan { offset: 0, length: input.length }, out).ok
+}
+
+machine start_union(
+    work: @mutable |consumed|::Workspace
+) -> bool {
+    mutable selection: |sources|::SourceSelection;
+    selection.kind = |sources|::SEL_ALL;
+    mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE];
+    mutable pool: [u8; 393216];
+    files[0] = page();
+    let rows: [|member|::Entry; 4] = inventory();
+    let used: u64 = |prelude|::seed_prelude(@mutable files[..], @mutable pool[..], page_bytes().length);
+    transition {
+        used == 0 || used > pool.length || !copy(page_bytes(), @mutable pool[..]) -> false,
+        _ -> {
+            let units: |prelude|::PreludeSources = |prelude|::bind_prelude(|vocabulary|::BuildPreludeDecision { inject: true,.. }, 0, @files[..], @pool[..used]);
+            |consumed|::begin(extended(), @rows[..], key(), retain(), @files[..], @pool[..used], @units, @selection, work) in |consumed|::Start::Open
+        }
+    }
+}
+
+public machine test_product_union_is_independent_of_batch_order_and_source_ids()
+    satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    mutable work: |consumed|::Workspace;
+    let rows: [|member|::Entry; 4] = inventory();
+    let pages: [|custody|::SourceFile; 2] = [product(0, 0, 5), product(1, 8, 7)];
+    let reverse: [|custody|::SourceFile; 2] = [product(0, 0, 7), product(1, 10, 5)];
+    check(start_union(@mutable work));
+    check(|consumed|::absorb(@pages[..1], "z.omg//z", @mutable work));
+    check(|consumed|::absorb(@reverse[..], "p/a.omg//az.omg//z", @mutable work));
+    let used: u64 = work.used;
+    let length: u64 = work.length;
+    check(|consumed|::absorb(@pages[..], "z.omg//zp/a.omg//a", @mutable work));
+    check(work.product_files == 2 && work.used == used && work.length == length);
+    let first: |consumed|::Seed = |consumed|::finish(extended(), @rows[..], @mutable work);
+    check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+    check(start_union(@mutable work));
+    check(|consumed|::absorb(@pages[..], "z.omg//zp/a.omg//a", @mutable work));
+    let second: |consumed|::Seed = |consumed|::finish(extended(), @rows[..], @mutable work);
+    transition first {
+        |consumed|::Seed::Captured { digest, count,.. } -> {
+            check(count == |prelude|::PRELUDE_UNIT_COUNT + 4);
+            transition second {
+                |consumed|::Seed::Captured { digest as next, count as total,.. } -> {
+                    check(count == total && |views|::view_bytes_equal(@digest[..], |views|::FieldSpan { offset: 0, length: 32 }, @next[..]));
+                },
+                _ -> check(false)
+            }
+        },
+        _ -> check(false)
+    }
+}
+
+public machine test_product_union_refuses_duplicates_conflicts_and_unpinned_pages()
+    satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    mutable work: |consumed|::Workspace;
+    let rows: [|member|::Entry; 4] = inventory();
+    let duplicate: [|custody|::SourceFile; 2] = [product(0, 0, 5), product(1, 8, 5)];
+    check(start_union(@mutable work));
+    check(!|consumed|::absorb(@duplicate[..], "z.omg//zz.omg//z", @mutable work));
+    check(!|consumed|::absorb(@duplicate[..1], "z.omg//z", @mutable work));
+    check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+    check(start_union(@mutable work));
+    check(|consumed|::absorb(@duplicate[..1], "z.omg//z", @mutable work));
+    check(!|consumed|::absorb(@duplicate[..1], "z.omg//x", @mutable work));
+    check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+    check(start_union(@mutable work));
+    check(|consumed|::absorb(@duplicate[..1], "z.omg//x", @mutable work));
+    check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+    let invalid: [|custody|::SourceFile; 1] = [product(0, 0, 8)];
+    check(start_union(@mutable work));
+    check(!|consumed|::absorb(@invalid[..], "../z.omg//z", @mutable work));
+}
+
+public machine test_product_union_authenticates_optional_core_on_every_batch()
+    satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    mutable work: |consumed|::Workspace;
+    let rows: [|member|::Entry; 4] = inventory();
+    // First optional core slot after the eight installed Build library files.
+    let slot: u64 = |prelude|::PRELUDE_UNIT_COUNT + 8;
+    let name: @[u8] = |imports|::unit_path(slot);
+    let text: @[u8] = |imports|::unit_source(slot);
+    mutable pool: [u8; 32768];
+    mutable files: [|custody|::SourceFile; 2];
+    files[0] = product(0, 0, 5);
+    files[1].source_id.index = 1;
+    files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    files[1].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    files[1].resolution_stratum = |custody|::STRATUM_BASE;
+    files[1].path = |custody|::TextSpan { start: 8, len: name.length };
+    files[1].source = |custody|::TextSpan { start: 8 +| name.length, len: text.length };
+    let first: u64 = files[1].source.start;
+    check(copy("z.omg//z", @mutable pool[..]) && copy(name, @mutable pool[8..]));
+    transition first < pool.length && text.length != 0 {
+        false -> check(false),
+        true -> {
+            check(copy(text, @mutable pool[first..]));
+            check(start_union(@mutable work));
+            check(|consumed|::absorb(@files[..], @pool[..], @mutable work));
+            check(|consumed|::absorb(@files[..], @pool[..], @mutable work));
+            check(work.toolchain_files == |prelude|::PRELUDE_UNIT_COUNT + 1 && work.product_files == 1);
+            check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Captured);
+            check(start_union(@mutable work));
+            check(|consumed|::absorb(@files[..], @pool[..], @mutable work));
+            pool[first] = 0;
+            check(!|consumed|::absorb(@files[..], @pool[..], @mutable work));
+            check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+        }
+    }
+}
+
+// Use the Build assembler to produce the selected, ordered optional core
+// pages. external_binding imports reflect, which the prelude already owns.
+machine build_inputs(
+    files: @mutable [|custody|::SourceFile],
+    pool: @mutable [u8],
+    selection: @mutable |sources|::SourceSelection,
+    include_unsafe: bool
+) -> |prelude|::PreparedSources {
+    mutable requests: |imports|::EntryImports;
+    requests.edges[0] = |imports|::Occurrence {
+        importer: |imports|::Importer::Authored { source_id: 0 },
+        ordinal: 0,
+        target: |imports|::Target::Installed { slot: |prelude|::PRELUDE_UNIT_COUNT + 23 }
+    };
+    requests.edges[1] = |imports|::Occurrence {
+        importer: |imports|::Importer::Authored { source_id: 0 },
+        ordinal: 1,
+        target: |imports|::Target::Installed { slot: |prelude|::PRELUDE_UNIT_COUNT + 21 }
+    };
+    requests.count = match include_unsafe {
+        true -> 2,
+        false -> 1
+    };
+    selection.kind = |sources|::SEL_EXPLICIT;
+    selection.flag_len = 1;
+    selection.flags[0] = true;
+    transition {
+        files.length == 0 || !copy(page_bytes(), pool) -> |prelude|::PreparedSources { .. },
+        _ -> {
+            files[0] = page();
+            |prelude|::prepare_sources(@requests, |vocabulary|::BuildPreludeDecision { inject: true,.. }, 0, files, 1, pool, page_bytes().length, selection)
+        }
+    }
+}
+
+machine begin_suffix(
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    selection: @|sources|::SourceSelection,
+    prepared: @|prelude|::PreparedSources,
+    work: @mutable |consumed|::Workspace
+) -> |consumed|::Start {
+    let rows: [|member|::Entry; 4] = inventory();
+    transition {
+        prepared.file_count != files.length || prepared.byte_count > pool.length -> |consumed|::Start::Invalid,
+        _ -> |consumed|::begin(extended(), @rows[..], key(), retain(), files, @pool[..prepared.byte_count], @prepared.units, selection, work)
+    }
+}
+
+public machine test_selected_build_core_is_reused_by_product()
+    satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    mutable work: |consumed|::Workspace;
+    mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 1];
+    mutable selection: |sources|::SourceSelection;
+    mutable pool: [u8; 393216];
+    let prepared: |prelude|::PreparedSources = build_inputs(@mutable files[..], @mutable pool[..], @mutable selection, false);
+    let id: u64 = |prelude|::LOCAL_BASE;
+    check(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == id + 1);
+    let binding: |custody|::SourceFile = files[id];
+    check(|views|::view_bytes_equal(
+        @pool[..],
+        |views|::FieldSpan { offset: binding.path.start, length: binding.path.len },
+        "language/core/process/external_binding.omg"
+    ));
+    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
+    check(work.toolchain_files == |prelude|::PRELUDE_UNIT_COUNT + 1);
+    // Reuse the first eight bytes of the scratch pool for the Product
+    // root. The old Build entry was already captured in the accumulator.
+    mutable pages: [|custody|::SourceFile; 2] = [product(0, 0, 5), binding];
+    pages[1].source_id.index = 1;
+    pages[1].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    check(copy("z.omg//z", @mutable pool[..]));
+    check(|consumed|::absorb(@pages[..], @pool[..], @mutable work));
+    check(work.toolchain_files == |prelude|::PRELUDE_UNIT_COUNT + 1 && work.product_files == 1);
+    let rows: [|member|::Entry; 4] = inventory();
+    transition |consumed|::finish(extended(), @rows[..], @mutable work) {
+        |consumed|::Seed::Captured { count,.. } -> check(count == |prelude|::PRELUDE_UNIT_COUNT + 4),
+        _ -> check(false)
+    }
+}
+
+public machine test_selected_build_core_rejects_wrong_order_selection_or_bytes()
+    satisfies BundledConsumptionTests::run
+    crashes? Trap
+{
+    mutable work: |consumed|::Workspace;
+    mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 2];
+    mutable selection: |sources|::SourceSelection;
+    mutable pool: [u8; 393216];
+    let prepared: |prelude|::PreparedSources = build_inputs(@mutable files[..], @mutable pool[..], @mutable selection, true);
+    let first: u64 = |prelude|::LOCAL_BASE;
+    let last: u64 = first + 1;
+    check(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == last + 1);
+    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Open);
+    check(work.toolchain_files == |prelude|::PRELUDE_UNIT_COUNT + 2);
+    let lower: |custody|::SourceFile = files[first];
+    let higher: |custody|::SourceFile = files[last];
+    selection.flags[last] = false;
+    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+    selection.flags[last] = true;
+    files[last] = lower;
+    files[last].source_id.index = last;
+    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+    files[first] = higher;
+    files[first].source_id.index = first;
+    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+    files[first] = lower;
+    files[last] = higher;
+    files[last].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+    files[last] = higher;
+    transition higher.source.start < pool.length {
+        false -> check(false),
+        true -> {
+            pool[higher.source.start] = 0;
+            check(begin_suffix(@files[..], @pool[..], @selection, @prepared, @mutable work) in |consumed|::Start::Invalid);
+            let rows: [|member|::Entry; 4] = inventory();
+            check(|consumed|::finish(extended(), @rows[..], @mutable work) in |consumed|::Seed::Invalid);
+        }
+    }
 }

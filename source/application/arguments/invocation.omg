@@ -31,6 +31,10 @@ public data ProfileActionKind [copy] {
 }
 
 public data RunOptions [copy] {
+    // Exclusive process argument range after the guest separator. Neither
+    // the executable name nor values consumed by the Build belong here.
+    guest_first: u64;
+    guest_end: u64;
     has_work_budget: bool;
     work_budget: u64;
     target_arg_index: u64;

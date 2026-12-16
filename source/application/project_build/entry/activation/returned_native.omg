@@ -1,4 +1,5 @@
-// activation.rs passes only executed native selections to preparation.rs.
+// Rust keeps installed formations and the execution log separately.
+// A dormant selection still requires Product declaration checking.
 // Keep the installed declaration and committed locator together after the
 // VM and publication are reused. Product resolution still owns admission.
 use host/native_sites.omg as sites;
@@ -17,6 +18,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {wire}/codec_bytes.omg as bytes;
 
 public data Binding [copy] {
+    formation: u64;
     declaration: |sites|::Declaration;
     target: u8;
     locator: |requests|::Locator;
@@ -26,6 +28,8 @@ public data Executed {
     owner: |tickets|::Owner;
     names: |symbols|::NamePool;
     pool: |imports|::Pool;
+    formation_count: u64;
+    formations: [|sites|::Selection; |tickets|::MAX_BINDING_PAIRS];
     rows: [Binding; |tickets|::MAX_BINDING_PAIRS];
     count: u64;
 }
@@ -34,6 +38,7 @@ public machine clear(
     output: @mutable Executed
 ) {
     output.owner = |tickets|::Owner { .. };
+    output.formation_count = 0;
     output.count = 0;
     output.names.count = 0;
     output.names.byte_len = 0;
@@ -54,13 +59,18 @@ public machine retain(
     let count: u64 = host.native_count;
     let used: u64 = bindings.pool.used;
     transition {
-        count == 0 -> used == 0,
+        count == 0 && bindings.count == 0 && host.native_sites == 0 -> used == 0,
         companion.refused || !|tickets|::returned_to(host, owner) -> false,
         host.original.root != root || host.original.record_type != receiver -> false,
         bindings.owner.invocation != invocation || !|closed|::digest32_eq(@bindings.owner.fingerprint, @owner.fingerprint) -> false,
         bindings.count != host.native_sites || bindings.count > bindings.selections.length -> false,
         count > host.native_rows.length || count > bindings.locators.length || count > output.rows.length -> false,
         used > bindings.pool.bytes.length || used > output.pool.bytes.length -> false,
+        host.count > host.pairs.length || bindings.count > output.formations.length -> false,
+        !preserve(@host.pairs[..host.count], bindings, output, 0, 0) -> {
+            clear(output);
+            false
+        },
         !collect(bindings, @host.native_rows[..count], @bindings.pool.bytes[..used], output, 0, 0) -> {
             clear(output);
             false
@@ -72,8 +82,67 @@ public machine retain(
         _ -> {
             output.owner = owner;
             output.pool.used = used;
+            output.formation_count = bindings.count;
             output.count = count;
             true
+        }
+    }
+}
+
+// Native pairs can be interleaved with providers and services. Their
+// indices are assigned in installation order, independent of execution.
+machine preserve(
+    pairs: @[|tickets|::Pair],
+    bindings: @|sites|::Bindings,
+    output: @mutable Executed,
+    cursor: u64,
+    next: u64
+) -> bool
+    requires cursor <= pairs.length
+    terminates by pairs.length - cursor
+{
+    transition {
+        cursor == pairs.length -> next == bindings.count,
+        _ -> {
+            let pair: |tickets|::Pair = pairs[cursor];
+            transition pair.selection {
+                |tickets|::Selection::Native { index, kind } -> {
+                    transition {
+                        index != next || next >= bindings.count || next >= bindings.selections.length || next >= output.formations.length -> false,
+                        _ -> {
+                            mutable selection: |sites|::Selection = bindings.selections[next];
+                            let declaration: |sites|::Declaration = selection.declaration;
+                            let author: u64 = declaration.selecting_machine.source_id;
+                            let first: u64 = declaration.selecting_machine.span.start;
+                            let end: u64 = declaration.selecting_machine.span.end;
+                            let name: u32 = |roots|::keep(@bindings.names, declaration.operand.subject.name, @mutable output.names);
+                            let expected: u8 = match selection.locator {
+                                |native|::Locator::FunctionField -> |vocabulary|::EXT_BIND_FUNCTION_FIELD,
+                                |native|::Locator::Export { .. } -> |vocabulary|::EXT_BIND_FOREIGN_EXPORT,
+                                |native|::Locator::Import { .. } -> |vocabulary|::EXT_BIND_FOREIGN,
+                                _ -> 0
+                            };
+                            transition {
+                                selection.preparation == 0 || selection.storage == 0 || kind != expected || selection.locator in |native|::Locator::Invalid ->
+                                    false,
+                                name == 0 || declaration.occurrence == 0 || declaration.operand.provider.name != 0 -> false,
+                                author != declaration.operand.source_span.source_id || first >= end || end > declaration.operand.source_span.span.start -> false,
+                                declaration.operand.source_span.span.start >= declaration.operand.source_span.span.end -> false,
+                                declaration.operand.source_span.span.end >= declaration.operand.subject.written.start || declaration.operand.subject.written.start >= declaration.operand.subject.written.end ->
+                                    false,
+                                selection.site.machine_id != pair.commit.machine_id || selection.site.operation_id != pair.commit.operation_id || selection.site.boundary_id != pair.commit.boundary_id ->
+                                    false,
+                                _ -> {
+                                    selection.declaration.operand.subject.name = name;
+                                    output.formations[next] = selection;
+                                    preserve(pairs, bindings, output, cursor + 1, next + 1)
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> preserve(pairs, bindings, output, cursor + 1, next)
+            }
         }
     }
 }
@@ -98,13 +167,12 @@ machine collect(
             let row: |tickets|::Native = rows[cursor];
             let index: u64 = row.index;
             transition {
-                index >= bindings.count || index >= bindings.selections.length -> false,
+                index >= bindings.count || index >= output.formations.length -> false,
                 row.target >= |catalog|::TARGET_COUNT || row.locator_id != cursor + 1 -> false,
                 _ -> {
-                    let selected: |sites|::Selection = bindings.selections[index];
+                    let selected: |sites|::Selection = output.formations[index];
                     let locator: |requests|::Locator = bindings.locators[cursor];
-                    mutable declaration: |sites|::Declaration = selected.declaration;
-                    declaration.operand.subject.name = |roots|::keep(@bindings.names, declaration.operand.subject.name, @mutable output.names);
+                    let declaration: |sites|::Declaration = selected.declaration;
                     let next: u64 = |requests|::end_offset(locator, start);
                     let valid: bool = match locator {
                         |requests|::Locator::Import { value } ->
@@ -122,6 +190,7 @@ machine collect(
                         !valid || next > pool.length -> false,
                         _ -> {
                             output.rows[cursor] = Binding {
+                                formation: index,
                                 declaration: declaration,
                                 target: row.target,
                                 locator: locator

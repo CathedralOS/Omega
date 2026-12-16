@@ -99,7 +99,7 @@ machine build_arguments(
                                 _ ->
                                     match |cursor|::take_section(args, output, @mutable inputs.arguments, false) {
                                         |cursor|::SectionRead::Failed { command } -> command,
-                                        |cursor|::SectionRead::Complete -> blocks? finish_build(args.verbose, output, inputs, options)
+                                        |cursor|::SectionRead::Complete { guest_first as _ } -> blocks? finish_build(args.verbose, output, inputs, options)
                                     }
                             }
                         },

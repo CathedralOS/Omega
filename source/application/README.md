@@ -67,8 +67,45 @@ orders each pair of root calls with the dependency calls. The
 interpreter serial across both kinds of request. The
 [binding handler](project_build/entry/host/binding_requests.omg) checks the
 original receiver and the ticket. An unfinished binding at return cancels
-the pending registrations. The launcher still needs to supply the checked
-sites and retain the executed paths before Product publication.
+the pending registrations. The launcher supplies the checked sites and retains the
+executed paths before Product publication.
+
+For a local Application, [Product preparation](project_build/bound_product.omg)
+resolves the executed alias against the original Build imports. It reuses a Build
+or successor capture when one exists. Otherwise it reads the selected
+file once per command. It checks that file in a separate workspace.
+A check failure uses the captured Product file and its own symbols to
+report the failing operation. An explicit `terminates?` stays open in
+the published contract, even when the body has a private progress proof.
+[Entry selection](project_build/entry/product/local_product.omg) rejoins each
+executed request to the original Build expression. The manifest planner
+selects one binding for the requested target. Product admission must
+resolve that same row to a visible machine. A Linux binding to `start` must
+publish that checked body even if the file also declares `main`. Both
+`build` and `run` check the published machine ID before using the artifact.
+
+A local application can use a nullary hosted entry. On Linux, a Build
+can also select a `CliEntry` that takes one shared list of byte views and
+returns unit. For example, `omega run build.omg -- "a b" ""` passes two
+arguments. The program name is excluded. In `--build-args debug -- x`,
+the Build sees `debug` and the application sees only `x`. The parser saves
+the range of process arguments so that empty arguments and literal flags
+survive Build evaluation.
+
+Source runs publish the checked machine selected by the binding. The
+interpreter verifies the machine, signature and fingerprint before it lends
+the guest its arguments. The list can contain up to 256 entries and its
+bytes share the 512 KiB interpreter arena. Reading a byte requires a
+checked bound on both the selected argument and the byte within it.
+
+This path uses a single local file and the default proof settings. It
+requires a named Application and no pending dependencies or tests. When
+a closed successor returns that Application, the binding must come from
+its own reserved Build file. The command checks both the captured path
+and source bytes before planning the entry.
+
+Emitting a Linux CLI executable or a saved CLI entry still requires
+a process entry contract in the output artifact.
 
 [Source parsing](commands/source.omg) reads through EOF, validates UTF-8
 and calls the [single-file parser](../subsystems/compiler/source-to-psi/source-syntax/source_syntax.omg).

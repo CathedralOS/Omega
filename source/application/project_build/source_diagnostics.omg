@@ -320,6 +320,7 @@ machine describe_domain(
 
 public machine report_type(
     table: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @|types|::TypePool,
     refusal: |types|::TypeRefusal,
     path: @[u8],
     package_name: @[u8],
@@ -382,18 +383,48 @@ public machine report_type(
             };
             let supplied: @[u8] = carrier(refusal.found_type);
             let expected: @[u8] = carrier(refusal.expected_type);
-            mutable reason: [u8; 192];
-            let end: u64 = join_message(
-                @mutable reason[..],
-                prefix,
-                supplied,
-                receiving,
-                expected,
-                "`: there is no implicit scalar conversion at a receiving type"
-            );
-            transition receiving.length > 0 && supplied.length > 0 && expected.length > 0 && end > 0 && end <= reason.length {
+            mutable reason: [u8; 10240];
+            let end: u64 = match {
+                receiving.length > 0 && supplied.length > 0 && expected.length > 0 ->
+                    join_message(@mutable reason[..], prefix, supplied, receiving, expected, "`: there is no implicit scalar conversion at a receiving type"),
+                refusal.evidence in |types|::TypeEvidence::Parameter -> data_argument_message(table, pool, refusal, @mutable reason[..]),
+                _ -> 0
+            };
+            transition end > 0 && end <= reason.length {
                 true -> report_body(table, refusal, @reason[..end], path, package_name, position),
                 false -> false
+            }
+        }
+    }
+}
+
+// Only distinct declared data types establish a nominal mismatch. Their
+// type IDs belong to the pool that refused this call.
+machine data_argument_message(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    pool: @|types|::TypePool,
+    refusal: |types|::TypeRefusal,
+    reason: @mutable [u8]
+) -> u64 {
+    let formal: u32 = |types|::type_data_a(pool, refusal.expected_type);
+    let actual: u32 = |types|::type_data_a(pool, refusal.found_type);
+    transition {
+        refusal.kind != |types|::TYPE_REFUSAL_TYPE_MISMATCH || formal == actual -> 0,
+        |types|::type_kind(pool, refusal.expected_type) != |types|::TY_KIND_DATA || |types|::type_kind(pool, refusal.found_type) != |types|::TY_KIND_DATA -> 0,
+        _ -> {
+            let expected: @[u8] = symbol_text(table, formal);
+            let supplied: @[u8] = symbol_text(table, actual);
+            transition expected.length > 0 && supplied.length > 0 {
+                false -> 0,
+                true ->
+                    join_message(
+                        reason,
+                        "the parameter it is passed for expects the `",
+                        expected,
+                        "` data type but got `",
+                        supplied,
+                        "`, and these are incompatible data types because their declarations differ"
+                    )
             }
         }
     }
@@ -598,6 +629,12 @@ public machine report_operation(
                                 package_name,
                                 @location.bytes[..location.length]
                             )
+                        },
+                        |verdict|::RefusalEvidence::IndexExtent { length } -> {
+                            mutable reason: [u8; 128];
+                            let start: u64 = |src|::append_bytes(@mutable reason[..], 0, ": cannot prove index is within length ");
+                            let end: u64 = |src|::append_u64_decimal(@mutable reason[..], start, length);
+                            report_named(@mutable message[..], count, @reason[..end], ".", path, package_name, @location.bytes[..location.length])
                         },
                         _ -> false
                     }

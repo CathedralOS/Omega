@@ -1898,7 +1898,19 @@ machine indexed_type(
                 _ -> {
                     let selector_kind: u8 = |tside|::type_kind(@typed.pool, selector);
                     match |tside|::is_int_type(@typed.pool, selector) || selector_kind == |tside|::TY_KIND_CONST_INTEGER || selector_kind == |tside|::TY_KIND_GENERIC_PARAM {
-                        true -> element,
+                        true -> {
+                            // A builtin element read supplies u64 to a bare integer
+                            // literal, just as a window supplies it to its endpoints.
+                            // Preserve named and explicitly typed integer selectors.
+                            match selector == |tside|::TYPE_UNTYPED_INT && tables.expressions.nodes[index - 1] in |exprs|::ExpressionNode::Integer {
+                                true -> endpoint(tables, expression.index, typed),
+                                false -> {}
+                            };
+                            match |tside|::is_ok(typed) {
+                                true -> element,
+                                false -> |tside|::TYPE_NONE
+                            }
+                        },
                         false -> {
                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, |tside|::TYPE_U64, selector);
                             |tside|::TYPE_NONE

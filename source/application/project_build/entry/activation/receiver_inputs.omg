@@ -2,6 +2,7 @@
 // The caller selects and authorizes a compiled Build before supplying its
 // bound machine and fingerprint. The saved program path stays separate.
 use {build_evaluation_activation}/arguments.omg;
+use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_evaluation_activation}/proof_policy.omg as policy;
 use {omega_interpreter}/engine.omg;
 use host/selected_requests.omg as selections;
@@ -35,6 +36,7 @@ public data Invocation [copy] {
     case Stopped(event: |engine|::RunEvent);
     case ZeroProofLimit;
     case MissingQueryProduct;
+    case PackageRoot;
     case ChangedQueryProduct(returned: bool);
     case Query(activation: u64, serial: u64, variant: u8, length: u64);
     case Completed(receiver_type: u64, root_id: u64, proof: ProofLimit, destination: |product|::Destination, tests_disabled: bool);
@@ -260,8 +262,11 @@ machine launch(
             };
             transition {
                 !bound || start > artifact.length || size > artifact.length - start -> Invocation::InvalidPublication,
+                !|closed|::digest32_eq(@summary.identity.program_fingerprint, @fingerprint) -> Invocation::InvalidPublication,
                 count > tables.machines.length || types > tables.structural_types.length || names > identities.length -> Invocation::InvalidPublication,
                 _ -> {
+                    session.program = summary.identity;
+                    session.work_budget = work_budget;
                     let semantic: @[u8] = @artifact[start..start + size];
                     let receiver: u64 = receiver_type(semantic, @tables.machines[..count], selected);
                     mutable initial: InitialRecord = InitialRecord { .. };
@@ -475,9 +480,16 @@ machine retain(
                 |product|::Destination::Named { variant, length } -> same_product(session, variant, length, text),
                 _ -> false
             };
-            match session.query_length == 0 || same {
-                true -> result,
-                false -> Invocation::ChangedQueryProduct { returned: true }
+            // Only a committed root of the returned Build matters here.
+            // An installed bind site can remain dormant in a package.
+            let package: bool = match destination {
+                |product|::Destination::Named { variant,.. } -> variant == |project|::PRODUCT_VARIANT_PACKAGE,
+                _ -> false
+            };
+            match {
+                session.query_length != 0 && !same -> Invocation::ChangedQueryProduct { returned: true },
+                package && session.host.roots.committed != 0 -> Invocation::PackageRoot,
+                _ -> result
             }
         },
         _ -> result

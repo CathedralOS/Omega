@@ -15,6 +15,7 @@ use host/dependency_requests.omg as requests;
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
 use {backend_target}/target_profile.omg as profiles;
+use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;
 use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
 use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
@@ -101,11 +102,44 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
         roots,
         result,
         @session,
+        0,
+        0,
         "system",
         profile,
         @mutable manifest,
         @mutable plan
     );
+    // Two answered fields can share a page, or that page can import a
+    // second user declaration. Neither count changes the installed set.
+    session.call_count = 2;
+    session.query_variant = |project|::PRODUCT_VARIANT_PACKAGE;
+    session.query_length = 6;
+    check(|codec|::patch_bytes(@mutable session.query_name[..], 0, "system"));
+    let shared: |consumed|::Seed = |consumed|::Seed::Captured { key: key, digest: digest, count: |prelude|::LOCAL_BASE + 2 };
+    let imported: |consumed|::Seed = |consumed|::Seed::Captured { key: key, digest: digest, count: |prelude|::LOCAL_BASE + 3 };
+    let marker: |handles|::MintedMarker = buffers.host.issued[0].marker;
+    check(|leaf|::retain(0, marker, source, entry, shared, roots, result, @session, 2, 1, "system", profile, @mutable manifest, @mutable plan) in |leaf|::Result::Retained);
+    check(|leaf|::retain(0, marker, source, entry, shared, roots, result, @session, 2, 2, "system", profile, @mutable manifest, @mutable plan) in |leaf|::Result::Invalid);
+    check(|leaf|::retain(0, marker, source, entry, seed, roots, result, @session, 2, 0, "system", profile, @mutable manifest, @mutable plan) in |leaf|::Result::Invalid);
+    check(|leaf|::retain(0, marker, source, entry, shared, roots, result, @session, 2, 1, "otherx", profile, @mutable manifest, @mutable plan) in |leaf|::Result::Invalid);
+    let queried: |leaf|::Result = |leaf|::retain(
+        0,
+        marker,
+        source,
+        entry,
+        imported,
+        roots,
+        result,
+        @session,
+        2,
+        2,
+        "system",
+        profile,
+        @mutable manifest,
+        @mutable plan
+    );
+    |installed|::clear(@mutable session);
+    check(|leaf|::retain(0, marker, source, entry, shared, roots, result, @session, 0, 1, "system", profile, @mutable manifest, @mutable plan) in |leaf|::Result::Invalid);
     check(|children|::retain_bundled(0, buffers.host.issued[0].marker, source, result, 0, "system", @mutable buffers.work) in |children|::Result::Retained);
     transition retained {
         |leaf|::Result::Retained { record } -> {
@@ -159,6 +193,50 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
                     check(!|graph|::validate("/project", "standalone", profile, profile, @plan, @stale));
                     check(value.handoff.target_profile == profile as u64 && value.handoff.build_execution_profile == profile as u64);
                     check(value.record.consumption[23] == 37 && value.record.content[17] == 61 && value.alias.length == 6);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match queried {
+                |leaf|::Result::Retained { record as queried_record } -> {
+                    check(queried_record.queries == 2 && queried_record.product_files == 2);
+                    check(!|leaf|::current(queried_record, 0, @buffers.work, profile, entry, shared));
+                    match |supplied|::select(
+                            queried_record,
+                            0,
+                            @buffers.host,
+                            @buffers.work,
+                            @plan,
+                            profile,
+                            entry,
+                            imported,
+                            library_digest,
+                            "lib",
+                            @inventory[..]
+                        ) {
+                        |supplied|::Selection::Supplied { value } -> {
+                            check(value.custody.toolchain_source_count == |prelude|::PRELUDE_UNIT_COUNT);
+                            check(value.custody.build.source_file_count == |prelude|::LOCAL_BASE + 3);
+                            check(|supplied|::current(value, 7, @buffers.work, @plan, profile, entry, imported, library_digest, "lib", @inventory[..]));
+                            check(|graph|::validate("/project", "standalone", profile, profile, @plan, @value));
+                            mutable altered: |supplied|::Library = value;
+                            altered.record.queries = 0;
+                            check(!|leaf|::current(altered.record, 0, @buffers.work, profile, entry, imported));
+                            check(!|graph|::validate("/project", "standalone", profile, profile, @plan, @altered));
+                            altered = value;
+                            altered.record.product_files = 1;
+                            check(!|leaf|::current(altered.record, 0, @buffers.work, profile, entry, imported));
+                            check(!|graph|::validate("/project", "standalone", profile, profile, @plan, @altered));
+                            altered = value;
+                            altered.custody.toolchain_source_count = value.record.units -| 2;
+                            check(!|supplied|::current(altered, 7, @buffers.work, @plan, profile, entry, imported, library_digest, "lib", @inventory[..]));
+                            check(!|graph|::validate("/project", "standalone", profile, profile, @plan, @altered));
+                        },
+                        _ -> {
+                            crash Trap;
+                        }
+                    }
                 },
                 _ -> {
                     crash Trap;
@@ -221,4 +299,22 @@ public machine test_separate_leaf_excludes_an_embedded_main_and_request_effects(
     session.native.count = 0;
     session.host.registrations.count = 1;
     check(!|leaf|::closed(@session));
+    session.host.registrations.count = 0;
+    session.call_count = 2;
+    session.query_variant = |project|::PRODUCT_VARIANT_PACKAGE;
+    check(!|leaf|::settled(@session, 2));
+    session.query_length = 6;
+    check(|leaf|::settled(@session, 2));
+    check(!|leaf|::settled(@session, 1) && !|leaf|::settled(@session, 0));
+    session.query_serial = 1;
+    check(!|leaf|::settled(@session, 2));
+    session.query_serial = 0;
+    session.host.site_count = 1;
+    check(!|leaf|::settled(@session, 2));
+    session.host.site_count = 0;
+    session.host.roots.service_count = 1;
+    check(!|leaf|::settled(@session, 2));
+    session.host.roots.service_count = 0;
+    session.query_variant = |project|::PRODUCT_VARIANT_APPLICATION;
+    check(!|leaf|::settled(@session, 2));
 }

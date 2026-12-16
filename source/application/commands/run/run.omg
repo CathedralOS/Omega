@@ -1,12 +1,13 @@
 use arguments/invocation.omg;
 use commands/run/observation.omg;
 use project_build/bundled_input.omg as bundled;
+use project_build/bound_product.omg as bound;
 use arguments/build_inputs.omg as capture;
 use {application_source_to_native}/application_image.omg as executable;
 use project_build/activation.omg;
 use project_build/build_sources.omg;
 // Hosted console adapter for `omega run <source.omg|program.psi>`.
-// Source runs apply core's default Build binding and publish checked Psi in memory.
+// Source runs publish the checked default or authored entry in memory.
 // Reads a saved `.psi` artifact bounded by `--max-psi-input-bytes`, validates
 // the closed module and `PSIOEVD\0` proof seals, optionally verifies the
 // BLAKE3 manifest identity against `--trusted-artifact <64-hex>`, and executes
@@ -33,6 +34,7 @@ use {omega_interpreter}/memory/storage.omg as vmst;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {system}/arguments.omg as argv;
+use {wire}/record_views.omg as views;
 use {system}/stderr.omg as err;
 use {system}/virtual_memory.omg as vmem;
 use commands/inspect/inspection_error.omg;
@@ -460,9 +462,52 @@ public machine run_artifact(
     }
 }
 
+// Process arguments are read literally, after Build has finished. Keep
+// their bytes separate from the Build section and the interpreter arena.
+data GuestArguments {
+    spans: [|views|::FieldSpan; |vmst|::MAX_BYTE_FIELDS];
+    bytes: [u8; |vmst|::MAX_BYTE_ARENA];
+    used: u64;
+}
+
+machine read_guest(
+    first: u64,
+    end: u64,
+    count: u64,
+    guest: @mutable GuestArguments
+) -> bool
+    reaches |process|::ProcessArguments
+    requires first <= end
+    terminates by end - first
+{
+    let start: u64 = guest.used;
+    transition {
+        first == end -> true,
+        count >= guest.spans.length || start > guest.bytes.length -> false,
+        _ -> {
+            let item: |argv|::ArgumentRead = |argv|::ProcessArgumentReader::read_argument(first, @mutable guest.bytes[start..]);
+            transition item {
+                |argv|::ArgumentRead::Ok { length } -> {
+                    transition length <= guest.bytes.length - start {
+                        false -> false,
+                        true -> {
+                            guest.spans[count] = |views|::FieldSpan { offset: start, length: length };
+                            guest.used = start + length;
+                            read_guest(first + 1, end, count + 1, guest)
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
 domain SourceRunScratch::RunMemory;
 data SourceRunScratch {
     children: |bundled|::Workspace;
+    guest: GuestArguments;
+    bound: |bound|::Workspace;
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
     roots: |planner|::EntryDeclarations;
@@ -491,7 +536,7 @@ machine compile_and_run(
     source: @[u8],
     target: u8,
     budget: u64,
-    outputs_arg_index: u64,
+    options: |invocation|::RunOptions,
     tests: bool,
     scratch: @mutable SourceRunScratch
 ) -> i32
@@ -501,6 +546,7 @@ machine compile_and_run(
     crashes? Trap
     crashes? Abort
 {
+    |bound|::begin(@mutable scratch.bound);
     transition !|project|::parse_source(|project|::SourceCommand::Run, display_path, source, @mutable scratch.frontend_workspace.parsed, @mutable scratch.roots) {
         true -> |run_policy|::compile_failure_exit_status(true, false),
         false -> {
@@ -527,7 +573,7 @@ machine compile_and_run(
                         false -> |run_policy|::compile_failure_exit_status(true, false),
                         true -> {
                             |bundled|::reset(@mutable scratch.children);
-                            let outcome: |project|::BuildInputResult = |project|::evaluate_build(
+                            let outcome: |project|::BuildInputResult = blocks? |project|::evaluate_build(
                                 @plan,
                                 logical_path,
                                 @inventory.arguments,
@@ -535,21 +581,50 @@ machine compile_and_run(
                                 @mutable scratch.frontend_workspace,
                                 @mutable scratch.publication_workspace,
                                 @mutable scratch.execution.artifact_bytes[..],
-                                @mutable scratch.execution.runtime
-                            );
-                            _ = blocks? |project|::continue_build(
+                                @mutable scratch.execution.runtime,
                                 |project|::SourceCommand::Run,
                                 display_path,
+                                root,
+                                @mutable scratch.children,
+                                @mutable scratch.child
+                            );
+                            let ready: bool = blocks? |project|::prepare_application(
+                                |project|::SourceCommand::Run,
+                                display_path,
+                                logical_path,
+                                request,
                                 outcome,
                                 @scratch.build_inputs,
                                 @scratch.frontend_workspace.parsed,
                                 @mutable scratch.execution.runtime,
+                                @scratch.publication_workspace,
+                                inventory,
+                                prefix,
+                                target,
                                 @mutable scratch.children,
-                                plan.selected_target_profile,
                                 root,
-                                @mutable scratch.child
+                                @mutable scratch.child,
+                                @mutable scratch.bound
                             );
-                            |run_policy|::compile_failure_exit_status(true, false)
+                            transition ready {
+                                false -> |run_policy|::compile_failure_exit_status(true, false),
+                                true -> {
+                                    transition scratch.bound.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP {
+                                        true -> blocks? run_cli_entry(target, budget, options, scratch),
+                                        false -> {
+                                            let published: |frontend|::ApplicationPublication = |executable|::publish_bound_application(
+                                                @scratch.bound.checked,
+                                                scratch.bound.slot,
+                                                |bound|::name(@scratch.bound),
+                                                scratch.bound.machine_id,
+                                                @mutable scratch.publication_workspace,
+                                                @mutable scratch.execution.artifact_bytes[..]
+                                            );
+                                            blocks? execute_source(published, target, budget, options.outputs_arg_index, @mutable scratch.execution)
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 },
@@ -564,7 +639,7 @@ machine compile_and_run(
                     transition {
                         slot.exists && !|executable|::check_default_application(@scratch.frontend_workspace, slot) ->
                             source_failure("unsupported program entry contract"),
-                        _ -> blocks? present(|engine|::RunEvent::CompleteUnit, target, outputs_arg_index)
+                        _ -> blocks? present(|engine|::RunEvent::CompleteUnit, target, options.outputs_arg_index)
                     }
                 },
                 _ -> {
@@ -575,15 +650,65 @@ machine compile_and_run(
                         @mutable scratch.publication_workspace,
                         @mutable scratch.execution.artifact_bytes[..]
                     );
+                    blocks? execute_source(published, target, budget, options.outputs_arg_index, @mutable scratch.execution)
+                }
+            }
+        }
+    }
+}
+
+machine run_cli_entry(
+    target: u8,
+    budget: u64,
+    options: |invocation|::RunOptions,
+    scratch: @mutable SourceRunScratch
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+{
+    let slot: |targets|::EntrySlotInfo = scratch.bound.slot;
+    let first: u64 = options.guest_first;
+    let end: u64 = options.guest_end;
+    scratch.guest.used = 0;
+    transition {
+        !slot.exists || slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_ALTERNATE || slot.schema != |targets|::ENTRY_SCHEMA_LINUX_CLI_APP ->
+            source_failure("invalid Linux CLI entry slot"),
+        slot.visible_param_count != 1 || slot.visible_param_roles[0] != |targets|::ROOT_ROLE_PROCESS_ARGUMENTS ->
+            source_failure("invalid Linux CLI entry argument"),
+        _ -> {
+            let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_cli_application(
+                |bound|::name(@scratch.bound),
+                scratch.bound.machine_id,
+                target,
+                @scratch.bound.checked,
+                @mutable scratch.publication_workspace,
+                @mutable scratch.execution.artifact_bytes[..]
+            );
+            transition {
+                !published.ok || published.written == 0 || published.written > scratch.execution.artifact_bytes.length || published.entry_machine_id != scratch.bound.machine_id ->
+                    source_failure("could not compile the selected CLI entry to checked Psi"),
+                _ -> {
+                    let count: u64 = end -| first;
+                    let retained: bool = first <= end && count <= scratch.guest.spans.length && read_guest(first, end, 0, @mutable scratch.guest);
+                    // Read the final extent after the argument reader releases
+                    // the guest buffers. Only this prefix belongs to the call.
+                    let used: u64 = scratch.guest.used;
                     transition {
-                        !published.ok || published.written == 0 || published.written > MAX_RUN_ARTIFACT_BYTES ->
-                            source_failure("could not compile the selected program entry to checked Psi"),
+                        !retained || count > scratch.guest.spans.length || used > scratch.guest.bytes.length -> {
+                            |err|::ErrorConsole::write_line("Psi execution FAILED: could not retain process arguments");
+                            |run_policy|::RUN_FAILURE_EXIT
+                        },
                         _ -> {
                             scratch.execution.runtime.vm.cpu_observations = cpu_observations(target, false);
-                            let event: |engine|::RunEvent = |engine|::execute_compilation(
+                            let event: |engine|::RunEvent = |engine|::execute_linux_cli_compilation(
                                 @scratch.execution.artifact_bytes[..published.written],
                                 published.fingerprint,
                                 published.entry_machine_id,
+                                |targets|::profile_target_name(target),
+                                @scratch.guest.spans[..count],
+                                @scratch.guest.bytes[..used],
                                 budget,
                                 @mutable scratch.execution.runtime.identities[..],
                                 @mutable scratch.execution.runtime.dec_scratch[..],
@@ -591,11 +716,43 @@ machine compile_and_run(
                                 @mutable scratch.execution.runtime.tables,
                                 @mutable scratch.execution.runtime.vm
                             );
-                            blocks? present(event, target, outputs_arg_index)
+                            blocks? present(event, target, options.outputs_arg_index)
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+machine execute_source(
+    published: |frontend|::ApplicationPublication,
+    target: u8,
+    budget: u64,
+    outputs_arg_index: u64,
+    scratch: @mutable RunScratch
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    transition {
+        !published.ok || published.written == 0 || published.written > MAX_RUN_ARTIFACT_BYTES ->
+            source_failure("could not compile the selected program entry to checked Psi"),
+        _ -> {
+            scratch.runtime.vm.cpu_observations = cpu_observations(target, false);
+            let event: |engine|::RunEvent = |engine|::execute_compilation(
+                @scratch.artifact_bytes[..published.written],
+                published.fingerprint,
+                published.entry_machine_id,
+                budget,
+                @mutable scratch.runtime.identities[..],
+                @mutable scratch.runtime.dec_scratch[..],
+                @mutable scratch.runtime.metadata,
+                @mutable scratch.runtime.tables,
+                @mutable scratch.runtime.vm
+            );
+            blocks? present(event, target, outputs_arg_index)
         }
     }
 }
@@ -605,7 +762,7 @@ machine run_source_in_slots(
     path: @[u8],
     target: u8,
     budget: u64,
-    outputs_arg_index: u64,
+    options: |invocation|::RunOptions,
     tests: bool,
     slots: @mutable [SourceRunScratch]
 ) -> i32
@@ -646,7 +803,7 @@ machine run_source_in_slots(
                                                         @storage[..length],
                                                         target,
                                                         budget,
-                                                        outputs_arg_index,
+                                                        options,
                                                         tests,
                                                         @mutable slots[0]
                                                     ),
@@ -716,7 +873,7 @@ public machine run_source(
                                         path,
                                         run_target(options.target_arg_index),
                                         budget,
-                                        options.outputs_arg_index,
+                                        options,
                                         tests,
                                         |run|::Run::as_mut_slice::<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch>(@mutable storage)
                                     );

@@ -4127,15 +4127,18 @@ machine check_index_bounds(
                             let first: bool = |cverdict|::is_ok(verdict);
                             let index: |cverdict|::Interval = verdict.ranges[index_slot];
                             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS, machine_idx, block_idx, inst_id, index_val);
-                            match first && index.known && index.minimum == index.maximum && length.minimum == length.maximum && length.minimum >= 0
-                                    && index.minimum >= length.minimum && index.minimum <= 18446744073709551615i128 {
-                                true -> {
+                            match {
+                                !first || length.minimum != length.maximum || length.minimum < 0 || length.minimum > 18446744073709551615i128 -> {},
+                                !index.known || index.minimum < index.maximum -> {
+                                    verdict.refusal.evidence = |cverdict|::RefusalEvidence::IndexExtent { length: length.minimum as u64 };
+                                },
+                                index.minimum == index.maximum && index.minimum >= length.minimum && index.minimum <= 18446744073709551615i128 -> {
                                     verdict.refusal.evidence = |cverdict|::RefusalEvidence::ExactIndex {
                                         index: index.minimum as u64,
                                         length: length.minimum as u64
                                     };
                                 },
-                                false -> {}
+                                _ -> {}
                             };
                         },
                         site == 0 || site > verdict.index_minimum_length.length ->

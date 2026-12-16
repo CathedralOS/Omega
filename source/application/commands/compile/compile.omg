@@ -579,7 +579,7 @@ machine plan_targets(
     entry: @[u8],
     path: @[u8],
     request: |compile|::ProjectBuildRequest,
-    inventory: @|capture|::Inventory,
+    inputs: @|capture|::Inventory,
     project: @mutable |build|::Project,
     failed: @mutable [bool],
     index: u64,
@@ -623,7 +623,8 @@ machine plan_targets(
                                         @path[..root_end],
                                         @path[..end],
                                         @path[name_start..end],
-                                        inventory,
+                                        @path[..name_start],
+                                        inputs,
                                         @rows[index],
                                         request
                                     ),
@@ -645,8 +646,8 @@ machine plan_targets(
                 false -> {}
             };
             transition ok {
-                true -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inventory, project, failed, index + 1, failures),
-                false -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inventory, project, failed, index + 1, failures + 1)
+                true -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, failed, index + 1, failures),
+                false -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, failed, index + 1, failures + 1)
             }
         }
     }

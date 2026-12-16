@@ -47,6 +47,8 @@ public data RefusalEvidence [copy] {
     case Unknown;
     case ExactIndex(index: u64, length: u64);
     case Requires(callee: u32);
+    // The collection has an exact length but the index has no single value.
+    case IndexExtent(length: u64);
 }
 
 public data CheckRefusal [copy] {

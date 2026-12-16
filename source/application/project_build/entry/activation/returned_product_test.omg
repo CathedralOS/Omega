@@ -346,7 +346,14 @@ machine exercise(
     member.package_identity = source.owner;
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 17, fingerprint: publication.fingerprint };
     let original: |tickets|::Receiver = |tickets|::Receiver { root: root, record_type: 3 };
+    let binding: |tickets|::Binding = |tickets|::Binding {
+        root_index: 0,
+        request: |tickets|::Request { source_id: 2, start: 7, end: 11, slot: 1, implementation: 2 },
+        prepare: |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 1 },
+        bind: |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 2 }
+    };
     |tickets|::begin(@mutable session.host.roots, owner, original);
+    check(|tickets|::install(@mutable session.host.roots, binding));
     session.last_activation = 17;
     session.query_serial = 2;
     session.query_name = source.name;
@@ -409,6 +416,28 @@ machine exercise(
     };
     check(!session.host.roots.active && !session.host.roots.returned && session.query_length == 0);
     vm.byte_arena[1] = 116;
+    // The same named package accepts a dormant site above. Dispatch
+    // both halves of that binding and return from a fresh pause.
+    |tickets|::begin(@mutable session.host.roots, owner, original);
+    check(|tickets|::install(@mutable session.host.roots, binding));
+    let receiver_argument: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    check(|tickets|::dispatch(@mutable session.host.roots, owner, binding.prepare, receiver_argument) in |tickets|::Result::Ticket);
+    let prepared: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
+    check(|tickets|::dispatch(@mutable session.host.roots, owner, binding.bind, prepared) in |tickets|::Result::Unit);
+    session.query_serial = 4;
+    session.query_name = source.name;
+    session.query_length = source.length;
+    session.query_variant = source.variant;
+    session.host.receiver_type = 3;
+    session.host.registrations.owner.activation_id = 17;
+    vm.waiting.serial = 4;
+    vm.waiting.call.serial = 4;
+    vm.waiting.call.available = true;
+    check(|named|::admit(@source, @member, artifact, ids, tables, session, vm));
+    vm.waiting.call.available = false;
+    let bound: |receiver|::Invocation = |receiver|::after_query(artifact, publication, session, 17, 4, done, ids, tables, vm, @mutable out[..]);
+    check(bound in |receiver|::Invocation::PackageRoot);
+    check(!session.host.roots.returned && session.host.roots.committed == 0 && session.query_length == 0);
     let returned_named: |product|::Destination = |product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]);
     check(returned_named in |product|::Destination::Named);
     check_plan(returned_named, @out[..], root, false);

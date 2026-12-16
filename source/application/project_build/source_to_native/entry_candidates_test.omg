@@ -198,6 +198,7 @@ public machine physical_slot_and_storage_parent(
                 @mutable storage.workspace,
                 @mutable storage.shapes
             ));
+            check_realization(storage);
         },
         false -> {
             crash Trap;
