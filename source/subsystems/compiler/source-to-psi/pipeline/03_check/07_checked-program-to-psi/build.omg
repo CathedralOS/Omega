@@ -6,7 +6,6 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "checked_program_to_psi" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire/codecs/structural/type_wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../psi/artifact/wire/codecs/structural/field_wire" }));
