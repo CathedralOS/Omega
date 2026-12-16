@@ -172,15 +172,14 @@ const TIMING_TESTS: &[&str] = &[
     "aegraph::cost_calibrator::tests::cost_calibrator_produces_valid_non_zero_table",
     "aegraph::region_benchmarks::time_region_boundaries",
 ];
+#[cfg(test)]
 const CROSS_CALL_FOLD: &str =
     "tests::selected_lowering_handles_call_crossing_live_register_and_folds_x86_immediate";
-const LITERAL_CATALOG: &str =
-    "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::";
 
 fn passing<'a>(
     output: &'a str,
     required: &[&str],
-    filtered: bool,
+    expected_filtered: Option<usize>,
 ) -> Result<BTreeSet<&'a str>, String> {
     let mut names = BTreeSet::new();
     // Match the harness outcome as well as the name. A negative test that
@@ -213,7 +212,13 @@ fn passing<'a>(
     let remainder = result
         .strip_prefix(&summary)
         .ok_or("incomplete optimizer test results")?;
-    if names.is_empty() || (!filtered && !remainder.starts_with("0 filtered out")) {
+    let filtered = remainder
+        .split("; ")
+        .next()
+        .and_then(|count| count.strip_suffix(" filtered out"))
+        .and_then(|count| count.parse::<usize>().ok())
+        .ok_or("invalid optimizer filter count")?;
+    if names.is_empty() || expected_filtered.is_some_and(|expected| filtered != expected) {
         return Err("incomplete optimizer test results".into());
     }
     Ok(names)
@@ -223,7 +228,7 @@ fn optimizer_outcomes<'log>(
     output: &'log str,
     required: &[&str],
 ) -> Result<BTreeSet<&'log str>, String> {
-    let names = passing(output, required, true)?;
+    let names = passing(output, required, Some(TIMING_TESTS.len()))?;
     if names.len() != required.len() {
         return Err("optimizer roster changed, update qualification/optimizer-tests.txt".into());
     }
@@ -509,10 +514,6 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
             Suite::Minima => ("optimizer-minima", POSITIVE),
         };
         let strict = suite == Suite::Minima;
-        let filtered = matches!(
-            suite,
-            Suite::Psi | Suite::Wire | Suite::ShiftProofs | Suite::Optimizer | Suite::Minima
-        );
         let mut command = Command::new("mbx");
         command
             .current_dir(root)
@@ -563,7 +564,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
                     .args(POSITIVE)
                     .arg("--nocapture");
             } else {
-                command.args(["aegraph::", LITERAL_CATALOG, CROSS_CALL_FOLD]);
+                command.arg("--exact");
                 for name in TIMING_TESTS {
                     command.args(["--skip", name]);
                 }
@@ -586,10 +587,12 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
             String::from_utf8(bytes).map_err(|error| error.to_string())
         };
         let output = read("stdout")?;
-        let tests = if suite == Suite::Optimizer {
-            optimizer_outcomes(&output, required)?
-        } else {
-            passing(&output, required, filtered)?
+        let tests = match suite {
+            Suite::Optimizer => optimizer_outcomes(&output, required)?,
+            Suite::Published | Suite::Selector => passing(&output, required, Some(0))?,
+            Suite::Psi | Suite::Wire | Suite::ShiftProofs | Suite::Minima => {
+                passing(&output, required, None)?
+            }
         };
         let mut evidence = json!({"tests":tests,"strict":strict});
         if suite == Suite::Optimizer {
@@ -625,30 +628,34 @@ mod tests {
             &"aegraph::placement::tests::a_private_shift_can_end_a_raw_read_before_the_first_output"
         ));
         assert!(POSITIVE.iter().all(|name| required.contains(name)));
-        let extra = "test known ... ok\ntest new ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out";
+        let extra = "test known ... ok\ntest new ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out";
         assert!(optimizer_outcomes(extra, &["known"]).is_err());
         assert!(optimizer_outcomes(extra, &["known", "new"]).is_ok());
-        check_roster(&required, true);
-        check_roster(POSITIVE, true);
+        let hidden = extra.replace("3 filtered out", "4 filtered out");
+        assert!(optimizer_outcomes(&hidden, &["known", "new"]).is_err());
+        let missing = extra.replace("3 filtered out", "2 filtered out");
+        assert!(optimizer_outcomes(&missing, &["known", "new"]).is_err());
+        check_roster(&required, Some(TIMING_TESTS.len()));
+        check_roster(POSITIVE, None);
     }
 
     #[test]
     fn qualification_requires_shift_proof_admission() {
         assert!(SHIFT_PROOFS.iter().all(|name| name.contains("shift")));
         assert!(SHIFT_PROOFS.contains(&"bounded_denotation::tests::mixed_width_shift_transport_checks_the_count_and_representability"));
-        check_roster(SHIFT_PROOFS, true);
+        check_roster(SHIFT_PROOFS, None);
     }
 
     #[test]
     fn qualification_requires_wire_projection_and_shift_evidence() {
         assert!(WIRE_TESTS.iter().all(|name| name.starts_with(WIRE_MODULE)));
         assert!(WIRE_TESTS.contains(&"verification::obligation_evidence::projection_tests::exact_shift_seals_require_the_shift_site_and_original_count"));
-        check_roster(WIRE_TESTS, true);
+        check_roster(WIRE_TESTS, None);
     }
 
     #[test]
     fn qualification_requires_the_published_object_regressions_by_name() {
-        check_roster(PUBLISHED_OBJECTS, false);
+        check_roster(PUBLISHED_OBJECTS, Some(0));
     }
 
     #[test]
@@ -660,7 +667,7 @@ mod tests {
                 .iter()
                 .any(|name| name.contains("::shifted_alu_fusion::"))
         );
-        check_roster(&required, false);
+        check_roster(&required, Some(0));
     }
 
     #[test]
@@ -668,7 +675,7 @@ mod tests {
         let required: Vec<_> = PSI_TESTS.lines().collect();
         assert!(required.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(required.iter().all(|name| name.starts_with(PSI_MODULE)));
-        check_roster(&required, true);
+        check_roster(&required, None);
         let passed = required.into_iter().collect::<BTreeSet<_>>();
         assert!(psi_regressions(PSI_RULES, &passed).is_ok());
         assert!(psi_regressions(&PSI_RULES[1..], &passed).is_err());
@@ -682,19 +689,28 @@ mod tests {
         }
     }
 
-    fn check_roster(required: &[&str], filtered: bool) {
+    fn check_roster(required: &[&str], expected_filtered: Option<usize>) {
+        let filtered = expected_filtered.unwrap_or(0);
         let mut log = String::new();
         for name in required {
             log.push_str(&format!("test {name} ... ok\n"));
         }
         log.push_str(&format!(
-            "test result: ok. {} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out",
+            "test result: ok. {} passed; 0 failed; 0 ignored; 0 measured; {filtered} filtered out",
             required.len()
         ));
-        assert!(passing(&log, required, filtered).is_ok());
+        assert!(passing(&log, required, expected_filtered).is_ok());
         assert_eq!(
-            passing(&log.replace("0 filtered", "1 filtered"), required, filtered).is_ok(),
-            filtered
+            passing(
+                &log.replace(
+                    &format!("{filtered} filtered"),
+                    &format!("{} filtered", filtered + 1)
+                ),
+                required,
+                expected_filtered
+            )
+            .is_ok(),
+            expected_filtered.is_none()
         );
         for name in required {
             let replaced = log.replace(name, "unrelated::replacement");
@@ -702,18 +718,18 @@ mod tests {
                 Some(ordinary) => log.replace(name, ordinary),
                 None => log.replace(name, &format!("{name} - should panic")),
             };
-            assert!(passing(&changed, required, filtered).is_err());
-            assert!(passing(&replaced, required, filtered).is_err());
+            assert!(passing(&changed, required, expected_filtered).is_err());
+            assert!(passing(&replaced, required, expected_filtered).is_err());
         }
     }
     #[test]
     fn qualification_requires_named_unique_passing_tests() {
         let log = "test aegraph::byte_example - should panic ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out";
         let required = &["aegraph::byte_example - should panic"];
-        assert!(passing(log, required, true).is_ok());
-        assert!(passing(log, &["aegraph::byte_example"], true).is_err());
-        assert!(passing(&log.replace(" - should panic", ""), required, true).is_err());
-        assert!(passing(log, &["aegraph::byte_other"], true).is_err());
+        assert!(passing(log, required, None).is_ok());
+        assert!(passing(log, &["aegraph::byte_example"], None).is_err());
+        assert!(passing(&log.replace(" - should panic", ""), required, None).is_err());
+        assert!(passing(log, &["aegraph::byte_other"], None).is_err());
         for change in [
             String::new(),
             log.replace("... ok", "... ignored"),
@@ -721,7 +737,7 @@ mod tests {
             log.replace("1 passed", "2 passed"),
             format!("{log}\n{log}"),
         ] {
-            assert!(passing(&change, required, true).is_err());
+            assert!(passing(&change, required, None).is_err());
         }
     }
     #[test]
