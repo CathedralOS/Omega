@@ -150,11 +150,11 @@ machine builtin_type_id_for_name(
         |rside|::name_equals(names, name_id, "AtomicIsize") -> |tside|::TYPE_I64,
         // BuiltinTypeAtom::Int is the proof type of embed, already interned
         // with zero payload. UInt has its own identity. Neither has a width.
-        |rside|::name_equals(names, name_id, "Int") -> {
+        |rside|::name_equals(names, name_id, "Int") || |rside|::name_equals(names, name_id, "i") -> {
             let id: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
             checked_integer_type(id, typed)
         },
-        |rside|::name_equals(names, name_id, "UInt") -> {
+        |rside|::name_equals(names, name_id, "UInt") || |rside|::name_equals(names, name_id, "u") -> {
             let id: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1, 0, 0);
             checked_integer_type(id, typed)
         },
@@ -2240,6 +2240,41 @@ data ParameterDestination [copy] {
     case MachineArguments(first: u64);
 }
 
+machine bind_constrained_scalar_ref(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    reference: |rel|::PageHandle,
+    symbol: u32,
+    carrier: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let index: u64 = reference.arena_index as u64;
+    let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
+    let scalar: bool = kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT;
+    match scalar && symbol > 0 && (symbol as u64) <= typed.binding_domains.length && index > 0 && index <= tables.type_references.count {
+        true -> {
+            let slot: u64 = index - 1;
+            match slot < tables.type_references.nodes.length && slot < resolved.type_syms.length {
+                true ->
+                    match tables.type_references.nodes[slot] in |types|::TypeReferenceNode::Constrained {
+                        true -> {
+                            let selected: u32 = resolved.type_syms[slot];
+                            match lookup_symbol_kind(resolved, selected) == |rside|::KIND_DOMAIN {
+                                true -> {
+                                    typed.binding_domains[(symbol - 1) as u64] = selected;
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    },
+                false -> {}
+            };
+        },
+        false -> {}
+    }
+}
+
 public machine bind_scalar_domain(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -2250,16 +2285,16 @@ public machine bind_scalar_domain(
 ) {
     let index: u64 = reference.arena_index as u64;
     let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
-    match symbol > 0 && (symbol as u64) <= typed.binding_domains.length && (kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT)
-            && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length
-            && tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Constrained {
+    match symbol > 0 && (symbol as u64) <= typed.binding_domains.length && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length {
         true -> {
-            let selected: u32 = resolved.type_syms[index - 1];
-            match lookup_symbol_kind(resolved, selected) == |rside|::KIND_DOMAIN {
-                true -> {
-                    typed.binding_domains[(symbol - 1) as u64] = selected;
-                },
-                false -> {}
+            let node: |types|::TypeReferenceNode = tables.type_references.nodes[index - 1];
+            match node {
+                |types|::TypeReferenceNode::Constrained { .. } -> bind_constrained_scalar_ref(tables, resolved, reference, symbol, carrier, typed),
+                |types|::TypeReferenceNode::FixedArray { element_type,.. } if kind == |tside|::TY_KIND_ARRAY ->
+                    bind_constrained_scalar_ref(tables, resolved, element_type, symbol, |tside|::type_data_a(@typed.pool, carrier), typed),
+                |types|::TypeReferenceNode::Slice { element_type } if kind == |tside|::TY_KIND_SLICE ->
+                    bind_constrained_scalar_ref(tables, resolved, element_type, symbol, |tside|::type_data_a(@typed.pool, carrier), typed),
+                _ -> {}
             };
         },
         false -> {}
@@ -2393,6 +2428,7 @@ public machine type_machine_header(
                         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),
                         false -> {
                             set_sym_type(typed, machine_sym, ty);
+                            bind_scalar_domain(tables, resolved, declaration.return_type, machine_sym, ret, typed);
                             match machine_sym > 0 && (machine_sym as u64) <= typed.waiting.length {
                                 true -> {
                                     typed.waiting[(machine_sym - 1) as u64] = |tside|::WaitingContract {

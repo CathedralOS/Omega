@@ -2227,3 +2227,329 @@ public machine test_build_prelude_build_bind_typing_twins()
         };
     }
 }
+
+public machine test_scalar_domains_and_unbounded_integers_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "BelowIndex";
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+
+    let i_name: u32 = |rside|::intern_name(@mutable resolved.names, "i");
+    let u_name: u32 = |rside|::intern_name(@mutable resolved.names, "u");
+    let i32_name: u32 = |rside|::intern_name(@mutable resolved.names, "i32");
+    let u64_name: u32 = |rside|::intern_name(@mutable resolved.names, "u64");
+    let below_name: u32 = |rside|::intern_name(@mutable resolved.names, "BelowIndex");
+    let at_least_name: u32 = |rside|::intern_name(@mutable resolved.names, "AtLeast100");
+    let selected_name: u32 = |rside|::intern_name(@mutable resolved.names, "Selected");
+    let issue_name: u32 = |rside|::intern_name(@mutable resolved.names, "issue");
+    let plain_name: u32 = |rside|::intern_name(@mutable resolved.names, "plain");
+    let main_name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
+    let c_sum_name: u32 = |rside|::intern_name(@mutable resolved.names, "SIGNED_SUM");
+    let c_cast_name: u32 = |rside|::intern_name(@mutable resolved.names, "NARROWED");
+    let local_a_name: u32 = |rside|::intern_name(@mutable resolved.names, "scoped");
+    let local_b_name: u32 = |rside|::intern_name(@mutable resolved.names, "issued");
+    let local_c_name: u32 = |rside|::intern_name(@mutable resolved.names, "items");
+    let local_d_name: u32 = |rside|::intern_name(@mutable resolved.names, "observed");
+
+    let i_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_BUILTIN_TYPE, |rside|::ROOT_SYMBOL, i_name, true, 0u32, 0u64, 1u64);
+    let u_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_BUILTIN_TYPE, |rside|::ROOT_SYMBOL, u_name, true, 0u32, 0u64, 1u64);
+    let i32_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_BUILTIN_TYPE, |rside|::ROOT_SYMBOL, i32_name, true, 0u32, 0u64, 3u64);
+    let u64_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_BUILTIN_TYPE, |rside|::ROOT_SYMBOL, u64_name, true, 0u32, 0u64, 3u64);
+    let below_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, below_name, true, 0u32, 0u64, 10u64);
+    let at_least_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, at_least_name, true, 1u32, 0u64, 10u64);
+    let selected_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |rside|::ROOT_SYMBOL, selected_name, true, 2u32, 0u64, 8u64);
+    let issue_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, issue_name, true, 0u32, 0u64, 5u64);
+    let plain_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, plain_name, true, 1u32, 0u64, 5u64);
+    let main_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, main_name, true, 2u32, 0u64, 4u64);
+    let c_sum_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, c_sum_name, true, 0u32, 0u64, 10u64);
+    let c_cast_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, c_cast_name, true, 1u32, 0u64, 8u64);
+    let local_a_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, main_sym, local_a_name, false, 0u32, 0u64, 6u64);
+    let local_b_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, main_sym, local_b_name, false, 1u32, 0u64, 6u64);
+    let local_c_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, main_sym, local_c_name, false, 2u32, 0u64, 5u64);
+    let local_d_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, main_sym, local_d_name, false, 3u32, 0u64, 8u64);
+
+    resolved.domains[0] = |rside|::MembershipDomain {
+        symbol: below_sym,
+        owner_name: u64_name,
+        owner_scope: |rside|::ROOT_SYMBOL,
+        leaf_name: below_name,
+        generic: true,
+        byte_slice: false
+    };
+    resolved.domain_count = 1u64;
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+
+    // Type references:
+    // 0: i, 1: u, 2: i32, 3: u64, 4: Unit (cast placeholder)
+    // 5: u64 in BelowIndex<4> (resolved.type_syms[5] == 0, generic constraint)
+    // 6: u64 in AtLeast100 (resolved.type_syms[6] == at_least_sym)
+    // 7: i32 in Selected (resolved.type_syms[7] == selected_sym)
+    // 8: [i32 in Selected; 2]
+    tables.type_references.names[0] = make_ident(0, 10);
+    tables.type_references.used = 1u64;
+    tables.type_references.arguments[0] = make_handle(3);
+    tables.type_references.argument_count = 1u64;
+    tables.type_references.constraints[0] = |types|::DomainConstraint {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0, 1)
+        },
+        arguments: make_span(0, 1),
+        ..
+    };
+    tables.type_references.constraint_count = 1u64;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::Named { .. };
+    tables.type_references.nodes[4] = |types|::TypeReferenceNode::Unit;
+    tables.type_references.nodes[5] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(3), constraints: make_span(0, 1) };
+    tables.type_references.nodes[6] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(3), constraints: make_span(0, 0) };
+    tables.type_references.nodes[7] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(2), constraints: make_span(0, 0) };
+    tables.type_references.nodes[8] = |types|::TypeReferenceNode::FixedArray {
+        element_type: make_handle(7),
+        length: |types|::FixedArrayLength::Literal { value: 2u64 }
+    };
+    tables.type_references.count = 9u64;
+    resolved.type_syms[0] = i_sym;
+    resolved.type_syms[1] = u_sym;
+    resolved.type_syms[2] = i32_sym;
+    resolved.type_syms[3] = u64_sym;
+    resolved.type_syms[5] = |rside|::SYMBOL_NONE;
+    resolved.type_syms[6] = at_least_sym;
+    resolved.type_syms[7] = selected_sym;
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@resolved, @mutable typed);
+    let i_ty: u32 = |type_declarations|::get_sym_type(@typed, i_sym);
+    let u_ty: u32 = |type_declarations|::get_sym_type(@typed, u_sym);
+    require_ok(|tside|::type_kind(@typed.pool, i_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER && |tside|::type_data_a(@typed.pool, i_ty) == 0u32);
+    require_ok(|tside|::type_kind(@typed.pool, u_ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER && |tside|::type_data_a(@typed.pool, u_ty) == 1u32);
+
+    // Register domains and machine signatures (`issue() -> u64 in AtLeast100`, `plain() -> u64`, `main()`).
+    |type_declarations|::set_sym_type(@mutable typed, below_sym, |tside|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, at_least_sym, |tside|::TYPE_U64);
+    |type_declarations|::set_sym_type(@mutable typed, selected_sym, |tside|::TYPE_I32);
+    mutable params: |machines|::ParameterPage;
+    params.used = 0u32;
+    let issue_decl: |machines|::Machine = |machines|::Machine { return_type: make_handle(6), .. };
+    let plain_decl: |machines|::Machine = |machines|::Machine { return_type: make_handle(3), .. };
+    |type_declarations|::type_machine_signature(@tables, @resolved, @params, issue_decl, issue_sym, @mutable typed);
+    |type_declarations|::type_machine_signature(@tables, @resolved, @params, plain_decl, plain_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+    match issue_sym > 0u32 && (issue_sym as u64) <= typed.binding_domains.length && plain_sym > 0u32 && (plain_sym as u64) <= typed.binding_domains.length {
+        false -> require_ok(false),
+        true -> {
+            require_ok(typed.binding_domains[(issue_sym - 1u32) as u64] == at_least_sym);
+            require_ok(typed.binding_domains[(plain_sym - 1u32) as u64] == 0u32);
+        }
+    };
+
+    // Expressions:
+    // 0: 10i, 1: 52i, 2: 10i + 52i, 3: SIGNED_SUM, 4: SIGNED_SUM as i32
+    // 5: 3u64, 6: 3u64 as +BelowIndex<4>
+    // 7: issue, 8: issue()
+    // 9: 1i32 as +Selected (we use 1i32, 2i32 array literal via expr 11..13)
+    // 10: 2 (array length)
+    // 11: 1i32, 12: [1i32, 1i32], 13: items, 14: 0u64, 15: items[0]
+    // 16: 50u (for negative twin i + u)
+    let lit_i: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+        has_landing: true,
+        landing: |numbers|::IntegerLanding {
+            landed_type: |numbers|::landed_unbounded(true),
+            domain: |numeric|::ARITH_EXACT
+        },
+        magnitude: 10u64,
+        ..
+    };
+    let lit_u: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+        has_landing: true,
+        landing: |numbers|::IntegerLanding {
+            landed_type: |numbers|::landed_unbounded(false),
+            domain: |numeric|::ARITH_EXACT
+        },
+        magnitude: 50u64,
+        ..
+    };
+    let lit_u64: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+        has_landing: true,
+        landing: |numbers|::IntegerLanding {
+            landed_type: |numbers|::landed_from_name("u64"),
+            domain: |numeric|::ARITH_EXACT
+        },
+        magnitude: 3u64,
+        ..
+    };
+    let lit_i32: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral {
+        has_landing: true,
+        landing: |numbers|::IntegerLanding {
+            landed_type: |numbers|::landed_from_name("i32"),
+            domain: |numeric|::ARITH_EXACT
+        },
+        magnitude: 1u64,
+        ..
+    };
+    let lit_two: |numbers|::IntegerLiteral = |numbers|::IntegerLiteral { magnitude: 2u64, .. };
+
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: lit_i, .. };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Integer { value: lit_i, .. };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Add,
+            left: make_handle(0),
+            right: make_handle(1),
+            ..
+        }
+    };
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(3),
+            target_type: make_handle(2),
+            form: |semantics|::cast_form_value(),
+            ..
+        }
+    };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Integer { value: lit_u64, .. };
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Cast {
+        expression: |exprs|::TableCastExpression {
+            value: make_handle(5),
+            target_type: make_handle(4),
+            form: |semantics|::cast_form_entry(|semantics|::CastEntry { kind: |semantics|::CAST_ENTRY_ADD,.. }),
+            semantic_domain: tables.type_references.constraints[0],
+            ..
+        }
+    };
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { callee: make_handle(7), .. }
+    };
+    tables.expressions.nodes[10] = |exprs|::ExpressionNode::Integer { value: lit_two, .. };
+    tables.expressions.nodes[11] = |exprs|::ExpressionNode::Integer { value: lit_i32, .. };
+    tables.expressions.expression_handles[0] = make_handle(11);
+    tables.expressions.expression_handles[1] = make_handle(11);
+    tables.expressions.handle_count = 2u32;
+    tables.expressions.nodes[12] = |exprs|::ExpressionNode::ArrayLiteral { elements: make_span(0, 2) };
+    tables.expressions.nodes[13] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.nodes[14] = |exprs|::ExpressionNode::Integer { value: lit_u64, .. };
+    tables.expressions.nodes[15] = |exprs|::ExpressionNode::Indexed {
+        expression: |exprs|::TableIndexedExpression { collection: make_handle(13), index: make_handle(14) }
+    };
+    tables.expressions.nodes[16] = |exprs|::ExpressionNode::Integer { value: lit_u, .. };
+    tables.expressions.count = 17u64;
+
+    resolved.expr_syms[3] = c_sum_sym;
+    resolved.expr_syms[7] = issue_sym;
+    resolved.expr_syms[13] = local_c_sym;
+
+    // 1. Positive unbounded integer consts: `const SIGNED_SUM: i = 10i + 52i; const NARROWED: i32 = SIGNED_SUM as i32;`
+    let c_sum_decl: |decl|::ConstSyntax = |decl|::ConstSyntax {
+        type_reference: make_handle(0),
+        initializer: make_handle(2),
+        ..
+    };
+    let c_cast_decl: |decl|::ConstSyntax = |decl|::ConstSyntax {
+        type_reference: make_handle(2),
+        initializer: make_handle(4),
+        ..
+    };
+    |typer|::type_const_declaration(source, @tables, @resolved, c_sum_decl, c_sum_sym, @mutable typed);
+    |typer|::type_const_declaration(source, @tables, @resolved, c_cast_decl, c_cast_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+    require_ok(typed.expr_types[2] == i_ty && typed.expr_types[4] == |tside|::TYPE_I32);
+
+    // 2. Positive scalar domain checks:
+    //    stmt 0: let scoped: u64 in BelowIndex<4> = 3u64 as +BelowIndex<4>;
+    //    stmt 1: let issued: u64 in AtLeast100 = issue();
+    //    stmt 2: let items: [i32 in Selected; 2] = [1i32, 1i32];
+    //    stmt 3: let observed: i32 in Selected = items[0];
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData {
+            type_reference: make_handle(5),
+            initial_value: make_handle(6),
+            ..
+        }
+    };
+    tables.statements.statements[1] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData {
+            type_reference: make_handle(6),
+            initial_value: make_handle(8),
+            ..
+        }
+    };
+    tables.statements.statements[2] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData {
+            type_reference: make_handle(8),
+            initial_value: make_handle(12),
+            ..
+        }
+    };
+    tables.statements.statements[3] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData {
+            type_reference: make_handle(7),
+            initial_value: make_handle(15),
+            ..
+        }
+    };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.handles[1] = make_handle(1);
+    tables.statements.handles[2] = make_handle(2);
+    tables.statements.handles[3] = make_handle(3);
+    tables.statements.count = 4u32;
+    tables.statements.handle_count = 4u32;
+    resolved.local_syms[0] = local_a_sym;
+    resolved.local_syms[1] = local_b_sym;
+    resolved.local_syms[2] = local_c_sym;
+    resolved.local_syms[3] = local_d_sym;
+
+    let main_fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_UNIT);
+    |type_declarations|::set_sym_type(@mutable typed, main_sym, main_fn_ty);
+    mutable clauses: |machines|::ClausePage;
+    clauses.used = 0u32;
+    let main_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0, 4), .. };
+    |typer|::type_machine_body(source, @tables, @resolved, @params, @clauses, main_decl, main_sym, @mutable typed);
+    require_ok(|tside|::is_ok(@typed));
+
+    // Negative twin 1: `let scoped: u64 in BelowIndex<4> = 3u64;` (missing +BelowIndex) refuses DOMAIN_CONSTRAINT.
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData {
+            type_reference: make_handle(5),
+            initial_value: make_handle(5),
+            ..
+        }
+    };
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |typer|::type_machine_body(source, @tables, @resolved, @params, @clauses, |machines|::Machine { statements: make_span(0, 1),.. }, main_sym, @mutable typed);
+    require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+
+    // Negative twin 2: `let issued: u64 in AtLeast100 = plain();` refuses DOMAIN_CONSTRAINT.
+    resolved.expr_syms[7] = plain_sym;
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |typer|::type_machine_body(source, @tables, @resolved, @params, @clauses, |machines|::Machine { statements: make_span(1, 1),.. }, main_sym, @mutable typed);
+    require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT);
+
+    // Negative twin 3: `SIGNED_SUM as i32` inside a runtime machine body (non-const) still refuses INVALID_CAST.
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(4) };
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |typer|::type_machine_body(source, @tables, @resolved, @params, @clauses, |machines|::Machine { statements: make_span(0, 1),.. }, main_sym, @mutable typed);
+    require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_CAST);
+
+    // Negative twin 4: mismatched unbounded `i + u` refuses TYPE_MISMATCH.
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Add,
+            left: make_handle(0),
+            right: make_handle(16),
+            ..
+        }
+    };
+    typed.refusal = |tside|::TypeRefusal { .. };
+    |typer|::type_const_declaration(source, @tables, @resolved, c_sum_decl, c_sum_sym, @mutable typed);
+    require_ok(!|tside|::is_ok(@typed) && typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+}
