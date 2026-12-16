@@ -171,11 +171,12 @@ machine sorted_paths_contains(
 }
 
 machine insert_sorted_unique_path(
-    items: @mutable [u64; 16],
+    items: @mutable [u64],
     current_count: u64,
     value: u64
 ) -> u64
     reaches none
+    requires 16u64 <= items.length
     requires current_count <= 16u64
     ensures result <= 17u64
 {
@@ -194,13 +195,13 @@ machine insert_sorted_unique_path(
     }
 
     machine find_pos(
-        items: @[u64; 16],
+        items: @[u64],
         count: u64,
         scan_index: u64,
         value: u64
     ) -> u64
         reaches none
-        requires count <= 16u64
+        requires count <= items.length
         requires scan_index <= count
         ensures result <= count
         terminates by count - scan_index
@@ -216,12 +217,12 @@ machine insert_sorted_unique_path(
     }
 
     machine shift_right(
-        items: @mutable [u64; 16],
+        items: @mutable [u64],
         write_index: u64,
         stop_index: u64
     )
         reaches none
-        requires write_index < 16u64
+        requires write_index < items.length
         requires stop_index <= write_index
         terminates by write_index - stop_index
     {
@@ -251,7 +252,7 @@ machine record_missing_base_path(
                 true -> output.count,
                 false -> MAX_REQUIRED_PATHS
             };
-            let next_count: u64 = insert_sorted_unique_path(@mutable output.path_ids, bounded_count, path_id);
+            let next_count: u64 = insert_sorted_unique_path(@mutable output.path_ids[..], bounded_count, path_id);
             match next_count > MAX_REQUIRED_PATHS {
                 true -> HANDOFF_CAPACITY_EXCEEDED,
                 false -> {

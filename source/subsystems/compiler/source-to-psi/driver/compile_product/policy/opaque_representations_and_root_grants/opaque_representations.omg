@@ -207,15 +207,26 @@ public machine validate_inert_carrier(
     ];
     pending_nodes[0u64] = root_node_index;
     pending_leaving[0u64] = false;
-    dfs(nodes, copy_disposition, @mutable pending_nodes, @mutable pending_leaving, 1u64, @mutable active_nodes, 0u64, @mutable checked_nodes, 0u64, 256u64)
+    dfs(
+        nodes,
+        copy_disposition,
+        @mutable pending_nodes[..],
+        @mutable pending_leaving[..],
+        1u64,
+        @mutable active_nodes[..],
+        0u64,
+        @mutable checked_nodes[..],
+        0u64,
+        256u64
+    )
 
     machine list_contains(
-        items: @[u64; 32],
+        items: @[u64],
         remaining: u64,
         target_value: u64
     ) -> bool
         reaches none
-        requires remaining <= MAX_DFS_STACK
+        requires remaining <= items.length
         terminates by remaining
     {
         match remaining == 0u64 {
@@ -234,11 +245,13 @@ public machine validate_inert_carrier(
         node: CarrierTypeNode,
         child_index: u64,
         bounded_children: u64,
-        pending_nodes: @mutable [u64; 32],
-        pending_leaving: @mutable [bool; 32],
+        pending_nodes: @mutable [u64],
+        pending_leaving: @mutable [bool],
         pending_len: u64
     ) -> u64
         reaches none
+        requires MAX_DFS_STACK <= pending_nodes.length
+        requires MAX_DFS_STACK <= pending_leaving.length
         requires bounded_children <= MAX_CHILD_FIELDS
         requires child_index <= bounded_children
         requires pending_len <= MAX_DFS_STACK
@@ -258,16 +271,20 @@ public machine validate_inert_carrier(
     machine dfs(
         nodes: @[CarrierTypeNode],
         copy_disposition: u8,
-        pending_nodes: @mutable [u64; 32],
-        pending_leaving: @mutable [bool; 32],
+        pending_nodes: @mutable [u64],
+        pending_leaving: @mutable [bool],
         pending_len: u64,
-        active_nodes: @mutable [u64; 32],
+        active_nodes: @mutable [u64],
         active_len: u64,
-        checked_nodes: @mutable [u64; 32],
+        checked_nodes: @mutable [u64],
         checked_len: u64,
         steps_remaining: u64
     ) -> u8
         reaches none
+        requires MAX_DFS_STACK <= pending_nodes.length
+        requires MAX_DFS_STACK <= pending_leaving.length
+        requires MAX_DFS_STACK <= active_nodes.length
+        requires MAX_DFS_STACK <= checked_nodes.length
         requires pending_len <= MAX_DFS_STACK
         requires active_len <= MAX_DFS_STACK
         requires checked_len <= MAX_DFS_STACK

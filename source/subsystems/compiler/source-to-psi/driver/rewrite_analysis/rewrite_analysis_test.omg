@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition (cond) {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -149,7 +148,7 @@ public machine test_effect_fixpoint_chain_and_fail_closed()
         |rw|::CallEdge { caller: 0u64, callee: 0u64, unresolved: false },
         |rw|::CallEdge { caller: 3u64, callee: 99u64, unresolved: true }
     ];
-    |rw|::run_effect_fixpoint(@mutable nodes, edges[0u64..4u64]);
+    |rw|::run_effect_fixpoint(@mutable nodes[..], edges[0u64..4u64]);
 
     // Node 0 inherits suspend, crash bit 2 (mask 3), service bit 4 transitively via Node 1 -> Node 2
     assert_true((!nodes[0u64].may_diverge) && nodes[0u64].may_suspend && (!nodes[0u64].may_block));

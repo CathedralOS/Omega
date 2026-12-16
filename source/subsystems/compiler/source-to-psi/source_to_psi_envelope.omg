@@ -565,7 +565,7 @@ machine supported_clauses(
 }
 
 machine names_local(
-    kinds: @[u8; |rside|::MAX_SYMBOLS],
+    kinds: @[u8],
     symbol: u32
 ) -> bool {
     transition symbol > 0u32 && symbol as u64 <= kinds.length {
@@ -582,7 +582,7 @@ machine local_receiver(
         false -> false,
         true -> {
             let symbol: u32 = workspace.resolved.expr_syms[receiver - 1];
-            names_local(@workspace.resolved.symbol_kind, symbol)
+            names_local(@workspace.resolved.symbol_kind[..], symbol)
         }
     }
 }
@@ -636,7 +636,7 @@ machine supported_local_store(
             let type_id: u32 = workspace.typed.expr_types[slot];
             match roots.tables.expressions.nodes[slot] {
                 |values|::ExpressionNode::Name { .. } ->
-                    names_local(@workspace.resolved.symbol_kind, symbol) && (type_id == |tside|::TYPE_BOOL || local_integer(@workspace.typed, type_id)
+                    names_local(@workspace.resolved.symbol_kind[..], symbol) && (type_id == |tside|::TYPE_BOOL || local_integer(@workspace.typed, type_id)
                         || |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA),
                 |values|::ExpressionNode::Member { value } -> {
                     let receiver: u64 = value.receiver.arena_index as u64;

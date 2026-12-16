@@ -686,7 +686,7 @@ machine run_minimal_compile_handoff_phase(
         @empty_pending[..],
         @empty_u64[..],
         @empty_edits[..],
-        @effect_nodes,
+        @effect_nodes[..],
         @empty_call_edges[..],
         @empty_advisories[..],
         @empty_u64[..],

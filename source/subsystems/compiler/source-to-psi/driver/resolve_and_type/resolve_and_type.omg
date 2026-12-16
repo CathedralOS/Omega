@@ -259,7 +259,7 @@ public machine classify_base_partition(
 {
     mutable root_packages: [u64; 16];
     mutable root_package_count: u64 = 0u64;
-    collect_root_packages(files, 0u64, @mutable root_packages, @mutable root_package_count);
+    collect_root_packages(files, 0u64, @mutable root_packages[..], @mutable root_package_count);
 
     let bounded_root_count: u64 = match root_package_count <= MAX_ROOT_PACKAGES {
         true -> root_package_count,
@@ -298,10 +298,11 @@ public machine classify_base_partition(
     machine collect_root_packages(
         entries: @[SourcePartitionEntry],
         entry_index: u64,
-        packages: @mutable [u64; 16],
+        packages: @mutable [u64],
         count_ref: @mutable u64
     )
         reaches none
+        requires MAX_ROOT_PACKAGES <= packages.length
         requires entry_index <= entries.length
         terminates by entries.length - entry_index
     {
