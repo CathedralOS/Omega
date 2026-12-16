@@ -376,6 +376,8 @@ public machine init_side_table(
         seed_if_absent(resolved, |rside|::KIND_TRAIT, NS_TYPE, "MachineControl", true);
 
         // Built-in scalar/atomic types matching Rust Stage 02 STANDARD_BUILTIN_TYPES.
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "i", false);
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "u", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "Atomic", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "Never", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "Unit", false);
@@ -4058,7 +4060,18 @@ machine drain_worklist(
                                             resolved
                                         );
                                         match leaf_id != 0 {
-                                            true -> lookup_lexical(resolved, scope_symbol, leaf_id, NS_VALUE | |rside|::NS_CONFORMANCE),
+                                            true -> {
+                                                let found_val: u32 = lookup_lexical(resolved, scope_symbol, leaf_id, NS_VALUE | |rside|::NS_CONFORMANCE);
+                                                match found_val != SYMBOL_NONE {
+                                                    true -> found_val,
+                                                    false ->
+                                                        match scope_symbol > 0 && (scope_symbol as u64) <= MAX_SYMBOLS && (resolved.symbol_kind[(scope_symbol - 1) as u64] == KIND_VARIANT
+                                                                || resolved.symbol_kind[(scope_symbol - 1) as u64] == |rside|::KIND_DATA) {
+                                                            true -> |rside|::find_child_by_name_and_kind(resolved, scope_symbol, leaf_id, KIND_FIELD),
+                                                            false -> SYMBOL_NONE
+                                                        }
+                                                }
+                                            },
                                             false -> SYMBOL_NONE
                                         }
                                     },
@@ -4083,7 +4096,11 @@ machine drain_worklist(
                                         resolved.type_syms[slot] = fixed;
                                     },
                                     false -> {
-                                        let symbol: u32 = |declarations|::resolve_static_name(source, tables, base_name, scope_symbol, NS_TYPE, resolved);
+                                        let base_ns: u32 = match allow_const_value {
+                                            true -> NS_TYPE | |rside|::NS_CONFORMANCE,
+                                            false -> NS_TYPE
+                                        };
+                                        let symbol: u32 = |declarations|::resolve_static_name(source, tables, base_name, scope_symbol, base_ns, resolved);
                                         let atomic_name: u32 = lookup_name_id(@resolved.names, "Atomic");
                                         let is_builtin_atomic: bool = symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_BUILTIN_TYPE
                                             && atomic_name != 0 && resolved.symbol_name[(symbol - 1) as u64] == atomic_name && arguments.count == 1
@@ -4400,7 +4417,7 @@ machine drain_worklist(
                                 match |semantics|::cast_form_has_entry(expression.form) {
                                     true -> {
                                         resolved.expr_syms[slot] = match base > 0 && base <= tables.expressions.count && base <= tables.expressions.nodes.length
-                                            && tables.expressions.nodes[base - 1] in |exprs|::ExpressionNode::String {
+                                                && tables.expressions.nodes[base - 1] in |exprs|::ExpressionNode::String {
                                             true -> |declarations|::byte_cast_domain(source, tables, expression.semantic_domain.name, resolved),
                                             false -> |declarations|::imported_domain(source, tables, expression.semantic_domain.name, resolved)
                                         };
@@ -4716,7 +4733,12 @@ public machine resolve_data_types(
                         _ = resolve_type_reference(source, tables, signatures, parameters, value.type_reference, data_sym, resolved);
                     },
                     |decl|::DataMember::Variant { name, payload,.. } -> {
-                        resolve_payload_fields(source, tables, signatures, parameters, payload, data_sym, resolved);
+                        let variant_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, (start_slot + offset) as u32, KIND_VARIANT);
+                        let payload_scope: u32 = match variant_sym != SYMBOL_NONE {
+                            true -> variant_sym,
+                            false -> data_sym
+                        };
+                        resolve_payload_fields(source, tables, signatures, parameters, payload, payload_scope, resolved);
                     }
                 };
                 walk_members(source, tables, signatures, parameters, start_slot, offset + 1u64, count, data_sym, resolved)
