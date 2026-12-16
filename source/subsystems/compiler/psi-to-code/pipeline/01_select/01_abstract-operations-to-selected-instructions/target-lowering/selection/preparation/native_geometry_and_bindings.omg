@@ -1,3 +1,4 @@
+use {native_optimization_unit}/proof_and_graph.omg as proof;
 // Native geometry closed-module ownership, obligation fact lookup, runtime
 // index resolution, callable binding/invocation sealing, boundary call-origin
 // verification, installed-interrupt authorization, and normalized foreign
@@ -23,11 +24,6 @@ public const SCALAR_KIND_CALLABLE: u8 = 4u8;
 
 public const INTEGER_SIGN_UNSIGNED: u8 = 0u8;
 public const INTEGER_SIGN_SIGNED: u8 = 1u8;
-
-public const OWNER_KIND_OPERATION: u8 = 0u8;
-public const OWNER_KIND_EDGE: u8 = 1u8;
-public const OWNER_KIND_BLOCK: u8 = 2u8;
-public const OWNER_KIND_TERMINATOR: u8 = 3u8;
 
 public const CALL_ORIGIN_AUTHORED: u8 = 0u8;
 public const CALL_ORIGIN_PROGRAM_ENTRY: u8 = 1u8;
@@ -69,26 +65,13 @@ public data ClosedScalarEntry [copy] {
     bits: u16;
 }
 
-public data ObligationFactRow [copy] {
-    machine_identifier: u32;
-    owner_kind: u8;
-    owner_identifier: u32;
-    obligation_identifier: u32;
-    fact_identity: u64;
-}
-
-public data ObligationLookup [copy] {
-    found: bool;
-    fact_identity: u64;
-}
-
 public data RuntimeIndexRow [copy] {
     operand_value: u32;
     scalar_kind: u8;
     stride: u32;
     has_extent: bool;
     extent: u64;
-    obligation_identifier: u32;
+    obligation_identifier: u64;
 }
 
 public data LegalizedIndexRow [copy] {
@@ -97,8 +80,8 @@ public data LegalizedIndexRow [copy] {
     stride: u32;
     has_extent: bool;
     extent: u64;
-    obligation_identifier: u32;
-    accepted_fact: u64;
+    obligation_identifier: u64;
+    accepted_fact: [u8; 32];
 }
 
 public data IndexResolutionResult [copy] {
@@ -306,104 +289,12 @@ public machine accepted_closed_type(
     }
 }
 
-machine obligation_key_equal(
-    row: ObligationFactRow,
-    machine_identifier: u32,
-    owner_kind: u8,
-    owner_identifier: u32,
-    obligation_identifier: u32
-) -> bool {
-    row.machine_identifier == machine_identifier && row.owner_kind == owner_kind && row.owner_identifier == owner_identifier && row.obligation_identifier == obligation_identifier
-}
-
-machine obligation_key_less_than(
-    row: ObligationFactRow,
-    machine_identifier: u32,
-    owner_kind: u8,
-    owner_identifier: u32,
-    obligation_identifier: u32
-) -> bool {
-    row.machine_identifier < machine_identifier || (row.machine_identifier == machine_identifier && row.owner_kind < owner_kind) || (row.machine_identifier == machine_identifier
-        && row.owner_kind == owner_kind && row.owner_identifier < owner_identifier) || (row.machine_identifier == machine_identifier && row.owner_kind == owner_kind
-        && row.owner_identifier == owner_identifier && row.obligation_identifier < obligation_identifier)
-}
-
-machine search_obligation_fact_loop(
-    facts: @[ObligationFactRow],
-    low_index: u64,
-    high_index: u64,
-    machine_identifier: u32,
-    owner_kind: u8,
-    owner_identifier: u32,
-    obligation_identifier: u32,
-    remaining_steps: u64
-) -> ObligationLookup
-    requires low_index <= high_index && high_index <= facts.length
-    terminates by remaining_steps
-{
-    transition remaining_steps > 0u64 && low_index < high_index {
-        false -> ObligationLookup { found: false, fact_identity: 0u64 },
-        _ -> {
-            let span: u64 = high_index - low_index;
-            let midpoint: u64 = low_index + (span / 2u64);
-            match midpoint < high_index {
-                false -> ObligationLookup { found: false, fact_identity: 0u64 },
-                _ -> {
-                    let current_fact: ObligationFactRow = facts[midpoint];
-                    match obligation_key_equal(current_fact, machine_identifier, owner_kind, owner_identifier, obligation_identifier) {
-                        true -> ObligationLookup { found: true, fact_identity: current_fact.fact_identity },
-                        _ ->
-                            match obligation_key_less_than(current_fact, machine_identifier, owner_kind, owner_identifier, obligation_identifier) {
-                                true ->
-                                    search_obligation_fact_loop(
-                                        facts,
-                                        midpoint + 1u64,
-                                        high_index,
-                                        machine_identifier,
-                                        owner_kind,
-                                        owner_identifier,
-                                        obligation_identifier,
-                                        remaining_steps - 1u64
-                                    ),
-                                _ ->
-                                    search_obligation_fact_loop(
-                                        facts,
-                                        low_index,
-                                        midpoint,
-                                        machine_identifier,
-                                        owner_kind,
-                                        owner_identifier,
-                                        obligation_identifier,
-                                        remaining_steps - 1u64
-                                    )
-                            }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// Exact O(log N) port of `legalization/obligations.rs::retained_fact`.
-public machine lookup_retained_obligation_fact(
-    facts: @[ObligationFactRow],
-    fact_count: u64,
-    machine_identifier: u32,
-    owner_kind: u8,
-    owner_identifier: u32,
-    obligation_identifier: u32
-) -> ObligationLookup
-    requires fact_count <= facts.length
-{
-    search_obligation_fact_loop(facts, 0u64, fact_count, machine_identifier, owner_kind, owner_identifier, obligation_identifier, 65u64)
-}
-
 machine resolve_runtime_indices_loop(
-    facts: @[ObligationFactRow],
+    facts: @[|proof|::AcceptedObligationFactRecord],
     fact_count: u64,
-    machine_identifier: u32,
+    machine_identifier: u64,
     owner_kind: u8,
-    owner_identifier: u32,
+    owner_identifier: u64,
     indices: @[RuntimeIndexRow],
     index_count: u64,
     output: @mutable [LegalizedIndexRow],
@@ -418,9 +309,8 @@ machine resolve_runtime_indices_loop(
         false -> IndexResolutionResult { ok: true, resolved_count: cursor },
         _ -> {
             let current_index: RuntimeIndexRow = indices[cursor];
-            let lookup: ObligationLookup = lookup_retained_obligation_fact(
-                facts,
-                fact_count,
+            let lookup: |proof|::ObligationLookup = |proof|::retained_fact(
+                @facts[..fact_count],
                 machine_identifier,
                 owner_kind,
                 owner_identifier,
@@ -436,7 +326,7 @@ machine resolve_runtime_indices_loop(
                         has_extent: current_index.has_extent,
                         extent: current_index.extent,
                         obligation_identifier: current_index.obligation_identifier,
-                        accepted_fact: lookup.fact_identity
+                        accepted_fact: lookup.identity
                     };
                     resolve_runtime_indices_loop(
                         facts,
@@ -457,11 +347,11 @@ machine resolve_runtime_indices_loop(
 
 // Exact port of `legalization/runtime_indices.rs::retained_operands`.
 public machine resolve_retained_runtime_indices(
-    facts: @[ObligationFactRow],
+    facts: @[|proof|::AcceptedObligationFactRecord],
     fact_count: u64,
-    machine_identifier: u32,
+    machine_identifier: u64,
     owner_kind: u8,
-    owner_identifier: u32,
+    owner_identifier: u64,
     indices: @[RuntimeIndexRow],
     index_count: u64,
     output: @mutable [LegalizedIndexRow]
