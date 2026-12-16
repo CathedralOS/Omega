@@ -55,16 +55,32 @@ public machine write(
         |argv|::ArgumentRead::Ok { length } -> {
             transition length > 0 && length <= buffer.length {
                 false -> failed("", "invalid output directory"),
-                true -> {
-                    let directory: @[u8] = @buffer[..length];
-                    transition |bytes|::no_nul(directory) {
-                        false -> failed(directory, "invalid output directory"),
-                        true -> blocks? publish(directory, stdout, stderr, record, complete)
-                    }
-                }
+                true -> blocks? publish(@buffer[..length], stdout, stderr, record, complete)
             }
         },
         _ -> failed("", "cannot read output directory")
+    }
+}
+
+machine create_directory(
+    path: @[u8]
+) -> |fs|::UnitResult
+    reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+{
+    transition |bytes|::no_nul(path) {
+        true -> blocks? create(path),
+        false -> |fs|::UnitResult::Error { kind: |fs|::ErrorKind::InvalidInput }
+    }
+
+    machine create(
+        input: @[u8]
+    ) -> |fs|::UnitResult
+        reaches |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+        blocks?
+        requires |bytes|::no_nul(input)
+    {
+        blocks? |fs|::Filesystem::create_dir(input as + |paths|::Path)
     }
 }
 
@@ -78,9 +94,8 @@ machine publish(
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires |bytes|::no_nul(directory)
 {
-    transition blocks? |fs|::Filesystem::create_dir(directory as + |paths|::Path) {
+    transition blocks? create_directory(directory) {
         |fs|::UnitResult::Error { kind } ->
             failed(
                 directory,
