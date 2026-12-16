@@ -496,11 +496,11 @@ public machine term_shift_cached(
                 amount,
                 cache,
                 spill,
-                @mutable work_kind,
-                @mutable work_handle,
-                @mutable work_scope,
+                @mutable work_kind[..],
+                @mutable work_handle[..],
+                @mutable work_scope[..],
                 1u64,
-                @mutable values,
+                @mutable values[..],
                 0u64,
                 65536u64
             )
@@ -544,18 +544,22 @@ public machine term_shift_cached(
         scope: u32,
         arity: u64,
         remaining: u64,
-        work_kind: @mutable [u8; 64],
-        work_handle: @mutable [u32; 64],
-        work_scope: @mutable [u32; 64],
+        work_kind: @mutable [u8],
+        work_handle: @mutable [u32],
+        work_scope: @mutable [u32],
         sp: u64
     ) -> CachedPushResult
-        requires arity <= 4u64 && remaining <= arity && sp <= |tw|::MAX_TERM_STACK
-        ensures result.next_sp <= |tw|::MAX_TERM_STACK
+        requires arity <= 4u64
+            && remaining <= arity
+            && sp <= work_kind.length
+            && work_handle.length == work_kind.length
+            && work_scope.length == work_kind.length
+        ensures result.next_sp <= work_kind.length
         terminates by remaining
     {
         transition remaining > 0u64 {
             true ->
-                match sp < |tw|::MAX_TERM_STACK {
+                match sp < work_kind.length {
                     true -> {
                         let slot: u64 = remaining - 1u64;
                         let binders: u32 = |tw|::term_child_binders(node.tag, slot);
@@ -583,11 +587,11 @@ public machine term_shift_cached(
         node: |tw|::TermNode,
         cache: @mutable DagSubstCache,
         spill: @mutable [DagCacheEntry],
-        values: @mutable [u32; 64],
+        values: @mutable [u32],
         vsp: u64
     ) -> CachedStepResult
-        requires vsp <= |tw|::MAX_TERM_STACK
-        ensures result.next_vsp <= |tw|::MAX_TERM_STACK
+        requires vsp <= values.length
+        ensures result.next_vsp <= values.length
     {
         let arity: u64 = |tw|::term_child_count(node.tag);
         match arity == 0u64 || vsp < arity {
@@ -600,11 +604,23 @@ public machine term_shift_cached(
                 let base: u64 = vsp - arity;
                 let r0: u32 = values[base];
                 let r1: u32 = match arity >= 2u64 {
-                    true -> values[base + 1u64],
+                    true -> {
+                        let i1: u64 = base + 1u64;
+                        match i1 < values.length {
+                            true -> values[i1],
+                            false -> node.c1
+                        }
+                    },
                     false -> node.c1
                 };
                 let r2: u32 = match arity >= 3u64 {
-                    true -> values[base + 2u64],
+                    true -> {
+                        let i2: u64 = base + 2u64;
+                        match i2 < values.length {
+                            true -> values[i2],
+                            false -> node.c2
+                        }
+                    },
                     false -> node.c2
                 };
                 let r3: u32 = match arity >= 4u64 {
@@ -663,15 +679,15 @@ public machine term_shift_cached(
         amount: u32,
         cache: @mutable DagSubstCache,
         spill: @mutable [DagCacheEntry],
-        work_kind: @mutable [u8; 64],
-        work_handle: @mutable [u32; 64],
-        work_scope: @mutable [u32; 64],
+        work_kind: @mutable [u8],
+        work_handle: @mutable [u32],
+        work_scope: @mutable [u32],
         wsp: u64,
-        values: @mutable [u32; 64],
+        values: @mutable [u32],
         vsp: u64,
         remaining_steps: u64
     ) -> |tw|::TermOpResult
-        requires wsp <= |tw|::MAX_TERM_STACK && vsp <= |tw|::MAX_TERM_STACK
+        requires wsp <= work_kind.length && work_handle.length == work_kind.length && work_scope.length == work_kind.length && vsp <= values.length
         terminates by remaining_steps
     {
         transition wsp > 0u64 {
@@ -698,7 +714,7 @@ public machine term_shift_cached(
                                         let can_skip: bool = handle_idx < summaries.length && term_summary_skip_shift(summaries[handle_idx], scope);
                                         match can_skip {
                                             true ->
-                                                match vsp >= |tw|::MAX_TERM_STACK {
+                                                match vsp >= values.length {
                                                     true ->
                                                         |tw|::TermOpResult {
                                                             status: |tw|::KERNEL_ERR_STACK_OVERFLOW,
@@ -731,7 +747,7 @@ public machine term_shift_cached(
                                                 let hit: DagCacheLookup = dag_cache_get(cache, spill, handle, scope);
                                                 match hit.found {
                                                     true ->
-                                                        match vsp >= |tw|::MAX_TERM_STACK {
+                                                        match vsp >= values.length {
                                                             true ->
                                                                 |tw|::TermOpResult {
                                                                     status: |tw|::KERNEL_ERR_STACK_OVERFLOW,
@@ -764,7 +780,7 @@ public machine term_shift_cached(
                                                         let arity: u64 = |tw|::term_child_count(node.tag);
                                                         match arity == 0u64 {
                                                             true ->
-                                                                match vsp >= |tw|::MAX_TERM_STACK {
+                                                                match vsp >= values.length {
                                                                     true ->
                                                                         |tw|::TermOpResult {
                                                                             status: |tw|::KERNEL_ERR_STACK_OVERFLOW,
