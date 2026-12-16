@@ -258,10 +258,12 @@ pub(crate) enum ENode {
 impl ENode {
     /// A full-word low mask is an identity even when it has no instruction encoding.
     pub(super) const fn valid_projection_width(self) -> bool {
-        match self {
-            Self::AndMask(_, 1..=64) => true,
-            Self::Zext(_, width) | Self::Sext(_, width) => valid_extension_width(width),
-            _ => false,
+        if let Self::AndMask(_, width) = self {
+            matches!(width, 1..=64)
+        } else if let Self::Zext(_, width) | Self::Sext(_, width) = self {
+            valid_extension_width(width)
+        } else {
+            false
         }
     }
 

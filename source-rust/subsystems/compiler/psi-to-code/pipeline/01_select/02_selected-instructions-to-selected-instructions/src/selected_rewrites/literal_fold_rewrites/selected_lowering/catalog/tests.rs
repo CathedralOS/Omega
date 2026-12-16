@@ -220,12 +220,12 @@ fn check_offset(
         );
         assert!(pair.admits_immediate(value));
         assert_eq!(pair.fold_immediate(value), Some(value));
-        let expected = match consumer {
-            SelectedInstructionKind::Load8Indexed => SelectedInstructionKind::Load8 { byte_offset },
-            SelectedInstructionKind::ByteViewAddress => {
-                SelectedInstructionKind::AddressOffset { byte_offset }
-            }
-            _ => unreachable!(),
+        let expected = if matches!(consumer, SelectedInstructionKind::Load8Indexed) {
+            SelectedInstructionKind::Load8 { byte_offset }
+        } else if matches!(consumer, SelectedInstructionKind::ByteViewAddress) {
+            SelectedInstructionKind::AddressOffset { byte_offset }
+        } else {
+            unreachable!()
         };
         assert_eq!(pair.rewrite_consumer(consumer, value, None), Some(expected));
     }

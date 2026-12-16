@@ -330,6 +330,22 @@ fn unexecutable_catalog_composition(
         .find(|phase| !selections.for_phase(*phase).is_empty())
 }
 
+/// Resolve a chain of side-effect-free jumps, stopping on a cycle. The caller
+/// supplies its block index and an initially empty set of visited blocks.
+pub fn follow_trivial_jumps<Id: Copy>(
+    mut current: Id,
+    mut successor: impl FnMut(Id) -> Option<Id>,
+    mut visit: impl FnMut(Id) -> bool,
+) -> Id {
+    while let Some(next) = successor(current) {
+        if !visit(current) {
+            break;
+        }
+        current = next;
+    }
+    current
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,20 +554,4 @@ mod tests {
             "expected MaterializeI64(5) + ExactAddI64 to fold into ExactAddI64Immediate(5)"
         );
     }
-}
-
-/// Resolve a chain of side-effect-free jumps, stopping on a cycle. The caller
-/// supplies its block index and an initially empty set of visited blocks.
-pub fn follow_trivial_jumps<Id: Copy>(
-    mut current: Id,
-    mut successor: impl FnMut(Id) -> Option<Id>,
-    mut visit: impl FnMut(Id) -> bool,
-) -> Id {
-    while let Some(next) = successor(current) {
-        if !visit(current) {
-            break;
-        }
-        current = next;
-    }
-    current
 }
