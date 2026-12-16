@@ -8377,6 +8377,11 @@ machine write_structural_op_kind(
             write_prefixed_id_list_debug(cursor, out, reader, bytes, "ValueId(");
             write_slice(cursor, out, " }");
         },
+        |op|::OP_ESTABLISH_STRUCTURAL_ARRAY -> {
+            write_slice(cursor, out, "EstablishStructuralArray { elements: ");
+            write_structural_arguments_debug(cursor, out, reader, bytes);
+            write_slice(cursor, out, " }");
+        },
         79u8 -> write_element_view_op(cursor, out, reader, bytes, op_tag),
         98u8 -> write_element_view_op(cursor, out, reader, bytes, op_tag),
         113u8 -> write_sequence_access(cursor, out, reader, bytes, op_tag),
