@@ -100,27 +100,35 @@ machine main(arg: UnavailableSchema) {}"#,
 fn undeclared_entry_types_keep_their_source_diagnostic() {
     let scratch = TemporaryDirectory::create("entry-undeclared-type", false).unwrap();
     let root = scratch.path();
-    for (source, site) in [
-        ("machine main(x: Missing) {}", "main.omg:1:17"),
+    for (source, site, direct) in [
+        ("machine main(x: Missing) {}", "main.omg:1:17", true),
         (
             "public data Item = Missing;\nmachine main(x: Item) {}",
             "main.omg:1:20",
+            false,
         ),
         (
             "public data Item = [Missing; 4];\npublic data Items = Item;\nmachine main(x: Items) {}",
             "main.omg:1:21",
+            false,
         ),
         (
             "public data Item = [Missing; 4];\nmachine main(x: [Item; 2]) {}",
             "main.omg:1:21",
+            false,
         ),
-        ("machine main() -> Missing { 0 }", "main.omg:1:19"),
+        ("machine main() -> Missing { 0 }", "main.omg:1:19", true),
     ] {
         std::fs::write(root.join("main.omg"), source).unwrap();
         for command in ["--check", "build"] {
             let output = project::omega(root, &[command, "--target", "linux_x86_64", "main.omg"]);
             let reason = String::from_utf8_lossy(&output.stderr);
             assert_eq!(output.status.code(), Some(1), "{command}: {reason}");
+            assert_eq!(
+                reason.contains("while reading the signature of `main`"),
+                direct,
+                "{command}: {reason}"
+            );
             assert!(
                 reason.contains("`Missing`") && reason.contains(site),
                 "{command}: {reason}"

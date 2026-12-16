@@ -130,10 +130,23 @@ pub fn check_bound_callable_shapes(
                     let Some(row) = types.undeclared_type(owner) else {
                         return Err(defect(detail));
                     };
-                    let mut rejected = failure(
-                        CallableFormationCause::UndeclaredType,
-                        format!("{}: {}", row.request.construct(), row.detail),
-                    );
+                    let mut detail = format!("{}: {}", row.request.construct(), row.detail);
+                    // An alias owns its own name. Only a direct failure
+                    // belongs to the signature being compared here.
+                    if row.declaration == owner {
+                        let (declaration, part) = if owner == requirement {
+                            (schema, "the trait")
+                        } else {
+                            (owner, "the signature")
+                        };
+                        crate::read::append_declaration_context(
+                            &mut detail,
+                            typed,
+                            declaration,
+                            part,
+                        );
+                    }
+                    let mut rejected = failure(CallableFormationCause::UndeclaredType, detail);
                     rejected.source_span = Some(row.source_span);
                     failures.push(rejected);
                     return Ok(failures);

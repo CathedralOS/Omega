@@ -69,6 +69,19 @@ use terminal_check_tables::{Checked, Construct};
 use crate::body::{RecordType, Signature, ValueType};
 use crate::{Unserved, refuse};
 
+/// A bound signature can fail before there is a machine to read.
+pub(crate) fn append_declaration_context(
+    detail: &mut String,
+    typed: &TypedTrees,
+    declaration: SymbolHandle,
+    part: &str,
+) {
+    detail.push_str(&format!(
+        " while reading {part} of `{}`",
+        typed.symbols.display_path(declaration, "::")
+    ));
+}
+
 /// Refuses a construct of `machine` with `Construct::Machine`.
 pub(crate) fn refuse_at(machine: MachineId, unserved: Unserved) -> terminal_check_tables::Refusal {
     refuse(machine, Construct::Machine, unserved)

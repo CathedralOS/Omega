@@ -14,10 +14,7 @@ impl<'t> Program<'t> {
         declaration: SymbolHandle,
         part: &str,
     ) -> terminal_check_tables::Refusal {
-        refusal.detail.push_str(&format!(
-            " while reading {part} of `{}`",
-            self.typed.symbols.display_path(declaration, "::")
-        ));
+        crate::read::append_declaration_context(&mut refusal.detail, self.typed, declaration, part);
         if refusal.source_span.is_none() {
             refusal.source_span = self
                 .typed

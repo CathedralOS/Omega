@@ -85,6 +85,13 @@ fn main() {
     fn source_diagnostics(dir: &Path, compilers: &[PathBuf]) -> usize {
         let mut total = 0;
         let mut failures = 0;
+        let mut check = |source: &str, reason: &str| {
+            fs::write(dir.join("main.omg"), source).unwrap();
+            for op in ["--check", "build"] {
+                total += 1;
+                failures += compare_rejection(dir, compilers, &[op, "main.omg"], 1, reason);
+            }
+        };
         for (declaration, reason) in [
             (
                 "public boundary trait Reader { machine take(value: @Missing) reaches none; }",
@@ -130,16 +137,22 @@ fn main() {
                 "state `entry` local `area` may overflow `u32`",
             ),
         ] {
-            fs::write(
-                dir.join("main.omg"),
-                format!("// source check\n{declaration}\nmachine main() {{}}\n"),
-            )
-            .unwrap();
-            for op in ["--check", "build"] {
-                total += 1;
-                failures += compare_rejection(dir, compilers, &[op, "main.omg"], 1, reason);
-            }
+            check(
+                &format!("// source check\n{declaration}\nmachine main() {{}}\n"),
+                reason,
+            );
         }
+        // The bound entry can fail during formation, before its body is read.
+        for source in [
+            "machine main(x: Missing) {}",
+            "machine main() -> Missing { 0 }",
+        ] {
+            check(source, "`Missing` while reading the signature of `main`");
+        }
+        check(
+            "public data Item = [Missing; 4];\nmachine main(x: Item) {}",
+            "`Missing`",
+        );
         println!(
             "{}/{total} source diagnostics matched status, stdout and stderr",
             total - failures
