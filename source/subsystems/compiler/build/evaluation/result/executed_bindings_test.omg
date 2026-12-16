@@ -77,8 +77,16 @@ public machine test_paths_follow_execution_and_outlive_the_build_name_pool()
         bind: |tickets|::Site { machine_id: 1, operation_id: 4, boundary_id: 4 }
     };
     check(|tickets|::install(@mutable host, first));
+    let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 5, boundary_id: 5 };
+    let describe: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 6, boundary_id: 6 };
+    check(|tickets|::install_service(@mutable host, prepare, describe, 1, 7));
     check(|tickets|::install(@mutable host, second));
+    check(|tickets|::dispatch(@mutable host, owner, prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
+    let service: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 0, structural_type: 19 };
+    check(|tickets|::dispatch(@mutable host, owner, second.bind, service) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, second.bind, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
     execute(@mutable host, second);
+    check(|tickets|::dispatch(@mutable host, owner, describe, service) in |tickets|::Result::Service);
     execute(@mutable host, first);
     execute(@mutable host, second);
     check(!|bindings|::retain(@host, owner, @names, @mutable result));
