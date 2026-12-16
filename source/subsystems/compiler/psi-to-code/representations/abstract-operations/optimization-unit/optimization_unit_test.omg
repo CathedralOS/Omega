@@ -1,3 +1,4 @@
+use {function_identity}/function_identity.omg as fi;
 use {wire}/hashes/digest_encoder.omg as de;
 use dominance.omg as dom;
 use proof_and_graph.omg as pg;
@@ -159,11 +160,12 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
     mutable fp2: [u8; 32];
     mutable bundle_fp: [u8; 32];
     fp1[0u64] = 7u8;
-    fp2[0u64] = 8u8;
+    fp2 = fp1;
+    fp2[31] = 8u8;
     bundle_fp[0u64] = 42u8;
 
-    let psi1: |pg|::TerminalPsiIdentity = |pg|::TerminalPsiIdentity { vocab_marker: 3u16, program_fp: fp1 };
-    let psi2: |pg|::TerminalPsiIdentity = |pg|::TerminalPsiIdentity { vocab_marker: 3u16, program_fp: fp2 };
+    let psi1: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: fp1 };
+    let psi2: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 3u16, program_fingerprint: fp2 };
 
     let prop_arena: [u8; 8] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8];
     let recv_arena: [u8; 4] = [9u8, 10u8, 11u8, 12u8];
@@ -289,6 +291,16 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         @recv_arena[..],
         @mutable bufs.sorted_facts[..]
     ) == |pg|::ATTACH_PSI_MISMATCH);
+    let different_vocabulary: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 259, program_fingerprint: fp1 };
+    require_ok(|pg|::attach_accepted_obligation_facts(
+        @mutable bufs.enc,
+        false,
+        different_vocabulary,
+        @valid_facts[..],
+        @prop_arena[..],
+        @recv_arena[..],
+        @mutable bufs.sorted_facts[..]
+    ) == |pg|::ATTACH_PSI_MISMATCH);
     mutable forged_fact: |pg|::AcceptedObligationFactRecord;
     forged_fact = f_op;
     forged_fact.identity[0u64] = forged_fact.identity[0u64] ^ 1u8;
@@ -395,8 +407,8 @@ public machine test_seed_order_unoptimized_and_structural_descent(
     mutable fp_b: [u8; 32];
     fp_a[0u64] = 1u8;
     fp_b[0u64] = 2u8;
-    let psi_a: |pg|::TerminalPsiIdentity = |pg|::TerminalPsiIdentity { vocab_marker: 1u16, program_fp: fp_a };
-    let psi_b: |pg|::TerminalPsiIdentity = |pg|::TerminalPsiIdentity { vocab_marker: 1u16, program_fp: fp_b };
+    let psi_a: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: fp_a };
+    let psi_b: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity { vocabulary_marker: 1u16, program_fingerprint: fp_b };
     require_ok(|pg|::validate_unoptimized_admission(0u64, psi_a, psi_a, 1u64, 1u64) == |pg|::UNOPT_OK);
     require_ok(|pg|::validate_unoptimized_admission(1u64, psi_a, psi_a, 1u64, 1u64) == |pg|::UNOPT_UNCONSUMED_PSI_PHASE);
     require_ok(|pg|::validate_unoptimized_admission(0u64, psi_a, psi_b, 1u64, 1u64) == |pg|::UNOPT_DETACHED_FROM_PLAN);

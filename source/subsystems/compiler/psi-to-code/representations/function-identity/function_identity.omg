@@ -46,8 +46,7 @@ public machine identity_absent(
                 buf[idx] = 0u8;
                 fill_zero(buf, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -129,8 +128,7 @@ public machine identity_to_bytes(
                 out[2u64 + idx] = fp[idx];
                 copy_fp(fp, out, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -149,8 +147,7 @@ public machine identity_to_bytes(
                 out[34u64 + idx] = ((val >> shift) & 255u64) as u8;
                 write_le_u64(out, val, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -190,8 +187,7 @@ public machine identity_from_bytes(
                 dst[idx] = src[2u64 + idx];
                 read_fp(src, dst, idx + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -221,10 +217,16 @@ public machine identity_equals(
 ) -> bool
     reaches none
 {
-    a.caller.vocabulary_marker == b.caller.vocabulary_marker && a.placement_index == b.placement_index && bytes_equal(
-        @a.caller.program_fingerprint[..],
-        @b.caller.program_fingerprint[..]
-    )
+    a.placement_index == b.placement_index && terminal_identity_equals(a.caller, b.caller)
+}
+
+public machine terminal_identity_equals(
+    a: TerminalPsiIdentity,
+    b: TerminalPsiIdentity
+) -> bool
+    reaches none
+{
+    a.vocabulary_marker == b.vocabulary_marker && bytes_equal(@a.program_fingerprint[..], @b.program_fingerprint[..])
 }
 
 public machine bytes_equal(
