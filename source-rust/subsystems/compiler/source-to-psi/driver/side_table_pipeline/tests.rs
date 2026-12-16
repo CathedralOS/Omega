@@ -8,7 +8,6 @@ use super::{
 };
 use crate::driver::frontend_stats::FrontendStageStats;
 use crate::test_support::frontend_fixture::Lexer;
-use checked_program_to_psi::publish_checked_program;
 use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
 use optimization::PsiOptimizationSelections;
 use terminal_codec::{CanonicalTerminalArtifact, TerminalPublication};
@@ -303,31 +302,14 @@ fn publish_legacy_portable(
             "legacy lowering failed: {refusal:?}"
         ))]
     })?;
-    let terminal_check_tables::TerminalCompilation::Prepared(prepared_compilation) =
-        lowered.program()
-    else {
-        return Err(vec![diagnostics::Diagnostic::error(
-            "expected prepared legacy compilation",
-        )]);
-    };
-    let elaboration = prepared_compilation
-        .closure
-        .as_ref()
-        .map_err(|refusal| {
-            vec![diagnostics::Diagnostic::error(format!(
-                "legacy lowered elaboration refused: {refusal:?}"
-            ))]
-        })?
-        .clone();
-    let compilation = SideTableLoweredCompilation::from_elaboration(elaboration);
     let (checked, _advisories) = judge_publication(
-        compilation,
+        lowered,
         PsiOptimizationSelections::default(),
         ProofWorkPolicy::default(),
     )?;
-    let produced = publish_checked_program(
-        checked.program(),
-        TerminalPublication::Portable,
+    let accepted = checked_program_to_psi::AcceptedTerminalSource::from_judgment(checked)?;
+    let produced = accepted.produce(
+        checked_program_to_psi::TerminalProductionCustody::default(),
         &mut artifacts::compile_timings::CompileTimings::default(),
     )?;
     produced.into_portable_publication().map_err(|error| {
@@ -633,7 +615,8 @@ fn representative_samples_publish_parity_audit() {
                     additive_artifact.semantic_bytes().len(),
                 ));
             }
-            (Ok(_), Err(errors)) => {
+            (Ok(legacy_artifact), Err(errors)) => {
+                assert_sealed_psi_artifact(&legacy_artifact);
                 let first = errors
                     .first()
                     .map(|diagnostic| diagnostic.message.clone())
@@ -1147,6 +1130,7 @@ fn negative_standalone_samples_fail_closed_soundness_audit() {
         "samples/spec/language/bounded_products/invalid_local/main.omg",
         "samples/spec/language/bounded_scalar_sums/invalid_local/main.omg",
         "samples/spec/language/closed_integer_bound/invalid_local/main.omg",
+        "samples/spec/language/domain_carrier_identity/invalid_local/main.omg",
     ];
     for rel_path in required_refused {
         let result =
@@ -1169,10 +1153,9 @@ fn negative_standalone_samples_fail_closed_soundness_audit() {
     );
     assert_sealed_psi_artifact(&trap_psi);
 
-    // Tracked Stage 03 / Stage 05 soundness gaps surfaced by the 399-sample negative sweep.
-    // Move each entry into `required_refused` as soon as its Stage 03 / Stage 05 fix lands.
+    // Tracked Stage 05 `as +Domain` entry-obligation soundness gaps surfaced by the negative sweep.
+    // Move each entry into `required_refused` as soon as its Stage 05 fix lands.
     let tracked_soundness_gaps = [
-        "samples/spec/language/domain_carrier_identity/invalid_local/main.omg",
         "samples/spec/language/scoped_scalar_initializer/invalid_local/main.omg",
         "samples/spec/language/selected_scalar_initializer/invalid_local/main.omg",
     ];
