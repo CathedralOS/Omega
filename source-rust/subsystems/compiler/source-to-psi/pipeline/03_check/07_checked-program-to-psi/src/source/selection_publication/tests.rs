@@ -1,7 +1,6 @@
 use super::declarations::Declarations;
 use super::questions::Questions;
 use super::*;
-use crate::source_state::TypedTrees;
 use crate::source_state::references::StaticArgumentRole;
 use application_identity::type_identity::encoding::callable_declaration_path;
 use diagnostics::{CheckingRefusalKind, PublicationRefusalKind, RefusalKind};
@@ -33,18 +32,57 @@ mod symbol_rows_tests {
                 )]),
         );
         let counterfeit = children.handle_at(children.count() - 1);
-        let typed = TypedTrees {
-            symbols: builder.finish(),
-            ..Default::default()
+        let symbols = builder.finish();
+        let mut entries = vec![SourceFreeSymbolEntry {
+            symbol: counterfeit,
+            kind: SymbolKind::MathematicalDefinition,
+            parent: root,
+            generated_from: SymbolHandle::invalid(),
+            name: "core::Identity".into(),
+            display_path: "core::Identity".into(),
+            span: None,
+            file: None,
+            custody: DeclarationCustody::UnownedUser,
+            hermetic_identity: "core::Identity".into(),
+        }];
+        let mut builtin_intrinsics = Vec::new();
+        for declaration in FixedCoreDeclaration::ALL {
+            let symbol = symbols.fixed_core_declaration_symbol(declaration).unwrap();
+            entries.push(SourceFreeSymbolEntry {
+                symbol,
+                kind: SymbolKind::MathematicalDefinition,
+                parent: root,
+                generated_from: SymbolHandle::invalid(),
+                name: symbols.name(symbol).to_owned(),
+                display_path: symbols.display_path(symbol, "::"),
+                span: None,
+                file: None,
+                custody: DeclarationCustody::Toolchain,
+                hermetic_identity: String::new(),
+            });
+            let ordinal = u8::try_from(declaration.ordinal()).unwrap();
+            let identity =
+                super::declarations::intrinsic_identity(&ordinal, "fixed-core-declaration-v1:")
+                    .unwrap();
+            builtin_intrinsics.push((symbol, identity));
+        }
+        let arena_len = entries
+            .iter()
+            .map(|entry| entry.symbol.arena_index() as usize + 1)
+            .max()
+            .unwrap_or(0);
+        let context = SourceFreeSelectionContext {
+            arena_len,
+            symbols: entries,
+            package_bindings: Vec::new(),
+            package_witness_scopes: Vec::new(),
+            builtin_intrinsics,
         };
-        let mut declarations = Declarations::detached(&typed);
+        let mut declarations = Declarations::detached(&context);
         let mut output = SelectionQuestions::default();
         let mut identities = Vec::new();
         for declaration in FixedCoreDeclaration::ALL {
-            let symbol = typed
-                .symbols
-                .fixed_core_declaration_symbol(declaration)
-                .unwrap();
+            let symbol = symbols.fixed_core_declaration_symbol(declaration).unwrap();
             let selected = declarations
                 .symbol_reference(
                     &mut output,

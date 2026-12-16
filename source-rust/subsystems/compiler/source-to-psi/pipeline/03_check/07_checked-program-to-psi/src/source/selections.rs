@@ -602,4 +602,59 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[test]
+    fn accepted_terminal_summary_retains_and_admits_source_selections_without_typed_trees() {
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x83; 32]).unwrap();
+        let lowered = crate::lower_fixture_via_side_tables_for(
+            &[crate::FixtureFile {
+                path: "selection_summary/main.omg",
+                text: "machine main() -> u64 { 42u64 }\n",
+                root: "selection_summary",
+                package: Some(package),
+                origin: source_admission::SourceOrigin::User,
+                scope: source_provenance::DependencyScope::Product,
+            }],
+            |_| Vec::new(),
+            terminal_codec::TerminalPublication::Invocation,
+        );
+        let (judgment, _) =
+            crate::checking::judge_publication(lowered, Default::default(), Default::default())
+                .expect("check invocation fixture");
+        let (_, closure, _) = judgment.into_source_and_program();
+        let published = crate::publish_checked_program(
+            &closure,
+            terminal_codec::TerminalPublication::Invocation,
+            &mut artifacts::compile_timings::CompileTimings::default(),
+        )
+        .expect("source-free invocation publish");
+        let selections = TerminalSourceSelections::new(
+            published.view(),
+            SelectionQuestions::default(),
+            Vec::new(),
+            None,
+        );
+        let summary = crate::AcceptedTerminalSummary::from_checked_program(
+            closure,
+            terminal_codec::TerminalPublication::Invocation,
+        )
+        .with_source_selections(selections);
+
+        let attached = summary
+            .source_selections()
+            .expect("source selections attached to AcceptedTerminalSummary");
+        assert!(attached.questions_for(published.view()).is_some());
+        assert!(
+            attached
+                .admit_captured_execution(published.view(), None, &[])
+                .is_ok()
+        );
+        let foreign = invocation_code();
+        assert!(attached.questions_for(foreign.view()).is_none());
+        assert!(
+            attached
+                .admit_captured_execution(foreign.view(), None, &[])
+                .is_err()
+        );
+    }
 }
