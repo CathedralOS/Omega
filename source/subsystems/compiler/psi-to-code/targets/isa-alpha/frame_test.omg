@@ -1,5 +1,6 @@
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use encoding.omg;
 use frame.omg;
 use operations.omg;
 use tape.omg;
@@ -54,11 +55,85 @@ machine test_spills_do_not_overlap_saved_homes()
     |frame|::leave(@mutable t, @mutable out[..], @func);
     require_true(out[72] == 16 && out[86] == |tape|::LOAD && out[87] == 31 && out[88] == 4);
     require_true(t.length == 102 && out[91] == 16 && out[99] == |tape|::SUB && out[100] == 1);
+    // The final argument of the final function uses the final move row.
+    program.functions[|bound|::MAX_BOUND_FUNCTIONS - 1] = func;
+    program.parameter_moves[program.parameter_moves.length - 1] = program.parameter_moves[7];
+    t.length = 0;
+    require_true(|frame|::enter(@mutable t, @mutable out[..], @program, |bound|::MAX_BOUND_FUNCTIONS - 1));
+    require_true(t.length == 51 && out[48] == |tape|::STORE && out[50] == 23);
     program.functions[0].frame_size_bytes = 24;
     require_true(!|frame|::enter(@mutable t, @mutable out[..], @program, 0));
     program.functions[0].frame_size_bytes = 16;
     program.functions[0].parameter_count = 9;
     require_true(!|frame|::enter(@mutable t, @mutable out[..], @program, 0));
+}
+
+machine test_ninth_function_and_late_block_have_distinct_targets()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    mutable program: |bound|::BoundFramedMachineProgram;
+    program.admitted = true;
+    program.target_arch = |bound|::BOUND_ARCH_ALPHA;
+    program.entry_machine_id = 1;
+    program.function_count = 9;
+    program.block_count = 513;
+    program.instruction_count = 1;
+    populate(@mutable program, 0);
+    program.functions[0].has_calls = true;
+    program.functions[8].blocks_len = 505;
+    program.blocks[0].instructions_len = 1;
+    program.instructions[0] = |bound|::BoundInstructionEntry {
+        opcode: |selected|::SEL_OP_CALL_DIRECT,
+        call_target_id: 9,
+        destination_preg: |bound|::PHYS_REG_NONE,
+        ..
+    };
+    program.terminators[8].terminator_kind = |selected|::SEL_TERM_JUMP;
+    program.terminators[8].taken_target_block = 513;
+    mutable out: [u8; 6144];
+    out[0] = 77;
+    require_true(|encoding|::encode(@program, @mutable out[..512]) in |encoding|::Outcome::BufferTooSmall);
+    require_true(out[0] == 77);
+    require_true(|encoding|::encode(@program, @mutable out[..]) in |encoding|::Outcome::Ready);
+    // The tail call skips seven unit returns. The local jump targets
+    // byte 5659, the entry of the final block in the ninth function.
+    require_true(out[31] == |tape|::JMP && out[32] == 117);
+    require_true(out[117] == |tape|::JMP && out[118] == 27 && out[119] == 22);
+    require_true(out[5659] == |tape|::IMM && out[5669] == |tape|::RET);
+    program.instructions[0].call_target_id = 10;
+    out[0] = 77;
+    require_true(|encoding|::encode(@program, @mutable out[..]) in |encoding|::Outcome::Unsupported);
+    require_true(out[0] == 77);
+
+    machine populate(
+        rows: @mutable |bound|::BoundFramedMachineProgram,
+        index: u64
+    )
+        requires index <= 513
+        terminates by 513 - index
+    {
+        transition index < 513 {
+            false -> {},
+            true -> {
+                match index < 9 {
+                    true -> {
+                        rows.functions[index] = |bound|::BoundFunctionEntry {
+                            machine_id: index + 1,
+                            blocks_start: index,
+                            blocks_len: 1,
+                            entry_block_id: index + 1,
+                            ..
+                        };
+                    },
+                    false -> {}
+                };
+                rows.blocks[index].block_id = index + 1;
+                rows.terminators[index].terminator_kind = |selected|::SEL_TERM_RETURN_UNIT;
+                populate(rows, index + 1)
+            }
+        }
+    }
 }
 
 machine test_call_captures_all_arguments_before_permuting()

@@ -39,11 +39,11 @@ machine target(
     id: u64,
     index: u64
 ) -> u64
-    requires index <= 8
-    terminates by 8 - index
+    requires index <= |bound|::MAX_BOUND_FUNCTIONS
+    terminates by |bound|::MAX_BOUND_FUNCTIONS - index
 {
     transition {
-        index >= program.function_count || index >= 8 -> 8,
+        index >= program.function_count || index >= program.functions.length -> program.functions.length,
         program.functions[index].machine_id == id -> index,
         _ -> target (program, id, index + 1)
     }
@@ -154,7 +154,7 @@ machine instructions(
                 true -> {
                     let callee: u64 = target (program, op.call_target_id, 0);
                     transition {
-                        callee >= 8 || program.functions[callee].parameter_count != op.call_arg_count -> false,
+                        callee >= program.functions.length || program.functions[callee].parameter_count != op.call_arg_count -> false,
                         !|frame|::marshal(t, out, func, @op, 0) -> false,
                         _ -> {
                             let address: u64 = t.functions[callee];
@@ -210,12 +210,12 @@ machine functions(
     program: @|bound|::BoundFramedMachineProgram,
     index: u64
 ) -> bool
-    requires index <= 8
-    terminates by 8 - index
+    requires index <= |bound|::MAX_BOUND_FUNCTIONS
+    terminates by |bound|::MAX_BOUND_FUNCTIONS - index
 {
     transition {
         index >= program.function_count -> true,
-        index >= 8 -> false,
+        index >= program.functions.length -> false,
         _ -> {
             let func: |bound|::BoundFunctionEntry = program.functions[index];
             t.functions[index] = t.length;
@@ -237,7 +237,7 @@ machine generate(
     program: @|bound|::BoundFramedMachineProgram
 ) -> bool {
     let entry: u64 = target (program, program.entry_machine_id, 0);
-    transition entry < 8 && program.functions[entry].parameter_count == 0 {
+    transition entry < program.functions.length && program.functions[entry].parameter_count == 0 {
         false -> false,
         true -> {
             let address: u64 = t.functions[entry];
