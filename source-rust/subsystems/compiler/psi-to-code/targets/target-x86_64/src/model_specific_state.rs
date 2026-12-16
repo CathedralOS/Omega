@@ -2,6 +2,7 @@
 use calling_conventions::{MachineState, MachineStateSet, RegisterSet, StateEffectsEvidence};
 use selected_instructions::RegisterOperation;
 
+const IA32_APIC_BASE: u32 = 0x0000_001b;
 const IA32_MTRRCAP: u32 = 0x0000_00fe;
 const IA32_MTRR_PHYSBASE0: u32 = 0x0000_0200;
 const IA32_MTRR_PHYSMASK9: u32 = 0x0000_0213;
@@ -29,7 +30,8 @@ pub fn x86_64_model_specific_register_state(
     match operation {
         RegisterOperation::ModelSpecificRead => match selector {
             Some(
-                IA32_MTRRCAP
+                IA32_APIC_BASE
+                | IA32_MTRRCAP
                 | IA32_MTRR_PHYSBASE0..=IA32_MTRR_PHYSMASK9
                 | IA32_MTRR_FIX64K_00000
                 | IA32_MTRR_FIX16K_80000
@@ -140,8 +142,9 @@ mod tests {
     }
 
     #[test]
-    fn models_architectural_mtrr_reads_as_control_state_while_refusing_mtrr_writes() {
+    fn models_apic_base_and_mtrrs_as_read_only_control_state() {
         for selector in [
+            IA32_APIC_BASE,
             IA32_MTRRCAP,
             IA32_MTRR_PHYSBASE0,
             0x0000_0201,
@@ -159,7 +162,7 @@ mod tests {
                 RegisterOperation::ModelSpecificRead,
                 Some(selector),
             )
-            .expect("architectural MTRR read must be modeled");
+            .expect("architectural APIC base or MTRR read must be modeled");
             assert_eq!(
                 state.machine_state(),
                 MachineStateSet::new([MachineState::ControlState])
@@ -171,7 +174,7 @@ mod tests {
                     Some(selector),
                 )
                 .is_err(),
-                "MTRR write selector {selector:#x} must remain rejected"
+                "APIC base or MTRR write selector {selector:#x} must remain rejected"
             );
         }
         assert!(

@@ -144,6 +144,10 @@ machine test_abi_hosted_kernel_thunks_frames_and_msr(
     let eoi_r: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_X2APIC_EOI);
     assert_true(eoi_r.error == |msr|::MSR_ERR_UNMODELED_READ);
 
+    let apic_base: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_APIC_BASE);
+    assert_true(apic_base.error == |msr|::MSR_OK && apic_base.machine_state.bits == |voc|::mstate_bit(|voc|::MSTATE_CONTROL_STATE) && apic_base.clobbered_state.bits == 0u16);
+    assert_true(|msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_WRITE, true, |msr|::IA32_APIC_BASE).error == |msr|::MSR_ERR_UNMODELED_WRITE);
+
     // Architectural MTRR MSR reads model ControlState with empty clobbers while MTRR writes and 0x214 fail closed.
     let mtrr_cap_r: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_MTRRCAP);
     let mtrr_phys0_r: |msr|::MsrStateEffectsResult = |msr|::x86_64_model_specific_register_state(|msr|::MSR_OP_READ, true, |msr|::IA32_MTRR_PHYSBASE0);
