@@ -12,12 +12,13 @@ Local subagents share one physical machine (CPU, RAM, disk, and process table):
    ```bash
    mbx xtask worktree acquire <lane>-<topic>
    ```
-   On Windows, if `mbx xtask` hits `os error 5` on `target\debug\xtask.exe`, invoke `.\target\debug\xtask.exe <subcommand>` directly. Local named branches are banned.
+   Build `xtask` in release (`mbx build --release -p xtask`) and on Windows invoke `.\target\release\xtask.exe <subcommand>` directly (avoiding debug builds and `os error 5` relink collisions). Local named branches are banned.
    - **Verify slot ownership before editing:** Immediately after `worktree acquire`, check that `.git/worktrees/<worker-N>/topic` matches the worker's topic and post `worker-N` before modifying any file so concurrent acquires never collide.
    - **Reuse warm slots directly:** When continuing a worker on its next PR, reset its existing `worker-N` slot in place (`git fetch origin main` + `git checkout --detach origin/main` or `mbx xtask worktree begin`) instead of `worktree release` + re-acquire. This avoids `.git/worktree-pool.lock` waits and keeps `target/` and prebuilt `omega` binaries warm; only call `mbx xtask worktree release` when retiring the slot.
    - **Never use `git stash` across worktrees:** `.git/refs/stash` is shared across all worktrees in the repo; save in-progress work as a temporary commit or scratch patch instead.
 3. **Host build concurrency, `.omg`-only fan-out, and LAN VM offload ([host-setup.md](host-setup.md)):**
-   - Agent slots and expensive-build slots are separate. Keep each worktree's `CARGO_TARGET_DIR` independent (`CARGO_PROFILE_DEV_OPT_LEVEL=1`).
+   - **Never use debug builds when iterating:** Workers always build and test with `--release` (`mbx test --release ...`, `mbx build --release -p xtask` / `.\target\release\xtask.exe`, `mbx build --release -p omega`), never debug builds.
+   - Agent slots and expensive-build slots are separate. Keep each worktree's `CARGO_TARGET_DIR` independent.
    - Before dispatching, check the [host build budget](../../../../wiki/development/build_slot.md#on-a-workstation-someone-is-using): `mbx xtask doctor` must report a `host-ceiling` that keeps the machine below 100%. The pinned mbx then holds every worker's builds and tests under that ceiling at the lowest OS priority, so prompts need no thread caps. If the host has no global `scheduler.reserve_cpus`, write `MBX_SCHEDULER_CPUS` into every worker prompt; worker subagents do not inherit the coordinator's environment.
    - Workers running layer fixtures use their focused tests directly. For sample checks that need `omega`, share a suitable executable from the batch base via `mbx xtask sample-gate --cli <path>`.
    - **`.omg`-only fan-out:** Workers editing only `source/**/*.omg` reuse one prebuilt release `omega` binary with `OMEGA_LIBRARY_ROOT=<worktree>/source/library`, letting many Omega workers run alongside Rust workers with minimal CPU and RAM load.
