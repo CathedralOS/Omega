@@ -1,0 +1,126 @@
+// Compare the whole supply in registration order, including dependencies
+// the successor never imports. The caller holds the verified snapshot used
+// for acquisition. A matching source does not confer a service grant.
+use host/staged_children.omg as children;
+use {pm_staged_handoff_and_publication}/handoff_and_publication.omg as staged;
+use host/dependency_requests.omg as requests;
+use host/bundled_query_identity.omg as identity;
+use {build_host_requests}/registrations.omg;
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
+use {build_evaluation_activation}/project_and_providers.omg as project;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {pm_bundled_build_store}/member.omg;
+use {wire}/record_views.omg as views;
+
+public machine matches_closed_bundles(
+    plan: @|planner|::ValidatedBuildPlan,
+    host: @|requests|::Host,
+    work: @|children|::Workspace,
+    library: [u8; 32],
+    bytes: @[u8],
+    inventory: @[|member|::Entry]
+) -> bool {
+    let count: u64 = plan.dependency_count;
+    let used: u64 = plan.normalized_pool_len;
+    transition {
+        plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> false,
+        count == 0 || count != plan.bundled_dependency_count || plan.path_dependency_count != 0 || plan.service_count != 0 -> false,
+        !work.checked || work.pending != count || count > work.markers.length || count > work.prepared.length || work.used > work.names.length -> false,
+        host.registrations.awaiting.found || host.registrations.product_count != count || host.registrations.count != count -> false,
+        count > host.dependencies.length || host.used > host.text.length || count > plan.resolved_dependencies.length || used > plan.normalized_pool.length ->
+            false,
+        _ -> compare(@plan.resolved_dependencies[..count], @plan.normalized_pool[..used], host, work, library, bytes, inventory, 0)
+    }
+}
+
+machine compare(
+    rows: @[|planner|::ResolvedDependencyPlan],
+    pool: @[u8],
+    host: @|requests|::Host,
+    work: @|children|::Workspace,
+    library: [u8; 32],
+    bytes: @[u8],
+    inventory: @[|member|::Entry],
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> true,
+        !matches_registration(rows[index], pool, host, work, library, bytes, inventory, index) -> false,
+        _ -> compare(rows, pool, host, work, library, bytes, inventory, index + 1)
+    }
+}
+
+machine matches_registration(
+    row: |planner|::ResolvedDependencyPlan,
+    pool: @[u8],
+    host: @|requests|::Host,
+    work: @|children|::Workspace,
+    library: [u8; 32],
+    bytes: @[u8],
+    inventory: @[|member|::Entry],
+    index: u64
+) -> bool {
+    transition {
+        index >= work.markers.length || index >= work.prepared.length || index >= work.bindings.length || index >= host.dependencies.length -> false,
+        work.used > work.names.length || host.used > host.text.length -> false,
+        _ -> {
+            let issued: |requests|::Dependency = host.dependencies[index];
+            let joined: |staged|::SuccessorBinding = work.bindings[index];
+            let name: |planner|::ManifestTextSpan = row.normalized_locator;
+            let alias: |planner|::ManifestTextSpan = row.alias;
+            let registered: |registrations|::Lookup = |registrations|::lookup(
+                @host.registrations,
+                @host.issued[..],
+                work.markers[index].opaque_identity,
+                work.markers[index].structural_type
+            );
+            let exact: bool = match registered {
+                |registrations|::Lookup::Registered { slot, dependency, prepared } ->
+                    !prepared && slot == index && dependency.request_ordinal == index && dependency.purpose in |registrations|::Purpose::Product,
+                _ -> false
+            };
+            transition {
+                !exact || work.prepared[index].ordinal != index || !(issued.source in |requests|::Source::Bundled) -> false,
+                !joined.supply_library || !joined.retain_input || joined.prepared_index != index || work.prepared[index].purpose != |staged|::PURPOSE_PRODUCT ->
+                    false,
+                joined.explicit != (issued.alias.length != 0) -> false,
+                row.source_kind != |planner|::DEP_SOURCE_BUNDLED || row.purpose != |declarations|::PURPOSE_PRODUCT -> false,
+                issued.service_count != 0 || issued.deferred_count != 0 || row.service_count != 0 -> false,
+                name.length == 0 || name.offset > pool.length || name.length > pool.length - name.offset -> false,
+                alias.length == 0 || alias.offset > pool.length || alias.length > pool.length - alias.offset -> false,
+                _ -> {
+                    let locator: @[u8] = @pool[name.offset..name.offset + name.length];
+                    let binding: @[u8] = @pool[alias.offset..alias.offset + alias.length];
+                    let text: @[u8] = @host.text[..host.used];
+                    let declared: |views|::FieldSpan = work.prepared[index].package_name;
+                    let names: @[u8] = @work.names[..work.used];
+                    let same_alias: bool = match issued.alias.length == 0 {
+                        true -> |views|::field_span_eq(joined.name, declared) && |views|::view_bytes_equal(names, declared, binding),
+                        false -> |views|::field_span_eq(joined.name, issued.alias) && |views|::view_bytes_equal(text, issued.alias, binding)
+                    };
+                    transition {
+                        !same_alias || !|views|::view_bytes_equal(text, issued.locator, locator) || !|views|::view_bytes_equal(names, declared, locator) ->
+                            false,
+                        _ -> {
+                            transition |children|::installed(work, index) {
+                                |children|::Member::Unavailable -> false,
+                                |children|::Member::Installed { directory, package_key,.. } ->
+                                    directory < inventory.length && |identity|::matches(
+                                        @package_key,
+                                        library,
+                                        inventory[directory],
+                                        bytes,
+                                        |project|::PRODUCT_VARIANT_PACKAGE,
+                                        locator
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
