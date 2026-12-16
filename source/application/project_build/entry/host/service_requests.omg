@@ -1,7 +1,7 @@
 // The launcher has authenticated the source companion and module together.
-// A service description shares the activation's tickets with every other
-// selection. Pair by source occurrence in the emitted machine, even when
-// other requests intervene or the same service is described twice.
+// Services and unsafe selections share the activation's tickets. Pair by
+// source occurrence in the emitted machine and check both the operation
+// and its subject, even when two different protocols use the same number.
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {wire}/codec_bytes.omg as codec;
 use {build_host_requests}/workspace_catalogs.omg as paths;
@@ -117,23 +117,25 @@ machine pair(
     names: @|symbols|::NamePool,
     index: u64,
     prepared: u64,
-    described: u64
+    committed: u64
 ) -> bool
     requires index <= calls.length
     terminates by calls.length - index
 {
     transition index == calls.length {
-        true -> prepared == described,
+        true -> prepared == committed,
         false -> {
             let row: |source|::Call = calls[index];
-            let prepare: bool = (row.request in |source|::Request::PrepareService) || (row.request in |source|::Request::PrepareProductService);
-            let describe: bool = (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService);
+            let prepare: bool = (row.request in |source|::Request::PrepareService) || (row.request in |source|::Request::PrepareProductService)
+                || (row.request in |source|::Request::PrepareUnsafe);
+            let commit: bool = (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService)
+                || (row.request in |source|::Request::EnableUnsafe);
             transition {
                 prepare && prepared >= host.pairs.length -> false,
-                prepare -> pair(host, calls, names, index + 1, prepared + 1, described),
-                !describe -> pair(host, calls, names, index + 1, prepared, described),
-                described >= host.pairs.length || !install_pair(host, calls, names, row) -> false,
-                _ -> pair(host, calls, names, index + 1, prepared, described + 1)
+                prepare -> pair(host, calls, names, index + 1, prepared + 1, committed),
+                !commit -> pair(host, calls, names, index + 1, prepared, committed),
+                committed >= host.pairs.length || !install_pair(host, calls, names, row) -> false,
+                _ -> pair(host, calls, names, index + 1, prepared, committed + 1)
             }
         }
     }
@@ -148,6 +150,7 @@ machine install_pair(
     let prepare: |tickets|::Site = preparation(calls, row, 0, |tickets|::Site { .. });
     transition row.request {
         |source|::Request::DescribeService { occurrence, service } -> |tickets|::install_service(host, prepare, site(row), occurrence, service),
+        |source|::Request::EnableUnsafe { occurrence, atom } -> |tickets|::install_unsafe(host, prepare, site(row), occurrence, atom),
         |source|::Request::DescribeProductService { occurrence, operand } -> {
             let name: u64 = operand.subject.name as u64;
             transition {
@@ -200,11 +203,13 @@ machine preparation(
             let id: u32 = match row.request {
                 |source|::Request::PrepareService { occurrence,.. } -> occurrence,
                 |source|::Request::PrepareProductService { occurrence,.. } -> occurrence,
+                |source|::Request::PrepareUnsafe { occurrence,.. } -> occurrence,
                 _ -> 0
             };
             let selected: u32 = match commit.request {
                 |source|::Request::DescribeService { occurrence,.. } -> occurrence,
                 |source|::Request::DescribeProductService { occurrence,.. } -> occurrence,
+                |source|::Request::EnableUnsafe { occurrence,.. } -> occurrence,
                 _ -> 0
             };
             transition {
@@ -229,6 +234,11 @@ machine same_selection(
         |source|::Request::PrepareProductService { operand,.. } ->
             match last {
                 |source|::Request::DescribeProductService { operand as selected,.. } -> same_subject(operand, selected),
+                _ -> false
+            },
+        |source|::Request::PrepareUnsafe { atom,.. } ->
+            match last {
+                |source|::Request::EnableUnsafe { atom as selected,.. } -> atom == selected,
                 _ -> false
             },
         _ -> false

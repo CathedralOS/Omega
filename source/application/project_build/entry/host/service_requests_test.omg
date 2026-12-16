@@ -12,6 +12,7 @@ use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as w
 use host/service_requests.omg as adapter;
 use activation/receiver_inputs_test.omg as fixtures;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 
 public trait ServiceRequestTests {
     machine run(
@@ -41,7 +42,7 @@ machine call(
     |source|::Call {
         machine_id: 1,
         operation_id: operation,
-        boundary_id: match (action in |source|::Request::PrepareService) || (action in |source|::Request::PrepareProductService) {
+        boundary_id: match (action in |source|::Request::PrepareService) || (action in |source|::Request::PrepareProductService) || (action in |source|::Request::PrepareUnsafe) {
             true -> 4,
             false -> 8
         },
@@ -206,6 +207,11 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
     publication.calls[2] = call(3, |source|::Request::PrepareService { occurrence: 12, service: 2 });
     check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "", @names[..]));
     check(host.count == 0 && host.service_bytes == 0 && host.catalog.count == 0);
+    publication.count = 4;
+    publication.calls[2] = call(6, |source|::Request::PrepareUnsafe { occurrence: 12, atom: |vocabulary|::UNSAFE_RAW_MEMORY_READ });
+    publication.calls[3] = call(7, |source|::Request::EnableUnsafe { occurrence: 12, atom: |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION });
+    check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "", @names[..]));
+    check(host.count == 0 && host.service_bytes == 0 && host.catalog.count == 0);
     publication.count = 2;
     check(|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "", @names[..]));
     check(host.count == 1 && host.service_bytes == 10 && host.deferred_count == 0);
@@ -285,4 +291,50 @@ machine extend_issued_service(
     vm.tmp_places[1].type_id = 17;
     check(|adapter|::extend(host, selected, vm).identity == 0);
     check(host.option_count == 2);
+}
+
+public machine test_interleaved_unsafe_selection_requires_its_own_preparation(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ServiceRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 2, .. };
+    let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 8 };
+    |tickets|::begin(@mutable host, owner, receiver);
+    mutable summary: |inspection|::ModuleSummary;
+    summary.identity_count = 10;
+    summary.sections.semantic_len = 4;
+    mutable names: [|prefix|::IdentitySlot; 10];
+    names[9] = |prefix|::IdentitySlot { start: 0, end: 4 };
+    summary.counts.service_count = 1;
+    summary.counts.service_parent_count = 0;
+    buffers.tables.services[0] = |wire|::ServiceDeclarationRow { service_id: 3, identity: 9, .. };
+    let atom: u8 = |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION;
+    mutable publication: |source|::Companions;
+    publication.count = 4;
+    publication.calls[0] = call(1, |source|::Request::PrepareUnsafe { occurrence: 10, atom: atom });
+    publication.calls[1] = call(2, |source|::Request::PrepareService { occurrence: 20, service: 3 });
+    publication.calls[2] = call(3, |source|::Request::DescribeService { occurrence: 20, service: 3 });
+    publication.calls[3] = call(4, |source|::Request::EnableUnsafe { occurrence: 10, atom: |vocabulary|::UNSAFE_RAW_MEMORY_READ });
+    check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "Read", @names[..]));
+    check(host.count == 0 && host.catalog.count == 0 && host.service_bytes == 0);
+    publication.calls[3] = call(4, |source|::Request::EnableUnsafe { occurrence: 10, atom: atom });
+    publication.calls[0] = call(1, |source|::Request::PrepareService { occurrence: 10, service: atom as u64 });
+    check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "Read", @names[..]));
+    publication.calls[0] = call(1, |source|::Request::PrepareUnsafe { occurrence: 10, atom: atom });
+    publication.calls[3].machine_id = 2;
+    check(!|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "Read", @names[..]));
+    publication.calls[3].machine_id = 1;
+    check(|adapter|::install(@mutable host, @publication, @summary, @buffers.tables, "Read", @names[..]));
+    check(host.count == 2 && host.catalog.count == 1 && host.service_bytes == 4);
+    let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 4 };
+    let enable: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 4, boundary_id: 8 };
+    check(|tickets|::dispatch(@mutable host, owner, prepare, |tickets|::Arguments::Original { receiver: receiver }) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, enable, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Unit);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    let enabled: |vocabulary|::UnsafeAtomSet = |tickets|::returned_unsafe_atoms(@host, owner);
+    check(enabled.bits == |vocabulary|::unsafe_atom_bit(atom) && host.service_count == 0);
 }
