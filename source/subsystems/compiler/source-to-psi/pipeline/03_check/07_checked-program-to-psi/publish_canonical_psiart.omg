@@ -2178,17 +2178,55 @@ machine declared_crash_mask(
     requires index <= |lowered_ir|::MAX_CRASH_ROUTES
     terminates by |lowered_ir|::MAX_CRASH_ROUTES - index
 {
-    transition {
-        index == program.crash_route_count -> mask,
-        index >= |lowered_ir|::MAX_CRASH_ROUTES -> INVALID_CRASH_MASK,
-        _ -> {
-            let route: |lowered_ir|::LoweredCrashRoute = program.crash_routes[index];
-            transition {
-                route.machine_id == 0 || route.machine_id > program.machine_count || !route.unconditional -> INVALID_CRASH_MASK,
-                route.machine_id as u64 != machine_id -> declared_crash_mask(program, machine_id, index + 1, mask),
-                route.cause == |lowered_ir|::CRASH_TRAP -> declared_crash_mask(program, machine_id, index + 1, mask | |scalar_body|::CRASH_MASK_TRAP),
-                route.cause == |lowered_ir|::CRASH_ABORT -> declared_crash_mask(program, machine_id, index + 1, mask | |scalar_body|::CRASH_MASK_ABORT),
-                _ -> INVALID_CRASH_MASK
+    transition index == 0u64 && machine_id > 0u64 && machine_id <= |lowered_ir|::MAX_LOWERED_MACHINES && |lowered_ir|::crash_route_index_ready(program, true) {
+        true -> walk_chain(program, |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32), mask, |lowered_ir|::MAX_CRASH_ROUTES),
+        false -> scan_linear(program, machine_id, index, mask)
+    }
+
+    machine walk_chain(
+        program: @|lowered_ir|::LoweredProgram,
+        slot_one_based: u64,
+        mask: u8,
+        fuel: u64
+    ) -> u8
+        terminates by fuel
+    {
+        transition {
+            slot_one_based == 0u64 -> mask,
+            fuel == 0u64 || slot_one_based > |lowered_ir|::MAX_CRASH_ROUTES -> INVALID_CRASH_MASK,
+            _ -> {
+                let route: |lowered_ir|::LoweredCrashRoute = program.crash_routes[slot_one_based - 1u64];
+                let next_slot: u64 = |lowered_ir|::next_crash_route_for_machine(program, slot_one_based);
+                transition {
+                    route.cause == |lowered_ir|::CRASH_TRAP -> walk_chain(program, next_slot, mask | |scalar_body|::CRASH_MASK_TRAP, fuel - 1u64),
+                    route.cause == |lowered_ir|::CRASH_ABORT -> walk_chain(program, next_slot, mask | |scalar_body|::CRASH_MASK_ABORT, fuel - 1u64),
+                    _ -> INVALID_CRASH_MASK
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        program: @|lowered_ir|::LoweredProgram,
+        machine_id: u64,
+        index: u64,
+        mask: u8
+    ) -> u8
+        requires index <= |lowered_ir|::MAX_CRASH_ROUTES
+        terminates by |lowered_ir|::MAX_CRASH_ROUTES - index
+    {
+        transition {
+            index == program.crash_route_count -> mask,
+            index >= |lowered_ir|::MAX_CRASH_ROUTES -> INVALID_CRASH_MASK,
+            _ -> {
+                let route: |lowered_ir|::LoweredCrashRoute = program.crash_routes[index];
+                transition {
+                    route.machine_id == 0 || route.machine_id > program.machine_count || !route.unconditional -> INVALID_CRASH_MASK,
+                    route.machine_id as u64 != machine_id -> scan_linear(program, machine_id, index + 1, mask),
+                    route.cause == |lowered_ir|::CRASH_TRAP -> scan_linear(program, machine_id, index + 1, mask | |scalar_body|::CRASH_MASK_TRAP),
+                    route.cause == |lowered_ir|::CRASH_ABORT -> scan_linear(program, machine_id, index + 1, mask | |scalar_body|::CRASH_MASK_ABORT),
+                    _ -> INVALID_CRASH_MASK
+                }
             }
         }
     }

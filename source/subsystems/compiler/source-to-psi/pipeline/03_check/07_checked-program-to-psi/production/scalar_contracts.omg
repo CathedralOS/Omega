@@ -224,13 +224,101 @@ machine emit_param_comparisons(
     requires index <= limit, limit <= program.comparisons.length
     terminates by limit - index
 {
-    transition index >= limit {
-        true -> true,
-        false -> {
-            transition emit_param_comparison(program.comparisons[index], machine_slot, param_start, param_count, local_val, local_types, first_require, input) {
-                false -> false,
-                true ->
-                    emit_param_comparisons(program, machine_slot, param_start, param_count, local_val, local_types, first_require, index + 1u64, limit, input)
+    transition index == 0u64 && |ir|::comparison_index_ready(program) {
+        true ->
+            walk_chain(
+                program,
+                machine_slot,
+                param_start,
+                param_count,
+                local_val,
+                local_types,
+                first_require,
+                |ir|::first_comparison_for_owner(program, machine_slot),
+                |ir|::MAX_PARAMETER_COMPARISONS,
+                input
+            ),
+        false -> scan_linear(program, machine_slot, param_start, param_count, local_val, local_types, first_require, index, limit, input)
+    }
+
+    machine walk_chain(
+        program: @|ir|::LoweredProgram,
+        machine_slot: u64,
+        param_start: u64,
+        param_count: u64,
+        local_val: @[u64],
+        local_types: @[|scalar|::ScalarType],
+        first_require: u64,
+        slot_one_based: u64,
+        fuel: u64,
+        input: @mutable |codec|::CanonicalPublishInput
+    ) -> bool
+        terminates by fuel
+    {
+        transition {
+            slot_one_based == 0u64 -> true,
+            fuel == 0u64 || slot_one_based > program.comparisons.length -> false,
+            _ -> {
+                transition emit_param_comparison(
+                        program.comparisons[slot_one_based - 1u64],
+                        machine_slot,
+                        param_start,
+                        param_count,
+                        local_val,
+                        local_types,
+                        first_require,
+                        input
+                    ) {
+                    false -> false,
+                    true ->
+                        walk_chain(
+                            program,
+                            machine_slot,
+                            param_start,
+                            param_count,
+                            local_val,
+                            local_types,
+                            first_require,
+                            |ir|::next_comparison_for_owner(program, slot_one_based),
+                            fuel - 1u64,
+                            input
+                        )
+                }
+            }
+        }
+    }
+
+    machine scan_linear(
+        program: @|ir|::LoweredProgram,
+        machine_slot: u64,
+        param_start: u64,
+        param_count: u64,
+        local_val: @[u64],
+        local_types: @[|scalar|::ScalarType],
+        first_require: u64,
+        index: u64,
+        limit: u64,
+        input: @mutable |codec|::CanonicalPublishInput
+    ) -> bool
+        requires index <= limit, limit <= program.comparisons.length
+        terminates by limit - index
+    {
+        transition index >= limit {
+            true -> true,
+            false -> {
+                transition emit_param_comparison(
+                        program.comparisons[index],
+                        machine_slot,
+                        param_start,
+                        param_count,
+                        local_val,
+                        local_types,
+                        first_require,
+                        input
+                    ) {
+                    false -> false,
+                    true -> scan_linear(program, machine_slot, param_start, param_count, local_val, local_types, first_require, index + 1u64, limit, input)
+                }
             }
         }
     }

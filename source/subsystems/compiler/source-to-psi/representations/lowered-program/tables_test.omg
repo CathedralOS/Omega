@@ -213,3 +213,84 @@ public machine test_lowered_program_machine_spec_o1_index_epoch_and_fallback(
     require_true(|lpir|::find_machine_by_spec(@bufs.program, 105u32) == 5u32);
     require_true(|lpir|::find_machine_by_spec(@bufs.program, 12u32) == 1u32);
 }
+
+public machine test_lowered_program_comparison_and_crash_route_indices(
+    bufs: @mutable TablesTestBufs
+)
+    satisfies TablesTests::run
+    crashes? Trap
+{
+    |lpir|::init_lowered_program(@mutable bufs.program);
+    let m1: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
+    let m2: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
+    require_true(m1 == 1u32 && m2 == 2u32);
+    require_true(|lpir|::comparison_index_ready(@bufs.program));
+    require_true(|lpir|::crash_route_index_ready(@bufs.program, true));
+
+    // Append interleaved comparisons for owners 0 and 1 and verify FIFO order per machine.
+    require_true(|lpir|::append_comparison(@mutable bufs.program, |lpir|::ParameterComparison { owner: 0u64, left: 1u32, right: 2u32,.. }, 1u32));
+    require_true(|lpir|::append_comparison(@mutable bufs.program, |lpir|::ParameterComparison { owner: 1u64, left: 3u32, right: 4u32,.. }, 2u32));
+    require_true(|lpir|::append_comparison(@mutable bufs.program, |lpir|::ParameterComparison { owner: 0u64, left: 5u32, right: 6u32,.. }, 1u32));
+    require_true(|lpir|::comparison_index_ready(@bufs.program));
+    let c0: u64 = |lpir|::first_comparison_for_owner(@bufs.program, 0u64);
+    let c0_next: u64 = |lpir|::next_comparison_for_owner(@bufs.program, c0);
+    let c0_end: u64 = |lpir|::next_comparison_for_owner(@bufs.program, c0_next);
+    require_true(c0 == 1u64 && c0_next == 3u64 && c0_end == 0u64);
+    let c1: u64 = |lpir|::first_comparison_for_owner(@bufs.program, 1u64);
+    require_true(c1 == 2u64 && |lpir|::next_comparison_for_owner(@bufs.program, c1) == 0u64);
+
+    // Direct mutation invalidates readiness; rebuild restores it.
+    bufs.program.comparisons[3u64] = |lpir|::ParameterComparison { owner: 1u64, left: 7u32, right: 8u32, .. };
+    bufs.program.comparison_count = 4u64;
+    require_true(!|lpir|::comparison_index_ready(@bufs.program));
+    |lpir|::rebuild_comparison_index(@mutable bufs.program);
+    require_true(|lpir|::comparison_index_ready(@bufs.program));
+    require_true(|lpir|::next_comparison_for_owner(@bufs.program, |lpir|::first_comparison_for_owner(@bufs.program, 1u64)) == 4u64);
+
+    // Out-of-range owner keeps comparison_index_ready false so Stage 06 runs its refusal scan.
+    require_true(|lpir|::append_comparison(@mutable bufs.program, |lpir|::ParameterComparison { owner: 5u64, left: 1u32, right: 2u32,.. }, 1u32));
+    require_true(!|lpir|::comparison_index_ready(@bufs.program));
+
+    // Append interleaved crash routes and verify FIFO order + unconditional guard.
+    require_true(|lpir|::append_crash_route(
+        @mutable bufs.program,
+        |lpir|::LoweredCrashRoute {
+            machine_id: 1u32,
+            cause: |lpir|::CRASH_TRAP,
+            unconditional: true,
+            guaranteed: false
+        },
+        1u32
+    ));
+    require_true(|lpir|::append_crash_route(
+        @mutable bufs.program,
+        |lpir|::LoweredCrashRoute {
+            machine_id: 2u32,
+            cause: |lpir|::CRASH_ABORT,
+            unconditional: true,
+            guaranteed: true
+        },
+        2u32
+    ));
+    require_true(|lpir|::append_crash_route(
+        @mutable bufs.program,
+        |lpir|::LoweredCrashRoute {
+            machine_id: 1u32,
+            cause: |lpir|::CRASH_ABORT,
+            unconditional: false,
+            guaranteed: false
+        },
+        1u32
+    ));
+    require_true(|lpir|::crash_route_index_ready(@bufs.program, false));
+    require_true(!|lpir|::crash_route_index_ready(@bufs.program, true));
+    let r1: u64 = |lpir|::first_crash_route_for_machine(@bufs.program, 1u32);
+    let r1_next: u64 = |lpir|::next_crash_route_for_machine(@bufs.program, r1);
+    require_true(r1 == 1u64 && r1_next == 3u64 && |lpir|::next_crash_route_for_machine(@bufs.program, r1_next) == 0u64);
+    require_true(|lpir|::first_crash_route_for_machine(@bufs.program, 2u32) == 2u64);
+
+    // Epoch bump via init_lowered_program clears chains in O(1).
+    |lpir|::init_lowered_program(@mutable bufs.program);
+    require_true(|lpir|::first_comparison_for_owner(@bufs.program, 0u64) == 0u64);
+    require_true(|lpir|::first_crash_route_for_machine(@bufs.program, 1u32) == 0u64);
+}
