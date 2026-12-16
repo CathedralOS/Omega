@@ -106,6 +106,57 @@ impl ProducedTerminalProgram {
     pub fn artifact(&self) -> Result<&CanonicalTerminalArtifact, CanonicalTerminalArtifactError> {
         self.program.portable()
     }
+
+    /// Derives the canonical Section 6 [`terminal_codec::InterfaceSummarySection`] directly from
+    /// this produced Terminal Psi module without re-reading source text.
+    pub fn derive_interface_summary(
+        &self,
+    ) -> Result<terminal_codec::InterfaceSummarySection, terminal_codec::InterfaceSummaryError>
+    {
+        terminal_codec::derive_interface_summary(self.view().module())
+    }
+
+    /// Emits a modular `.psi` (`PSIMOD\0\0`) container carrying the Section 6 interface summary
+    /// ahead of the canonical `PSITERM\0` semantic module bytes, reusing the already-encoded
+    /// portable semantic bytes when available (source-free).
+    pub fn emit_modular_psi_with_summary(
+        &self,
+    ) -> Result<
+        (Vec<u8>, terminal_codec::InterfaceSummarySection),
+        terminal_codec::InterfaceSummaryError,
+    > {
+        let summary = self.derive_interface_summary()?;
+        let summary_bytes = terminal_codec::encode_interface_summary(&summary)?;
+        let modular_bytes = match self.program.portable() {
+            Ok(artifact) => terminal_codec::pack_modular_psi_bytes(
+                Some(&summary_bytes),
+                artifact.semantic_bytes(),
+            ),
+            Err(_) => terminal_codec::encode_modular_psi(self.view().module(), Some(&summary))?,
+        };
+        Ok((modular_bytes, summary))
+    }
+}
+
+/// Derives a canonical Section 6 [`terminal_codec::InterfaceSummarySection`] directly from a
+/// Stage 06 [`checked_program::CheckedProgram`] without reading source text.
+pub fn derive_interface_summary_from_checked_program(
+    program: &checked_program::CheckedProgram,
+) -> Result<terminal_codec::InterfaceSummarySection, terminal_codec::InterfaceSummaryError> {
+    terminal_codec::derive_interface_summary(&program.elaboration().module)
+}
+
+/// Emits a modular `.psi` (`PSIMOD\0\0`) container carrying the canonical Section 6 interface
+/// summary ahead of the `PSITERM\0` module bytes directly from a Stage 06
+/// [`checked_program::CheckedProgram`] (source-free).
+pub fn emit_modular_psi_from_checked_program(
+    program: &checked_program::CheckedProgram,
+) -> Result<(Vec<u8>, terminal_codec::InterfaceSummarySection), terminal_codec::InterfaceSummaryError>
+{
+    let module = &program.elaboration().module;
+    let summary = terminal_codec::derive_interface_summary(module)?;
+    let bytes = terminal_codec::encode_modular_psi(module, Some(&summary))?;
+    Ok((bytes, summary))
 }
 
 #[derive(Clone, Copy, Default)]

@@ -577,4 +577,120 @@ mod tests {
             semantic_vocabulary::FactTransportValidationError::UnexplainedFactLoss { .. }
         )));
     }
+
+    #[test]
+    fn stage07_emits_modular_psi_section6_source_free_with_aligned_view() {
+        let source = "
+            machine helper(value: u64) -> u64
+            requires value > 0u64 && value < 50u64
+            ensures result > 0u64 && result < 50u64
+            {
+                value
+            }
+            machine entry(input: u64) -> u64
+            requires input > 0u64 && input < 50u64
+            {
+                helper(input)
+            }
+        ";
+        let (typed, _) = crate::fixture_trees(
+            &[crate::FixtureFile {
+                path: "sec6_pub/source.omg",
+                text: source,
+                root: "sec6_pub",
+                package: Some(
+                    semantic_vocabulary::PackageKeyIdentity::from_digest([0x31; 32]).unwrap(),
+                ),
+                origin: source_admission::SourceOrigin::User,
+                scope: source_provenance::DependencyScope::Product,
+            }],
+            |_| Vec::new(),
+        );
+        let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+        let entry = prepared
+            .trees()
+            .realized_machine_named("entry")
+            .unwrap()
+            .symbol;
+        let lowered = crate::lowering::lower(crate::lowering::CompilationLowering {
+            owner: prepared,
+            compilation: crate::lowering::Compilation {
+                declaration_metadata: &[],
+                entries: &[entry],
+                subjects: &[None],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                calling: None,
+                providers: None,
+                supplies: &[],
+            },
+            publication: terminal_codec::TerminalPublication::Portable,
+        })
+        .unwrap();
+        let (judgment, _) = crate::checking::judge_publication(
+            lowered,
+            PsiOptimizationSelections::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let accepted = crate::AcceptedTerminalSource::from_judgment(judgment).unwrap();
+
+        // Source-free emission directly from CheckedProgram:
+        let (checked_modular_bytes, checked_summary) =
+            crate::emit_modular_psi_from_checked_program(accepted.closure())
+                .expect("emit modular PSIMOD from CheckedProgram");
+
+        // Source-free emission from ProducedTerminalProgram:
+        let produced = accepted
+            .produce(Default::default(), &mut Default::default())
+            .unwrap();
+        let (produced_modular_bytes, produced_summary) = produced
+            .emit_modular_psi_with_summary()
+            .expect("emit modular PSIMOD from ProducedTerminalProgram");
+
+        assert_eq!(checked_summary, produced_summary);
+        assert_eq!(checked_modular_bytes, produced_modular_bytes);
+        assert!(produced_summary.machine_summaries.len() >= 2);
+
+        // O(summary size) load without decoding PSITERM bodies + explicit host trust admission.
+        let summary_slice = terminal_codec::slice_interface_summary_bytes(&produced_modular_bytes)
+            .expect("slice Section 6");
+        let policy =
+            terminal_codec::InterfaceSummaryTrustPolicy::authorize_summary(&produced_summary);
+        let admitted = terminal_codec::load_psi_interface_summary(
+            &produced_modular_bytes,
+            &policy,
+            terminal_codec::PsiLoadLimits {
+                max_input_bytes: Some((summary_slice.len() + 64) as u64),
+                work_units: terminal_codec::DEFAULT_LOAD_WORK_UNITS,
+            },
+        )
+        .expect("admit Section 6 summary from Stage 07 PSIMOD container");
+        assert_eq!(admitted.section(), &produced_summary);
+
+        // Untrusted policy fails closed (`stage_trust.md`).
+        assert!(matches!(
+            terminal_codec::load_psi_interface_summary(
+                &produced_modular_bytes,
+                &terminal_codec::InterfaceSummaryTrustPolicy::default(),
+                terminal_codec::PsiLoadLimits::default(),
+            ),
+            Err(terminal_codec::InterfaceSummaryError::UntrustedArtifact(_))
+        ));
+
+        // Zero-copy 64-byte-aligned view over the emitted machines.
+        let aligned = terminal_codec::encode_aligned_machine_summaries(&produced_summary)
+            .expect("encode aligned view");
+        let aligned_policy = terminal_codec::InterfaceSummaryTrustPolicy::authorize_exact(
+            aligned.trusted_artifact(),
+        );
+        let view =
+            terminal_codec::AlignedMachineSummaryView::open(aligned.as_bytes(), &aligned_policy)
+                .expect("open zero-copy aligned view");
+        assert_eq!(view.len(), produced_summary.machine_summaries.len());
+        for expected in &produced_summary.machine_summaries {
+            assert_eq!(view.lookup(expected.decl_id), Some(*expected));
+        }
+    }
 }

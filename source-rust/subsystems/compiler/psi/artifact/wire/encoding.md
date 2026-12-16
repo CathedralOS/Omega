@@ -3839,6 +3839,7 @@ outside this codec.
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |
 | interface summary | `PSISUM\0\0` | 1 | yes |
+| aligned machine summary view | `PSIALN\0\0` | 1 | yes |
 | modular container | `PSIMOD\0\0` | 1 | no |
 | optimization execution | `PSIOEXE\0` | 2 | no |
 | mathematical proof evidence | `PSICORE\0` | 5 | no |
@@ -4079,3 +4080,16 @@ Per [stage trust](../../../../../../wiki/drafts/designs/stage_trust.md), clean
 decoding and valid hashes grant no trust or execution authority; reusing a
 received Section 6 summary requires explicit host authorization of the exact
 `(semantic, abi_hash, content_sha256)` commitment.
+
+### Zero-copy 64-byte-aligned machine summary view (`PSIALN\0\0`)
+
+For memory-mapped or cache-line-aligned consumers, `PSIALN\0\0` (`u16` format
+marker `1`) packs a fixed 128-byte (two cache line) header followed directly by
+`machine_count` naturally 64-byte-aligned `MachineSummary` records in canonical
+little-endian wire order (sorted strictly by nonzero `decl_id`):
+`magic (8)` + `format_marker (2)` + `vocabulary_marker (2)` + `machine_count (4)`
++ `program_fingerprint (32)` + `aligned_table_abi_hash (32)` +
+`content_sha256 (32)` + `table_byte_len (8)` + `reserved_zero (8)`.
+Opening the view checks 64-byte pointer alignment, exact byte bounds, zero
+reserved padding, explicit host trust, and the aligned-table digest in place
+with zero heap allocations and zero table copies.

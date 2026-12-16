@@ -131,8 +131,10 @@ pub use sections::debug_map::{
     source_digest, validate_debug_map,
 };
 pub use sections::interface_summary::{
-    AdmittedInterfaceSummary, CRASH_MASK_ABORT, CRASH_MASK_KNOWN, CRASH_MASK_TRAP,
-    INTERFACE_SUMMARY_FORMAT_MARKER, INTERFACE_SUMMARY_MAGIC, InterfaceAbiDigest,
+    ALIGNED_MACHINE_SUMMARY_FORMAT_MARKER, ALIGNED_MACHINE_SUMMARY_HEADER_BYTES,
+    ALIGNED_MACHINE_SUMMARY_MAGIC, AdmittedInterfaceSummary, AlignedMachineSummaryBuffer,
+    AlignedMachineSummaryIter, AlignedMachineSummaryView, CRASH_MASK_ABORT, CRASH_MASK_KNOWN,
+    CRASH_MASK_TRAP, INTERFACE_SUMMARY_FORMAT_MARKER, INTERFACE_SUMMARY_MAGIC, InterfaceAbiDigest,
     InterfaceContentDigest, InterfaceSummaryError, InterfaceSummaryPresence,
     InterfaceSummarySection, InterfaceSummaryTrustPolicy, MACHINE_SUMMARY_FLAG_CAN_RETURN_NORMALLY,
     MACHINE_SUMMARY_FLAG_HAS_CONTRACT, MACHINE_SUMMARY_FLAG_HAS_EFFECTS,
@@ -140,10 +142,11 @@ pub use sections::interface_summary::{
     MACHINE_SUMMARY_FLAG_SUMMARIZED, MACHINE_SUMMARY_KNOWN_FLAGS, MODULAR_PSI_FORMAT_MARKER,
     MODULAR_PSI_MAGIC, MachineSummary, PublicDeclKind, PublicDeclSummary, PublicFieldSummary,
     PublicTypeKind, PublicTypeSummary, TrustedInterfaceArtifact, admit_interface_summary,
-    compute_interface_abi_hash, decode_interface_summary, decode_interface_summary_within,
-    derive_interface_summary, encode_interface_summary, encode_modular_psi,
-    load_psi_interface_summary, pack_modular_psi_bytes, slice_interface_summary_bytes,
-    slice_semantic_module_bytes, validate_interface_summary,
+    compute_aligned_table_abi_hash, compute_interface_abi_hash, decode_interface_summary,
+    decode_interface_summary_within, derive_interface_summary, encode_aligned_machine_summaries,
+    encode_interface_summary, encode_modular_psi, load_psi_interface_summary,
+    pack_modular_psi_bytes, slice_interface_summary_bytes, slice_semantic_module_bytes,
+    validate_interface_summary,
 };
 pub use sections::optimization_execution::{
     PsiOptimizationExecutionIdentity, PsiOptimizationExecutionRecord,
