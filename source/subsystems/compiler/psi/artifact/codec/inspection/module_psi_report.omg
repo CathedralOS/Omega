@@ -5902,6 +5902,35 @@ public machine synchronization_free(
     matches_sync_obligation_count(semantic, summary, tables, 0)
 }
 
+// Mirrors Rust `#19776` (`synchronization.rs::review_inventory` for entryless
+// declaration-only packages): admit a zero-machine inventory strictly when it
+// carries `CallableEntry::None`, intact seal/section lengths, and zero global
+// obligations (121 suspension plans/sites, 122 task activation demands, 152
+// callback applications, 153 installed interrupts). `synchronization_free` and
+// `admit_local_publication` remain fail-closed on zero-machine modules.
+public machine review_declaration_only_inventory(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables
+) -> bool {
+    let entry_is_none: bool = match summary.entry {
+        |prefix|::CallableEntry::None -> true,
+        _ -> false
+    };
+    transition {
+        !entry_is_none || summary.counts.machine_count != 0u64 -> false,
+        summary.counts.callable_descriptor_count > tables.callable_descriptors.length -> false,
+        semantic.length != summary.sections.semantic_len || summary.matched_seal_count != summary.seal_count -> false,
+        _ -> {
+            let empty_machines: @[|catalog|::MachineEntryRow] = @tables.machines[..0u64];
+            mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
+            mutable unused: [u8; 1];
+            observe_global_sync_rows(summary, empty_machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);
+            stats.out_ok && stats.rows == 1u64 && stats.obligations == 1u64 && stats.first_tag == 255u8
+        }
+    }
+}
+
 // Each boundary call contributes one obligation. The source host must
 // independently match exactly that many call sites in the complete graph.
 // Together the checks leave no room for any other obligation, even a

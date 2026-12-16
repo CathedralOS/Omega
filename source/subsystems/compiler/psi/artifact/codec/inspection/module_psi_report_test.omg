@@ -1241,6 +1241,35 @@ public machine test_module_report_populated_and_fail_closed(
                     mutable interrupted: |mi|::ModuleSummary = summary;
                     interrupted.counts.installed_interrupt_count = 1u64;
                     require_ok(!|report|::synchronization_free(@bufs.artifact[s_start..s_end], @interrupted, @bufs.tables));
+                    // Mirrors Rust `#19776`: declaration-only zero-machine inventory admits
+                    // entryless modules with zero global obligations while keeping
+                    // `synchronization_free` and every global obligation fail-closed.
+                    mutable decl_only: |mi|::ModuleSummary = summary;
+                    decl_only.entry = |prefix|::CallableEntry::None;
+                    decl_only.counts.machine_count = 0u64;
+                    require_ok(|report|::review_declaration_only_inventory(@bufs.artifact[s_start..s_end], @decl_only, @bufs.tables));
+                    require_ok(!|report|::synchronization_free(@bufs.artifact[s_start..s_end], @decl_only, @bufs.tables));
+                    require_ok(!|report|::review_declaration_only_inventory(@bufs.artifact[..0u64], @decl_only, @bufs.tables));
+                    require_ok(!|report|::review_declaration_only_inventory(@bufs.artifact[s_start..s_end], @summary, @bufs.tables));
+                    mutable decl_with_entry: |mi|::ModuleSummary = decl_only;
+                    decl_with_entry.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
+                    require_ok(!|report|::review_declaration_only_inventory(@bufs.artifact[s_start..s_end], @decl_with_entry, @bufs.tables));
+                    mutable decl_with_susp: |mi|::ModuleSummary = decl_only;
+                    decl_with_susp.counts.suspension_call_plan_count = 1u64;
+                    require_ok(!|report|::review_declaration_only_inventory(@bufs.artifact[s_start..s_end], @decl_with_susp, @bufs.tables));
+                    mutable decl_with_task: |mi|::ModuleSummary = decl_only;
+                    decl_with_task.counts.task_activation_demand_count = 1u64;
+                    require_ok(!|report|::review_declaration_only_inventory(@bufs.artifact[s_start..s_end], @decl_with_task, @bufs.tables));
+                    mutable decl_with_cb: |mi|::ModuleSummary = decl_only;
+                    decl_with_cb.counts.callback_application_count = 1u64;
+                    require_ok(!|report|::review_declaration_only_inventory(@bufs.artifact[s_start..s_end], @decl_with_cb, @bufs.tables));
+                    mutable decl_with_intr: |mi|::ModuleSummary = decl_only;
+                    decl_with_intr.counts.installed_interrupt_count = 1u64;
+                    require_ok(!|report|::review_declaration_only_inventory(@bufs.artifact[s_start..s_end], @decl_with_intr, @bufs.tables));
+                    mutable decl_unsealed: |mi|::ModuleSummary = decl_only;
+                    decl_unsealed.seal_count = 1u64;
+                    decl_unsealed.matched_seal_count = 0u64;
+                    require_ok(!|report|::review_declaration_only_inventory(@bufs.artifact[s_start..s_end], @decl_unsealed, @bufs.tables));
                     // Positive twin: full populated v4 report matches every line byte-for-byte.
                     let full: |report|::ReportWriteResult = |report|::format_module_summary(
                         @bufs.artifact[s_start..s_end],
