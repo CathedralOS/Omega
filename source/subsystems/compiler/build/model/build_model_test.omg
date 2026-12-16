@@ -234,6 +234,110 @@ public machine test_cached_pure_usage_charge_peaks_refusal_and_overflow(
     require_true(bufs.sponsor_b.result_storage_cells == 0u64);
 }
 
+// Rust receipts/tests.rs uses a 100-unit invocation with no charges.
+// Pin the whole v3 frame, both with and without a child source commitment.
+public machine test_native_receipt_matches_terminal_psi_identity(
+    bufs: @mutable BuildModelTestBufs
+)
+    satisfies BuildModelTests::run
+    crashes? Trap
+{
+    let lim: |c|::BuildEvaluationSponsorLimits = make_limits(100u64, 100u64, 100u64, 100u64, 100u64, 100u64);
+    let measurement: |c|::EvaluationMeasurementIdentity = |c|::measurement_current();
+    require_true(|acc|::sponsor_new(1u64, lim, measurement, @mutable bufs.sponsor_a) == |c|::ACC_OK);
+    require_true(|acc|::sponsor_begin_invocation(@bufs.sponsor_a, 1u64, measurement, 100u64, @mutable bufs.inv_a) == |c|::ACC_OK);
+    bufs.eval_a.vocabulary_marker = 143;
+    bufs.eval_a.program_fingerprint = make_fill32(9u8);
+    bufs.eval_a.usage = |acc|::invocation_snapshot(@bufs.sponsor_a, @bufs.inv_a);
+    bufs.eval_a.observation_digest = make_fill32(8u8);
+    bufs.eval_a.preparations.count = 0u64;
+    require_true(|rec|::native_build_evaluation_validate(@bufs.eval_a) == |c|::USAGE_OK);
+    let plain: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+    let expected: [u8; 32] = [
+        165u8,
+        58u8,
+        155u8,
+        223u8,
+        167u8,
+        4u8,
+        136u8,
+        0u8,
+        255u8,
+        53u8,
+        9u8,
+        192u8,
+        212u8,
+        4u8,
+        92u8,
+        198u8,
+        74u8,
+        121u8,
+        149u8,
+        1u8,
+        5u8,
+        15u8,
+        202u8,
+        79u8,
+        2u8,
+        78u8,
+        85u8,
+        197u8,
+        79u8,
+        174u8,
+        118u8,
+        97u8
+    ];
+    require_true(plain.ok && |rec|::digest_eq(@plain.digest[..], @expected[..]));
+
+    let prep: |rec|::DependencyPreparation = |rec|::DependencyPreparation {
+        purpose: |rec|::DEP_SCOPE_PRODUCT,
+        request_ordinal: 0u64,
+        package_digest: make_fill32(1u8),
+        inputs: make_fill32(2u8),
+        has_child_build_source: true,
+        child_build_source: make_fill32(3u8),
+        has_handoff: false,
+        handoff: make_fill32(0u8)
+    };
+    require_true(|rec|::preparations_add(@mutable bufs.eval_a.preparations, prep));
+    let child: |rec|::NativeBuildEvaluationDigestResult = |rec|::native_build_evaluation_identity_digest(@bufs.eval_a, @mutable bufs.enc);
+    let with_child: [u8; 32] = [
+        245u8,
+        223u8,
+        190u8,
+        128u8,
+        92u8,
+        81u8,
+        63u8,
+        181u8,
+        6u8,
+        109u8,
+        10u8,
+        51u8,
+        4u8,
+        240u8,
+        175u8,
+        81u8,
+        76u8,
+        174u8,
+        89u8,
+        52u8,
+        171u8,
+        3u8,
+        1u8,
+        237u8,
+        246u8,
+        177u8,
+        126u8,
+        215u8,
+        24u8,
+        250u8,
+        122u8,
+        168u8
+    ];
+    require_true(child.ok && |rec|::digest_eq(@child.digest[..], @with_child[..]));
+}
+
 public machine test_native_build_evaluation_receipt_identity_digest_distinguishes_all_fields(
     bufs: @mutable BuildModelTestBufs
 )
@@ -241,7 +345,7 @@ public machine test_native_build_evaluation_receipt_identity_digest_distinguishe
     crashes? Trap
 {
     let usage: |c|::BuildEvaluationUsage = measured_usage(bufs);
-    bufs.eval_a.vocabulary_marker = 1u32;
+    bufs.eval_a.vocabulary_marker = 1u16;
     bufs.eval_a.program_fingerprint = make_fill32(9u8);
     bufs.eval_a.usage = usage;
     bufs.eval_a.observation_digest = make_fill32(8u8);
