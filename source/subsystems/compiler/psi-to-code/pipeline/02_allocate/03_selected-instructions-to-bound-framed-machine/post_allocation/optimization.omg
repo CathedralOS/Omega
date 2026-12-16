@@ -60,6 +60,7 @@ public const FAMILY_PACKED_LOAD128_FRAME_PAIR: u16 = 20u16;
 public const FAMILY_PACKED_STORE128_FRAME_PAIR: u16 = 21u16;
 public const FAMILY_LOAD_FLOAT64_FRAME: u16 = 22u16;
 public const FAMILY_STORE_FLOAT64_FRAME: u16 = 23u16;
+public const FAMILY_STORE64: u16 = 24u16;
 
 public data OptimizationWorkBudget [copy] {
     max_iterations: u64;
@@ -200,7 +201,7 @@ public machine may_preserve_clobbers_family(
     family: u16
 ) -> bool {
     family == FAMILY_FRAME_ADDRESS || family == FAMILY_LOAD8_FRAME || family == FAMILY_LOAD16_FRAME || family == FAMILY_LOAD32_FRAME || family == FAMILY_LOAD64_FRAME
-        || family == FAMILY_STORE8_FRAME || family == FAMILY_STORE16_FRAME || family == FAMILY_STORE32_FRAME || family == FAMILY_PACKED_LOAD128_FRAME
+        || family == FAMILY_STORE8_FRAME || family == FAMILY_STORE16_FRAME || family == FAMILY_STORE32_FRAME || family == FAMILY_STORE64 || family == FAMILY_PACKED_LOAD128_FRAME
         || family == FAMILY_PACKED_STORE128_FRAME || family == FAMILY_PACKED_LOAD128_FRAME_PAIR || family == FAMILY_PACKED_STORE128_FRAME_PAIR
         || family == FAMILY_LOAD_FLOAT64_FRAME || family == FAMILY_STORE_FLOAT64_FRAME
 }
