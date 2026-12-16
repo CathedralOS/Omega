@@ -38,6 +38,19 @@ fn helpers_match(module: &TerminalModule) -> bool {
             let OperationKind::BoundaryCall { boundary, .. } = op.kind else {
                 continue;
             };
+            // A missing application at an unrelated registrar must remain
+            // visible even in a module with a complete interrupt scope.
+            if module
+                .boundary_calling_abi(boundary)
+                .is_ok_and(super::has_callbacks)
+                && !module
+                    .interfaces
+                    .installed_interrupt_registrations
+                    .iter()
+                    .any(|r| r.registrar_boundary == boundary || r.installer == boundary)
+            {
+                return false;
+            }
             let Some(callable) = module
                 .boundary_machine(boundary)
                 .and_then(|decl| decl.declaration.as_ref())

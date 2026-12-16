@@ -144,6 +144,20 @@ pub(crate) struct AdmittedTerminalMechanism {
     pub mechanism: terminal_authority_receipts::TerminalMechanismIdentity,
 }
 
+// Only static_interrupts::settle issues this sorted list, after matching
+// every reached call to its admitted installation or arrival helper.
+fn admitted_interrupt(
+    mechanisms: &[AdmittedTerminalMechanism],
+    boundary: semantic_vocabulary::BoundaryMachineId,
+    operation: language_core::static_interrupts::StaticInterruptOperation,
+) -> bool {
+    let expected =
+        native_intrinsics::CompilerIntrinsicExecutionIdentity::StaticInterrupt(operation);
+    mechanisms
+        .binary_search_by_key(&boundary, |row| row.boundary)
+        .is_ok_and(|position| mechanisms[position].mechanism == expected.into())
+}
+
 // Psi identifies a boundary call. Only the settled builtin identifies an
 // implicit wait, worker or interrupt operation. Require a decision on every
 // new builtin before it can cross the serial synchronization boundary.
@@ -251,7 +265,7 @@ pub fn admit_native_providers<'request>(
         settlements::settle_provider_executions(input, request, artifact.view().identity())?;
     let mut settlements = settlements;
     settlements.extend(interrupt_settlements);
-    mechanisms.extend(interrupt_mechanisms);
+    mechanisms.extend_from_slice(&interrupt_mechanisms);
     let selected_provider_calls: Vec<_> = installation
         .as_ref()
         .map(|row| row.terminal_selection().providers().collect())
@@ -357,6 +371,19 @@ pub fn admit_native_providers<'request>(
                 let module = artifact.semantic_module();
                 let root = input.plan().entry;
                 match builtin.execution() {
+                    StaticInterrupt {
+                        boundary,
+                        operation,
+                    } => {
+                        request.engine == crate::ExecutionEngine::Native
+                            && boundary == settlement.boundary
+                            && module
+                                .boundary_machine(boundary)
+                                .and_then(|decl| decl.declaration.as_ref())
+                                .and_then(|call| call.execution.static_interrupt_operation())
+                                == Some(operation)
+                            && admitted_interrupt(&interrupt_mechanisms, boundary, operation)
+                    }
                     FixedActivation(binding) => {
                         binding.boundary == settlement.boundary
                             && module.activation_operation(binding.boundary)
@@ -585,14 +612,7 @@ fn require_reached_providers(
                 .as_ref()
                 .and_then(|callable| callable.execution.static_interrupt_operation())
             {
-                let expected = terminal_authority_receipts::TerminalMechanismIdentity::CompilerIntrinsic(
-                    native_intrinsics::CompilerIntrinsicExecutionIdentity::StaticInterrupt(kind),
-                );
-                let admitted = interrupt_mechanisms
-                    .binary_search_by_key(boundary, |row| row.boundary)
-                    .ok()
-                    .map(|position| &interrupt_mechanisms[position]);
-                return (admitted.is_none_or(|row| row.mechanism != expected)).then(|| {
+                return (!admitted_interrupt(interrupt_mechanisms, *boundary, kind)).then(|| {
                     Diagnostic::error(
                         "static interrupt operation requires its exact admitted installation or arrival execution",
                     ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)
@@ -668,6 +688,28 @@ fn settlement_allows_qualified_result(
 mod synchronization_tests {
     use super::serial_builtin;
     use target_vocabulary::CompilerBuiltinExecution::*;
+
+    #[test]
+    fn static_interrupts_require_the_settled_boundary_and_operation() {
+        use language_core::static_interrupts::StaticInterruptOperation::{Context, Install};
+        use native_intrinsics::CompilerIntrinsicExecutionIdentity;
+        use semantic_vocabulary::BoundaryMachineId;
+
+        let boundary = BoundaryMachineId::new(1).unwrap();
+        let other = BoundaryMachineId::new(2).unwrap();
+        let verified = [super::AdmittedTerminalMechanism {
+            boundary,
+            mechanism: CompilerIntrinsicExecutionIdentity::StaticInterrupt(Install).into(),
+        }];
+        assert!(!serial_builtin(StaticInterrupt {
+            boundary,
+            operation: Install
+        }));
+        assert!(super::admitted_interrupt(&verified, boundary, Install));
+        assert!(!super::admitted_interrupt(&verified, other, Install));
+        assert!(!super::admitted_interrupt(&verified, boundary, Context));
+        assert!(!super::admitted_interrupt(&[], boundary, Install));
+    }
 
     #[test]
     fn wasm_memory_management_cannot_authorize_atomic_waits() {

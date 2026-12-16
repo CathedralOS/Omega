@@ -329,7 +329,7 @@ fn local_provider_choice(
     let Some(boundary) = module.boundary_machine(id) else {
         return false;
     };
-    if admission == Admission::Execution || boundary.published_synchronous_entries.is_empty() {
+    if boundary.published_synchronous_entries.is_empty() {
         return false;
     }
     // A registrar forwards its synchronous calls to the validator and work
@@ -395,22 +395,35 @@ fn local_provider_choice(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Admission {
-    Execution,
     Native,
     Publication,
+}
+
+fn first_unreviewed_hardware_row(
+    module: &TerminalModule,
+    root: Option<TargetMachineCallable>,
+    admission: Admission,
+) -> Option<(u64, u8)> {
+    let interrupts = interrupts::reviewed(module);
+    first_unreviewed_with(
+        module,
+        root,
+        reviewed_for_publication,
+        |id| local_provider_choice(module, id, admission, interrupts),
+        interrupts,
+    )
 }
 
 fn first_unreviewed_with(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
-    admission: Admission,
+    admit_row: impl Fn(SynchronizationRow) -> bool,
+    pending_provider: impl Fn(BoundaryMachineId) -> bool,
+    interrupts: bool,
 ) -> Option<(u64, u8)> {
     let caller = std::cell::LazyCell::new(
         || matches!(root, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id)),
     );
-    let interrupts = std::cell::LazyCell::new(|| {
-        admission != Admission::Execution && interrupts::reviewed(module)
-    });
     let mut rejected = None;
     visit_at(module, root, |machine, row| {
         if rejected.is_some() {
@@ -419,13 +432,12 @@ fn first_unreviewed_with(
         let accepted = match row {
             SynchronizationRow::ProcessExit(id) => reviewed_boundary(module, id, false),
             SynchronizationRow::BoundaryCall(id) => {
-                reviewed_boundary(module, id, *interrupts)
-                    || local_provider_choice(module, id, admission, *interrupts)
+                reviewed_boundary(module, id, interrupts)
+                    || pending_provider(id)
                     || (module.activation_operation(id).is_some() && *caller)
             }
-            SynchronizationRow::Other(152 | 153) => *interrupts,
-            _ if admission == Admission::Execution => reviewed(row),
-            _ => reviewed_for_publication(row),
+            SynchronizationRow::Other(152 | 153) if interrupts => true,
+            _ => admit_row(row),
         };
         if !accepted {
             rejected = Some((machine.map_or(0, |body| body.id.get()), row.tag()));
@@ -441,7 +453,7 @@ pub fn first_unreviewed_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
-    first_unreviewed_with(module, root, Admission::Execution)
+    first_unreviewed_with(module, root, reviewed, |_| false, false)
 }
 
 /// Check every body before native lowering. Checked hardware assembly and
@@ -451,7 +463,7 @@ pub fn first_unreviewed_publication_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
-    first_unreviewed_with(module, root, Admission::Native)
+    first_unreviewed_hardware_row(module, root, Admission::Native)
 }
 
 /// Reject unsupported executable content before writing any Psi bytes.
@@ -465,7 +477,9 @@ pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
             .first()
             .map(|body| TargetMachineCallable::Machine(body.id))
     });
-    if let Some((machine, tag)) = first_unreviewed_with(module, root, Admission::Publication) {
+    if let Some((machine, tag)) =
+        first_unreviewed_hardware_row(module, root, Admission::Publication)
+    {
         return Err(format!(
             "Psi synchronization admission refused machine {machine}, tag {tag}"
         ));
@@ -631,7 +645,8 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
                     .all(|&id| module.service(id).is_some())
         })
     };
-    if let Some((machine, tag)) = first_unreviewed_with(module, root, inventory_row, pending) {
+    if let Some((machine, tag)) = first_unreviewed_with(module, root, inventory_row, pending, false)
+    {
         return Err(format!(
             "Psi package review refused machine {machine}, tag {tag}"
         ));
@@ -639,16 +654,17 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
     Ok(())
 }
 
+fn has_callbacks(abi: &terminal_psi::CallingAbiDeclaration) -> bool {
+    abi.formals.iter().any(|f| f.callback.is_some())
+        || abi
+            .storage
+            .as_ref()
+            .is_ok_and(|s| !s.telescope.binders.is_empty())
+}
+
 // A caller cannot erase the global obligation by dropping application
 // rows. Only an actual call to the declaration instantiates a registrar.
 fn has_registrar(module: &TerminalModule) -> bool {
-    let has_callbacks = |abi: &terminal_psi::CallingAbiDeclaration| {
-        abi.formals.iter().any(|f| f.callback.is_some())
-            || abi
-                .storage
-                .as_ref()
-                .is_ok_and(|s| !s.telescope.binders.is_empty())
-    };
     module
         .interfaces
         .calling_abi_signatures
