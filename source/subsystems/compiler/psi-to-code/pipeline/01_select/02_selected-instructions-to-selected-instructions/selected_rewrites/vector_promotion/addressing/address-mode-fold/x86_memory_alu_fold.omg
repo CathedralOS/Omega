@@ -127,20 +127,39 @@ machine find_sole_safe_consumer(
     }
 }
 
+machine slice_contains_u32(
+    values: @[u32],
+    target: u32,
+    index: u64
+) -> bool
+    requires index <= values.length
+    terminates by values.length - index
+{
+    transition (index < values.length) {
+        false -> false,
+        true ->
+            match values[index] == target {
+                true -> true,
+                false -> slice_contains_u32(values, target, index + 1u64)
+            }
+    }
+}
+
 machine flags_only_unsigned_or_eq_after(
     instructions: @[X86MemAluInst],
     removed: @[bool],
     terminator_kind: u8,
+    flags_dead_into_successors: bool,
     probe_index: u64
 ) -> bool
     requires probe_index <= instructions.length && instructions.length <= removed.length
     terminates by instructions.length - probe_index
 {
     transition (probe_index < instructions.length) {
-        false -> terminator_kind == TERM_BRANCH_EQ_OR_UNSIGNED,
+        false -> terminator_kind == TERM_BRANCH_EQ_OR_UNSIGNED && flags_dead_into_successors,
         true ->
             match removed[probe_index] {
-                true -> flags_only_unsigned_or_eq_after(instructions, removed, terminator_kind, probe_index + 1u64),
+                true -> flags_only_unsigned_or_eq_after(instructions, removed, terminator_kind, flags_dead_into_successors, probe_index + 1u64),
                 false -> {
                     let after: X86MemAluInst = instructions[probe_index];
                     match after.kind == INST_MAT_BOOL_SIGNED || (after.reads_flags && after.kind != INST_MAT_BOOL_EQ_OR_UNSIGNED) {
@@ -148,7 +167,7 @@ machine flags_only_unsigned_or_eq_after(
                         false ->
                             match after.writes_or_clobbers_flags {
                                 true -> true,
-                                false -> flags_only_unsigned_or_eq_after(instructions, removed, terminator_kind, probe_index + 1u64)
+                                false -> flags_only_unsigned_or_eq_after(instructions, removed, terminator_kind, flags_dead_into_successors, probe_index + 1u64)
                             }
                     }
                 }
@@ -218,9 +237,11 @@ machine fold_x86_memory_alu_step(
     removed: @mutable [bool],
     use_counts: @[u8],
     multi_def: @[bool],
+    spill_ref_vregs: @[u32],
     capabilities: X86MemAluCapabilities,
     terminator_kind: u8,
     terminator_reads_flags: bool,
+    flags_dead_into_successors: bool,
     load_index: u64,
     cmp_mem_acc: u32,
     cmp_mem_imm_acc: u32,
@@ -265,9 +286,10 @@ machine fold_x86_memory_alu_step(
                 true -> use_counts[loaded_u64],
                 false -> 0u8
             };
+            let loaded_spill_ref: bool = slice_contains_u32(spill_ref_vregs, loaded, 0u64);
             let load_eligible: bool = !already_removed && load_width != 0u8 && load.operand_count == 2u8 && !load.defines_operand_0 && load.defines_operand_1
                 && !load.has_fixed_or_tied && !load.is_protected_foreign && load.byte_offset <= I32_MAX_U32 && base != loaded && !base_multi && !loaded_multi
-                && loaded_uses == 1u8;
+                && loaded_uses == 1u8 && !loaded_spill_ref;
 
             mutable next_cmp: u32 = cmp_mem_acc;
             mutable next_cmp_imm: u32 = cmp_mem_imm_acc;
@@ -327,6 +349,7 @@ machine fold_x86_memory_alu_step(
                                                         instructions,
                                                         removed,
                                                         terminator_kind,
+                                                        flags_dead_into_successors,
                                                         use_index + 1u64
                                                     )
                                             };
@@ -421,9 +444,11 @@ machine fold_x86_memory_alu_step(
                 removed,
                 use_counts,
                 multi_def,
+                spill_ref_vregs,
                 capabilities,
                 terminator_kind,
                 terminator_reads_flags,
+                flags_dead_into_successors,
                 load_index + 1u64,
                 next_cmp,
                 next_cmp_imm,
@@ -433,15 +458,21 @@ machine fold_x86_memory_alu_step(
     }
 }
 
-// 1:1 block driver mirroring `fold_x86_scalar_memory_alu_operands`.
-public machine fold_x86_memory_alu_block(
+// Mirrors `fold_x86_scalar_memory_alu_operands` with Rust `#19192` guards:
+// skips settled blocks, refuses folding spill-referenced loads, and requires
+// `flags_dead_into_successors` before narrowing `Load8 + CompareI64Immediate`
+// into an 8-bit `CompareMemI64Immediate` across a block exit.
+public machine fold_x86_memory_alu_block_guarded(
     instructions: @mutable [X86MemAluInst],
     removed: @mutable [bool],
     use_counts: @[u8],
     multi_def: @[bool],
+    spill_ref_vregs: @[u32],
     capabilities: X86MemAluCapabilities,
     terminator_kind: u8,
-    terminator_reads_flags: bool
+    terminator_reads_flags: bool,
+    block_has_settlement: bool,
+    flags_dead_into_successors: bool
 ) -> X86MemAluFoldSummary {
     match instructions.length <= removed.length {
         false -> X86MemAluFoldSummary {
@@ -453,19 +484,57 @@ public machine fold_x86_memory_alu_block(
             },
         true -> {
             init_bool_slice(removed, 0u64);
-            fold_x86_memory_alu_step(
-                instructions,
-                removed,
-                use_counts,
-                multi_def,
-                capabilities,
-                terminator_kind,
-                terminator_reads_flags,
-                0u64,
-                0u32,
-                0u32,
-                0u32
-            )
+            match block_has_settlement {
+                true -> X86MemAluFoldSummary {
+                        ok: true,
+                        folded_count: 0u32,
+                        cmp_mem_folds: 0u32,
+                        cmp_mem_imm_folds: 0u32,
+                        add_mem_folds: 0u32
+                    },
+                false ->
+                    fold_x86_memory_alu_step(
+                        instructions,
+                        removed,
+                        use_counts,
+                        multi_def,
+                        spill_ref_vregs,
+                        capabilities,
+                        terminator_kind,
+                        terminator_reads_flags,
+                        flags_dead_into_successors,
+                        0u64,
+                        0u32,
+                        0u32,
+                        0u32
+                    )
+            }
         }
     }
+}
+
+// 1:1 block driver mirroring `fold_x86_scalar_memory_alu_operands` (fails closed
+// on cross-block flag liveness when callers do not prove `flags_dead_into_successors`).
+public machine fold_x86_memory_alu_block(
+    instructions: @mutable [X86MemAluInst],
+    removed: @mutable [bool],
+    use_counts: @[u8],
+    multi_def: @[bool],
+    capabilities: X86MemAluCapabilities,
+    terminator_kind: u8,
+    terminator_reads_flags: bool
+) -> X86MemAluFoldSummary {
+    let empty_spills: [u32; 0] = [];
+    fold_x86_memory_alu_block_guarded(
+        instructions,
+        removed,
+        use_counts,
+        multi_def,
+        @empty_spills[..],
+        capabilities,
+        terminator_kind,
+        terminator_reads_flags,
+        false,
+        false
+    )
 }
