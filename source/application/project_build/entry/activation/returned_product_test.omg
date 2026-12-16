@@ -1,3 +1,10 @@
+use host/query_product.omg as named;
+use host/installed_requests.omg as installed;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {checked_program_to_psi}/production/build_requests.omg as companion;
+use {source_admission}/custody.omg;
+use {omega_interpreter}/engine.omg;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as tables;
 use activation/returned_plan.omg as plan;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use activation/returned_product.omg as product;
@@ -267,7 +274,10 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
             mutable out: [u8; 32];
             check(|product|::complete_closed(semantic, names, @b.tables.structural_types[..3], @b.vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPackageRoot);
             check(|product|::complete_closed(semantic, names, @b.tables.structural_types[..4], @b.vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidDirectories);
-            exercise(semantic, names, @b.tables.structural_types[..6], @mutable b.vm, root);
+            // A closed invocation never suspended. Supply its admitted module
+            // summary just as the interpreter does when it emits a request.
+            b.vm.waiting.summary = summary;
+            exercise(artifact, semantic, names, @b.tables, @b.companion, @mutable b.session, @mutable b.vm, root);
         },
         _ -> {
             crash Trap;
@@ -276,14 +286,19 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
 }
 
 machine exercise(
+    artifact: @[u8],
     semantic: @[u8],
     ids: @[|prefix|::IdentitySlot],
-    types: @[|catalog|::StructuralRow],
+    tables: @|tables|::ModuleCatalogTables,
+    publication: @|companion|::Companions,
+    session: @mutable |installed|::Session,
     vm: @mutable |storage|::InterpreterState,
     root: u64
 )
+    terminates?
     crashes? Trap
 {
+    let types: @[|catalog|::StructuralRow] = @tables.structural_types[..6];
     mutable out: [u8; 32];
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::Unselected);
     check(|product|::read(semantic, ids, types, vm, 3, 0, @mutable out[..]) in |product|::Destination::InvalidPlan);
@@ -317,6 +332,83 @@ machine exercise(
         }
     };
     check(|views|::view_bytes_equal(@out[..], |views|::FieldSpan { offset: 0, length: 4 }, "tiny"));
+    // A declaration answer is bound to the acquired graph and activation,
+    // including when a resumed Build changes the same byte view in place.
+    mutable source: |named|::NamedSource;
+    source.activation = 17;
+    source.root = root;
+    source.variant = |project|::PRODUCT_VARIANT_PACKAGE;
+    source.owner.digest[0] = 2;
+    source.length = 4;
+    check(|codec|::write_bytes(@mutable source.name[..], 0, "tiny").ok);
+    mutable member: |custody|::SourceFile;
+    member.has_package_identity = true;
+    member.package_identity = source.owner;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 17, fingerprint: publication.fingerprint };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: root, record_type: 3 };
+    |tickets|::begin(@mutable session.host.roots, owner, original);
+    session.last_activation = 17;
+    session.query_serial = 2;
+    session.query_name = source.name;
+    session.query_length = source.length;
+    session.query_variant = source.variant;
+    session.host.receiver_type = 3;
+    session.host.registrations.owner.activation_id = 17;
+    session.host.last_serial = 1;
+    vm.waiting.serial = 2;
+    vm.waiting.call.serial = 2;
+    vm.waiting.call.receiver_root = root;
+    vm.waiting.call.available = true;
+    source.activation = 18;
+    check(!|named|::admit(@source, @member, artifact, ids, tables, session, vm));
+    source.activation = 17;
+    source.variant = |project|::PRODUCT_VARIANT_APPLICATION;
+    check(!|named|::admit(@source, @member, artifact, ids, tables, session, vm));
+    source.variant = |project|::PRODUCT_VARIANT_PACKAGE;
+    source.name[0] = 109;
+    check(!|named|::admit(@source, @member, artifact, ids, tables, session, vm));
+    source.name[0] = 116;
+    member.package_identity.digest[1] = 1;
+    check(!|named|::admit(@source, @member, artifact, ids, tables, session, vm));
+    member.package_identity = source.owner;
+    session.query_serial = 3;
+    check(!|named|::admit(@source, @member, artifact, ids, tables, session, vm));
+    session.query_serial = 2;
+    session.query_name[0] = 109;
+    check(!|named|::admit(@source, @member, artifact, ids, tables, session, vm));
+    session.query_name[0] = 116;
+    vm.byte_arena[1] = 109;
+    check(!|named|::admit(@source, @member, artifact, ids, tables, session, vm));
+    vm.byte_arena[1] = 116;
+    check(session.host.last_serial == 1);
+    check(|named|::admit(@source, @member, artifact, ids, tables, session, vm));
+    check(session.host.last_serial == 2);
+    check(!|named|::admit(@source, @member, artifact, ids, tables, session, vm));
+    vm.waiting.call.available = false;
+    let done: |engine|::RecordStart = |engine|::RecordStart::Finished {
+        invocation: |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: root }
+    };
+    let normal: |receiver|::Invocation = |receiver|::after_query(artifact, publication, session, 17, 2, done, ids, tables, vm, @mutable out[..]);
+    check(normal in |receiver|::Invocation::Completed && session.host.roots.returned);
+    // A fresh pause with the same named source completes on the original
+    // root but mutates the byte view before returning.
+    |tickets|::begin(@mutable session.host.roots, owner, original);
+    session.query_serial = 3;
+    vm.waiting.serial = 3;
+    vm.waiting.call.serial = 3;
+    vm.waiting.call.available = true;
+    check(|named|::admit(@source, @member, artifact, ids, tables, session, vm));
+    vm.waiting.call.available = false;
+    vm.byte_arena[1] = 109;
+    let changed: |receiver|::Invocation = |receiver|::after_query(artifact, publication, session, 17, 3, done, ids, tables, vm, @mutable out[..]);
+    match changed {
+        |receiver|::Invocation::ChangedQueryProduct { returned } -> check(returned),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(!session.host.roots.active && !session.host.roots.returned && session.query_length == 0);
+    vm.byte_arena[1] = 116;
     let returned_named: |product|::Destination = |product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]);
     check(returned_named in |product|::Destination::Named);
     check_plan(returned_named, @out[..], root, false);

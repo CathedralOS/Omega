@@ -3,6 +3,7 @@
 // alive throughout. The Product has its own symbol and type workspace.
 use project_build/activation.omg;
 use {build_entry}/host/query_requests.omg as queries;
+use {build_entry}/host/query_product.omg as named;
 use {build_entry}/host/query_subject.omg as subject;
 use {build_entry}/product/query_answers.omg as answers;
 use {build_entry}/product/query_identities.omg as identities;
@@ -77,7 +78,11 @@ machine prepare(
     }
 }
 
+// Hand the returned step to receiver_inputs::after_query. The receiver
+// owns the final proof and Product checks, including a changed name on
+// immediate return and after any subsequent host operations.
 public machine resume(
+    source: @|named|::NamedSource,
     artifact: @[u8],
     entry: u64,
     publication: @|frontend|::ApplicationPublicationWorkspace,
@@ -94,7 +99,7 @@ public machine resume(
 ) -> |engine|::RecordStart
     terminates?
 {
-    let count: u64 = execution.dependencies.host.site_count;
+    let count: u64 = execution.dependencies.call_count;
     let names: u64 = execution.vm.waiting.summary.identity_count;
     let imports: u64 = author.import_count;
     let used: u64 = author.used as u64;
@@ -118,9 +123,11 @@ public machine resume(
                 pool
             );
             mutable rows: [|answers|::Declaration; 2];
-            transition prepare(selection, member, pool, binding, page, product, @mutable rows[..], encoded) {
-                false -> refuse(@mutable execution.vm),
-                true ->
+            transition {
+                !prepare(selection, member, pool, binding, page, product, @mutable rows[..], encoded) -> refuse(@mutable execution.vm),
+                !|named|::admit(source, member, artifact, @execution.identities[..names], @execution.tables, @mutable execution.dependencies, @execution.vm) ->
+                    refuse(@mutable execution.vm),
+                _ ->
                     |queries|::resume(
                         artifact,
                         entry,
