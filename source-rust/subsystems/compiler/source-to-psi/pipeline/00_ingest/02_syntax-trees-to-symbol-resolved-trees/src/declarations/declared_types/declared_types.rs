@@ -209,22 +209,15 @@ impl Expansion<'_, '_> {
                 } => {
                     self.reference(syntax, base_type, bound)?;
                     if !constraints.is_empty()
-                        && syntax.type_references.constraints(constraints).iter().any(
-                            |constraint| {
-                                matches!(
-                                    constraint,
-                                    syntax_trees::types::TypeConstraintNode::Domain(domain)
-                                        if !domain.arguments.is_empty()
-                                )
-                            },
-                        )
+                        && syntax
+                            .type_references
+                            .constraints(constraints)
+                            .iter()
+                            .any(|domain| !domain.arguments.is_empty())
                     {
                         let constraints = syntax.type_references.constraints(constraints).to_vec();
-                        for constraint in constraints {
-                            if let syntax_trees::types::TypeConstraintNode::Domain(domain) =
-                                constraint
-                                && !domain.arguments.is_empty()
-                            {
+                        for domain in constraints {
+                            if !domain.arguments.is_empty() {
                                 let arguments = syntax
                                     .type_references
                                     .type_reference_handles(domain.arguments)

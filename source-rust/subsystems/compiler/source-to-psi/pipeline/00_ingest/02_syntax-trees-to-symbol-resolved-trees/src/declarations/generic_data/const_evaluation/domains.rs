@@ -99,9 +99,7 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_indices(
                 };
                 syntax_type_references(syntax)
                     .constraints(*constraints)
-                    .iter()
-                    .map(|syntax_trees::types::TypeConstraintNode::Domain(domain)| domain.clone())
-                    .collect::<Vec<_>>()
+                    .to_vec()
             })
             .collect()
     };

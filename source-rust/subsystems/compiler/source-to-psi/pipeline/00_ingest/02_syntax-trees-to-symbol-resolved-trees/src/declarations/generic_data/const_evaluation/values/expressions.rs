@@ -15,7 +15,7 @@ use crate::declarations::declaration_selection::{
 };
 use crate::declarations::generic_data::{
     DataDefinition, DataMember, ExpressionHandle, ExpressionNode, HandleSpan, Identifier,
-    SyntaxTrees, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode, integer_literal_value,
+    SyntaxTrees, TypeReferenceHandle, TypeReferenceNode, integer_literal_value,
 };
 use crate::tables::syntax_items;
 use crate::tables::syntax_type_references;
@@ -96,12 +96,11 @@ pub(in crate::declarations::generic_data) fn canonicalize_const_expression_with_
                 admission,
             )?;
             if admission == ConstPredicateAdmission::RefuseUncheckedPredicates
-                && syntax
+                && !syntax
                     .tables
                     .type_references
                     .constraints(*constraints)
-                    .iter()
-                    .any(|constraint| matches!(constraint, TypeConstraintNode::Domain(_)))
+                    .is_empty()
             {
                 return Err(
                     "domain-qualified const value requires ordinary checked evaluation".to_owned(),

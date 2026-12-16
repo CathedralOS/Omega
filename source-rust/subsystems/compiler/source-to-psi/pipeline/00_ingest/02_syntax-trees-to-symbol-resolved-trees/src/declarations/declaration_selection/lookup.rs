@@ -564,7 +564,7 @@ pub(crate) fn type_mentions_parameters(
     type_reference: syntax_trees::types::TypeReferenceHandle,
     substitution: &GenericApplicationSubstitution,
 ) -> bool {
-    use syntax_trees::types::{FixedArrayLength, TypeConstraintNode, TypeReferenceNode};
+    use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
     if substitution.is_empty() {
         return false;
     }
@@ -589,13 +589,13 @@ pub(crate) fn type_mentions_parameters(
                 || syntax_type_references(syntax)
                     .constraints(*constraints)
                     .iter()
-                    .any(|constraint| match constraint {
-                        TypeConstraintNode::Domain(domain) => syntax_type_references(syntax)
+                    .any(|domain| {
+                        syntax_type_references(syntax)
                             .type_reference_handles(domain.arguments)
                             .iter()
                             .any(|argument| {
                                 type_mentions_parameters(syntax, *argument, substitution)
-                            }),
+                            })
                     })
         }
         TypeReferenceNode::Reference { referee, .. } => {
@@ -661,7 +661,7 @@ pub(crate) fn has_deferred_const_argument(
     syntax: &SyntaxTrees,
     type_reference: syntax_trees::types::TypeReferenceHandle,
 ) -> bool {
-    use syntax_trees::types::{TypeConstraintNode, TypeReferenceNode};
+    use syntax_trees::types::TypeReferenceNode;
     match syntax.type_references.type_reference(type_reference) {
         TypeReferenceNode::ConstExpression(_) => true,
         TypeReferenceNode::Generic { arguments, .. } => syntax_type_references(syntax)
@@ -683,11 +683,11 @@ pub(crate) fn has_deferred_const_argument(
                 || syntax_type_references(syntax)
                     .constraints(*constraints)
                     .iter()
-                    .any(|constraint| match constraint {
-                        TypeConstraintNode::Domain(domain) => syntax_type_references(syntax)
+                    .any(|domain| {
+                        syntax_type_references(syntax)
                             .type_reference_handles(domain.arguments)
                             .iter()
-                            .any(|argument| has_deferred_const_argument(syntax, *argument)),
+                            .any(|argument| has_deferred_const_argument(syntax, *argument))
                     })
         }
         _ => false,

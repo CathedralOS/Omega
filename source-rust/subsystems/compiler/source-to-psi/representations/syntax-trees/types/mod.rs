@@ -15,7 +15,7 @@ paged_roster! {
     pub struct TypeReferenceTable => pub(crate) TypeReferenceTableAppendCheckpoint {
         arena type_references: TypeReferenceNode,
         arena type_reference_handles: TypeReferenceHandle,
-        arena constraints: TypeConstraintNode,
+        arena constraints: DomainConstraint,
         roster preparation: TypePreparation => TypePreparationAppendCheckpoint,
     }
 }
@@ -103,7 +103,7 @@ impl TypeReferenceTable {
     pub fn insert_constrained(
         &mut self,
         base_type: TypeReferenceHandle,
-        constraints: HandleSpan<TypeConstraintNode>,
+        constraints: HandleSpan<DomainConstraint>,
     ) -> TypeReferenceHandle {
         self.insert(TypeReferenceNode::Constrained {
             base_type,
@@ -154,15 +154,12 @@ impl TypeReferenceTable {
 
     pub fn insert_constraints(
         &mut self,
-        constraints: impl IntoIterator<Item = TypeConstraintNode>,
-    ) -> HandleSpan<TypeConstraintNode> {
+        constraints: impl IntoIterator<Item = DomainConstraint>,
+    ) -> HandleSpan<DomainConstraint> {
         self.constraints.insert_many(constraints)
     }
 
-    pub fn append_constraint(
-        &mut self,
-        constraint: TypeConstraintNode,
-    ) -> Handle<TypeConstraintNode> {
+    pub fn append_constraint(&mut self, constraint: DomainConstraint) -> Handle<DomainConstraint> {
         self.constraints.append(constraint)
     }
 
@@ -192,16 +189,14 @@ impl TypeReferenceTable {
         self.type_reference_handles.span_or_empty(span)
     }
 
-    pub fn constraints(&self, span: HandleSpan<TypeConstraintNode>) -> &[TypeConstraintNode] {
+    pub fn constraints(&self, span: HandleSpan<DomainConstraint>) -> &[DomainConstraint] {
         self.constraints.span_or_empty(span)
     }
 
     pub fn domain_constraints(&self) -> Vec<DomainConstraint> {
         self.constraints
             .iter()
-            .map(|(_, constraint)| match constraint {
-                TypeConstraintNode::Domain(domain) => domain.clone(),
-            })
+            .map(|(_, constraint)| constraint.clone())
             .collect()
     }
 
@@ -240,7 +235,7 @@ pub enum TypeReferenceNode {
     },
     Constrained {
         base_type: TypeReferenceHandle,
-        constraints: HandleSpan<TypeConstraintNode>,
+        constraints: HandleSpan<DomainConstraint>,
     },
     FixedArray {
         element_type: TypeReferenceHandle,
@@ -371,17 +366,6 @@ impl FixedArrayLength {
 #[derive(
     Debug,
     Clone,
-    syntax_trees_derive::SyntaxEquivalent,
-    syntax_trees_derive::SyntaxRelocate,
-    record_storage::Record,
-)]
-pub enum TypeConstraintNode {
-    Domain(DomainConstraint),
-}
-
-#[derive(
-    Debug,
-    Clone,
     Default,
     syntax_trees_derive::SyntaxEquivalent,
     syntax_trees_derive::SyntaxRelocate,
@@ -390,12 +374,6 @@ pub enum TypeConstraintNode {
 pub struct DomainConstraint {
     pub name: Identifier,
     pub arguments: HandleSpan<TypeReferenceHandle>,
-}
-
-impl Default for TypeConstraintNode {
-    fn default() -> Self {
-        Self::Domain(DomainConstraint::default())
-    }
 }
 
 #[cfg(test)]

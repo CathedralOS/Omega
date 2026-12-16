@@ -600,7 +600,7 @@ fn static_operands_keep_called_members_on_their_receiver() {
 
 #[test]
 fn static_paths_use_the_storage_of_their_final_operand() {
-    use syntax_trees::types::{TypeConstraintNode, TypeReferenceNode};
+    use syntax_trees::types::TypeReferenceNode;
 
     let source = "use wire.omg; machine write_frame() { encode::<|wire|::Frame::Packet /* gap */ in Ready, |wire|::Width + 1, witness.key, Header>() }";
     let syntax = crate::tests::parse_source(source);
@@ -628,7 +628,7 @@ fn static_paths_use_the_storage_of_their_final_operand() {
         panic!("expected a packet name");
     };
     assert_eq!(name.as_str(&syntax), "|wire|::Frame::Packet");
-    let [TypeConstraintNode::Domain(domain)] = references.constraints(*constraints) else {
+    let [domain] = references.constraints(*constraints) else {
         panic!("expected one packet domain");
     };
     assert_eq!(domain.name.as_str(&syntax), "Ready");

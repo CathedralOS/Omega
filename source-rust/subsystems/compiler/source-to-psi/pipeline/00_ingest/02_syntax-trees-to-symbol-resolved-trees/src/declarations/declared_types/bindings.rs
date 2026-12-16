@@ -339,9 +339,7 @@ impl<'a> Bindings<'a> {
                 constraints,
             } => {
                 self.reference(*base_type, callable_scope);
-                for syntax_trees::types::TypeConstraintNode::Domain(domain) in
-                    templates.type_references.constraints(*constraints)
-                {
+                for domain in templates.type_references.constraints(*constraints) {
                     for &child in templates
                         .type_references
                         .type_reference_handles(domain.arguments)

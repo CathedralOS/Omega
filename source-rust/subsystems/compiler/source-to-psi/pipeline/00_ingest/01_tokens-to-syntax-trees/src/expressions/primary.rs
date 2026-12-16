@@ -170,13 +170,7 @@ pub(crate) fn try_generic_type_operand<'tokens, 'source>(
                 .type_references
                 .constraints(*constraints)
                 .iter()
-                .any(|constraint| {
-                    matches!(
-                        constraint,
-                        syntax_trees::types::TypeConstraintNode::Domain(domain)
-                            if !domain.arguments.is_empty()
-                    )
-                }),
+                .any(|domain| !domain.arguments.is_empty()),
             _ => false,
         };
         (is_applied_type

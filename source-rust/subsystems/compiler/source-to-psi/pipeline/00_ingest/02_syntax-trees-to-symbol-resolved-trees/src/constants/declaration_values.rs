@@ -18,7 +18,6 @@ use symbols::SymbolKind;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::ExpressionNode;
 use syntax_trees::item::ConstDefinition;
-use syntax_trees::types::TypeConstraintNode;
 use syntax_trees::types::TypeReferenceNode;
 
 /*
@@ -312,10 +311,9 @@ pub(crate) fn validate_const_definition(
     }
     if let TypeReferenceNode::Constrained { constraints, .. } =
         syntax_type_references(syntax).type_reference(definition.type_reference)
-        && syntax_type_references(syntax)
+        && !syntax_type_references(syntax)
             .constraints(*constraints)
-            .iter()
-            .any(|constraint| matches!(constraint, TypeConstraintNode::Domain(_)))
+            .is_empty()
     {
         canonicalize_selected_declared_const_definition(syntax, definition, selection).map_err(
             |reason| {

@@ -5,7 +5,7 @@ use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode};
 use syntax_trees::identifier::Identifier;
 use syntax_trees::types::{
-    DomainConstraint, FixedArrayLength, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
+    DomainConstraint, FixedArrayLength, TypeReferenceHandle, TypeReferenceNode,
 };
 use tokens::PunctuationKind;
 
@@ -401,8 +401,7 @@ fn finish_domain<'tokens, 'source>(
     let constraints = types.insert_constraints(
         pending_constraints
             .drain(constraint_start..)
-            .chain([domain])
-            .map(TypeConstraintNode::Domain),
+            .chain([domain]),
     );
     Ok((
         Step::Unwind(types.insert_constrained(base_type, constraints)),

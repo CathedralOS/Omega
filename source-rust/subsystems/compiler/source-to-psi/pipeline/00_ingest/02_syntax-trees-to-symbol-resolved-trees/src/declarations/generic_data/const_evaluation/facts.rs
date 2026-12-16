@@ -12,7 +12,7 @@ use super::BigInt;
 */
 use super::super::{
     Diagnostic, ExpressionHandle, ExpressionNode, Item, ProofFact, SortedMap, SortedSet,
-    SyntaxTrees, TypeConstraintNode, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
+    SyntaxTrees, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
 };
 use crate::tables::syntax_expressions;
 use crate::tables::syntax_items;
@@ -1044,10 +1044,9 @@ pub(crate) fn const_type_requires_declaration_proof_in_application(
             base_type,
             constraints,
         } => {
-            syntax_type_references(syntax)
+            !syntax_type_references(syntax)
                 .constraints(*constraints)
-                .iter()
-                .any(|constraint| matches!(constraint, TypeConstraintNode::Domain(_)))
+                .is_empty()
                 || const_type_requires_declaration_proof_in_application(
                     syntax,
                     *base_type,

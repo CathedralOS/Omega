@@ -741,7 +741,7 @@ fn lower_child_type_slice(
 pub(crate) fn lower_type_constraint_handles(
     lowerer: &mut Lowerer,
     syntax_trees: &SyntaxTrees,
-    constraints: HandleSpan<syntax::types::TypeConstraintNode>,
+    constraints: HandleSpan<syntax::types::DomainConstraint>,
 ) -> Result<HandleSpan<DomainConstraint>, Diagnostic> {
     if constraints.is_empty() {
         return Ok(HandleSpan::empty());
@@ -767,25 +767,21 @@ pub(crate) fn lower_type_constraint_handles(
 fn lower_type_constraint_handle(
     lowerer: &mut Lowerer,
     syntax_trees: &SyntaxTrees,
-    constraint: &syntax::types::TypeConstraintNode,
+    domain: &syntax::types::DomainConstraint,
 ) -> Result<DomainConstraint, Diagnostic> {
-    match constraint {
-        syntax::types::TypeConstraintNode::Domain(domain) => {
-            let (arguments, receiving_application) = lower_indexed_argument_slice(
-                lowerer,
-                syntax_trees,
-                || lower_name(syntax_trees, &domain.name),
-                syntax_trees
-                    .type_references
-                    .type_reference_handles(domain.arguments),
-            )?;
-            Ok(DomainConstraint {
-                name: lower_name(syntax_trees, &domain.name),
-                arguments,
-                receiving_application,
-            })
-        }
-    }
+    let (arguments, receiving_application) = lower_indexed_argument_slice(
+        lowerer,
+        syntax_trees,
+        || lower_name(syntax_trees, &domain.name),
+        syntax_trees
+            .type_references
+            .type_reference_handles(domain.arguments),
+    )?;
+    Ok(DomainConstraint {
+        name: lower_name(syntax_trees, &domain.name),
+        arguments,
+        receiving_application,
+    })
 }
 
 /*

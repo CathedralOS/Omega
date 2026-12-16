@@ -19,7 +19,7 @@ use crate::statement::{
     TableProofOutputBindingStatement, TableTransition, TransitionGuardNode, TransitionTargetHandle,
     TransitionTargetNode,
 };
-use crate::types::{DomainConstraint, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode};
+use crate::types::{DomainConstraint, TypeReferenceHandle, TypeReferenceNode};
 use arena::{Handle, HandleSpan};
 
 macro_rules! copied_state_signature {
@@ -866,20 +866,16 @@ impl SyntaxCopy<'_> {
     fn copy_constraint_span(
         &mut self,
         other: &SyntaxTrees,
-        span: HandleSpan<TypeConstraintNode>,
-    ) -> HandleSpan<TypeConstraintNode> {
+        span: HandleSpan<DomainConstraint>,
+    ) -> HandleSpan<DomainConstraint> {
         if span.is_empty() {
             return HandleSpan::empty();
         }
         self.copy_mapped_span(
             other.type_references.constraints(span),
-            |this, constraint| match constraint {
-                TypeConstraintNode::Domain(domain) => {
-                    TypeConstraintNode::Domain(DomainConstraint {
-                        name: domain.name.clone(),
-                        arguments: this.copy_type_reference_handle_span(other, domain.arguments),
-                    })
-                }
+            |this, domain| DomainConstraint {
+                name: domain.name.clone(),
+                arguments: this.copy_type_reference_handle_span(other, domain.arguments),
             },
             |this, constraint| this.type_references.append_constraint(constraint),
         )

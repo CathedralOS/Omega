@@ -1,5 +1,5 @@
 use syntax_trees::item::{DataMember, Item};
-use syntax_trees::types::{TypeConstraintNode, TypeReferenceNode};
+use syntax_trees::types::TypeReferenceNode;
 
 #[test]
 fn division_and_remainder_const_arguments_retain_operations_before_semantic_admission() {
@@ -42,9 +42,7 @@ fn division_and_remainder_const_arguments_retain_operations_before_semantic_admi
             let arguments = match syntax.type_references.type_reference(field.type_reference) {
                 TypeReferenceNode::Generic { arguments, .. } => *arguments,
                 TypeReferenceNode::Constrained { constraints, .. } => {
-                    let [TypeConstraintNode::Domain(domain)] =
-                        syntax.type_references.constraints(*constraints)
-                    else {
+                    let [domain] = syntax.type_references.constraints(*constraints) else {
                         panic!("domain");
                     };
                     domain.arguments
