@@ -1000,6 +1000,44 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
 // A root and a projection determine different live windows.
 // ============================================================================
 
+public machine test_shared_byte_field_store_keeps_the_parent_path_and_source_place()
+    satisfies StructuralOperationEncodeTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 256];
+    mutable writer: |wire|::WireWriter = |wire|::writer_new();
+    mutable path: |places|::StructuralPathList;
+    fill_bytes(@mutable buf[..], 165, 0);
+    require_true(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buf[..], 7, @path, 3, 7) == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
+    require_true(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buf[..], 7, @path, 0, 8) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buf[..], 7, @path, 3, 0) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buf[..28], 7, @path, 3, 8) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(writer.offset == 0 && all_bytes_equal(@buf[..], 165, 0));
+
+    write_machine_and_entry_block_header(@mutable writer, @mutable buf[..], 15, 1, 2);
+    write_op_prefix_unit(@mutable writer, @mutable buf[..], 1);
+    let direct: u64 = writer.offset;
+    require_ok(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buf[..], 7, @path, 3, 8));
+    require_delta_and_tag(@buf[..], direct, writer.offset, 29, 100);
+    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+
+    path.len = 1;
+    path.segments[0].tag = |places|::SEG_FIELD;
+    path.segments[0].field_index = 4;
+    write_op_prefix_unit(@mutable writer, @mutable buf[..], 2);
+    let nested: u64 = writer.offset;
+    require_ok(|enc|::encode_byte_view_field_store(@mutable writer, @mutable buf[..], 7, @path, 2, 9));
+    let finish: u64 = writer.offset;
+    require_delta_and_tag(@buf[..], nested, finish, 34, 100);
+    require_true(finish >= 16);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: finish -| 16 };
+    require_true(|wire|::read_id(@mutable reader, @buf[..]).value == 2);
+    require_true(|wire|::read_id(@mutable reader, @buf[..]).value == 9);
+    write_op_suffix_none(@mutable writer, @mutable buf[..]);
+    let end: u64 = write_block_return_unit_and_sentinel(@mutable writer, @mutable buf[..], 103);
+    verify_decoded_machine_body(@buf[..], end, 15, 1, 2);
+}
+
 public machine test_collection_lengths_retain_the_structural_argument()
     satisfies StructuralOperationEncodeTests::run
     crashes? Trap

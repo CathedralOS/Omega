@@ -1004,6 +1004,29 @@ machine writable_record_root(
     }
 }
 
+// The descriptor is borrowed from an earlier, complete source place.
+// A projected read must have been captured before its parent can change.
+machine byte_view_source(
+    program: @|lowered_ir|::LoweredProgram,
+    workspace: @CanonicalPsiPublishWorkspace,
+    slot: u64,
+    inst: |lowered_ir|::LoweredInst
+) -> u64 {
+    let id: u64 = inst.arg_b as u64;
+    let ty: u64 = inst.type_id as u64;
+    transition {
+        id == 0 || id > slot || id > program.insts.length || id > workspace.value_places.length -> 0,
+        program.insts[id - 1].type_id != inst.type_id || ty == 0 || ty > workspace.storage_types.ids.length -> 0,
+        _ -> {
+            let place: |projection|::Place = workspace.value_places[id - 1];
+            match place.storage != 0 && place.storage == workspace.storage_types.ids[ty - 1] && place.access == |declaration|::ACCESS_SHARED_BORROW {
+                true -> |projection|::whole(place),
+                false -> 0
+            }
+        }
+    }
+}
+
 // lower/places/writes.rs uses an owned structural argument and a complete
 // destination path for replacement. A scalar store has a separate field ID.
 machine replacement_place(
@@ -1286,7 +1309,11 @@ machine emit_projection(
             let place: u64 = |projection|::whole(workspace.value_places[root]);
             let source: u32 = program.insts[root].type_id;
             let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
-            let stored: u64 = lookup_remapped_value(@workspace.val_remap[..], inst.arg_b);
+            let bytes: bool = |views|::shared_bytes(@typed.pool, inst.type_id);
+            let stored: u64 = match write && bytes {
+                true -> byte_view_source(program, workspace, slot, inst),
+                false -> lookup_remapped_value(@workspace.val_remap[..], inst.arg_b)
+            };
             let target: u64 = workspace.input.op_count;
             let index: u64 = workspace.input.struct_op_count;
             let first: u64 = workspace.input.path_seg_count;
@@ -1309,13 +1336,15 @@ machine emit_projection(
                     state,
                 !write && workspace.value_places[root].access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> invalid,
                 !write && aggregate -> capture_field(inst.type_id, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace),
-                !write && (|views|::shared_bytes(@typed.pool, inst.type_id) || |views|::shared_byte_list(@typed.pool, inst.type_id)) ->
+                !write && (bytes || |views|::shared_byte_list(@typed.pool, inst.type_id)) ->
                     capture_field(inst.type_id, |declaration|::ACCESS_SHARED_BORROW, slot, place, @path, state, workspace),
-                !aggregate && |storage|::fixed_storage_scalar(inst.type_id) == |typed_table|::TYPE_NONE -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
+                !aggregate && !bytes && |storage|::fixed_storage_scalar(inst.type_id) == |typed_table|::TYPE_NONE ->
+                    block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || (|typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE && |typed_table|::type_data_b(@typed.pool, source) != |projection|::REF_ACCESS_WRITE_ONLY)) && !writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
                 aggregate -> emit_replacement(typed, program, slot, place, @path, state, workspace),
-                write && ((inst.arg_b as u64) > slot || stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types[..], inst.arg_b))) ->
+                write && bytes && (stored == 0 || stored == place) -> invalid,
+                write && !bytes && ((inst.arg_b as u64) > slot || stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types[..], inst.arg_b))) ->
                     invalid,
                 count > 16 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || count > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first ->
                     block_state_error(CANONICAL_PUB_CAPACITY),
@@ -1324,6 +1353,7 @@ machine emit_projection(
                 _ -> {
                     let tag: u8 = match {
                         membership -> |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
+                        write && bytes -> |block_wire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN,
                         write -> |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
                         inst.type_id == |typed_table|::TYPE_BOOL -> |structural|::OP_BOOLEAN_STRUCTURAL_FIELD,
                         _ -> |structural|::OP_SCALAR_STRUCTURAL_FIELD

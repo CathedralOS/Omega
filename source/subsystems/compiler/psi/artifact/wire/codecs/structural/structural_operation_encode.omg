@@ -9,6 +9,7 @@
 
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
+use {psi_wire_block_wire}/block_wire.omg;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as fields;
 use {psi_declaration_encoding}/tags.omg;
@@ -1610,6 +1611,40 @@ public machine encode_structural_scalar_field_store(
     has_range_obligation: bool,
     range_obligation: u64
 ) -> u8 {
+    let tag: u8 = match has_range_obligation {
+        true -> OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED,
+        false -> OP_STRUCTURAL_SCALAR_FIELD_STORE
+    };
+    encode_field_store(writer, buf, tag, destination, path, field, value, range_obligation)
+}
+
+// A shared descriptor names a source place, not a scalar value. Only
+// the plain form has the same wire layout as an unchecked scalar store.
+public machine encode_byte_view_field_store(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    destination: u64,
+    path: @|places|::StructuralPathList,
+    field: u64,
+    source: u64
+) -> u8 {
+    transition destination == source && destination != 0 {
+        true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        false -> encode_field_store(writer, buf, |block_wire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN, destination, path, field, source, 0)
+    }
+}
+
+machine encode_field_store(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    opcode: u8,
+    destination: u64,
+    path: @|places|::StructuralPathList,
+    field: u64,
+    value: u64,
+    range_obligation: u64
+) -> u8 {
+    let has_range_obligation: bool = opcode == OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED;
     match destination == 0u64 || field == 0u64 || value == 0u64 || (has_range_obligation && range_obligation == 0u64) {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
@@ -1626,10 +1661,6 @@ public machine encode_structural_scalar_field_store(
                 total.status != |codec|::CODEC_OK -> total.status,
                 !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 _ -> {
-                    let opcode: u8 = match has_range_obligation {
-                        true -> OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED,
-                        false -> OP_STRUCTURAL_SCALAR_FIELD_STORE
-                    };
                     mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
                     let s0: u8 = |wire|::write_u8(@mutable cursor, buf, opcode);
                     let s1: u8 = match s0 == |codec|::CODEC_OK {
