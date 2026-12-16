@@ -200,23 +200,36 @@ public machine returns_call_to(
     owner: u32,
     helper: u32
 ) -> bool {
+    forwarding_machine(body, owner, helper) != 0
+}
+
+// Return a lowered program ID, never a specialization or a published ordinal.
+public machine forwarding_machine(
+    body: @PolicyProgram,
+    owner: u32,
+    helper: u32
+) -> u32 {
     let program: @|lpir|::LoweredProgram = @body.program;
     let provider: u32 = |pside|::find_monomorphic_spec(@body.facts.specs, owner);
     let callee: u32 = |pside|::find_monomorphic_spec(@body.facts.specs, helper);
     let caller_id: u64 = |lpir|::find_machine_by_spec(program, provider) as u64;
     let helper_id: u64 = |lpir|::find_machine_by_spec(program, callee) as u64;
     transition {
-        !|lpir|::is_ok(program) || caller_id == 0 || caller_id == helper_id || caller_id > program.machines.length -> false,
-        helper_id == 0 || helper_id > program.machines.length || program.machines[helper_id - 1].sym_id != helper -> false,
+        !|lpir|::is_ok(program) || caller_id == 0 || caller_id == helper_id || caller_id > program.machines.length -> 0,
+        helper_id == 0 || helper_id > program.machines.length || program.machines[helper_id - 1].sym_id != helper -> 0,
         _ -> {
             let forwarder: |lpir|::LoweredMachine = program.machines[caller_id - 1];
             let target: |lpir|::LoweredMachine = program.machines[helper_id - 1];
             let block: u64 = forwarder.block_start as u64;
             transition {
-                forwarder.sym_id != owner || forwarder.param_count != 1 || target.param_count != 1 || forwarder.return_type != target.return_type -> false,
+                forwarder.sym_id != owner || forwarder.param_count != 1 || target.param_count != 1 || forwarder.return_type != target.return_type -> 0,
                 forwarder.block_count != 1 || block >= program.block_count as u64 || block >= program.blocks.length || (forwarder.entry_block as u64) != block + 1 ->
-                    false,
-                _ -> forwards_parameter(program, forwarder, program.blocks[block], callee)
+                    0,
+                _ ->
+                    match forwards_parameter(program, forwarder, program.blocks[block], callee) {
+                        true -> caller_id as u32,
+                        false -> 0
+                    }
             }
         }
     }

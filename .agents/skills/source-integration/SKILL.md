@@ -20,7 +20,7 @@ timeout 120 "$root/build/omega-program" </dev/null
 
 Read selection, binding, machine count and checker verdict separately.
 The probe prints diagnostics and can exit successfully on a refusal.
-Require a bound entry, a nonempty program, admission and all machines
+Require a bound entry, a nonzero program entry, admission and all machines
 checked before continuing to publication. The probe runs on Linux x86-64 and checks all six hosted profiles. It does not execute target images.
 
 For a missing call target, compare the forwarded specialization with the
@@ -59,6 +59,8 @@ package. For example, compiler_build reads BuildSourceSelection.source_id
 through the planner and needs
 [inputs/source/anonymous-owner](../../../source/subsystems/compiler/build/inputs/source/anonymous-owner).
 Verify every retained path exists before compiling the group. Include the root in this check.
+The application test reads BoundFramedMachineProgram.admitted through the
+backend workspace and needs a direct bound-framed-machine dependency.
 For ParameterBoundsTests the lower_source_batch walk reads SourceId.index,
 so the source-to-psi root must keep its direct foundation/source-text edge.
 Compare the original direct edges whose endpoints remain against the scoped
@@ -77,6 +79,9 @@ codec check found non-tail recursion in a Boolean chain at this step. Use
 a final transition arm for recursion, keep its decreasing measure and all
 refusal branches, then rerun the same checks. A passing check still needs
 execution through both Psi and native.
+For a one-based machine or block ID, guard both ends before subtracting
+one. A test assertion without an `ensures` clause does not transfer that
+range to the following access. Use a branch that exits on invalid input.
 
 When two checks fail creating package review sessions, check disk space
 and inode availability at the temporary path. Concurrent builds copy

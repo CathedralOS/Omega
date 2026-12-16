@@ -1,5 +1,5 @@
 use entry_candidates.omg as installed;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_psi}/driver/source_batch/entry/entry_plan.omg as plans;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_vocabulary.omg as vocabulary;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {backend_target}/target_profile.omg as targets;
@@ -65,7 +65,6 @@ machine probe(
     mutable sources: |seed|::EntryContractSeeds;
     mutable source_bytes: [u8; 204800];
     mutable workspace: |installed|::InstalledProjection;
-    mutable verdict: |checked|::CheckedProgramVerdict;
     |out|::Console::write_line(name);
     let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(profile);
     let chosen: u8 = |selection|::select_entry_slot(@mutable selected, slot, false);
@@ -98,7 +97,15 @@ machine probe(
     show("fields ", workspace.helpers.policy.lowered.program.field_count);
     show("bounds ", workspace.helpers.policy.lowered.program.field_bound_count);
     let ok: bool = chosen == |selection|::SEED_OK && status == |selection|::SEED_OK && selection in |vocabulary|::Binding::Bound && workspace.helpers.policy.lowered.program.machine_count > 0
-        && |frontend|::check_lowered(@workspace.helpers.policy.lowered.program, @workspace.surface.types, @mutable verdict);
+        && |plans|::check_policy(
+        @mutable workspace.helpers.policy,
+        workspace.names.realization,
+        workspace.names.plan.helper,
+        workspace.names.source_id,
+        @workspace.surface.types
+    );
+    let verdict: @|checked|::CheckedProgramVerdict = @workspace.helpers.policy.verdict;
+    show("program entry ", workspace.helpers.policy.entry_id as u64);
     show(
         "admitted ",
         match ok {
