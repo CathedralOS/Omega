@@ -388,9 +388,9 @@ machine verify_claims_cleanup_and_schedule(
                                     },
                                 false -> {
                                     let schedule_status: u64 = |affine_schedule|::verify_edge_schedule(
-                                        @input.schedule_actions,
+                                        @input.schedule_actions[..],
                                         input.schedule_action_count,
-                                        @input.schedule_expected,
+                                        @input.schedule_expected[..],
                                         input.schedule_expected_count,
                                         input.schedule_place_count,
                                         input.schedule_affine_roots_mask,

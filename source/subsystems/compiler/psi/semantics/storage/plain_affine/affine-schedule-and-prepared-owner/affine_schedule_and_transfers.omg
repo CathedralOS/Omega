@@ -69,9 +69,9 @@ machine action_agrees(
 }
 
 public machine verify_edge_schedule(
-    actions: @[CleanupActionRow; 16],
+    actions: @[CleanupActionRow],
     action_len: u64,
-    expected: @[CleanupActionRow; 16],
+    expected: @[CleanupActionRow],
     expected_len: u64,
     place_count: u64,
     affine_roots_mask: u64,
@@ -79,14 +79,14 @@ public machine verify_edge_schedule(
     scheduled_roots_mask: u64
 ) -> u64 {
     transition {
-        action_len > 16u64 || expected_len > 16u64 -> SCHED_ERR_MISMATCH,
+        action_len > actions.length || expected_len > expected.length || expected_len > 1000000u64 -> SCHED_ERR_MISMATCH,
         _ -> verify(actions, action_len, expected, expected_len, place_count, affine_roots_mask, copyable_roots_mask, scheduled_roots_mask, 0u64, 0u64)
     }
 
     machine verify(
-        actions: @[CleanupActionRow; 16],
+        actions: @[CleanupActionRow],
         action_len: u64,
-        expected: @[CleanupActionRow; 16],
+        expected: @[CleanupActionRow],
         expected_len: u64,
         place_count: u64,
         affine_roots_mask: u64,
@@ -95,7 +95,7 @@ public machine verify_edge_schedule(
         index: u64,
         matched: u64
     ) -> u64
-        requires index <= action_len && action_len <= 16u64 && expected_len <= 16u64
+        requires index <= action_len && action_len <= actions.length && expected_len <= expected.length && expected_len <= 1000000u64
         terminates by action_len - index
     {
         transition {
@@ -136,11 +136,11 @@ public machine verify_edge_schedule(
 
     machine advance(
         action: CleanupActionRow,
-        expected: @[CleanupActionRow; 16],
+        expected: @[CleanupActionRow],
         expected_len: u64,
         matched: u64
     ) -> u64
-        requires expected_len <= 16u64
+        requires expected_len <= expected.length && expected_len <= 1000000u64
     {
         transition {
             matched >= expected_len -> {
