@@ -43,8 +43,8 @@ public machine retain(
 ) -> bool {
     clear(output);
     transition {
-        !|tickets|::returned_to(host, owner) || host.issued != host.committed -> false,
-        host.count > host.bindings.length || host.committed > host.executed.length || host.committed > output.rows.length -> false,
+        !|tickets|::returned_to(host, owner) -> false,
+        host.root_count > host.roots.length || host.committed > host.executed.length || host.committed > output.rows.length -> false,
         !collect(host, publication_names, output, 0) -> {
             clear(output);
             false
@@ -71,9 +71,9 @@ machine collect(
         _ -> {
             let index: u64 = host.executed[cursor];
             transition {
-                index >= host.count || index >= host.bindings.length || host.bindings[index].root_index != index -> false,
+                index >= host.root_count || index >= host.roots.length -> false,
                 _ -> {
-                    mutable row: |tickets|::Request = host.bindings[index].request;
+                    mutable row: |tickets|::Request = host.roots[index];
                     let slot: @[u8] = path(names, row.slot);
                     let implementation: @[u8] = path(names, row.implementation);
                     transition slot.length == 0 || implementation.length == 0 {

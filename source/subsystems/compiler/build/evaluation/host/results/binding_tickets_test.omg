@@ -22,13 +22,13 @@ machine check(
 machine probe(
     host: @mutable |tickets|::Activation,
     owner: |tickets|::Owner,
-    original: |tickets|::Receiver
+    original: |tickets|::Receiver,
+    first: |tickets|::Binding,
+    second: |tickets|::Binding
 )
     crashes? Trap
 {
     check(host.count == 2);
-    let first: |tickets|::Binding = host.bindings[0];
-    let second: |tickets|::Binding = host.bindings[1];
     let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
     let zero: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
     let one: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 1 };
@@ -99,7 +99,7 @@ public machine test_helper_calls_authenticate_their_site_receiver_and_ticket()
     };
     check(|tickets|::install(@mutable host, first));
     check(|tickets|::install(@mutable host, second));
-    probe(@mutable host, owner, original);
+    probe(@mutable host, owner, original, first, second);
     |tickets|::begin(@mutable host, owner, original);
     check(|tickets|::install(@mutable host, first));
     check(|tickets|::dispatch(@mutable host, owner, first.prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
@@ -142,4 +142,43 @@ public machine test_repeated_execution_issues_fresh_tickets_and_preserves_commit
     check(|tickets|::dispatch(@mutable host, owner, first.bind, zero) in |tickets|::Result::Unit);
     check(|tickets|::finish(@mutable host, owner, false) in |tickets|::Completion::Refused);
     check(host.committed == 0);
+}
+
+public machine test_service_descriptions_share_tickets_but_never_execute_roots()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 5, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    let prepare: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 1, boundary_id: 1 };
+    let describe: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 2, boundary_id: 2 };
+    let other_prepare: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 3, boundary_id: 1 };
+    let other_describe: |tickets|::Site = |tickets|::Site { machine_id: 2, operation_id: 4, boundary_id: 2 };
+    |tickets|::begin(@mutable host, owner, original);
+    check(!|tickets|::install_service(@mutable host, prepare, describe, 1, 0));
+    check(!|tickets|::install_service(@mutable host, prepare, describe, 0, 7));
+    check(|tickets|::install_service(@mutable host, prepare, describe, 1, 7));
+    check(!|tickets|::install_service(@mutable host, prepare, other_describe, 2, 7));
+    check(|tickets|::install_service(@mutable host, other_prepare, other_describe, 2, 7));
+    check(|tickets|::dispatch(@mutable host, owner, prepare, receiver) in |tickets|::Result::Ticket);
+    let zero: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 0, structural_type: 19 };
+    check(|tickets|::dispatch(@mutable host, owner, other_describe, zero) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, describe, |tickets|::Arguments::Unsigned { ticket: 0 }) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, describe, |tickets|::Arguments::Describe { ticket: 0, structural_type: 0 }) in |tickets|::Result::Refused);
+    check(host.consumed == 0 && host.service_count == 0);
+    match |tickets|::dispatch(@mutable host, owner, describe, zero) {
+        |tickets|::Result::Service { opaque_identity } -> check(opaque_identity == host.services[0].opaque_identity && opaque_identity != 0),
+        _ -> check(false)
+    };
+    check(host.services[0].identity_index == 7 && host.services[0].structural_type == 19);
+    check(|tickets|::dispatch(@mutable host, owner, describe, zero) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, other_prepare, receiver) in |tickets|::Result::Ticket);
+    let one: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 1, structural_type: 19 };
+    check(|tickets|::dispatch(@mutable host, owner, other_describe, one) in |tickets|::Result::Service);
+    check(host.service_count == 1 && host.consumed == 2 && host.committed == 0);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    |tickets|::begin(@mutable host, owner, original);
+    check(host.service_count == 0 && host.issued == 0);
 }

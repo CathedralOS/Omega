@@ -1,5 +1,7 @@
 // build/evaluation/host/bindings/bindings.rs. Each execution of prepare
-// creates a fresh pending request. Bind consumes it exactly once.
+// creates a fresh pending request. All operations share that ticket space.
+use {build_host_requests}/dependency_options.omg as options;
+
 public data Owner [copy] {
     invocation: u64;
     fingerprint: [u8; 32];
@@ -41,31 +43,49 @@ public data Binding [copy] {
     bind: Site;
 }
 
+public data Selection [copy] {
+    case Root(index: u64);
+    case Service(occurrence: u32, identity: u32);
+}
+
+public data Pair [copy] {
+    prepare: Site;
+    commit: Site;
+    selection: Selection;
+}
+
 public data Activation {
     owner: Owner;
     original: Receiver;
     active: bool;
     returned: bool;
-    bindings: [Binding; 512];
+    pairs: [Pair; 512];
     count: u64;
     // Tickets are zero-based and are never recycled during an activation.
-    // Each slot holds a one-based binding index. Zero denotes retirement.
+    // Each slot holds a one-based pair index. Zero denotes retirement.
     pending: [u64; 512];
     issued: u64;
+    consumed: u64;
+    // Only binding a root appends a publication path to the execution log.
+    roots: [Request; 512];
+    root_count: u64;
     executed: [u64; 512];
     committed: u64;
+    services: [|options|::IssuedServiceRow; 128];
+    service_count: u64;
 }
 
-// The interpreter adapter must supply only these two exact shapes.
 public data Arguments [copy] {
     case Original(receiver: Receiver);
     case Unsigned(ticket: u64);
+    case Describe(ticket: u64, structural_type: u64);
     case Invalid;
 }
 
 public data Result [copy] {
     case Ticket(value: u64);
     case Unit;
+    case Service(opaque_identity: u64);
     case Refused;
 }
 
@@ -77,6 +97,9 @@ public machine begin(
     host.owner = owner;
     host.original = original;
     host.issued = 0;
+    host.consumed = 0;
+    host.service_count = 0;
+    host.root_count = 0;
     host.committed = 0;
     host.count = 0;
     host.returned = false;
@@ -98,7 +121,7 @@ machine matches(
 }
 
 machine known(
-    bindings: @[Binding],
+    bindings: @[Pair],
     site: Site,
     end: u64
 ) -> bool
@@ -107,8 +130,29 @@ machine known(
     transition {
         end == 0 -> false,
         end > bindings.length -> true,
-        same_operation(bindings[end - 1].prepare, site) || same_operation(bindings[end - 1].bind, site) -> true,
+        same_operation(bindings[end - 1].prepare, site) || same_operation(bindings[end - 1].commit, site) -> true,
         _ -> known(bindings, site, end - 1)
+    }
+}
+
+machine register(
+    host: @mutable Activation,
+    pair: Pair
+) -> bool {
+    let index: u64 = host.count;
+    let first: Site = pair.prepare;
+    let last: Site = pair.commit;
+    transition {
+        !host.active || host.issued != 0 || index >= host.pairs.length -> false,
+        first.machine_id == 0 || first.machine_id != last.machine_id || first.operation_id == 0 || last.operation_id == 0 || first.operation_id == last.operation_id ->
+            false,
+        first.boundary_id == 0 || last.boundary_id == 0 || first.boundary_id == last.boundary_id -> false,
+        known(@host.pairs[..], first, index) || known(@host.pairs[..], last, index) -> false,
+        _ -> {
+            host.pairs[index] = pair;
+            host.count = index + 1;
+            true
+        }
     }
 }
 
@@ -116,22 +160,36 @@ public machine install(
     host: @mutable Activation,
     binding: Binding
 ) -> bool {
-    let index: u64 = host.count;
-    let first: Site = binding.prepare;
-    let last: Site = binding.bind;
+    let index: u64 = host.root_count;
     transition {
-        !host.active || host.issued != 0 || index >= host.bindings.length || binding.root_index != index -> false,
+        index >= host.roots.length || binding.root_index != index -> false,
         binding.request.start >= binding.request.end || binding.request.slot == 0 || binding.request.implementation == 0 -> false,
-        first.machine_id == 0 || first.machine_id != last.machine_id || first.operation_id == 0 || last.operation_id == 0 || first.operation_id == last.operation_id ->
-            false,
-        first.boundary_id == 0 || last.boundary_id == 0 || first.boundary_id == last.boundary_id -> false,
-        known(@host.bindings[..], first, index) || known(@host.bindings[..], last, index) -> false,
+        !register(host, Pair { prepare: binding.prepare, commit: binding.bind, selection: Selection::Root { index: index } }) -> false,
         _ -> {
-            host.bindings[index] = binding;
-            host.count = index + 1;
+            host.roots[index] = binding.request;
+            host.root_count = index + 1;
             true
         }
     }
+}
+
+// The application resolves the service ID through this artifact's catalog.
+// The identity names its application, even when multiple sites describe it.
+public machine install_service(
+    host: @mutable Activation,
+    prepare: Site,
+    describe: Site,
+    occurrence: u32,
+    identity: u32
+) -> bool {
+    occurrence != 0 && identity != 0 && register(
+        host,
+        Pair {
+            prepare: prepare,
+            commit: describe,
+            selection: Selection::Service { occurrence: occurrence, identity: identity }
+        }
+    )
 }
 
 machine same_fingerprint(
@@ -179,8 +237,8 @@ public machine dispatch(
         terminates by end
     {
         transition {
-            end == 0 || end > host.bindings.length -> Result::Refused,
-            matches(host.bindings[end - 1].prepare, site) -> {
+            end == 0 || end > host.pairs.length -> Result::Refused,
+            matches(host.pairs[end - 1].prepare, site) -> {
                 let next: u64 = host.issued;
                 transition arguments {
                     Arguments::Original { receiver } -> {
@@ -197,26 +255,95 @@ public machine dispatch(
                     _ -> Result::Refused
                 }
             },
-            matches(host.bindings[end - 1].bind, site) -> {
-                let next: u64 = host.committed;
+            matches(host.pairs[end - 1].commit, site) -> {
+                let selection: Selection = host.pairs[end - 1].selection;
                 transition arguments {
-                    Arguments::Unsigned { ticket } -> {
-                        transition {
-                            ticket >= host.issued || ticket >= host.pending.length || next >= host.executed.length -> Result::Refused,
-                            host.pending[ticket] == 0 || host.pending[ticket] > host.count || host.pending[ticket] > host.bindings.length -> Result::Refused,
-                            !same_request(host.bindings[host.pending[ticket] - 1].request, host.bindings[end - 1].request) -> Result::Refused,
-                            _ -> {
-                                host.pending[ticket] = 0;
-                                host.executed[next] = host.bindings[end - 1].root_index;
-                                host.committed = next + 1;
-                                Result::Unit
-                            }
-                        }
-                    },
+                    Arguments::Unsigned { ticket } -> consume(host, selection, ticket, 0),
+                    Arguments::Describe { ticket, structural_type } ->
+                        match structural_type == 0 {
+                            true -> Result::Refused,
+                            false -> consume(host, selection, ticket, structural_type)
+                        },
                     _ -> Result::Refused
                 }
             },
             _ -> select(host, site, arguments, end - 1)
+        }
+    }
+}
+
+machine consume(
+    host: @mutable Activation,
+    selection: Selection,
+    ticket: u64,
+    structural_type: u64
+) -> Result {
+    transition {
+        host.issued > host.pending.length || ticket >= host.issued || host.consumed >= host.issued -> Result::Refused,
+        host.pending[ticket] == 0 || host.pending[ticket] > host.count || host.pending[ticket] > host.pairs.length -> Result::Refused,
+        _ -> {
+            let consumed: u64 = host.consumed + 1;
+            let pending: Selection = host.pairs[host.pending[ticket] - 1].selection;
+            let result: Result = commit(host, selection, pending, structural_type);
+            transition result {
+                Result::Refused -> result,
+                _ -> {
+                    host.pending[ticket] = 0;
+                    host.consumed = consumed;
+                    result
+                }
+            }
+        }
+    }
+}
+
+machine commit(
+    host: @mutable Activation,
+    selection: Selection,
+    pending: Selection,
+    structural_type: u64
+) -> Result {
+    transition selection {
+        Selection::Root { index } -> {
+            let next: u64 = host.committed;
+            transition pending {
+                Selection::Root { index as prepared } -> {
+                    transition {
+                        structural_type != 0 || next >= host.executed.length -> Result::Refused,
+                        index >= host.root_count || prepared >= host.root_count || index >= host.roots.length || prepared >= host.roots.length ->
+                            Result::Refused,
+                        !same_request(host.roots[prepared], host.roots[index]) -> Result::Refused,
+                        _ -> {
+                            host.executed[next] = index;
+                            host.committed = next + 1;
+                            Result::Unit
+                        }
+                    }
+                },
+                _ -> Result::Refused
+            }
+        },
+        Selection::Service { occurrence, identity } -> {
+            transition pending {
+                Selection::Service { occurrence as origin, identity as application } -> {
+                    transition {
+                        structural_type == 0 || occurrence != origin || identity != application -> Result::Refused,
+                        _ -> {
+                            let issued: |options|::OptionIssueResult = |options|::issue_reflected_service(
+                                @mutable host.services[..],
+                                @mutable host.service_count,
+                                identity,
+                                structural_type
+                            );
+                            match issued.status == |options|::OPT_OK {
+                                true -> Result::Service { opaque_identity: issued.opaque_identity },
+                                false -> Result::Refused
+                            }
+                        }
+                    }
+                },
+                _ -> Result::Refused
+            }
         }
     }
 }
@@ -232,13 +359,14 @@ public machine finish(
     owner: Owner,
     complete: bool
 ) -> Completion {
-    let accepted: bool = complete && host.active && matches_owner(host, owner) && host.issued == host.committed;
+    let accepted: bool = complete && host.active && matches_owner(host, owner) && host.issued == host.consumed;
     host.active = false;
     host.returned = accepted;
     transition accepted {
         true -> Completion::Returned { count: host.committed },
         false -> {
             host.committed = 0;
+            host.service_count = 0;
             Completion::Refused
         }
     }
@@ -248,5 +376,5 @@ public machine returned_to(
     host: @Activation,
     owner: Owner
 ) -> bool {
-    host.returned && !host.active && matches_owner(host, owner)
+    host.returned && !host.active && host.issued == host.consumed && host.committed <= host.consumed && matches_owner(host, owner)
 }

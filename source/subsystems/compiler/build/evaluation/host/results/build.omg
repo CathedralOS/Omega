@@ -1,3 +1,4 @@
+use {omega}/build/dependency.omg;
 use binding_tickets_test.omg as tickets;
 use host_results_test.omg as test;
 
@@ -5,6 +6,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_evaluation_host_results" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../requests" }));
     _ = builder.tests.group::<|tickets|::BindingTests::run>();
     _ = builder.tests.group::<|test|::BuildEvaluationHostResultsTests::run>();
 }
