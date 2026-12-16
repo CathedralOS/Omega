@@ -210,14 +210,14 @@ machine formal_pair_lt(
 
 // Projects callback arguments in occurrence order from retained placements.
 public machine project_native_callback_arguments(
-    applications: @[CallbackApplication; 32],
+    applications: @[CallbackApplication],
     application_count: u64,
-    placements: @[CallbackPlacement; 32],
+    placements: @[CallbackPlacement],
     placement_count: u64,
-    occurrences: @[CallbackOccurrence; 32],
+    occurrences: @[CallbackOccurrence],
     occurrence_count: u64
 ) -> ProjectionResult
-    requires application_count <= MAX_APPLICATIONS, placement_count <= MAX_PLACEMENTS, occurrence_count <= MAX_OCCURRENCES
+    requires application_count <= applications.length, placement_count <= placements.length, placement_count <= MAX_PLACEMENTS, occurrence_count <= occurrences.length, occurrence_count <= MAX_OCCURRENCES
 {
     mutable out: ProjectionResult;
     transition occurrence_count == 0 {
@@ -227,7 +227,7 @@ public machine project_native_callback_arguments(
         },
         _ -> {
             mutable seen_placements: [bool; 32];
-            step(applications, application_count, placements, placement_count, occurrences, occurrence_count, @mutable seen_placements, 0, @mutable out);
+            step(applications, application_count, placements, placement_count, occurrences, occurrence_count, @mutable seen_placements[..], 0, @mutable out);
             match out.status != STATUS_OK {
                 true -> {
                     out.count = 0;
@@ -239,17 +239,17 @@ public machine project_native_callback_arguments(
     }
 
     machine step(
-        applications: @[CallbackApplication; 32],
+        applications: @[CallbackApplication],
         application_count: u64,
-        placements: @[CallbackPlacement; 32],
+        placements: @[CallbackPlacement],
         placement_count: u64,
-        occurrences: @[CallbackOccurrence; 32],
+        occurrences: @[CallbackOccurrence],
         occurrence_count: u64,
-        seen_placements: @mutable [bool; 32],
+        seen_placements: @mutable [bool],
         i: u64,
         out: @mutable ProjectionResult
     )
-        requires application_count <= MAX_APPLICATIONS, placement_count <= MAX_PLACEMENTS, occurrence_count <= MAX_OCCURRENCES, i <= occurrence_count
+        requires application_count <= applications.length, placement_count <= placements.length, placement_count <= seen_placements.length, occurrence_count <= occurrences.length, occurrence_count <= MAX_OCCURRENCES, i <= occurrence_count
         terminates by occurrence_count - i
     {
         transition i < occurrence_count {
@@ -335,13 +335,13 @@ public machine prepare_callback_entries(
             let need_bodies: bool = oc > 0 || ctx.has_installed_interrupts;
             let bodies_ok: bool = match need_bodies {
                 true -> {
-                    init_seq(@mutable idx.machine_order, mc, 0);
-                    match mc > 1 && !machines_sorted(ctx, @idx.machine_order, mc) {
-                        true -> sort_machines(ctx, @mutable idx.machine_order, mc, 1),
+                    init_seq(@mutable idx.machine_order[..], mc, 0);
+                    match mc > 1 && !machines_sorted(ctx, @idx.machine_order[..], mc) {
+                        true -> sort_machines(ctx, @mutable idx.machine_order[..], mc, 1),
                         _ -> {}
                     };
                     idx.machine_order_count = mc;
-                    mc <= 1 || !machines_have_dup(ctx, @idx.machine_order, mc, 1)
+                    mc <= 1 || !machines_have_dup(ctx, @idx.machine_order[..], mc, 1)
                 },
                 _ -> true
             };
@@ -358,13 +358,13 @@ public machine prepare_callback_entries(
                             idx
                         },
                         _ -> {
-                            init_seq(@mutable idx.occurrence_order, oc, 0);
-                            match oc > 1 && !occurrences_sorted(ctx, @idx.occurrence_order, oc) {
-                                true -> sort_occurrences(ctx, @mutable idx.occurrence_order, oc, 1),
+                            init_seq(@mutable idx.occurrence_order[..], oc, 0);
+                            match oc > 1 && !occurrences_sorted(ctx, @idx.occurrence_order[..], oc) {
+                                true -> sort_occurrences(ctx, @mutable idx.occurrence_order[..], oc, 1),
                                 _ -> {}
                             };
                             idx.occurrence_order_count = oc;
-                            match oc > 1 && occurrences_have_dup(ctx, @idx.occurrence_order, oc, 1) {
+                            match oc > 1 && occurrences_have_dup(ctx, @idx.occurrence_order[..], oc, 1) {
                                 true -> {
                                     idx.machine_order_count = 0;
                                     idx.occurrence_order_count = 0;
@@ -372,7 +372,7 @@ public machine prepare_callback_entries(
                                     idx
                                 },
                                 _ -> {
-                                    let apps_unique: bool = check_applications_unique(ctx, @idx.occurrence_order, oc);
+                                    let apps_unique: bool = check_applications_unique(ctx, @idx.occurrence_order[..], oc);
                                     match !apps_unique {
                                         true -> {
                                             idx.machine_order_count = 0;
@@ -381,13 +381,13 @@ public machine prepare_callback_entries(
                                             idx
                                         },
                                         _ -> {
-                                            init_seq(@mutable idx.calling_order, cc, 0);
-                                            match cc > 1 && !calling_sorted(ctx, @idx.calling_order, cc) {
-                                                true -> sort_calling(ctx, @mutable idx.calling_order, cc, 1),
+                                            init_seq(@mutable idx.calling_order[..], cc, 0);
+                                            match cc > 1 && !calling_sorted(ctx, @idx.calling_order[..], cc) {
+                                                true -> sort_calling(ctx, @mutable idx.calling_order[..], cc, 1),
                                                 _ -> {}
                                             };
                                             idx.calling_order_count = cc;
-                                            match cc > 1 && calling_have_dup(ctx, @idx.calling_order, cc, 1) {
+                                            match cc > 1 && calling_have_dup(ctx, @idx.calling_order[..], cc, 1) {
                                                 true -> {
                                                     idx.machine_order_count = 0;
                                                     idx.occurrence_order_count = 0;
@@ -411,11 +411,11 @@ public machine prepare_callback_entries(
     }
 
     machine init_seq(
-        arr: @mutable [u64; 32],
+        arr: @mutable [u64],
         n: u64,
         i: u64
     )
-        requires n <= 32, i <= n
+        requires n <= arr.length, i <= n
         terminates by n - i
     {
         transition i < n {
@@ -429,10 +429,10 @@ public machine prepare_callback_entries(
 
     machine machines_sorted(
         ctx: @AdmissionContext,
-        order: @[u64; 32],
+        order: @[u64],
         mc: u64
     ) -> bool
-        requires mc <= MAX_MACHINES
+        requires mc <= order.length, mc <= MAX_MACHINES
     {
         match mc <= 1 {
             true -> true,
@@ -441,11 +441,11 @@ public machine prepare_callback_entries(
 
         machine walk(
             ctx: @AdmissionContext,
-            order: @[u64; 32],
+            order: @[u64],
             mc: u64,
             i: u64
         ) -> bool
-            requires mc <= MAX_MACHINES, i >= 1, i <= mc
+            requires mc <= order.length, mc <= MAX_MACHINES, i >= 1, i <= mc
             terminates by mc - i
         {
             transition i < mc {
@@ -464,11 +464,11 @@ public machine prepare_callback_entries(
 
     machine sort_machines(
         ctx: @AdmissionContext,
-        order: @mutable [u64; 32],
+        order: @mutable [u64],
         mc: u64,
         i: u64
     )
-        requires mc <= MAX_MACHINES, i >= 1, i <= mc
+        requires mc <= order.length, mc <= MAX_MACHINES, i >= 1, i <= mc
         terminates by mc - i
     {
         transition i < mc {
@@ -482,11 +482,11 @@ public machine prepare_callback_entries(
 
         machine shift(
             ctx: @AdmissionContext,
-            order: @mutable [u64; 32],
+            order: @mutable [u64],
             j: u64,
             key_idx: u64
         )
-            requires j < MAX_MACHINES
+            requires j < order.length
             terminates by j
         {
             transition j > 0 {
@@ -511,11 +511,11 @@ public machine prepare_callback_entries(
 
     machine machines_have_dup(
         ctx: @AdmissionContext,
-        order: @[u64; 32],
+        order: @[u64],
         mc: u64,
         i: u64
     ) -> bool
-        requires mc <= MAX_MACHINES, i >= 1, i <= mc
+        requires mc <= order.length, mc <= MAX_MACHINES, i >= 1, i <= mc
         terminates by mc - i
     {
         transition i < mc {
@@ -533,10 +533,10 @@ public machine prepare_callback_entries(
 
     machine occurrences_sorted(
         ctx: @AdmissionContext,
-        order: @[u64; 32],
+        order: @[u64],
         oc: u64
     ) -> bool
-        requires oc <= MAX_OCCURRENCES
+        requires oc <= order.length, oc <= MAX_OCCURRENCES
     {
         match oc <= 1 {
             true -> true,
@@ -545,11 +545,11 @@ public machine prepare_callback_entries(
 
         machine walk(
             ctx: @AdmissionContext,
-            order: @[u64; 32],
+            order: @[u64],
             oc: u64,
             i: u64
         ) -> bool
-            requires oc <= MAX_OCCURRENCES, i >= 1, i <= oc
+            requires oc <= order.length, oc <= MAX_OCCURRENCES, i >= 1, i <= oc
             terminates by oc - i
         {
             transition i < oc {
@@ -568,11 +568,11 @@ public machine prepare_callback_entries(
 
     machine sort_occurrences(
         ctx: @AdmissionContext,
-        order: @mutable [u64; 32],
+        order: @mutable [u64],
         oc: u64,
         i: u64
     )
-        requires oc <= MAX_OCCURRENCES, i >= 1, i <= oc
+        requires oc <= order.length, oc <= MAX_OCCURRENCES, i >= 1, i <= oc
         terminates by oc - i
     {
         transition i < oc {
@@ -586,11 +586,11 @@ public machine prepare_callback_entries(
 
         machine shift(
             ctx: @AdmissionContext,
-            order: @mutable [u64; 32],
+            order: @mutable [u64],
             j: u64,
             key_idx: u64
         )
-            requires j < MAX_OCCURRENCES
+            requires j < order.length
             terminates by j
         {
             transition j > 0 {
@@ -615,11 +615,11 @@ public machine prepare_callback_entries(
 
     machine occurrences_have_dup(
         ctx: @AdmissionContext,
-        order: @[u64; 32],
+        order: @[u64],
         oc: u64,
         i: u64
     ) -> bool
-        requires oc <= MAX_OCCURRENCES, i >= 1, i <= oc
+        requires oc <= order.length, oc <= MAX_OCCURRENCES, i >= 1, i <= oc
         terminates by oc - i
     {
         transition i < oc {
@@ -637,10 +637,10 @@ public machine prepare_callback_entries(
 
     machine check_applications_unique(
         ctx: @AdmissionContext,
-        order: @[u64; 32],
+        order: @[u64],
         oc: u64
     ) -> bool
-        requires oc <= MAX_OCCURRENCES
+        requires oc <= order.length, oc <= MAX_OCCURRENCES
     {
         transition {
             oc <= 1 -> true,
@@ -654,20 +654,20 @@ public machine prepare_callback_entries(
                     true -> true,
                     _ -> {
                         mutable apps: [u64; 32];
-                        collect_apps(ctx, order, oc, 0, @mutable apps);
-                        sort_u64(@mutable apps, oc, 1);
-                        !u64_has_dup(@apps, oc, 1)
+                        collect_apps(ctx, order, oc, 0, @mutable apps[..]);
+                        sort_u64(@mutable apps[..], oc, 1);
+                        !u64_has_dup(@apps[..], oc, 1)
                     }
                 }
         }
 
         machine apps_strictly_increasing(
             ctx: @AdmissionContext,
-            order: @[u64; 32],
+            order: @[u64],
             oc: u64,
             i: u64
         ) -> bool
-            requires oc <= MAX_OCCURRENCES, i >= 1, i <= oc
+            requires oc <= order.length, oc <= MAX_OCCURRENCES, i >= 1, i <= oc
             terminates by oc - i
         {
             transition i < oc {
@@ -685,12 +685,12 @@ public machine prepare_callback_entries(
 
         machine collect_apps(
             ctx: @AdmissionContext,
-            order: @[u64; 32],
+            order: @[u64],
             oc: u64,
             i: u64,
-            apps: @mutable [u64; 32]
+            apps: @mutable [u64]
         )
-            requires oc <= MAX_OCCURRENCES, i <= oc
+            requires oc <= order.length, oc <= apps.length, oc <= MAX_OCCURRENCES, i <= oc
             terminates by oc - i
         {
             transition i < oc {
@@ -707,11 +707,11 @@ public machine prepare_callback_entries(
         }
 
         machine sort_u64(
-            items: @mutable [u64; 32],
+            items: @mutable [u64],
             n: u64,
             i: u64
         )
-            requires n <= 32, i >= 1, i <= n
+            requires n <= items.length, i >= 1, i <= n
             terminates by n - i
         {
             transition i < n {
@@ -724,11 +724,11 @@ public machine prepare_callback_entries(
             }
 
             machine shift(
-                items: @mutable [u64; 32],
+                items: @mutable [u64],
                 j: u64,
                 key: u64
             )
-                requires j < 32
+                requires j < items.length
                 terminates by j
             {
                 transition j > 0 {
@@ -750,11 +750,11 @@ public machine prepare_callback_entries(
         }
 
         machine u64_has_dup(
-            items: @[u64; 32],
+            items: @[u64],
             n: u64,
             i: u64
         ) -> bool
-            requires n <= 32, i >= 1, i <= n
+            requires n <= items.length, i >= 1, i <= n
             terminates by n - i
         {
             transition i < n {
@@ -770,10 +770,10 @@ public machine prepare_callback_entries(
 
     machine calling_sorted(
         ctx: @AdmissionContext,
-        order: @[u64; 32],
+        order: @[u64],
         cc: u64
     ) -> bool
-        requires cc <= MAX_CALLING
+        requires cc <= order.length, cc <= MAX_CALLING
     {
         match cc <= 1 {
             true -> true,
@@ -782,11 +782,11 @@ public machine prepare_callback_entries(
 
         machine walk(
             ctx: @AdmissionContext,
-            order: @[u64; 32],
+            order: @[u64],
             cc: u64,
             i: u64
         ) -> bool
-            requires cc <= MAX_CALLING, i >= 1, i <= cc
+            requires cc <= order.length, cc <= MAX_CALLING, i >= 1, i <= cc
             terminates by cc - i
         {
             transition i < cc {
@@ -805,11 +805,11 @@ public machine prepare_callback_entries(
 
     machine sort_calling(
         ctx: @AdmissionContext,
-        order: @mutable [u64; 32],
+        order: @mutable [u64],
         cc: u64,
         i: u64
     )
-        requires cc <= MAX_CALLING, i >= 1, i <= cc
+        requires cc <= order.length, cc <= MAX_CALLING, i >= 1, i <= cc
         terminates by cc - i
     {
         transition i < cc {
@@ -823,11 +823,11 @@ public machine prepare_callback_entries(
 
         machine shift(
             ctx: @AdmissionContext,
-            order: @mutable [u64; 32],
+            order: @mutable [u64],
             j: u64,
             key_idx: u64
         )
-            requires j < MAX_CALLING
+            requires j < order.length
             terminates by j
         {
             transition j > 0 {
@@ -852,11 +852,11 @@ public machine prepare_callback_entries(
 
     machine calling_have_dup(
         ctx: @AdmissionContext,
-        order: @[u64; 32],
+        order: @[u64],
         cc: u64,
         i: u64
     ) -> bool
-        requires cc <= MAX_CALLING, i >= 1, i <= cc
+        requires cc <= order.length, cc <= MAX_CALLING, i >= 1, i <= cc
         terminates by cc - i
     {
         transition i < cc {
@@ -1079,12 +1079,12 @@ machine find_calling_slot(
 }
 
 machine u64_slices_eq(
-    a: @[u64; 16],
-    b: @[u64; 16],
+    a: @[u64],
+    b: @[u64],
     n: u64,
     i: u64
 ) -> bool
-    requires n <= MAX_FORMALS, i <= n
+    requires n <= a.length, n <= b.length, i <= n
     terminates by n - i
 {
     transition i < n {
@@ -1101,10 +1101,10 @@ machine u64_slices_eq(
 public machine admit_callback_entries(
     ctx: @AdmissionContext,
     index: @PreparedEntriesIndex,
-    proposals: @[ProjectedCallbackArgument; 32],
+    proposals: @[ProjectedCallbackArgument],
     proposal_count: u64
 ) -> AdmissionResult
-    requires proposal_count <= MAX_OCCURRENCES
+    requires proposal_count <= proposals.length, proposal_count <= MAX_OCCURRENCES
 {
     mutable out: AdmissionResult;
     transition index.status != STATUS_OK {
@@ -1122,7 +1122,7 @@ public machine admit_callback_entries(
                 },
                 _ -> {
                     mutable seen_occ_slots: [bool; 32];
-                    step(ctx, index, proposals, proposal_count, @mutable seen_occ_slots, 0, @mutable out);
+                    step(ctx, index, proposals, proposal_count, @mutable seen_occ_slots[..], 0, @mutable out);
                     match out.status != STATUS_OK {
                         true -> {
                             out.count = 0;
@@ -1137,13 +1137,13 @@ public machine admit_callback_entries(
     machine step(
         ctx: @AdmissionContext,
         index: @PreparedEntriesIndex,
-        proposals: @[ProjectedCallbackArgument; 32],
+        proposals: @[ProjectedCallbackArgument],
         proposal_count: u64,
-        seen_occ_slots: @mutable [bool; 32],
+        seen_occ_slots: @mutable [bool],
         i: u64,
         out: @mutable AdmissionResult
     )
-        requires proposal_count <= MAX_OCCURRENCES, i <= proposal_count, ctx.application_count <= MAX_APPLICATIONS
+        requires proposal_count <= proposals.length, proposal_count <= MAX_OCCURRENCES, MAX_OCCURRENCES <= seen_occ_slots.length, i <= proposal_count, ctx.application_count <= MAX_APPLICATIONS
         terminates by proposal_count - i
     {
         transition i < proposal_count {
@@ -1227,7 +1227,7 @@ public machine admit_callback_entries(
                             _ -> {
                                 let fc: u64 = body.formal_count;
                                 let body_ok: bool = body.has_declaration && body.declaration_id == cb.body_declaration_id && fc == occ.thunk_formal_count
-                                    && u64_slices_eq(@body.formals, @occ.thunk_formals, fc, 0);
+                                    && u64_slices_eq(@body.formals[..], @occ.thunk_formals[..], fc, 0);
                                 match !body_ok {
                                     true -> STATUS_BODY_FORMALS_DRIFT,
                                     _ ->
@@ -1282,23 +1282,23 @@ public machine admit_callback_entries(
         requires fc <= MAX_FORMALS
     {
         mutable pairs: [FormalPair; 16];
-        let params_ok: bool = collect_pairs(inbound, occ, fc, 0, @mutable pairs);
+        let params_ok: bool = collect_pairs(inbound, occ, fc, 0, @mutable pairs[..]);
         transition !params_ok {
             true -> STATUS_PARAMETER_ORIGIN_OR_PLACEMENT_DRIFT,
             _ -> {
-                match fc > 1 && !pairs_sorted(@pairs, fc) {
-                    true -> sort_pairs(@mutable pairs, fc, 1),
+                match fc > 1 && !pairs_sorted(@pairs[..], fc) {
+                    true -> sort_pairs(@mutable pairs[..], fc, 1),
                     _ -> {}
                 };
-                match fc > 1 && pairs_have_dup(@pairs, fc, 1) {
+                match fc > 1 && pairs_have_dup(@pairs[..], fc, 1) {
                     true -> STATUS_DUPLICATE_SEMANTIC_FORMAL,
                     _ -> {
-                        let mapped_ok: bool = match pairs_match_formals(@pairs, @body.formals, fc, 0) {
+                        let mapped_ok: bool = match pairs_match_formals(@pairs[..], @body.formals[..], fc, 0) {
                             true -> {
-                                copy_in_order(@pairs, fc, 0, @mutable entry_out.inbound_ordinals);
+                                copy_in_order(@pairs[..], fc, 0, @mutable entry_out.inbound_ordinals[..]);
                                 true
                             },
-                            _ -> map_by_search(@pairs, @body.formals, fc, 0, @mutable entry_out.inbound_ordinals)
+                            _ -> map_by_search(@pairs[..], @body.formals[..], fc, 0, @mutable entry_out.inbound_ordinals[..])
                         };
                         match mapped_ok {
                             true -> {
@@ -1321,9 +1321,9 @@ public machine admit_callback_entries(
             occ: CallbackOccurrence,
             fc: u64,
             i: u64,
-            pairs: @mutable [FormalPair; 16]
+            pairs: @mutable [FormalPair]
         ) -> bool
-            requires fc <= MAX_FORMALS, i <= fc
+            requires fc <= pairs.length, fc <= MAX_FORMALS, i <= fc
             terminates by fc - i
         {
             transition i < fc {
@@ -1348,10 +1348,10 @@ public machine admit_callback_entries(
         }
 
         machine pairs_sorted(
-            pairs: @[FormalPair; 16],
+            pairs: @[FormalPair],
             n: u64
         ) -> bool
-            requires n <= MAX_FORMALS
+            requires n <= pairs.length
         {
             match n <= 1 {
                 true -> true,
@@ -1359,11 +1359,11 @@ public machine admit_callback_entries(
             }
 
             machine walk(
-                pairs: @[FormalPair; 16],
+                pairs: @[FormalPair],
                 n: u64,
                 i: u64
             ) -> bool
-                requires n <= MAX_FORMALS, i >= 1, i <= n
+                requires n <= pairs.length, i >= 1, i <= n
                 terminates by n - i
             {
                 transition i < n {
@@ -1378,11 +1378,11 @@ public machine admit_callback_entries(
         }
 
         machine sort_pairs(
-            pairs: @mutable [FormalPair; 16],
+            pairs: @mutable [FormalPair],
             n: u64,
             i: u64
         )
-            requires n <= MAX_FORMALS, i >= 1, i <= n
+            requires n <= pairs.length, i >= 1, i <= n
             terminates by n - i
         {
             transition i < n {
@@ -1395,11 +1395,11 @@ public machine admit_callback_entries(
             }
 
             machine shift(
-                pairs: @mutable [FormalPair; 16],
+                pairs: @mutable [FormalPair],
                 j: u64,
                 key: FormalPair
             )
-                requires j < MAX_FORMALS
+                requires j < pairs.length
                 terminates by j
             {
                 transition j > 0 {
@@ -1421,11 +1421,11 @@ public machine admit_callback_entries(
         }
 
         machine pairs_have_dup(
-            pairs: @[FormalPair; 16],
+            pairs: @[FormalPair],
             n: u64,
             i: u64
         ) -> bool
-            requires n <= MAX_FORMALS, i >= 1, i <= n
+            requires n <= pairs.length, i >= 1, i <= n
             terminates by n - i
         {
             transition i < n {
@@ -1439,12 +1439,12 @@ public machine admit_callback_entries(
         }
 
         machine pairs_match_formals(
-            pairs: @[FormalPair; 16],
-            formals: @[u64; 16],
+            pairs: @[FormalPair],
+            formals: @[u64],
             n: u64,
             i: u64
         ) -> bool
-            requires n <= MAX_FORMALS, i <= n
+            requires n <= pairs.length, n <= formals.length, i <= n
             terminates by n - i
         {
             transition i < n {
@@ -1458,12 +1458,12 @@ public machine admit_callback_entries(
         }
 
         machine copy_in_order(
-            pairs: @[FormalPair; 16],
+            pairs: @[FormalPair],
             n: u64,
             i: u64,
-            dst: @mutable [u64; 16]
+            dst: @mutable [u64]
         )
-            requires n <= MAX_FORMALS, i <= n
+            requires n <= pairs.length, n <= dst.length, i <= n
             terminates by n - i
         {
             transition i < n {
@@ -1476,13 +1476,13 @@ public machine admit_callback_entries(
         }
 
         machine map_by_search(
-            pairs: @[FormalPair; 16],
-            formals: @[u64; 16],
+            pairs: @[FormalPair],
+            formals: @[u64],
             n: u64,
             i: u64,
-            dst: @mutable [u64; 16]
+            dst: @mutable [u64]
         ) -> bool
-            requires n <= MAX_FORMALS, i <= n
+            requires n <= pairs.length, n <= formals.length, n <= dst.length, i <= n
             terminates by n - i
         {
             transition i < n {
@@ -1501,12 +1501,12 @@ public machine admit_callback_entries(
             }
 
             machine pp_pair(
-                pairs: @[FormalPair; 16],
+                pairs: @[FormalPair],
                 lo: u64,
                 hi: u64,
                 target: u64
             ) -> u64
-                requires hi <= MAX_FORMALS, lo <= hi
+                requires hi <= pairs.length, lo <= hi
                 ensures result <= hi
                 terminates by hi - lo
             {
