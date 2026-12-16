@@ -131,4 +131,19 @@ public machine test_zeroed_establish_byte_copy_width_and_array_range_merge()
     assert_true(gapped_count == 2u64);
     assert_true(merged[0u64].start_offset == 0u64 && merged[0u64].end_offset == 16u64);
     assert_true(merged[1u64].start_offset == 24u64 && merged[1u64].end_offset == 32u64);
+
+    // Inverted range must fail closed instead of merging into a shrunk span.
+    let inverted: [|zt|::ByteRange; 2] = [
+        |zt|::ByteRange { start_offset: 0u64, end_offset: 8u64 },
+        |zt|::ByteRange { start_offset: 8u64, end_offset: 4u64 }
+    ];
+    assert_true(|zt|::coalesce_adjacent_covered_ranges(@inverted[..], @mutable merged[..]) == 0u64);
+
+    // Output buffer smaller than required inline chunks must fall back to bulk zero fill
+    // and fail closed for tag chunk planning.
+    let z: |zt|::ZeroChunk = |zt|::ZeroChunk { offset: 0u64, width: 0u64 };
+    mutable small_chunks: [|zt|::ZeroChunk; 2] = [z, z];
+    let overflow_fill: |zt|::ZeroFillPlan = |zt|::plan_whole_home_zero_fill(52u64, 32u64, @mutable small_chunks[..]);
+    assert_true(overflow_fill.mode == |zt|::ZERO_MODE_BULK && overflow_fill.chunk_count == 0u64);
+    assert_true(|zt|::plan_tag_chunks(7u64, @mutable small_chunks[..]) == 0u64);
 }
