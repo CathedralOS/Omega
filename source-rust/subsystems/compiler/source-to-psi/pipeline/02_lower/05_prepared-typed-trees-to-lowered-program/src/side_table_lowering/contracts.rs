@@ -292,10 +292,14 @@ pub(crate) fn lower_machine_contracts(
         return Ok(());
     }
 
-    let requires_scope =
+    let mut requires_scope =
         ClauseScope::from_signature(context, machine_id, spec_type_args, state, signature, false);
-    let ensures_scope =
+    let mut ensures_scope =
         ClauseScope::from_signature(context, machine_id, spec_type_args, state, signature, true);
+    let const_bindings =
+        const_bindings_from_type_params(context, machine_decl.type_parameters, spec_type_args);
+    requires_scope.const_bindings.extend(const_bindings.clone());
+    ensures_scope.const_bindings.extend(const_bindings);
 
     let mut requires_clauses = Vec::new();
     let mut ensures_clauses = Vec::new();
@@ -498,7 +502,12 @@ pub(crate) fn lower_data_requires(
     if facts.is_empty() {
         return Ok(Vec::new());
     }
-    let scope = ClauseScope::for_data_record(machine_id, spec_type_args, record_id);
+    let mut scope = ClauseScope::for_data_record(machine_id, spec_type_args, record_id);
+    scope.const_bindings.extend(const_bindings_from_type_params(
+        context,
+        definition.type_parameters,
+        spec_type_args,
+    ));
     let mut lowered = Vec::new();
     for fact in facts {
         lower_proof_fact(context, &scope, fact, &mut lowered)?;
@@ -977,6 +986,29 @@ fn lower_scalar_term(
         }
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(members);
+            if idents.len() == 2 {
+                let type_name = idents[0].as_str(context.syntax);
+                let bound_name = idents[1].as_str(context.syntax);
+                if let Some((term, scalar_ty)) =
+                    builtin_integer_bound_term(type_name, bound_name, expected_scalar)
+                {
+                    return Ok((term, scalar_ty));
+                }
+            }
+            if let Some(symbol_id) = context.effective_expression_symbol(None, expr_handle) {
+                if let Some(const_val) = context.prepared.symbol_const_value(symbol_id.raw())
+                    && let Some(term_pair) =
+                        scalar_term_from_prepared_const(const_val, expected_scalar)
+                {
+                    return Ok(term_pair);
+                }
+                if let Some(item_handle) = context.item_for_symbol(symbol_id.raw())
+                    && let syntax_trees::item::Item::Const(const_def) =
+                        context.syntax.items.item(item_handle)
+                {
+                    return lower_scalar_term(context, scope, const_def.value(), expected_scalar);
+                }
+            }
             if idents.len() != 1 {
                 return Err(refuse(
                     scope.machine_id,
@@ -1577,16 +1609,22 @@ fn try_eval_compile_time_contract_call(
     scope: &ClauseScope<'_>,
     call: &syntax_trees::expression::TableCallExpression,
 ) -> Option<Proposition> {
-    let ExpressionNode::Name { members, .. } = context.syntax.expressions.expression(call.callee)
-    else {
+    let target_name = call.target.as_str(context.syntax);
+    let callee_name = if !target_name.is_empty() {
+        target_name
+    } else if call.callee.is_valid()
+        && let ExpressionNode::Name { members, .. } =
+            context.syntax.expressions.expression(call.callee)
+    {
+        context
+            .syntax
+            .expressions
+            .identifier_path_members(*members)
+            .last()?
+            .as_str(context.syntax)
+    } else {
         return None;
     };
-    let callee_name = context
-        .syntax
-        .expressions
-        .identifier_path_members(*members)
-        .last()?
-        .as_str(context.syntax);
     if callee_name == "is_fixed_width_integer" {
         let is_fixed_int = scope
             .self_scalar
@@ -1607,4 +1645,119 @@ fn try_eval_compile_time_contract_call(
         });
     }
     None
+}
+
+fn const_bindings_from_type_params(
+    context: &SideTableContext<'_>,
+    type_params: arena::HandleSpan<syntax_trees::item::TypeParameter>,
+    spec_type_args: &[u32],
+) -> Vec<(String, ScalarTerm, ScalarType)> {
+    let mut bindings = Vec::new();
+    let params = context.syntax.items.type_parameters(type_params);
+    for (param, &raw_arg) in params.iter().zip(spec_type_args.iter()) {
+        let Some(type_id) = TypeId::new(raw_arg) else {
+            continue;
+        };
+        let Some(row) = context.typed.type_pool.row(type_id) else {
+            continue;
+        };
+        if row.kind != typed_trees::side_table::TypeKind::ConstInteger {
+            continue;
+        }
+        let Some(carrier_id) = TypeId::new(row.data_first) else {
+            continue;
+        };
+        let Some(ScalarType::Integer(int_ty)) = scalar_type_from_type_id(context, carrier_id)
+        else {
+            continue;
+        };
+        let raw_bits = u64::from(row.data_second) | (u64::from(row.data_third) << 32);
+        let value_big = if int_ty.sign() == IntegerSign::Signed {
+            bignum::BigInt::from(raw_bits as i64)
+        } else {
+            bignum::BigInt::from(raw_bits)
+        };
+        if let Ok(term) = ScalarTerm::integer_literal(int_ty, value_big) {
+            bindings.push((
+                param.name.as_str(context.syntax).to_owned(),
+                term,
+                ScalarType::Integer(int_ty),
+            ));
+        }
+    }
+    bindings
+}
+
+fn scalar_term_from_prepared_const(
+    const_val: prepared_source::side_table::PreparedConstValue,
+    expected_scalar: Option<ScalarType>,
+) -> Option<(ScalarTerm, ScalarType)> {
+    match const_val {
+        prepared_source::side_table::PreparedConstValue::Bool(value) => {
+            Some((ScalarTerm::Boolean(value), ScalarType::Boolean))
+        }
+        prepared_source::side_table::PreparedConstValue::Uint(value) => {
+            let int_ty = match expected_scalar {
+                Some(ScalarType::Integer(ty)) => ty,
+                _ => IntegerType::new(IntegerSign::Unsigned, 64).ok()?,
+            };
+            let term = ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(value)).ok()?;
+            Some((term, ScalarType::Integer(int_ty)))
+        }
+        prepared_source::side_table::PreparedConstValue::Int(value) => {
+            let int_ty = match expected_scalar {
+                Some(ScalarType::Integer(ty)) => ty,
+                _ => IntegerType::new(IntegerSign::Signed, 64).ok()?,
+            };
+            let term = ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(value)).ok()?;
+            Some((term, ScalarType::Integer(int_ty)))
+        }
+        prepared_source::side_table::PreparedConstValue::FloatBits(bits) => {
+            let format = match expected_scalar {
+                Some(ScalarType::IeeeFloat(fmt)) => fmt,
+                _ => IeeeFloatFormat::Binary64,
+            };
+            let ieee = match format {
+                IeeeFloatFormat::Binary32 => IeeeFloatValue::Binary32(bits as u32),
+                IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(bits),
+            };
+            Some((
+                ScalarTerm::IeeeFloatLiteral(ieee),
+                ScalarType::IeeeFloat(format),
+            ))
+        }
+        _ => None,
+    }
+}
+
+fn builtin_integer_bound_term(
+    type_name: &str,
+    bound_name: &str,
+    expected_scalar: Option<ScalarType>,
+) -> Option<(ScalarTerm, ScalarType)> {
+    let (sign, bits, raw_val): (IntegerSign, u16, i128) = match (type_name, bound_name) {
+        ("u8", "MIN") => (IntegerSign::Unsigned, 8, 0),
+        ("u8", "MAX") => (IntegerSign::Unsigned, 8, u8::MAX as i128),
+        ("u16", "MIN") => (IntegerSign::Unsigned, 16, 0),
+        ("u16", "MAX") => (IntegerSign::Unsigned, 16, u16::MAX as i128),
+        ("u32", "MIN") => (IntegerSign::Unsigned, 32, 0),
+        ("u32", "MAX") => (IntegerSign::Unsigned, 32, u32::MAX as i128),
+        ("u64", "MIN") => (IntegerSign::Unsigned, 64, 0),
+        ("u64", "MAX") => (IntegerSign::Unsigned, 64, u64::MAX as i128),
+        ("i8", "MIN") => (IntegerSign::Signed, 8, i8::MIN as i128),
+        ("i8", "MAX") => (IntegerSign::Signed, 8, i8::MAX as i128),
+        ("i16", "MIN") => (IntegerSign::Signed, 16, i16::MIN as i128),
+        ("i16", "MAX") => (IntegerSign::Signed, 16, i16::MAX as i128),
+        ("i32", "MIN") => (IntegerSign::Signed, 32, i32::MIN as i128),
+        ("i32", "MAX") => (IntegerSign::Signed, 32, i32::MAX as i128),
+        ("i64", "MIN") => (IntegerSign::Signed, 64, i64::MIN as i128),
+        ("i64", "MAX") => (IntegerSign::Signed, 64, i64::MAX as i128),
+        _ => return None,
+    };
+    let int_ty = match expected_scalar {
+        Some(ScalarType::Integer(ty)) => ty,
+        _ => IntegerType::new(sign, bits).ok()?,
+    };
+    let term = ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(raw_val)).ok()?;
+    Some((term, ScalarType::Integer(int_ty)))
 }

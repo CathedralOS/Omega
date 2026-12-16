@@ -1651,14 +1651,6 @@ impl<'a> SideTableContext<'a> {
             Some(language_core::ReferenceAccess::Shared)
         }
     }
-
-    /// Returns true if `type_id` is any `TypeKind::Reference`.
-    pub(crate) fn is_reference_type(&self, type_id: TypeId) -> bool {
-        self.typed
-            .type_pool
-            .row(type_id)
-            .is_some_and(|row| row.kind == TypeKind::Reference)
-    }
 }
 
 fn policy_for_domain_name(name: &str) -> Option<Policy> {
