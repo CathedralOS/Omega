@@ -38,6 +38,7 @@ struct ClauseScope<'a> {
     formal_places: Vec<Option<PlaceId>>,
     formal_is_borrowed: Vec<bool>,
     result_value: Option<(ValueId, ScalarType)>,
+    result_policy: Option<crate::body::Policy>,
     result_place: Option<(PlaceId, StructuralTypeId)>,
     self_structural: Option<(
         PlaceId,
@@ -66,10 +67,34 @@ impl<'a> ClauseScope<'a> {
         allow_result: bool,
     ) -> Self {
         let mut formal_names = Vec::with_capacity(signature.parameters.len());
+        let mut formal_types = signature.parameters.clone();
+        let mut result_policy_from_syntax = None;
         if let Some(state_node) = state {
-            for &param_handle in context.syntax.items.state_parameters(state_node.parameters) {
+            for (position, &param_handle) in context
+                .syntax
+                .items
+                .state_parameters(state_node.parameters)
+                .iter()
+                .enumerate()
+            {
                 let param = context.syntax.items.state_parameter(param_handle);
                 formal_names.push(param.name.as_str(context.syntax).to_owned());
+                if let Some(ValueType::Scalar(_, qual)) = formal_types.get_mut(position)
+                    && qual.policy.is_none()
+                    && let Some(policy) = super::declarations::policy_for_type_reference_qualified(
+                        context,
+                        param.type_reference,
+                    )
+                {
+                    qual.policy = Some(policy);
+                }
+            }
+            if allow_result && state_node.return_type.is_valid() {
+                result_policy_from_syntax =
+                    super::declarations::policy_for_type_reference_qualified(
+                        context,
+                        state_node.return_type,
+                    );
             }
         }
         let formal_values = signature.formal_values();
@@ -87,9 +112,9 @@ impl<'a> ClauseScope<'a> {
             }
         }
 
-        let (result_value, result_place) = if allow_result {
+        let (result_value, result_policy, result_place) = if allow_result {
             match signature.result {
-                Some(ValueType::Scalar(scalar_type, _)) => {
+                Some(ValueType::Scalar(scalar_type, qualification)) => {
                     let scalar_formals = signature
                         .parameters
                         .iter()
@@ -101,29 +126,35 @@ impl<'a> ClauseScope<'a> {
                         })
                         .count();
                     let id = ValueId::new(scalar_formals as u64 + 1);
-                    (id.map(|value_id| (value_id, scalar_type)), None)
+                    (
+                        id.map(|value_id| (value_id, scalar_type)),
+                        qualification.policy,
+                        None,
+                    )
                 }
                 Some(ValueType::Record(record_id, _, _)) => (
+                    None,
                     None,
                     signature
                         .structural_result_place()
                         .map(|place_id| (place_id, record_id)),
                 ),
-                Some(ValueType::Rigid(_)) | None => (None, None),
+                Some(ValueType::Rigid(_)) | None => (None, None, None),
             }
         } else {
-            (None, None)
+            (None, None, None)
         };
 
         Self {
             machine_id,
             spec_type_args,
             formal_names,
-            formal_types: signature.parameters.clone(),
+            formal_types,
             formal_values,
             formal_places,
             formal_is_borrowed,
             result_value,
+            result_policy: result_policy.or(result_policy_from_syntax),
             result_place,
             self_structural: None,
             self_scalar: None,
@@ -183,6 +214,7 @@ impl<'a> ClauseScope<'a> {
             formal_places: Vec::new(),
             formal_is_borrowed: Vec::new(),
             result_value: None,
+            result_policy: None,
             result_place: None,
             self_structural: Some((
                 PlaceId::new(1).expect("self place id"),
@@ -217,6 +249,7 @@ impl<'a> ClauseScope<'a> {
             formal_places: Vec::new(),
             formal_is_borrowed: Vec::new(),
             result_value: None,
+            result_policy: None,
             result_place: None,
             self_structural: None,
             self_scalar: Some((
@@ -1487,15 +1520,69 @@ fn lower_scalar_term(
                     Unserved::Expression("non-integer binary term in contract clause"),
                 ));
             };
-            let term = match bin.operator {
-                BinaryOperator::Add => ScalarTerm::exact_integer_add(int_ty, left, right),
-                BinaryOperator::Subtract => ScalarTerm::exact_integer_subtract(int_ty, left, right),
-                BinaryOperator::Multiply => ScalarTerm::exact_integer_multiply(int_ty, left, right),
-                BinaryOperator::Divide => ScalarTerm::exact_integer_divide(int_ty, left, right),
-                BinaryOperator::Modulo => ScalarTerm::exact_integer_remainder(int_ty, left, right),
-                BinaryOperator::BitwiseAnd => ScalarTerm::integer_bitwise_and(int_ty, left, right),
-                BinaryOperator::BitwiseOr => ScalarTerm::integer_bitwise_or(int_ty, left, right),
-                BinaryOperator::BitwiseXor => ScalarTerm::integer_bitwise_xor(int_ty, left, right),
+            let policy = match bin.policy {
+                numerics::arithmetic::ArithmeticDomain::Wrapping => {
+                    Some(crate::body::Policy::Wrapping)
+                }
+                numerics::arithmetic::ArithmeticDomain::Saturating => {
+                    Some(crate::body::Policy::Saturating)
+                }
+                _ => infer_operand_arithmetic_policy(context, scope, bin.left)
+                    .or_else(|| infer_operand_arithmetic_policy(context, scope, bin.right)),
+            };
+            let term = match (bin.operator, policy) {
+                (BinaryOperator::Add, Some(crate::body::Policy::Wrapping)) => {
+                    ScalarTerm::wrapping_integer_add(int_ty, left, right)
+                }
+                (BinaryOperator::Add, Some(crate::body::Policy::Saturating)) => {
+                    ScalarTerm::saturating_integer_add(int_ty, left, right)
+                }
+                (BinaryOperator::Add, _) => ScalarTerm::exact_integer_add(int_ty, left, right),
+                (BinaryOperator::Subtract, Some(crate::body::Policy::Wrapping)) => {
+                    ScalarTerm::wrapping_integer_subtract(int_ty, left, right)
+                }
+                (BinaryOperator::Subtract, Some(crate::body::Policy::Saturating)) => {
+                    ScalarTerm::saturating_integer_subtract(int_ty, left, right)
+                }
+                (BinaryOperator::Subtract, _) => {
+                    ScalarTerm::exact_integer_subtract(int_ty, left, right)
+                }
+                (BinaryOperator::Multiply, Some(crate::body::Policy::Wrapping)) => {
+                    ScalarTerm::wrapping_integer_multiply(int_ty, left, right)
+                }
+                (BinaryOperator::Multiply, Some(crate::body::Policy::Saturating)) => {
+                    ScalarTerm::saturating_integer_multiply(int_ty, left, right)
+                }
+                (BinaryOperator::Multiply, _) => {
+                    ScalarTerm::exact_integer_multiply(int_ty, left, right)
+                }
+                (BinaryOperator::Divide, Some(crate::body::Policy::Wrapping)) => {
+                    ScalarTerm::wrapping_integer_divide(int_ty, left, right)
+                }
+                (BinaryOperator::Divide, Some(crate::body::Policy::Saturating)) => {
+                    ScalarTerm::saturating_integer_divide(int_ty, left, right)
+                }
+                (BinaryOperator::Divide, _) => {
+                    ScalarTerm::exact_integer_divide(int_ty, left, right)
+                }
+                (BinaryOperator::Modulo, Some(crate::body::Policy::Wrapping)) => {
+                    ScalarTerm::wrapping_integer_remainder(int_ty, left, right)
+                }
+                (BinaryOperator::Modulo, Some(crate::body::Policy::Saturating)) => {
+                    ScalarTerm::saturating_integer_remainder(int_ty, left, right)
+                }
+                (BinaryOperator::Modulo, _) => {
+                    ScalarTerm::exact_integer_remainder(int_ty, left, right)
+                }
+                (BinaryOperator::BitwiseAnd, _) => {
+                    ScalarTerm::integer_bitwise_and(int_ty, left, right)
+                }
+                (BinaryOperator::BitwiseOr, _) => {
+                    ScalarTerm::integer_bitwise_or(int_ty, left, right)
+                }
+                (BinaryOperator::BitwiseXor, _) => {
+                    ScalarTerm::integer_bitwise_xor(int_ty, left, right)
+                }
                 _ => {
                     return Err(refuse(
                         scope.machine_id,
@@ -1571,6 +1658,81 @@ fn lower_scalar_term(
             Construct::Machine,
             Unserved::Expression("unsupported expression in contract scalar term"),
         )),
+    }
+}
+
+fn infer_operand_arithmetic_policy(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr_handle: ExpressionHandle,
+) -> Option<crate::body::Policy> {
+    if let Some(raw_ty) = context.effective_expression_type(None, expr_handle) {
+        let concrete = substitute_generic_param_type(context, raw_ty, scope.spec_type_args);
+        if let Some(row) = context.typed.type_pool.row(concrete)
+            && row.kind == TypeKind::PolicyInteger
+        {
+            return match row.data_second {
+                1 => Some(crate::body::Policy::Wrapping),
+                2 => Some(crate::body::Policy::Saturating),
+                _ => None,
+            };
+        }
+    }
+    match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Name { members, .. } => {
+            let idents = context.syntax.expressions.identifier_path_members(*members);
+            if idents.len() != 1 {
+                return None;
+            }
+            let name = idents[0].as_str(context.syntax);
+            if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
+                return infer_operand_arithmetic_policy(context, &caller_scope, substituted);
+            }
+            if name == "result" {
+                return scope.result_policy;
+            }
+            if let Some(pos) = scope.lookup_formal(name)
+                && let ValueType::Scalar(_, qual) = scope.formal_types[pos]
+            {
+                return qual.policy;
+            }
+            if let Some((_, _, record_id)) = &scope.self_structural
+                && let Some((_, ValueType::Scalar(_, qual))) =
+                    lookup_record_or_sum_field(context, *record_id, name, scope.active_case)
+            {
+                return qual.policy;
+            }
+            None
+        }
+        ExpressionNode::Cast(cast) => match cast.domain {
+            numerics::arithmetic::ArithmeticDomain::Wrapping => Some(crate::body::Policy::Wrapping),
+            numerics::arithmetic::ArithmeticDomain::Saturating => {
+                Some(crate::body::Policy::Saturating)
+            }
+            _ => {
+                super::declarations::policy_for_type_reference_qualified(context, cast.target_type)
+            }
+        },
+        ExpressionNode::Member(member) => {
+            let (_, field_ty) =
+                resolve_member_place(context, scope, member.receiver, &member.member)?;
+            match field_ty {
+                ValueType::Scalar(_, qual) => qual.policy,
+                _ => None,
+            }
+        }
+        ExpressionNode::Binary(bin) => match bin.policy {
+            numerics::arithmetic::ArithmeticDomain::Wrapping => Some(crate::body::Policy::Wrapping),
+            numerics::arithmetic::ArithmeticDomain::Saturating => {
+                Some(crate::body::Policy::Saturating)
+            }
+            _ => infer_operand_arithmetic_policy(context, scope, bin.left)
+                .or_else(|| infer_operand_arithmetic_policy(context, scope, bin.right)),
+        },
+        ExpressionNode::Unary(unary) => {
+            infer_operand_arithmetic_policy(context, scope, unary.operand)
+        }
+        _ => None,
     }
 }
 
@@ -5536,6 +5698,220 @@ mod contract_tests {
         assert!(
             build_case(CapabilityContractKind::Requires).is_err(),
             "FloatMeaning Identity requires must stay fail-closed"
+        );
+    }
+
+    #[test]
+    fn lowers_wrapping_contract_arithmetic_while_keeping_plain_integers_exact() {
+        let build_case = |wrapping_policy: bool| {
+            let mut syntax = SyntaxTrees::new(SourceId(1));
+            let base_i32 = syntax.type_references.insert_named(ident("i32", 1));
+            let param_ty = if wrapping_policy {
+                let constraint = syntax.type_references.insert_constraints([
+                    syntax_trees::types::DomainConstraint {
+                        name: ident("|numeric_policy|::Wrapping", 8),
+                        arguments: HandleSpan::empty(),
+                    },
+                ]);
+                syntax
+                    .type_references
+                    .insert_constrained(base_i32, constraint)
+            } else {
+                base_i32
+            };
+            let p_a = syntax
+                .items
+                .insert_state_parameter_node(StateParameterNode {
+                    name: ident("a", 20),
+                    type_reference: param_ty,
+                    ..Default::default()
+                });
+            let params = push_params(&mut syntax, &[p_a]);
+            let a_ref = make_name_expr(&mut syntax, "a", 30);
+            let twenty = syntax
+                .expressions
+                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(20)));
+            let mul = syntax
+                .expressions
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::Multiply,
+                    left: a_ref,
+                    right: twenty,
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    negation: false,
+                }));
+            let zero = syntax
+                .expressions
+                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+            let cmp = syntax
+                .expressions
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    operator: BinaryOperator::GreaterOrEqual,
+                    left: mul,
+                    right: zero,
+                    policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                    negation: false,
+                }));
+            let fact_h = syntax.items.append_proof_fact(ProofFact::Expression(cmp));
+            let contract_h = syntax.items.append_capability_contract(CapabilityContract {
+                kind: CapabilityContractKind::Requires,
+                facts: HandleSpan::from_parts(fact_h, 1),
+                ..Default::default()
+            });
+            let body_stmt = syntax
+                .statements
+                .insert(StatementNode::Expression(ExpressionHandle::invalid()));
+            let stmts = push_statements(&mut syntax, &[body_stmt]);
+            let state = syntax.items.insert_state(&State {
+                name: ident("entry", 45),
+                parameters: params,
+                return_type: syntax_trees::types::TypeReferenceHandle::invalid(),
+                contracts: HandleSpan::from_parts(contract_h, 1),
+                statements: stmts,
+                ..Default::default()
+            });
+            let states = push_states(&mut syntax, &[state]);
+            let machine_item = syntax.push_root_item(Item::Machine(Machine {
+                name: ident("entry", 45),
+                is_public: true,
+                declares_no_crash_route: true,
+                states,
+                ..Default::default()
+            }));
+
+            let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
+            let sym = SymbolId::new(2).unwrap();
+            resolved.bind_item_symbol(&dense_index, machine_item, sym);
+            typed.bind_type_reference_type(
+                dense_index.type_reference_slot(param_ty).unwrap(),
+                TypeId::I32,
+            );
+            prepared.register_monomorphic_specialization(
+                sym.raw(),
+                0,
+                false,
+                0,
+                dense_index.expressions.len() as u32,
+            );
+            lower_from_side_tables(SideTableLoweringInput {
+                syntax: &syntax,
+                dense_index: &dense_index,
+                resolved: &resolved,
+                typed: &typed,
+                prepared: &prepared,
+                entry_specialization: None,
+            })
+        };
+
+        let wrapping = build_case(true).expect("wrapping formal arithmetic should lower");
+        assert!(
+            wrapping.module.machines[0]
+                .contract
+                .requires
+                .iter()
+                .any(|prop| matches!(
+                    prop,
+                    Proposition::LessOrEqual(_, ScalarTerm::WrappingIntegerMultiply { .. })
+                )),
+            "expected ScalarTerm::WrappingIntegerMultiply for `i32 in Wrapping` formal"
+        );
+
+        let exact = build_case(false).expect("plain exact formal arithmetic should lower");
+        assert!(
+            exact.module.machines[0]
+                .contract
+                .requires
+                .iter()
+                .any(|prop| matches!(
+                    prop,
+                    Proposition::LessOrEqual(_, ScalarTerm::ExactIntegerMultiply { .. })
+                )),
+            "plain `i32` formal must remain ExactIntegerMultiply (fail-closed)"
+        );
+    }
+
+    #[test]
+    fn sets_boundary_termination_envelope_from_terminates_guarantee() {
+        let build_case = |terminates_guarantee: bool| {
+            let mut syntax = SyntaxTrees::new(SourceId(1));
+            let sig_node =
+                syntax
+                    .items
+                    .insert_state_signature(&syntax_trees::item::StateSignature {
+                        name: ident("write_line", 10),
+                        terminates_guarantee,
+                        ..Default::default()
+                    });
+            let sig = syntax.items.append_state_signature_handle(sig_node);
+            syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
+                is_boundary: true,
+                is_public: true,
+                name: ident("Console", 1),
+                lifetime_parameters: Vec::new(),
+                type_parameters: HandleSpan::empty(),
+                conformance_bounds: Vec::new(),
+                parents: HandleSpan::empty(),
+                requires: HandleSpan::empty(),
+                machines: HandleSpan::from_parts(sig, 1),
+                fields: HandleSpan::empty(),
+                requires_facts: HandleSpan::empty(),
+                refines: None,
+                refinement_clauses: Vec::new(),
+            }));
+
+            let body_stmt = syntax
+                .statements
+                .insert(StatementNode::Expression(ExpressionHandle::invalid()));
+            let stmts = push_statements(&mut syntax, &[body_stmt]);
+            let state = syntax.items.insert_state(&State {
+                name: ident("main", 30),
+                statements: stmts,
+                ..Default::default()
+            });
+            let states = push_states(&mut syntax, &[state]);
+            let machine_item = syntax.push_root_item(Item::Machine(Machine {
+                name: ident("main", 30),
+                is_public: true,
+                declares_no_crash_route: true,
+                terminates_guarantee: true,
+                states,
+                ..Default::default()
+            }));
+
+            let (dense_index, mut resolved, typed, mut prepared) = build_tables(&syntax);
+            let sym = SymbolId::new(2).unwrap();
+            resolved.bind_item_symbol(&dense_index, machine_item, sym);
+            prepared.register_monomorphic_specialization(
+                sym.raw(),
+                0,
+                false,
+                0,
+                dense_index.expressions.len() as u32,
+            );
+            let mut context =
+                super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+            let _ =
+                super::super::declarations::lower_declarations_and_signatures(&mut context, None)
+                    .expect("declarations should lower");
+            context
+                .boundaries
+                .rows
+                .iter()
+                .map(|(_, row)| row.envelope.termination.clone())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            build_case(true),
+            vec![terminal_psi::TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            }],
+            "boundary trait method without `terminates?` must register Terminates"
+        );
+        assert_eq!(
+            build_case(false),
+            vec![terminal_psi::TerminalCallableTermination::NotGuaranteed],
+            "boundary trait method with `terminates?` must remain NotGuaranteed"
         );
     }
 }
