@@ -250,6 +250,33 @@ struct TypeRowIndex {
     indexed_rows: usize,
 }
 
+#[inline]
+const fn hash_array_extent(extent: FixedArrayExtent) -> u64 {
+    match extent {
+        FixedArrayExtent::Missing => 0,
+        FixedArrayExtent::Literal(value) => mix_type_hash(1 ^ mix_type_hash(value)),
+        FixedArrayExtent::ConstParameter { symbol_slot } => {
+            mix_type_hash(2 ^ mix_type_hash(symbol_slot as u64))
+        }
+        FixedArrayExtent::Expression {
+            module_slot,
+            type_reference_slot,
+        } => mix_type_hash(
+            3 ^ mix_type_hash(((module_slot as u64) << 32) | (type_reference_slot as u64)),
+        ),
+    }
+}
+
+/// Open-addressed hash table indexing [`TypePool::array_extents`] in O(1).
+#[derive(Debug, Clone, Default)]
+struct ArrayExtentIndex {
+    /// 1-based array extent IDs (`0` = empty slot).
+    buckets: Vec<u32>,
+    /// Precomputed hashes aligned with `TypePool::array_extents[..indexed_extents]`.
+    hashes: Vec<u64>,
+    indexed_extents: usize,
+}
+
 /// Flat canonical interned type pool with pre-seeded builtin [`TypeId`]s (`1..=18`).
 #[derive(Debug, Clone, record_storage::Record)]
 pub struct TypePool {
@@ -258,6 +285,8 @@ pub struct TypePool {
     pub array_extents: Vec<FixedArrayExtent>,
     #[record(skip)]
     intern_index: TypeRowIndex,
+    #[record(skip)]
+    extent_index: ArrayExtentIndex,
 }
 
 impl PartialEq for TypePool {
@@ -285,6 +314,7 @@ impl TypePool {
             arguments: Vec::new(),
             array_extents: Vec::new(),
             intern_index: TypeRowIndex::default(),
+            extent_index: ArrayExtentIndex::default(),
         };
         pool.seed_builtins();
         pool
@@ -537,27 +567,75 @@ impl TypePool {
         self.intern(TypeKind::Slice, element.raw(), 0, 0)
     }
 
+    fn rebuild_extent_index(&mut self, min_capacity: usize) {
+        let capacity = min_capacity
+            .max(self.array_extents.len().saturating_mul(2))
+            .next_power_of_two()
+            .max(32);
+        let mask = capacity - 1;
+        let mut buckets = vec![0u32; capacity];
+        let mut hashes = Vec::with_capacity(self.array_extents.len());
+        for (slot_index, &extent) in self.array_extents.iter().enumerate() {
+            let hash = hash_array_extent(extent);
+            hashes.push(hash);
+            let mut bucket = (hash as usize) & mask;
+            while buckets[bucket] != 0 {
+                bucket = (bucket + 1) & mask;
+            }
+            buckets[bucket] = u32::try_from(slot_index)
+                .ok()
+                .and_then(|value| value.checked_add(1))
+                .expect("array extent id exceeds u32");
+        }
+        self.extent_index = ArrayExtentIndex {
+            buckets,
+            hashes,
+            indexed_extents: self.array_extents.len(),
+        };
+    }
+
     /// Interns a fixed-size array type (`[T; N]`), returning `None` if `extent` is [`FixedArrayExtent::Missing`].
     pub fn intern_array(&mut self, element: TypeId, extent: FixedArrayExtent) -> Option<TypeId> {
         if matches!(extent, FixedArrayExtent::Missing) {
             return None;
         }
-        let extent_id = if let Some(existing_index) = self
-            .array_extents
-            .iter()
-            .position(|existing| *existing == extent)
+        if self.extent_index.indexed_extents != self.array_extents.len()
+            || self.extent_index.buckets.is_empty()
+            || (self.array_extents.len() + 1) * 10 >= self.extent_index.buckets.len() * 7
         {
-            u32::try_from(existing_index)
-                .ok()
-                .and_then(|value| value.checked_add(1))
-                .expect("array extent id exceeds u32")
-        } else {
-            let next_index = self.array_extents.len();
-            self.array_extents.push(extent);
-            u32::try_from(next_index)
-                .ok()
-                .and_then(|value| value.checked_add(1))
-                .expect("array extent id exceeds u32")
+            let target_cap = self
+                .extent_index
+                .buckets
+                .len()
+                .saturating_mul(2)
+                .max(self.array_extents.len().saturating_mul(2))
+                .max(32);
+            self.rebuild_extent_index(target_cap);
+        }
+        let hash = hash_array_extent(extent);
+        let mask = self.extent_index.buckets.len() - 1;
+        let mut bucket = (hash as usize) & mask;
+        let extent_id = loop {
+            let raw = self.extent_index.buckets[bucket];
+            if raw == 0 {
+                let next_index = self.array_extents.len();
+                let new_id = u32::try_from(next_index)
+                    .ok()
+                    .and_then(|value| value.checked_add(1))
+                    .expect("array extent id exceeds u32");
+                self.array_extents.push(extent);
+                self.extent_index.hashes.push(hash);
+                self.extent_index.buckets[bucket] = new_id;
+                self.extent_index.indexed_extents = self.array_extents.len();
+                break new_id;
+            }
+            let slot_index = (raw - 1) as usize;
+            if self.extent_index.hashes[slot_index] == hash
+                && self.array_extents[slot_index] == extent
+            {
+                break raw;
+            }
+            bucket = (bucket + 1) & mask;
         };
         Some(self.intern(TypeKind::Array, element.raw(), extent_id, 0))
     }
@@ -1149,6 +1227,7 @@ mod intern_index_tests {
             arguments: pool.arguments.clone(),
             array_extents: pool.array_extents.clone(),
             intern_index: TypeRowIndex::default(),
+            extent_index: ArrayExtentIndex::default(),
         };
         assert_eq!(rebuilt, pool);
         assert_eq!(rebuilt.intern_data(42), data_ids[41]);
@@ -1156,5 +1235,85 @@ mod intern_index_tests {
             rebuilt.intern_machine(&[data_ids[1], TypeId::U32], TypeId::U64),
             machine_a
         );
+    }
+
+    #[test]
+    fn type_pool_array_extent_index_deduplicates_across_rehashes_and_rebuild() {
+        let mut pool = TypePool::new();
+        assert_eq!(
+            pool.intern_array(TypeId::U8, FixedArrayExtent::Missing),
+            None
+        );
+
+        let mut literal_ids = Vec::new();
+        for len in 1..=96u64 {
+            let id = pool
+                .intern_array(TypeId::U8, FixedArrayExtent::Literal(len))
+                .expect("literal array extent should intern");
+            assert_eq!(
+                pool.intern_array(TypeId::U8, FixedArrayExtent::Literal(len)),
+                Some(id)
+            );
+            literal_ids.push(id);
+        }
+        assert_eq!(pool.array_extents.len(), 96);
+
+        let const_id = pool
+            .intern_array(
+                TypeId::U32,
+                FixedArrayExtent::ConstParameter { symbol_slot: 17 },
+            )
+            .unwrap();
+        let expr_id = pool
+            .intern_array(
+                TypeId::U64,
+                FixedArrayExtent::Expression {
+                    module_slot: 3,
+                    type_reference_slot: 9,
+                },
+            )
+            .unwrap();
+        assert_eq!(pool.array_extents.len(), 98);
+        assert_eq!(
+            pool.intern_array(
+                TypeId::U32,
+                FixedArrayExtent::ConstParameter { symbol_slot: 17 },
+            ),
+            Some(const_id)
+        );
+        assert_eq!(
+            pool.intern_array(
+                TypeId::U64,
+                FixedArrayExtent::Expression {
+                    module_slot: 3,
+                    type_reference_slot: 9,
+                },
+            ),
+            Some(expr_id)
+        );
+
+        // Freshly decoded pool with empty extent_index rebuilds cleanly on next intern_array.
+        let mut decoded = TypePool {
+            rows: pool.rows.clone(),
+            arguments: pool.arguments.clone(),
+            array_extents: pool.array_extents.clone(),
+            intern_index: TypeRowIndex::default(),
+            extent_index: ArrayExtentIndex::default(),
+        };
+        assert_eq!(
+            decoded.intern_array(TypeId::U8, FixedArrayExtent::Literal(42)),
+            Some(literal_ids[41])
+        );
+        assert_eq!(
+            decoded.intern_array(
+                TypeId::U64,
+                FixedArrayExtent::Expression {
+                    module_slot: 3,
+                    type_reference_slot: 9,
+                },
+            ),
+            Some(expr_id)
+        );
+        assert_eq!(decoded.array_extents.len(), 98);
     }
 }
