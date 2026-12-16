@@ -4143,6 +4143,12 @@ reaches WorkSink {
 "#;
     judge_activation_with_layouts(positive, &["launch"])
         .expect("ungoverned Run::as_mut_slice element must be allowed to cross a boundary call");
+    let view = positive.replace("work: @mutable WorkState", "work: @mutable [WorkState]");
+    for argument in ["slice", "@mutable slice[0..1]"] {
+        let forwarded = view.replace("@mutable slice[0]", argument);
+        judge_activation_with_layouts(&forwarded, &["launch"])
+            .expect("a boundary may write an ungoverned slice of inline elements");
+    }
 
     // Negative twin 1: passing the governed `Run::Live` itself across a
     // boundary call must still be refused because `RunLiveAccess` denies writes.
@@ -4214,6 +4220,19 @@ reaches SecretSink {
     judge_activation_with_layouts(negative_secret, &["launch_bad_secret"]).expect_err(
         "passing a write-restricted Secret across an opaque boundary call must be refused",
     );
+    let guarded_view = negative_secret
+        .replace("value: u64", "value: [u64; 1]")
+        .replace("value: 1u64", "value: [1u64]")
+        .replace("s: @mutable Secret", "s: @mutable [u64]")
+        .replace("relay_secret(@mutable s)", "relay_secret(@mutable s.value[..])");
+    let unrestricted_view = guarded_view.replace(
+        "        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(launch_bad_secret)]);",
+        "",
+    );
+    judge_activation_with_layouts(&unrestricted_view, &["launch_bad_secret"])
+        .expect("the mutable field view is legal without a writer restriction");
+    judge_activation_with_layouts(&guarded_view, &["launch_bad_secret"])
+        .expect_err("a mutable view must preserve its array owner's writer policy");
 }
 
 #[test]
