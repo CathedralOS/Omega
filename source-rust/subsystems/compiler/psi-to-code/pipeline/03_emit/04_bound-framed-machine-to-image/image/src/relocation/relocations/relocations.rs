@@ -179,7 +179,7 @@ pub fn validate_relative_relocation_target(
     Ok(())
 }
 
-const fn kind_architecture(kind: RelocationKind) -> Option<Architecture> {
+pub(crate) const fn kind_architecture(kind: RelocationKind) -> Option<Architecture> {
     match kind {
         RelocationKind::Aarch64Page21
         | RelocationKind::Aarch64PageOffset12
@@ -189,7 +189,7 @@ const fn kind_architecture(kind: RelocationKind) -> Option<Architecture> {
     }
 }
 
-const fn architecture_name(architecture: Architecture) -> &'static str {
+pub(crate) const fn architecture_name(architecture: Architecture) -> &'static str {
     match architecture {
         Architecture::Aarch64 => "AArch64",
         Architecture::X86_64 => "x86_64",
@@ -244,7 +244,7 @@ fn require_text_relocation(
     }
 }
 
-fn patch_aarch64_adrp(
+pub(crate) fn patch_aarch64_adrp(
     text: &mut [u8],
     offset: usize,
     instruction_address: u64,
@@ -272,7 +272,7 @@ fn patch_aarch64_adrp(
     patch_bytes::write_u32(text, offset, instruction, isa)
 }
 
-fn patch_aarch64_add_page_offset(
+pub(crate) fn patch_aarch64_add_page_offset(
     text: &mut [u8],
     offset: usize,
     symbol_address: u64,
@@ -286,7 +286,7 @@ fn patch_aarch64_add_page_offset(
     patch_bytes::write_u32(text, offset, instruction, isa)
 }
 
-fn patch_aarch64_branch26(
+pub(crate) fn patch_aarch64_branch26(
     text: &mut [u8],
     offset: usize,
     instruction_address: u64,
