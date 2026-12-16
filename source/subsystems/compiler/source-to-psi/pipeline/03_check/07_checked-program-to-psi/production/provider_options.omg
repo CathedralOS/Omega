@@ -1,0 +1,115 @@
+// build/companions.rs::provider_option. Source labels pick Product codes.
+// Neither the structural case id nor its position is a Product code.
+use {compiler_foundation}/semantic-records/source/source_selections.omg as product;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
+
+public data Choice [copy] {
+    case Invalid;
+    case Mode(code: u8);
+    case Target(code: u8);
+}
+
+// The checked caller requires exactly one owned option of this declaration.
+// Map from code to the emitted case id once. Zero is never a valid case id.
+public data Shape [copy] {
+    storage: u64;
+    target: bool;
+    cases: [u64; 16];
+}
+
+public machine read(
+    shape: @Shape,
+    storage: u64,
+    active: u64
+) -> Choice {
+    transition {
+        storage == 0 || storage != shape.storage || active == 0 -> Choice::Invalid,
+        _ -> lookup(shape, active, 0)
+    }
+
+    machine lookup(
+        shape: @Shape,
+        active: u64,
+        at: u64
+    ) -> Choice
+        requires at <= shape.cases.length
+        terminates by shape.cases.length - at
+    {
+        transition {
+            at == shape.cases.length -> Choice::Invalid,
+            shape.cases[at] != active -> lookup(shape, active, at + 1),
+            shape.target -> Choice::Target { code: at as u8 },
+            at < 2 -> Choice::Mode { code: at as u8 },
+            _ -> Choice::Invalid
+        }
+    }
+}
+
+public machine shape(
+    input: @|codec|::CanonicalPublishInput,
+    storage: u64,
+    target: bool
+) -> Shape {
+    let expected: u64 = match target {
+        true -> |product|::TARGET_COUNT as u64,
+        false -> 2
+    };
+    transition {
+        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> Shape { .. },
+        _ -> {
+            let ty: |codec|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
+            let first: u64 = ty.first_case;
+            let end: u64 = first +| ty.case_count;
+            transition {
+                ty.id != storage || ty.shape_tag != |wire|::TAG_SUM || ty.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> Shape { .. },
+                ty.case_count != expected || first >= end || end > input.structural_case_count || end > input.structural_cases.length -> Shape { .. },
+                _ -> {
+                    mutable result: Shape = Shape { target: target, storage: storage, .. };
+                    transition collect(input, first, end, expected, @mutable result) {
+                        true -> result,
+                        false -> Shape { .. }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect(
+    input: @|codec|::CanonicalPublishInput,
+    at: u64,
+    end: u64,
+    expected: u64,
+    result: @mutable Shape
+) -> bool
+    requires at <= end && end <= input.structural_cases.length
+    terminates by end - at
+{
+    transition at < end {
+        false -> true,
+        true -> {
+            let row: |codec|::PublishedStructuralCase = input.structural_cases[at];
+            let begin: u64 = row.name_start;
+            let limit: u64 = begin +| row.name_len;
+            transition {
+                row.id != at + 1 || row.field_count != 0 || begin >= limit || limit > input.name_len || limit > input.name_pool.length -> false,
+                _ -> {
+                    let label: @[u8] = @input.name_pool[begin..limit];
+                    let code: u64 = match result.target {
+                        true -> |product|::product_target_from_source_case(label) as u64,
+                        false -> |product|::composition_mode_from_source_case(label) as u64
+                    };
+                    transition {
+                        code >= expected || code >= result.cases.length || result.cases[code] != 0 -> false,
+                        _ -> {
+                            result.cases[code] = row.id;
+                            collect(input, at + 1, end, expected, result)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

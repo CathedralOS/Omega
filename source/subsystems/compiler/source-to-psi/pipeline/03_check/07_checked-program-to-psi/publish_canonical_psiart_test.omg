@@ -6,6 +6,8 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use publish_canonical_psiart.omg as canonical_stage07;
 use production/build_requests.omg as requests;
 use production/root_bindings.omg as roots;
+use production/provider_options.omg as options;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as selections;
 use production/boundary_calls.omg as boundaries;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {syntax_trees_text}/storage/relocation.omg as handles;
@@ -2378,6 +2380,90 @@ public machine test_borrowed_direct_calls_keep_storage_separate_from_scalars(
     require_ok(bufs.workspace.input.arg_count == 1 && bufs.workspace.input.args[0] == bufs.workspace.input.ops[2].result.id);
     program.args[0] = 3;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_provider_options_use_source_labels_and_declared_storage(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
+    bufs.workspace.input.structural_type_count = 1;
+    bufs.workspace.input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
+        id: 1,
+        shape_tag: |type_wire|::TAG_SUM,
+        multiplicity: |declaration|::MULTIPLICITY_UNRESTRICTED,
+        first_case: 1,
+        case_count: 2,
+        ..
+    };
+    bufs.workspace.input.structural_case_count = 3;
+    label(@mutable bufs.workspace.input, 1, "Independent");
+    label(@mutable bufs.workspace.input, 2, "Fused");
+    let mode: |options|::Shape = |options|::shape(@bufs.workspace.input, 1, false);
+    require_ok(mode.storage == 1 && !mode.target);
+    match |options|::read(@mode, 1, 2) {
+        |options|::Choice::Mode { code } -> require_ok(code == |selections|::COMP_MODE_INDEPENDENT),
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_ok(|options|::read(@mode, 2, 2) in |options|::Choice::Invalid);
+    require_ok(|options|::read(@mode, 1, 1) in |options|::Choice::Invalid);
+    bufs.workspace.input.structural_cases[2].field_count = 1;
+    require_ok(|options|::shape(@bufs.workspace.input, 1, false).storage == 0);
+    label(@mutable bufs.workspace.input, 2, "Independent");
+    require_ok(|options|::shape(@bufs.workspace.input, 1, false).storage == 0);
+    label(@mutable bufs.workspace.input, 2, "Unknown");
+    require_ok(|options|::shape(@bufs.workspace.input, 1, false).storage == 0);
+    bufs.workspace.input.structural_types[0].case_count = 16;
+    bufs.workspace.input.structural_case_count = 17;
+    targets(@mutable bufs.workspace.input, 16);
+    let platform: |options|::Shape = |options|::shape(@bufs.workspace.input, 1, true);
+    require_ok(platform.storage == 1 && platform.target);
+    match |options|::read(@platform, 1, 16) {
+        |options|::Choice::Target { code } -> require_ok(code == |selections|::TARGET_LINUX_X86_64),
+        _ -> {
+            crash Trap;
+        }
+    };
+    label(@mutable bufs.workspace.input, 15, "linux_x86_64");
+    require_ok(|options|::shape(@bufs.workspace.input, 1, true).storage == 0);
+    require_ok(|selections|::product_target_from_canonical_name("linux_x86_64") == |selections|::TARGET_LINUX_X86_64);
+    require_ok(|selections|::product_target_from_canonical_name("LinuxX86_64") == |selections|::TARGET_NONE);
+
+    machine label(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        index: u64,
+        name: @[u8]
+    )
+        crashes? Trap
+    {
+        require_ok(index < input.structural_cases.length);
+        let start: u64 = |canonical_publish|::push_name_bytes(input, name);
+        input.structural_cases[index] = |canonical_publish|::PublishedStructuralCase { id: index + 1, name_start: start, name_len: name.length, .. };
+    }
+
+    machine targets(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        left: u64
+    )
+        requires left <= 16
+        terminates by left
+        crashes? Trap
+    {
+        transition left > 0 {
+            false -> {},
+            true -> {
+                mutable text: [u8; 32];
+                let length: u64 = |selections|::product_target_write_source_case((16 - left) as u8, @mutable text[..], 0).next_pos;
+                require_ok(length > 0 && length <= text.length);
+                label(input, left, @text[..length]);
+                targets(input, left - 1)
+            }
+        }
+    }
 }
 
 public machine test_path_bindings_pair_only_their_own_activations(
