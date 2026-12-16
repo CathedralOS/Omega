@@ -1680,6 +1680,20 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     // Each form also stages its two inputs before writing the aliased destination.
     require_ok(arm_sat.text_byte_length >= 100u64);
 
+    seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instructions[0].saturating.operation = |arithmetic|::SAT_OP_DIVIDE;
+    bufs.bound.instructions[1].saturating.operation = |arithmetic|::SAT_OP_REMAINDER;
+    let division: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(division.admitted && division.text_byte_length >= 11);
+    // Both aliased inputs are safe before EDX is cleared and DIV reads R11.
+    let quotient: [u8; 5] = [0x31, 0xd2, 0x49, 0xf7, 0xf3];
+    check_form(@bufs.workspace.text_bytes[6..11], @quotient[..], 0);
+
     // 3. Negative twins: unknown saturating operations, carriers and division tags fail closed.
     seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
     bufs.bound.instructions[0].saturating.operation = 255;

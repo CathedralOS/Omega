@@ -719,6 +719,10 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     let live_right: u8 = bufs.bound.instructions[1].source_right_preg;
     require_ok(live_right != 0 && live_right != 2 && live_right != 11 && bufs.bound.instructions[0].source_right_preg == live_right);
     require_ok(bufs.bound.instructions[0].saturating.operation == |arithmetic|::SAT_OP_MULTIPLY && bufs.bound.instructions[0].saturating.carrier == |arithmetic|::SAT_U64);
+    bufs.selected.instructions[0].saturating.operation = |arithmetic|::SAT_OP_DIVIDE;
+    require_ok(|allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_MICROSOFT_X64, @mutable bufs.bound) == |bound_ir|::ALLOC_OK);
+    require_ok(bufs.bound.functions[0].parameter_move_mask == 2 && bufs.bound.instructions[1].source_right_preg == live_right);
+    bufs.selected.instructions[0].saturating.operation = |arithmetic|::SAT_OP_REMAINDER;
     bufs.selected.instructions[1].source_right_vreg = 1;
     let dead: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_MICROSOFT_X64, @mutable bufs.bound);
     require_ok(dead == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].parameter_move_mask == 0);

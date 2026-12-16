@@ -2031,8 +2031,7 @@ machine encode_integer_form(
     transition {
         inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || !inst.writes_flags || inst.reads_flags || inst.auxiliary_kind != 0 -> bad_form,
         value >= |arithmetic|::SAT_CARRIER_COUNT || operand >= |arithmetic|::SAT_CARRIER_COUNT -> bad_form,
-        sat && saturation.operation != |arithmetic|::SAT_OP_ADD && saturation.operation != |arithmetic|::SAT_OP_SUBTRACT && saturation.operation != |arithmetic|::SAT_OP_MULTIPLY ->
-            bad_form,
+        sat && saturation.operation > |arithmetic|::SAT_OP_MULTIPLY -> bad_form,
         !sat && (site_info.psi_operation == 0 || form.operation >= |arithmetic|::TRAP_OP_COUNT || (form.operation < |arithmetic|::TRAP_OP_SHIFT_LEFT && value != operand)) ->
             bad_form,
         unary && ((form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED) != |arithmetic|::saturating_carrier_is_signed(operand)) -> bad_form,
@@ -2110,6 +2109,15 @@ machine encode_integer_form(
                             append_x86_integer_input(text_store, rhs, layout.right, operand_bits, operand_signed, first, workspace)
                         }
                     };
+                    // DIV consumes RDX:RAX. The unsigned quotient form expects
+                    // the high word cleared after staging both sources.
+                    let ready: u64 = match sat && saturation.operation == |arithmetic|::SAT_OP_DIVIDE && !signed {
+                        true -> {
+                            let zero_high: [u8; 2] = [0x31, 0xd2];
+                            append_text_slice(@zero_high[..], 2, prepared, text_store)
+                        },
+                        false -> prepared
+                    };
                     let result_reg: u8 = match pair {
                         true -> layout.left,
                         false -> dst
@@ -2141,8 +2149,8 @@ machine encode_integer_form(
                                 @mutable workspace.instruction_scratch[..]
                             )
                     };
-                    let encoded: u64 = match enc.ok && prepared <= REL32_SPAN && enc.next_len <= workspace.instruction_scratch.length {
-                        true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, prepared, text_store),
+                    let encoded: u64 = match enc.ok && ready <= REL32_SPAN && enc.next_len <= workspace.instruction_scratch.length {
+                        true -> append_text_slice(@workspace.instruction_scratch[..], enc.next_len, ready, text_store),
                         false -> INVALID_OFFSET
                     };
                     transition result_reg < 16 && dst < 16 {

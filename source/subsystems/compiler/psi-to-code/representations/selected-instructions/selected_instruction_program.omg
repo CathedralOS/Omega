@@ -307,7 +307,9 @@ public machine integer_registers(
     sat: |arithmetic|::SaturatingForm
 ) -> IntegerRegisters {
     let fixed: bool = match opcode == SEL_OP_SATURATING_INTEGER {
-        true -> sat.operation == |arithmetic|::SAT_OP_MULTIPLY && sat.carrier == |arithmetic|::SAT_U64,
+        true ->
+            sat.operation == |arithmetic|::SAT_OP_DIVIDE || sat.operation == |arithmetic|::SAT_OP_REMAINDER || (sat.operation == |arithmetic|::SAT_OP_MULTIPLY
+                && sat.carrier == |arithmetic|::SAT_U64),
         false ->
             trap.operation == |arithmetic|::TRAP_OP_DIVIDE || trap.operation == |arithmetic|::TRAP_OP_REMAINDER || (trap.operation == |arithmetic|::TRAP_OP_MULTIPLY
                 && trap.carrier == |arithmetic|::SAT_U64)
