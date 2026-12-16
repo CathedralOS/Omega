@@ -1756,12 +1756,24 @@ public machine test_freestanding_closed_module(
     );
     require_true(!short.admitted && short.failed_stage == |pipeline|::STAGE_EMIT && short.status_code == |emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
         && short.image_byte_length == 0u64 && buffers.image_output[0u64] == 199u8);
-    // Still valid scalar Psi, but saturation cannot use wrapping Wasm addition.
-    buffers.publish_input.ops[2u64].kind = |scalar_body|::SATURATING_INTEGER_ADD;
+    // Saturation must guard the word sum. A buffer sized for the
+    // wrapping module cannot hold those additional instructions.
+    buffers.publish_input.ops[0].constant = 18446744073709551615;
+    buffers.publish_input.ops[1].constant = 1;
+    buffers.publish_input.ops[2].kind = |scalar_body|::SATURATING_INTEGER_ADD;
     let other: |canonical_publish|::CanonicalPublishResult = publish(buffers);
     require_true(other.ok && other.written > 0u64 && other.written <= 16384u64);
-    let refused: |pipeline|::CanonicalNativeResult = compile_image(buffers, other.written, limits, profile);
-    require_true(!refused.admitted && refused.status_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_OP && refused.image_byte_length == 0u64 && buffers.image_output[0u64] == 199u8);
+    let guarded: |pipeline|::CanonicalNativeResult = |compiler|::compile_saved_psi(
+        @buffers.artifact_bytes[..other.written],
+        limits,
+        profile,
+        @mutable buffers.compile_workspace,
+        @mutable buffers.image_output[..72u64]
+    );
+    require_true(!guarded.admitted && guarded.failed_stage == |pipeline|::STAGE_EMIT && guarded.status_code == |emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL
+        && guarded.image_byte_length == 0u64 && buffers.image_output[0] == 199u8);
+    let saturated: |pipeline|::CanonicalNativeResult = compile_image(buffers, other.written, limits, profile);
+    require_true(saturated.admitted && saturated.abstract_operation_count == 3 && saturated.image_byte_length > expected.length && saturated.object_format == |target_profile_mod|::FMT_WASM_MODULE);
 }
 
 public machine test_saved_psi_saturating_integer_arithmetic(

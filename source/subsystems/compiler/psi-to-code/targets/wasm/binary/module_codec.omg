@@ -508,6 +508,9 @@ machine simple_op_opcode_tail(
     kind: u8
 ) -> u16 {
     match kind {
+        |am|::OP_I64_DIV_S -> 0x7Fu16,
+        |am|::OP_I64_DIV_U -> 0x80u16,
+        |am|::OP_SELECT_I64 -> 0x1Bu16,
         |am|::OP_I64_REM_S -> 0x81u16,
         |am|::OP_I64_REM_U -> 0x82u16,
         |am|::OP_I64_AND -> 0x83u16,
