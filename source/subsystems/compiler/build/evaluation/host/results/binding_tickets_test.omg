@@ -399,6 +399,79 @@ public machine test_unconsumed_ticket_discards_committed_unsafe_atoms()
     check(!|tickets|::returned_to(@host, owner));
 }
 
+machine native_arguments(
+    ticket: u64,
+    code: u64,
+    kind: u8,
+    locator_id: u64
+) -> |tickets|::Arguments {
+    |tickets|::Arguments::Native {
+        ticket: ticket,
+        code: code,
+        kind: kind,
+        locator_id: locator_id
+    }
+}
+
+public machine test_native_tickets_preserve_the_source_pair_and_decoded_locator_order()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 18, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    let binding: u8 = |vocabulary|::EXT_BIND_FOREIGN;
+    let exporting: u8 = |vocabulary|::EXT_BIND_FOREIGN_EXPORT;
+    |tickets|::begin(@mutable host, owner, original);
+    check(!|tickets|::install_native(@mutable host, site(1, 1), site(2, 2), 0, |vocabulary|::EXT_BIND_DLL_IMPORT));
+    check(!|tickets|::install_native(@mutable host, site(2, 1), site(1, 2), 0, binding));
+    check(|tickets|::install_native(@mutable host, site(1, 1), site(2, 2), 0, binding));
+    check(|tickets|::install_native(@mutable host, site(3, 1), site(4, 3), 1, exporting));
+    check(|tickets|::install_provider(@mutable host, site(5, 1), site(6, 4), 0, |tickets|::ProviderForm::Target));
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(3, 1), receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(5, 1), receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(2, 0, binding, 1)) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(4, 3), native_arguments(0, 0, exporting, 1)) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(4, 3), native_arguments(1, 0, binding, 1)) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(0, 256, binding, 1)) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(0, 0, binding, 0)) in |tickets|::Result::Refused);
+    check(host.native_count == 0 && host.consumed == 0);
+    check(|tickets|::dispatch(@mutable host, owner, site(4, 3), native_arguments(1, 4, exporting, 1)) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(0, 0, binding, 1)) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(0, 0, binding, 2)) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(0, 0, binding, 3)) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(6, 4), |tickets|::Arguments::Target { ticket: 2, code: 0 }) in |tickets|::Result::Unit);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    check(|tickets|::returned_to(@host, owner) && host.native_count == 2 && host.provider_count == 1 && host.committed == 0);
+    let first: |tickets|::Native = host.native_rows[0];
+    let second: |tickets|::Native = host.native_rows[1];
+    check(first.index == 1 && first.kind == exporting && first.locator_id == 1 && first.target == |catalog|::TARGET_WINDOWS_X86_64);
+    check(second.index == 0 && second.kind == binding && second.locator_id == 2 && second.target == |catalog|::TARGET_LINUX_ARM64);
+}
+
+public machine test_an_unfinished_build_discards_its_native_selections()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 19, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 7, record_type: 9 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    let kind: u8 = |vocabulary|::EXT_BIND_FUNCTION_FIELD;
+    |tickets|::begin(@mutable host, owner, original);
+    check(|tickets|::install_native(@mutable host, site(1, 1), site(2, 2), 0, kind));
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 2), native_arguments(0, 1, kind, 1)) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+    check(host.native_count == 1);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Refused);
+    check(host.native_count == 0 && !|tickets|::returned_to(@host, owner));
+    |tickets|::begin(@mutable host, owner, original);
+    check(host.native_sites == 0 && host.native_count == 0);
+}
+
 public machine test_provider_options_belong_to_one_pair_and_commit_in_execution_order()
     satisfies BindingTests::run
     crashes? Trap
