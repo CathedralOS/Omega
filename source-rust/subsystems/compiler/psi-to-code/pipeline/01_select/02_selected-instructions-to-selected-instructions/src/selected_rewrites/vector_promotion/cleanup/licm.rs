@@ -217,7 +217,7 @@ fn packed_vec_load_info(kind: &SelectedInstructionKind) -> Option<(u32, u32)> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum LicmPtrRoot {
     Local(LocalStorageSlotId),
     Incoming {
@@ -292,18 +292,57 @@ pub(super) fn build_pointer_origins(
     let mut origins: VregStampMap<(LicmPtrRoot, u32)> = VregStampMap::new();
     let mut param_root_vreg: Vec<(PlaceId, VirtualRegisterId, Option<usize>)> = Vec::new();
     let mut abi_transport_zero_place: StampMap<PlaceId> = StampMap::new();
+    let mut escaped_locals: SmallSet<LocalStorageSlotId> = SmallSet::new();
+    let mut escaped_incoming: SmallSet<(u32, u32)> = SmallSet::new();
+    let mut escaped_owned_params: Vec<PlaceId> = Vec::new();
+    let mark_escaped = |root: LicmPtrRoot,
+                        escaped_locals: &mut SmallSet<LocalStorageSlotId>,
+                        escaped_incoming: &mut SmallSet<(u32, u32)>,
+                        escaped_owned_params: &mut Vec<PlaceId>| {
+        match root {
+            LicmPtrRoot::Local(s) => {
+                escaped_locals.insert(s);
+            }
+            LicmPtrRoot::Incoming {
+                parameter_index,
+                abi_stack_byte_offset,
+            } => {
+                escaped_incoming.insert((parameter_index, abi_stack_byte_offset));
+            }
+            LicmPtrRoot::StructuralParam {
+                place,
+                access: StructuralAccess::Owned,
+            } => {
+                push_unique_place(escaped_owned_params, place);
+            }
+            LicmPtrRoot::StructuralParam { .. }
+            | LicmPtrRoot::ReadOnlyStatic { .. }
+            | LicmPtrRoot::External(_) => {}
+        }
+    };
     for r in &function.virtual_registers {
         match r.origin {
             VirtualRegisterOrigin::StructuralParameter { place, .. } => {
                 if let Some(access) = lookup_place_access(&param_access_by_place, place) {
-                    origins.insert(r.id, (LicmPtrRoot::StructuralParam { place, access }, 0));
-                    if !param_root_vreg.iter().any(|&(p, _, _)| p == place) {
-                        param_root_vreg.push((place, r.id, None));
+                    if is_multi_def(r.id) {
+                        mark_escaped(
+                            LicmPtrRoot::StructuralParam { place, access },
+                            &mut escaped_locals,
+                            &mut escaped_incoming,
+                            &mut escaped_owned_params,
+                        );
+                    } else {
+                        origins.insert(r.id, (LicmPtrRoot::StructuralParam { place, access }, 0));
+                        if !param_root_vreg.iter().any(|&(p, _, _)| p == place) {
+                            param_root_vreg.push((place, r.id, None));
+                        }
                     }
                 }
             }
             VirtualRegisterOrigin::EntryParameter { .. } => {
-                origins.insert(r.id, (LicmPtrRoot::External(r.id), 0));
+                if !is_multi_def(r.id) {
+                    origins.insert(r.id, (LicmPtrRoot::External(r.id), 0));
+                }
             }
             VirtualRegisterOrigin::AbiTransport {
                 place,
@@ -372,49 +411,60 @@ pub(super) fn build_pointer_origins(
                         );
                     }
                 }
-                SelectedInstructionKind::FrameAddress { slot, byte_offset }
-                    if !inst.operands.is_empty() =>
-                {
-                    let dst = inst.operands[0].virtual_register;
-                    if is_multi_def(dst) {
-                        continue;
-                    }
-                    match slot {
-                        FrameStorageSlotId::Local(s) => {
-                            origins.insert(dst, (LicmPtrRoot::Local(s), byte_offset));
-                        }
+                SelectedInstructionKind::FrameAddress { slot, byte_offset } => {
+                    let root = match slot {
+                        FrameStorageSlotId::Local(s) => Some(LicmPtrRoot::Local(s)),
                         FrameStorageSlotId::Incoming {
                             parameter_index,
                             abi_stack_byte_offset,
                         } => {
-                            if byte_offset == 0 {
-                                incoming_addr_vregs.insert(dst.0);
-                                any_incoming_addr = true;
-                            }
-                            if let Some(&place) = abi_transport_zero_place.get(dst.0)
+                            if let Some(dst_op) = inst.operands.first()
+                                && let Some(&place) =
+                                    abi_transport_zero_place.get(dst_op.virtual_register.0)
                                 && stack_by_value_places.contains(&place)
                                 && let Some(access) =
                                     lookup_place_access(&param_access_by_place, place)
                             {
-                                origins.insert(
-                                    dst,
-                                    (LicmPtrRoot::StructuralParam { place, access }, byte_offset),
-                                );
+                                Some(LicmPtrRoot::StructuralParam { place, access })
                             } else {
-                                origins.insert(
-                                    dst,
-                                    (
-                                        LicmPtrRoot::Incoming {
-                                            parameter_index,
-                                            abi_stack_byte_offset,
-                                        },
-                                        byte_offset,
-                                    ),
-                                );
+                                Some(LicmPtrRoot::Incoming {
+                                    parameter_index,
+                                    abi_stack_byte_offset,
+                                })
                             }
                         }
-                        FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Outgoing(_) => {}
+                        FrameStorageSlotId::ActivationBase | FrameStorageSlotId::Outgoing(_) => {
+                            None
+                        }
+                    };
+                    let Some(root) = root else {
+                        continue;
+                    };
+                    let Some(dst_op) = inst.operands.first() else {
+                        mark_escaped(
+                            root,
+                            &mut escaped_locals,
+                            &mut escaped_incoming,
+                            &mut escaped_owned_params,
+                        );
+                        continue;
+                    };
+                    let dst = dst_op.virtual_register;
+                    if is_multi_def(dst) {
+                        // An untracked multi-def address register can alias this slot anywhere.
+                        mark_escaped(
+                            root,
+                            &mut escaped_locals,
+                            &mut escaped_incoming,
+                            &mut escaped_owned_params,
+                        );
+                        continue;
                     }
+                    if matches!(slot, FrameStorageSlotId::Incoming { .. }) && byte_offset == 0 {
+                        incoming_addr_vregs.insert(dst.0);
+                        any_incoming_addr = true;
+                    }
+                    origins.insert(dst, (root, byte_offset));
                 }
                 SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
                     let dst = inst.operands[1].virtual_register;
@@ -443,14 +493,23 @@ pub(super) fn build_pointer_origins(
                     && incoming_addr_vregs.contains(inst.operands[0].virtual_register.0)
                 {
                     let dst = inst.operands[1].virtual_register;
-                    if !is_multi_def(dst)
-                        && let Some(&place) = abi_transport_zero_place.get(dst.0)
+                    if let Some(&place) = abi_transport_zero_place.get(dst.0)
                         && !stack_by_value_places.contains(&place)
                         && let Some(access) = lookup_place_access(&param_access_by_place, place)
                     {
-                        origins.insert(dst, (LicmPtrRoot::StructuralParam { place, access }, 0));
-                        if !param_root_vreg.iter().any(|&(p, _, _)| p == place) {
-                            param_root_vreg.push((place, dst, Some(b_idx)));
+                        let root = LicmPtrRoot::StructuralParam { place, access };
+                        if is_multi_def(dst) {
+                            mark_escaped(
+                                root,
+                                &mut escaped_locals,
+                                &mut escaped_incoming,
+                                &mut escaped_owned_params,
+                            );
+                        } else {
+                            origins.insert(dst, (root, 0));
+                            if !param_root_vreg.iter().any(|&(p, _, _)| p == place) {
+                                param_root_vreg.push((place, dst, Some(b_idx)));
+                            }
                         }
                     }
                 }
@@ -477,35 +536,6 @@ pub(super) fn build_pointer_origins(
             }
         }
     }
-
-    let mut escaped_locals: SmallSet<LocalStorageSlotId> = SmallSet::new();
-    let mut escaped_incoming: SmallSet<(u32, u32)> = SmallSet::new();
-    let mut escaped_owned_params: Vec<PlaceId> = Vec::new();
-    let mark_escaped = |root: LicmPtrRoot,
-                        escaped_locals: &mut SmallSet<LocalStorageSlotId>,
-                        escaped_incoming: &mut SmallSet<(u32, u32)>,
-                        escaped_owned_params: &mut Vec<PlaceId>| {
-        match root {
-            LicmPtrRoot::Local(s) => {
-                escaped_locals.insert(s);
-            }
-            LicmPtrRoot::Incoming {
-                parameter_index,
-                abi_stack_byte_offset,
-            } => {
-                escaped_incoming.insert((parameter_index, abi_stack_byte_offset));
-            }
-            LicmPtrRoot::StructuralParam {
-                place,
-                access: StructuralAccess::Owned,
-            } => {
-                push_unique_place(escaped_owned_params, place);
-            }
-            LicmPtrRoot::StructuralParam { .. }
-            | LicmPtrRoot::ReadOnlyStatic { .. }
-            | LicmPtrRoot::External(_) => {}
-        }
-    };
 
     for block in &function.blocks {
         for inst in &block.instructions {
@@ -755,6 +785,52 @@ fn analyze_loop_writes(
                         summary.has_unknown_write = true;
                     }
                 }
+            }
+        }
+        let term = terminator_instruction(&function.blocks[b].terminator);
+        if is_call_like_inst(&term.kind)
+            || term.kind.is_call_or_barrier()
+            || matches!(
+                term.kind.memory_effect(),
+                selected_instructions::MemoryEffect::CallOrBarrier
+                    | selected_instructions::MemoryEffect::Write
+            )
+        {
+            summary.has_any_write = true;
+            summary.has_unknown_write = true;
+        }
+        for succ in terminator_successors(&function.blocks[b].terminator) {
+            for binding in &succ.structural_bindings {
+                match binding.transport {
+                    selected_instructions::SelectedStructuralTransport::Unused => {}
+                    selected_instructions::SelectedStructuralTransport::WholeValue {
+                        destination,
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        destination,
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::Address {
+                        destination,
+                        ..
+                    } => {
+                        summary.has_any_write = true;
+                        summary.written_locals.insert(destination);
+                        if let Some(place) = destination.structural_place() {
+                            push_unique_place(&mut summary.written_places, place);
+                            push_unique_place(&mut summary.written_descriptor_places, place);
+                        }
+                    }
+                }
+            }
+            if succ
+                .structural_case
+                .as_ref()
+                .is_some_and(|case| !case.cleanup_actions.is_empty())
+            {
+                summary.has_any_write = true;
+                summary.has_unknown_write = true;
             }
         }
     }
@@ -1638,21 +1714,19 @@ fn hoist_invariants(
             continue;
         }
 
-        // Skip loops containing calls so hoisting does not extend live ranges across call boundaries.
+        // Skip loops containing calls (including Invoke/OperationInvoke terminators) so
+        // hoisting does not extend live ranges or hoist across call boundaries.
         let has_call = ordered_blocks.iter().any(|&b| {
-            function.blocks[b]
-                .instructions
-                .iter()
-                .any(|inst| is_call_like_inst(&inst.kind))
+            block_instructions(&function.blocks[b]).any(|inst| is_call_like_inst(&inst.kind))
         });
         if has_call {
             continue;
         }
 
-        // Collect all vregs defined inside `in_loop`.
+        // Collect all vregs defined inside `in_loop` (including terminator outputs).
         let mut loop_defs: StampMap<()> = StampMap::new();
         for &b in &ordered_blocks {
-            for inst in &function.blocks[b].instructions {
+            for inst in block_instructions(&function.blocks[b]) {
                 for op in &inst.operands {
                     if matches!(
                         op.access,
@@ -3554,5 +3628,221 @@ mod tests {
         // Local 1: out = in[2] | 0b111010 | edge(0b010000) = 0b111010, in = 0b000011 | 0b111010 = 0b111011.
         assert_eq!(live_out, vec![0b111011, 0b111010, 0b111010]);
         assert_eq!(live_in, vec![0b111010, 0b111011, 0b111000]);
+    }
+
+    #[test]
+    fn build_pointer_origins_and_analyze_loop_writes_cover_multidef_edges_and_call_terminators() {
+        use selected_instructions::{
+            SelectedBlock, SelectedBlockOrigin, SelectedCallTarget, SelectedFunctionContracts,
+            SelectedLocalStorageSlot, SelectedStructuralBinding, SelectedStructuralTransport,
+            SelectedSuccessor, SelectedSuccessorRole,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId, MachineId, OperationId, PlaceId};
+
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let gpr_class = env
+            .physical()
+            .model()
+            .classes
+            .first()
+            .map(|c| c.id)
+            .unwrap();
+        let key = env.selected_keys().jump;
+        let mk_op = |idx: u16, reg: u32, access: RegisterOperandAccess| SelectedOperand {
+            operand: idx,
+            virtual_register: VirtualRegisterId(reg),
+            access,
+            class: gpr_class,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id: u32, kind: SelectedInstructionKind, operands: Vec<SelectedOperand>| {
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: key,
+                operands,
+                implicit_uses: Vec::new(),
+                implicit_defs: Vec::new(),
+                clobbers: Vec::new(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+
+        let slot_a = LocalStorageSlotId::Boundary {
+            operation: OperationId::new(1).unwrap(),
+        };
+        let slot_b = LocalStorageSlotId::Boundary {
+            operation: OperationId::new(2).unwrap(),
+        };
+        let b0 = SelectedBlockId(0);
+        let sb0 = BlockId::new(1).unwrap();
+
+        let make_fn =
+            |insts: Vec<SelectedInstruction>, terminator: SelectedTerminator| SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![
+                        SelectedLocalStorageSlot {
+                            id: slot_a,
+                            byte_size: 8,
+                            alignment: 8,
+                        },
+                        SelectedLocalStorageSlot {
+                            id: slot_b,
+                            byte_size: 8,
+                            alignment: 8,
+                        },
+                    ],
+                    outgoing_arguments: Vec::new(),
+                    calls: Vec::new(),
+                    normalized_foreign_calls: Vec::new(),
+                    memory_accesses: Vec::new(),
+                    boundary_settlements: Vec::new(),
+                    structural_block_parameters: Vec::new(),
+                    virtual_registers: Vec::new(),
+                }),
+                entry_block: b0,
+                blocks: SelectedBlocks::from(vec![SelectedBlock {
+                    id: b0,
+                    origin: SelectedBlockOrigin::Source(sb0),
+                    instructions: insts,
+                    terminator,
+                }]),
+            };
+
+        // 1. Positive / negative twin for `build_pointer_origins` multi-def `FrameAddress`:
+        //    `slot_a` uses single-def vreg 10 (tracked, non-escaping);
+        //    `slot_b` uses multi-def vreg 11 (untracked -> must be marked escaped).
+        let fn_origins = make_fn(
+            vec![
+                mk_inst(
+                    1,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_a),
+                        byte_offset: 0,
+                    },
+                    vec![mk_op(0, 10, RegisterOperandAccess::Def)],
+                ),
+                mk_inst(
+                    2,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    vec![
+                        mk_op(0, 10, RegisterOperandAccess::Use),
+                        mk_op(1, 12, RegisterOperandAccess::Def),
+                    ],
+                ),
+                mk_inst(
+                    3,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot_b),
+                        byte_offset: 0,
+                    },
+                    vec![mk_op(0, 11, RegisterOperandAccess::Def)],
+                ),
+            ],
+            SelectedTerminator::Return {
+                instruction: mk_inst(9, SelectedInstructionKind::ReturnUnit, Vec::new()),
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        );
+        let ptr_info = build_pointer_origins(&fn_origins, |v| v == VirtualRegisterId(11));
+        assert_eq!(
+            ptr_info.origins.get(&VirtualRegisterId(10)),
+            Some(&(LicmPtrRoot::Local(slot_a), 0))
+        );
+        assert!(!ptr_info.escaped_locals.contains(&slot_a));
+        assert!(ptr_info.origins.get(&VirtualRegisterId(11)).is_none());
+        assert!(
+            ptr_info.escaped_locals.contains(&slot_b),
+            "multi-def FrameAddress must mark its local slot escaped"
+        );
+
+        // 2. Positive / negative twins for `analyze_loop_writes`:
+        let plain_succ = SelectedSuccessor {
+            role: SelectedSuccessorRole::Semantic,
+            psi_edge: None,
+            block: b0,
+            source_target: sb0,
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: None,
+            work: Vec::new(),
+        };
+        let fn_clean = make_fn(
+            Vec::new(),
+            SelectedTerminator::Jump {
+                instruction: mk_inst(10, SelectedInstructionKind::Jump, Vec::new()),
+                successor: plain_succ.clone(),
+            },
+        );
+        let empty_origins = VregStampMap::new();
+        let clean_summary = analyze_loop_writes(&fn_clean, &[0], &empty_origins);
+        assert!(!clean_summary.has_any_write);
+        assert!(!clean_summary.has_unknown_write);
+        assert!(!clean_summary.written_locals.contains(&slot_a));
+
+        // Negative twin A: loop edge writes `slot_a` via `structural_bindings`.
+        let mut writing_succ = plain_succ;
+        writing_succ
+            .structural_bindings
+            .push(SelectedStructuralBinding {
+                semantic: operation_operands::values::AbstractStructuralBinding {
+                    parameter: PlaceId::new(1).unwrap(),
+                    argument: terminal_psi::StructuralArgument::whole(
+                        PlaceId::new(2).unwrap(),
+                        StructuralAccess::Owned,
+                    ),
+                },
+                transport: SelectedStructuralTransport::WholeValue {
+                    argument: VirtualRegisterId(1),
+                    source_byte_offset: 0,
+                    destination: slot_a,
+                    byte_size: 8,
+                    alignment: 8,
+                },
+                source_indices: Vec::new(),
+            });
+        let fn_edge_write = make_fn(
+            Vec::new(),
+            SelectedTerminator::Jump {
+                instruction: mk_inst(11, SelectedInstructionKind::Jump, Vec::new()),
+                successor: writing_succ,
+            },
+        );
+        let edge_summary = analyze_loop_writes(&fn_edge_write, &[0], &empty_origins);
+        assert!(edge_summary.has_any_write);
+        assert!(
+            edge_summary.written_locals.contains(&slot_a),
+            "structural_bindings destination local slot must be recorded as written"
+        );
+
+        // Negative twin B: loop block terminates in a call terminator (`TailCall`).
+        let fn_invoke = make_fn(
+            Vec::new(),
+            SelectedTerminator::TailCall {
+                instruction: mk_inst(
+                    12,
+                    SelectedInstructionKind::TailCall {
+                        target: SelectedCallTarget::Machine(MachineId::new(2).unwrap()),
+                    },
+                    Vec::new(),
+                ),
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        );
+        let invoke_summary = analyze_loop_writes(&fn_invoke, &[0], &empty_origins);
+        assert!(invoke_summary.has_any_write);
+        assert!(
+            invoke_summary.has_unknown_write,
+            "call terminator inside loop must mark has_unknown_write"
+        );
     }
 }
