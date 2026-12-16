@@ -1,13 +1,140 @@
 use super::*;
+use crate::isa_alpha::{bind, encoding::Tape};
+use allocation::{ScalarFrame, ScalarHome};
+use register_environment::validated_alpha_physical_register_model;
 use semantic_vocabulary::IntegerSign;
 
 fn selector() -> Selector {
     Selector {
         machine: MachineId::new(1).unwrap(),
         locals: vec![],
+        value_types: Vec::new(),
         code: vec![],
         next_label: 0,
     }
+}
+
+fn eval_selected(code: &[Instruction], inputs: &[(ValueId, u64)], out: ValueId) -> Result<u64, ()> {
+    let model = validated_alpha_physical_register_model().model();
+    let frame = ScalarFrame {
+        size_bytes: 0,
+        local_offsets: vec![],
+        spill_offsets: vec![],
+        saved_registers: vec![],
+    };
+    let mut homes: Vec<(ValueId, ScalarHome)> = inputs
+        .iter()
+        .enumerate()
+        .map(|(i, &(id, _))| {
+            let reg = 16 + i;
+            (id, ScalarHome::Register(model.views[reg].id))
+        })
+        .collect();
+    if !homes.iter().any(|(id, _)| *id == out) {
+        let reg = 16 + homes.len();
+        homes.push((out, ScalarHome::Register(model.views[reg].id)));
+    }
+    homes.sort_by_key(|(id, _)| *id);
+
+    let mut full = Vec::with_capacity(code.len() + inputs.len() + 2);
+    for &(id, value) in inputs {
+        full.push(Instruction::Imm(Value(id), value));
+    }
+    full.extend_from_slice(code);
+    full.push(Instruction::Mov(RESULT, Value(out)));
+    full.push(Instruction::Halt(RESULT));
+
+    let bound = bind(&full, &homes, &frame).unwrap();
+    let mut tape = Tape::default();
+    tape.append(&bound).unwrap();
+    let bytes = tape.finish().unwrap();
+
+    let mut regs = [0u64; 256];
+    let mut pc = 0usize;
+    let mut steps = 0usize;
+    while pc < bytes.len() {
+        steps += 1;
+        assert!(steps < 100_000, "Alpha test tape exceeded step limit");
+        match bytes[pc] {
+            0x00 => return Ok(regs[usize::from(bytes[pc + 1])]),
+            0x01 => {
+                let dst = usize::from(bytes[pc + 1]);
+                let val = u64::from_le_bytes(bytes[pc + 2..pc + 10].try_into().unwrap());
+                regs[dst] = val;
+                pc += 10;
+            }
+            0x02 => {
+                regs[usize::from(bytes[pc + 1])] = regs[usize::from(bytes[pc + 2])];
+                pc += 3;
+            }
+            0x03 => {
+                let d = usize::from(bytes[pc + 1]);
+                let s = usize::from(bytes[pc + 2]);
+                regs[d] = regs[d].wrapping_add(regs[s]);
+                pc += 3;
+            }
+            0x04 => {
+                let d = usize::from(bytes[pc + 1]);
+                let s = usize::from(bytes[pc + 2]);
+                regs[d] = regs[d].wrapping_sub(regs[s]);
+                pc += 3;
+            }
+            0x05 => {
+                let d = usize::from(bytes[pc + 1]);
+                let s = usize::from(bytes[pc + 2]);
+                regs[d] = regs[d].wrapping_mul(regs[s]);
+                pc += 3;
+            }
+            0x06 => {
+                let d = usize::from(bytes[pc + 1]);
+                let s = usize::from(bytes[pc + 2]);
+                let a = regs[d] as i64;
+                let b = regs[s] as i64;
+                if b == 0 || (a == i64::MIN && b == -1) {
+                    return Err(());
+                }
+                regs[d] = (a / b) as u64;
+                pc += 3;
+            }
+            0x07 => {
+                let d = usize::from(bytes[pc + 1]);
+                let s = usize::from(bytes[pc + 2]);
+                let a = regs[d] as i64;
+                let b = regs[s] as i64;
+                if b == 0 || (a == i64::MIN && b == -1) {
+                    return Err(());
+                }
+                regs[d] = (a % b) as u64;
+                pc += 3;
+            }
+            0x0c => {
+                pc = u64::from_le_bytes(bytes[pc + 1..pc + 9].try_into().unwrap()) as usize;
+            }
+            0x0d => {
+                let cond = regs[usize::from(bytes[pc + 1])];
+                let target =
+                    u64::from_le_bytes(bytes[pc + 2..pc + 10].try_into().unwrap()) as usize;
+                pc = if cond == 0 { target } else { pc + 10 };
+            }
+            0x0f => {
+                let a = regs[usize::from(bytes[pc + 1])] as i64;
+                let b = regs[usize::from(bytes[pc + 2])] as i64;
+                let target =
+                    u64::from_le_bytes(bytes[pc + 3..pc + 11].try_into().unwrap()) as usize;
+                pc = if a < b { target } else { pc + 11 };
+            }
+            0x10 => {
+                let a = regs[usize::from(bytes[pc + 1])];
+                let b = regs[usize::from(bytes[pc + 2])];
+                let target =
+                    u64::from_le_bytes(bytes[pc + 3..pc + 11].try_into().unwrap()) as usize;
+                pc = if a == b { target } else { pc + 11 };
+            }
+            0xff => return Err(()),
+            opcode => panic!("unexpected opcode {opcode:#x} at pc {pc}"),
+        }
+    }
+    Err(())
 }
 
 #[test]
@@ -60,6 +187,259 @@ fn signed_word_remainder_by_minus_one_bypasses_the_alpha_overflow_trap() {
         Instruction::Label(exit),
     ] if flag == compare && *input == divisor && input == operand
         && special == minus_one && result == zero && done == exit)));
+}
+
+#[test]
+fn unsigned_64_bit_division_and_remainder_execute_all_boundary_regimes() {
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let left = ValueId::new(1).unwrap();
+    let right = ValueId::new(2).unwrap();
+    let out = ValueId::new(3).unwrap();
+
+    for (n, d) in [
+        (0u64, 1u64),
+        (100, 7),
+        (u64::MAX, 1),
+        (u64::MAX, 2),
+        (u64::MAX, 3),
+        (u64::MAX, (1u64 << 63) - 1),
+        (u64::MAX, 1u64 << 63),
+        (u64::MAX, u64::MAX),
+        (1u64 << 63, 2),
+        (1u64 << 63, (1u64 << 63) - 1),
+        (1u64 << 63, 1u64 << 63),
+        (1u64 << 63, u64::MAX),
+        ((1u64 << 63) - 1, 1u64 << 63),
+        (u64::MAX - 1, (1u64 << 63) - 1),
+        (0xdead_beef_cafe_babe, 0x1234_5678_9abc),
+    ] {
+        let mut div_sel = selector();
+        div_sel
+            .arithmetic(Operator::Divide, true, u64_ty, out, left, right)
+            .unwrap();
+        assert_eq!(
+            eval_selected(&div_sel.code, &[(left, n), (right, d)], out),
+            Ok(n / d),
+            "u64 div {n} / {d}"
+        );
+
+        let mut rem_sel = selector();
+        rem_sel
+            .arithmetic(Operator::Remainder, true, u64_ty, out, left, right)
+            .unwrap();
+        assert_eq!(
+            eval_selected(&rem_sel.code, &[(left, n), (right, d)], out),
+            Ok(n % d),
+            "u64 rem {n} % {d}"
+        );
+    }
+    // Zero divisor fails closed with Trap.
+    let mut div_zero = selector();
+    div_zero
+        .arithmetic(Operator::Divide, true, u64_ty, out, left, right)
+        .unwrap();
+    assert_eq!(
+        eval_selected(&div_zero.code, &[(left, 42), (right, 0)], out),
+        Err(())
+    );
+}
+
+#[test]
+fn wrapping_63_bit_arithmetic_avoids_signed_min_modulus() {
+    let u63_ty = IntegerType::new(IntegerSign::Unsigned, 63).unwrap();
+    let i63_ty = IntegerType::new(IntegerSign::Signed, 63).unwrap();
+    let left = ValueId::new(1).unwrap();
+    let right = ValueId::new(2).unwrap();
+    let out = ValueId::new(3).unwrap();
+
+    let mut u_add = selector();
+    u_add
+        .arithmetic(Operator::Add, true, u63_ty, out, left, right)
+        .unwrap();
+    let u63_max = (1u64 << 63) - 1;
+    assert_eq!(
+        eval_selected(&u_add.code, &[(left, u63_max), (right, 1)], out),
+        Ok(0)
+    );
+    assert_eq!(
+        eval_selected(&u_add.code, &[(left, u63_max), (right, 5)], out),
+        Ok(4)
+    );
+
+    let mut s_add = selector();
+    s_add
+        .arithmetic(Operator::Add, true, i63_ty, out, left, right)
+        .unwrap();
+    let i63_max = ((1i64 << 62) - 1) as u64;
+    let i63_min = (-(1i64 << 62)) as u64;
+    assert_eq!(
+        eval_selected(&s_add.code, &[(left, i63_max), (right, 1)], out),
+        Ok(i63_min)
+    );
+    assert_eq!(
+        eval_selected(
+            &s_add.code,
+            &[(left, i63_min), (right, (-1i64) as u64)],
+            out
+        ),
+        Ok(i63_max)
+    );
+}
+
+#[test]
+fn bitwise_operations_match_two_complement_semantics_across_widths() {
+    let left = ValueId::new(1).unwrap();
+    let right = ValueId::new(2).unwrap();
+    let out = ValueId::new(3).unwrap();
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let u8_ty = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+    let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+
+    let a = 0xf012_3456_789a_bcdeu64;
+    let b = 0x89ab_cdef_0123_4567u64;
+    for (op, expected) in [
+        (integer::BitwiseOp::And, a & b),
+        (integer::BitwiseOp::Or, a | b),
+        (integer::BitwiseOp::Xor, a ^ b),
+    ] {
+        let mut sel = selector();
+        sel.bitwise(op, u64_ty, out, left, right).unwrap();
+        assert_eq!(
+            eval_selected(&sel.code, &[(left, a), (right, b)], out),
+            Ok(expected)
+        );
+    }
+
+    // Bitwise NOT across u64, u8, and i8.
+    let mut not_u64 = selector();
+    not_u64.bitwise_not(u64_ty, out, left).unwrap();
+    assert_eq!(eval_selected(&not_u64.code, &[(left, a)], out), Ok(!a));
+
+    let mut not_u8 = selector();
+    not_u8.bitwise_not(u8_ty, out, left).unwrap();
+    assert_eq!(eval_selected(&not_u8.code, &[(left, 0x0f)], out), Ok(0xf0));
+
+    let mut not_i8 = selector();
+    not_i8.bitwise_not(i8_ty, out, left).unwrap();
+    assert_eq!(
+        eval_selected(&not_i8.code, &[(left, (-128i64) as u64)], out),
+        Ok(127)
+    );
+    assert_eq!(
+        eval_selected(&not_i8.code, &[(left, 0)], out),
+        Ok((-1i64) as u64)
+    );
+}
+
+#[test]
+fn shifts_handle_64_bit_signed_unsigned_and_non_power_of_two_wrapping_counts() {
+    let val = ValueId::new(1).unwrap();
+    let cnt = ValueId::new(2).unwrap();
+    let out = ValueId::new(3).unwrap();
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let i64_ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
+    let u24_ty = IntegerType::new(IntegerSign::Unsigned, 24).unwrap();
+    let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
+
+    // u64 wrapping left & logical right shifts.
+    let mut shl = selector();
+    shl.shift(false, true, u64_ty, false, out, val, cnt)
+        .unwrap();
+    assert_eq!(
+        eval_selected(&shl.code, &[(val, 1), (cnt, 63)], out),
+        Ok(1u64 << 63)
+    );
+    assert_eq!(
+        eval_selected(&shl.code, &[(val, 0x1234), (cnt, 64)], out),
+        Ok(0x1234)
+    );
+
+    let mut shr_u = selector();
+    shr_u
+        .shift(true, true, u64_ty, false, out, val, cnt)
+        .unwrap();
+    assert_eq!(
+        eval_selected(&shr_u.code, &[(val, u64::MAX), (cnt, 1)], out),
+        Ok(u64::MAX >> 1)
+    );
+    assert_eq!(
+        eval_selected(&shr_u.code, &[(val, 1u64 << 63), (cnt, 63)], out),
+        Ok(1)
+    );
+    assert_eq!(
+        eval_selected(&shr_u.code, &[(val, 1u64 << 63), (cnt, 0)], out),
+        Ok(1u64 << 63)
+    );
+
+    // i64 arithmetic right shift (negative and positive).
+    let mut shr_s = selector();
+    shr_s
+        .shift(true, false, i64_ty, false, out, val, cnt)
+        .unwrap();
+    assert_eq!(
+        eval_selected(&shr_s.code, &[(val, i64::MIN as u64), (cnt, 1)], out),
+        Ok((i64::MIN >> 1) as u64)
+    );
+    assert_eq!(
+        eval_selected(&shr_s.code, &[(val, i64::MIN as u64), (cnt, 63)], out),
+        Ok((-1i64) as u64)
+    );
+    assert_eq!(
+        eval_selected(&shr_s.code, &[(val, (-3i64) as u64), (cnt, 1)], out),
+        Ok((-2i64) as u64)
+    );
+    assert_eq!(
+        eval_selected(&shr_s.code, &[(val, 9), (cnt, 1)], out),
+        Ok(4)
+    );
+
+    // Non-power-of-two u24 wrapping shift with signed negative & unsigned u64::MAX counts.
+    let mut shl_u24_signed_cnt = selector();
+    shl_u24_signed_cnt
+        .shift(false, true, u24_ty, true, out, val, cnt)
+        .unwrap();
+    // (-1).rem_euclid(24) == 23 -> 1 << 23 = 0x800000
+    assert_eq!(
+        eval_selected(
+            &shl_u24_signed_cnt.code,
+            &[(val, 1), (cnt, (-1i64) as u64)],
+            out
+        ),
+        Ok(1u64 << 23)
+    );
+    // i64::MIN.rem_euclid(24) == 16 -> 1 << 16 = 0x10000
+    assert_eq!(
+        eval_selected(
+            &shl_u24_signed_cnt.code,
+            &[(val, 1), (cnt, i64::MIN as u64)],
+            out
+        ),
+        Ok(1u64 << 16)
+    );
+
+    let mut shl_u24_unsigned_cnt = selector();
+    shl_u24_unsigned_cnt
+        .shift(false, true, u24_ty, false, out, val, cnt)
+        .unwrap();
+    // u64::MAX % 24 == 15 -> 1 << 15 = 0x8000
+    assert_eq!(
+        eval_selected(
+            &shl_u24_unsigned_cnt.code,
+            &[(val, 1), (cnt, u64::MAX)],
+            out
+        ),
+        Ok(1u64 << 15)
+    );
+
+    // Narrow signed i8 wrapping left shift wraps to signed range.
+    let mut shl_i8 = selector();
+    shl_i8
+        .shift(false, true, i8_ty, false, out, val, cnt)
+        .unwrap();
+    assert_eq!(
+        eval_selected(&shl_i8.code, &[(val, 1), (cnt, 7)], out),
+        Ok((-128i64) as u64)
+    );
 }
 
 #[test]

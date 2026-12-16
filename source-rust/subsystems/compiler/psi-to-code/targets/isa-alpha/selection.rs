@@ -23,10 +23,16 @@ use super::{
 pub(super) const SCRATCH: Register = Fixed(3);
 const RIGHT_SCRATCH: Register = Fixed(4);
 const AUXILIARY: Register = Fixed(5);
+const TEMP1: Register = Fixed(9);
+const TEMP2: Register = Fixed(10);
+const TEMP3: Register = Fixed(11);
+const TEMP4: Register = Fixed(12);
+const TEMP5: Register = Fixed(13);
 
 struct Selector {
     machine: MachineId,
     locals: Vec<PlaceId>,
+    value_types: Vec<(ValueId, ClosedScalarType)>,
     code: Vec<Instruction>,
     next_label: usize,
 }
@@ -152,6 +158,22 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
         }
     });
     valid?;
+    let mut value_types = Vec::new();
+    for parameter in &function.parameters {
+        value_types.push((parameter.value, parameter.scalar_type));
+    }
+    for block in &function.blocks {
+        for parameter in &block.parameters {
+            value_types.push((parameter.value, parameter.scalar_type));
+        }
+        for instruction in &block.instructions {
+            if let Some(result) = &instruction.result {
+                value_types.push((result.value, result.scalar_type));
+            }
+        }
+    }
+    value_types.sort_unstable_by_key(|&(id, _)| id);
+    value_types.dedup_by_key(|(id, _)| *id);
     let mut selector = Selector {
         machine: function.machine,
         locals: function
@@ -161,6 +183,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                 _ => None,
             })
             .collect(),
+        value_types,
         code: vec![
             Instruction::Label(Label::Function(function.machine)),
             Instruction::EnterFrame,
@@ -253,6 +276,88 @@ impl Selector {
                     Instruction::Sub(SCRATCH, Value(*operand)),
                     Instruction::Mov(Value(result()?), SCRATCH),
                 ]);
+            }
+            Operation::BitwiseNot { operand } => {
+                let ClosedScalarType::Integer(integer) = definition()?.scalar_type else {
+                    return Err("Alpha bitwise complement requires an integer result".into());
+                };
+                self.bitwise_not(integer.as_checking(), result()?, *operand)?;
+            }
+            Operation::BitwiseAnd { left, right } => {
+                let ClosedScalarType::Integer(integer) = definition()?.scalar_type else {
+                    return Err("Alpha bitwise AND requires an integer result".into());
+                };
+                self.bitwise(
+                    integer::BitwiseOp::And,
+                    integer.as_checking(),
+                    result()?,
+                    *left,
+                    *right,
+                )?;
+            }
+            Operation::BitwiseOr { left, right } => {
+                let ClosedScalarType::Integer(integer) = definition()?.scalar_type else {
+                    return Err("Alpha bitwise OR requires an integer result".into());
+                };
+                self.bitwise(
+                    integer::BitwiseOp::Or,
+                    integer.as_checking(),
+                    result()?,
+                    *left,
+                    *right,
+                )?;
+            }
+            Operation::BitwiseXor { left, right } => {
+                let ClosedScalarType::Integer(integer) = definition()?.scalar_type else {
+                    return Err("Alpha bitwise XOR requires an integer result".into());
+                };
+                self.bitwise(
+                    integer::BitwiseOp::Xor,
+                    integer.as_checking(),
+                    result()?,
+                    *left,
+                    *right,
+                )?;
+            }
+            Operation::WrappingShiftLeft { value, count }
+            | Operation::WrappingShiftRight { value, count }
+            | Operation::ExactShiftLeft { value, count, .. }
+            | Operation::ExactShiftRight { value, count, .. } => {
+                let ClosedScalarType::Integer(integer) = definition()?.scalar_type else {
+                    return Err("Alpha shift requires an integer result".into());
+                };
+                let count_signed = match self
+                    .value_types
+                    .binary_search_by_key(count, |&(id, _)| id)
+                    .ok()
+                    .map(|idx| self.value_types[idx].1)
+                {
+                    Some(ClosedScalarType::Integer(count_type)) => {
+                        count_type.as_checking().sign() == semantic_vocabulary::IntegerSign::Signed
+                    }
+                    _ => {
+                        return Err(format!(
+                            "Alpha shift count {count:?} has missing or non-integer type"
+                        ));
+                    }
+                };
+                let right = matches!(
+                    instruction.kind,
+                    Operation::WrappingShiftRight { .. } | Operation::ExactShiftRight { .. }
+                );
+                let wrapping = matches!(
+                    instruction.kind,
+                    Operation::WrappingShiftLeft { .. } | Operation::WrappingShiftRight { .. }
+                );
+                self.shift(
+                    right,
+                    wrapping,
+                    integer.as_checking(),
+                    count_signed,
+                    result()?,
+                    *value,
+                    *count,
+                )?;
             }
             Operation::IntegerWiden { operand, .. }
             | Operation::IntegerExactCast { operand, .. } => {
