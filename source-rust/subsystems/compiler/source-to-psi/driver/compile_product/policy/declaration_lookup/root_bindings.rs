@@ -12,6 +12,18 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
 pub use source_declarations::source_selections::RootBinding;
 
+fn rejoin_product_occurrence(
+    sources: &crate::source_inputs::SourceMap,
+    occurrence: source_text::SourceSpan,
+) -> source_text::SourceSpan {
+    let selected = sources
+        .get(occurrence.source_id)
+        .and_then(|original| sources.rejoined_source_id(original));
+    selected.map_or(occurrence, |source| {
+        source_text::SourceSpan::new(source, occurrence.span)
+    })
+}
+
 /// Side-table counterpart of [`collect_root_bindings`]: resolves each executed
 /// root binding directly over frozen `SyntaxTrees` + `ResolvedSideTable` +
 /// `SourceMap`, with zero `TypedTrees` dependency.
@@ -85,7 +97,7 @@ pub fn collect_root_bindings_from_side_tables(
             }
             RootBindingSelection::AuthoredPath(implementation) => {
                 let implementation = implementation.as_str();
-                let occurrence = binding.source_span;
+                let occurrence = rejoin_product_occurrence(sources, binding.source_span);
                 if occurrence.span.start != occurrence.span.end
                     && !sources.source_is_selected(occurrence.source_id)
                 {

@@ -1534,3 +1534,255 @@ fn cpu_feature_queries_fold_for_each_deployment() {
         assert_eq!(constants, [profile == TargetProfile::LinuxX64]);
     }
 }
+
+#[test]
+fn real_named_build_omg_publishes_via_side_table_checked_source() {
+    let target = TargetProfile::host();
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(4)
+        .unwrap()
+        .to_path_buf();
+    let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
+    let path = root.join("samples/spec/language/saturating_integer_arithmetic/build.omg");
+    let acquired =
+        package_manager::operations::begin_local_project_preparation(&path, &[target], true)
+            .unwrap()
+            .acquire_root()
+            .unwrap();
+    let prepared = prepare(
+        PlanningRequest {
+            root: &path,
+            sources: PlanningSources::Captured(acquired.source_capture()),
+            execution: Default::default(),
+            artifact_only: false,
+        },
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let mut stage = interpret(prepared, &mut ()).unwrap();
+    let declaration = acquired.declare_build(stage.returned()).unwrap();
+    let subject = declaration.identity();
+    let package_manager::resolution::source::ExecutedSourceResolution::Complete(graph) =
+        declaration.resolve().unwrap()
+    else {
+        panic!("expected single-package sample graph");
+    };
+    let mut sr = stage.source_result().unwrap();
+    let inputs = graph.join_source_result(subject, &mut sr).unwrap();
+    let product = stage.open_product(Some(&inputs)).unwrap();
+    let pstage = product.product_stage(&[target]).unwrap();
+    let mut st_timings = source_compiler::CompileTimings::default();
+    let compiled = compiler::compile_product_via_side_tables(
+        &pstage.source(),
+        None,
+        None,
+        &mut st_timings,
+    )
+    .expect(
+        "named build.omg sample should compile via side tables after rejoin_product_occurrence",
+    );
+    assert!(
+        compiled.psi.view().module().entry.is_some(),
+        "named build.omg sample should lower its resolved root binding entry machine"
+    );
+    let mut check_timings = source_compiler::CompileTimings::default();
+    let checked = pstage
+        .check_targets(&[target], None, &mut check_timings)
+        .expect("named build.omg sample should pass ProductStage::check_targets");
+    checked
+        .for_target(target)
+        .expect("named build.omg target row should pass");
+}
+
+#[test]
+#[ignore = "25-sample live Build+Product side-table hit-rate probe"]
+fn probe_25_samples_side_table_hit_rate() {
+    let target = TargetProfile::host();
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(4)
+        .unwrap()
+        .to_path_buf();
+    let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
+
+    let mut build_files = Vec::new();
+    let lang_root = root.join("samples/spec/language");
+    let mut stack = vec![lang_root];
+    while let Some(dir) = stack.pop() {
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            let mut paths: Vec<std::path::PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            paths.sort();
+            for path in paths {
+                if path.is_dir() {
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    if !name.contains("invalid")
+                        && !name.contains("negative")
+                        && !name.contains("refusal")
+                        && !name.contains("fail")
+                    {
+                        stack.push(path);
+                    }
+                } else if path.file_name().and_then(|n| n.to_str()) == Some("build.omg") {
+                    build_files.push(path);
+                }
+            }
+        }
+    }
+    build_files.sort();
+    let stride = (build_files.len() / 25).max(1);
+    let selected: Vec<std::path::PathBuf> =
+        build_files.into_iter().step_by(stride).take(25).collect();
+
+    let mut open_ok = 0usize;
+    let mut prod_st_hit = 0usize;
+    let mut prod_st_fallback = 0usize;
+    let mut prod_check_ok = 0usize;
+    let mut prod_publish_ok = 0usize;
+    let mut prod_program_st = 0usize;
+    let mut prod_program_legacy = 0usize;
+    let mut prod_reasons: std::collections::BTreeMap<String, usize> = Default::default();
+
+    for path in &selected {
+        let rel = path
+            .strip_prefix(&root)
+            .unwrap_or(path)
+            .display()
+            .to_string();
+        let acquired = match package_manager::operations::begin_local_project_preparation(
+            path,
+            &[target],
+            true,
+        )
+        .and_then(|p| p.acquire_root())
+        {
+            Ok(a) => a,
+            Err(err) => {
+                eprintln!("[ACQUIRE_ERR] {rel}: {err:?}");
+                continue;
+            }
+        };
+        let prepared = match prepare(
+            PlanningRequest {
+                root: path,
+                sources: PlanningSources::Captured(acquired.source_capture()),
+                execution: Default::default(),
+                artifact_only: false,
+            },
+            Default::default(),
+            Default::default(),
+        ) {
+            Ok(p) => p,
+            Err(err) => {
+                eprintln!("[PREPARE_ERR] {rel}: {err:?}");
+                continue;
+            }
+        };
+        let mut stage = match interpret(prepared, &mut ()) {
+            Ok(s) => s,
+            Err(err) => {
+                eprintln!("[INTERPRET_ERR] {rel}: {err:?}");
+                continue;
+            }
+        };
+        let declaration = match acquired.declare_build(stage.returned()) {
+            Ok(d) => d,
+            Err(err) => {
+                eprintln!("[DECLARE_ERR] {rel}: {err:?}");
+                continue;
+            }
+        };
+        let subject = declaration.identity();
+        let graph = match declaration.resolve() {
+            Ok(package_manager::resolution::source::ExecutedSourceResolution::Complete(g)) => g,
+            Ok(_) => {
+                eprintln!("[EXTERNAL_DEPS] {rel}");
+                continue;
+            }
+            Err(err) => {
+                eprintln!("[RESOLVE_ERR] {rel}: {err:?}");
+                continue;
+            }
+        };
+        let mut sr = match stage.source_result() {
+            Ok(s) => s,
+            Err(err) => {
+                eprintln!("[SOURCE_RESULT_ERR] {rel}: {err:?}");
+                continue;
+            }
+        };
+        let inputs = match graph.join_source_result(subject, &mut sr) {
+            Ok(i) => i,
+            Err(err) => {
+                eprintln!("[JOIN_ERR] {rel}: {err:?}");
+                continue;
+            }
+        };
+        let product = match stage.open_product(Some(&inputs)) {
+            Ok(p) => p,
+            Err(err) => {
+                eprintln!("[OPEN_PRODUCT_ERR] {rel}: {err:?}");
+                continue;
+            }
+        };
+        let pstage = match product.product_stage(&[target]) {
+            Ok(p) => p,
+            Err(err) => {
+                eprintln!("[PRODUCT_STAGE_ERR] {rel}: {err:?}");
+                continue;
+            }
+        };
+        open_ok += 1;
+        let source = pstage.source();
+        let mut st_timings = source_compiler::CompileTimings::default();
+        match compiler::compile_product_via_side_tables(&source, None, None, &mut st_timings) {
+            Ok(_) => {
+                prod_st_hit += 1;
+                eprintln!("[PROD_ST_HIT] {rel}");
+            }
+            Err(diags) => {
+                prod_st_fallback += 1;
+                let summary = diags
+                    .first()
+                    .map(|d| format!("{:?}: {}", d.stage, d.message))
+                    .unwrap_or_else(|| "empty diagnostics".to_string());
+                let key: String = summary.chars().take(120).collect();
+                *prod_reasons.entry(key.clone()).or_default() += 1;
+                eprintln!("[PROD_ST_FALLBACK] {rel}: {key}");
+            }
+        }
+        let mut check_timings = source_compiler::CompileTimings::default();
+        if pstage
+            .check_targets(&[target], None, &mut check_timings)
+            .is_ok()
+        {
+            prod_check_ok += 1;
+        }
+        let mut pub_adv = Vec::new();
+        let mut pub_usage = source_compiler::DeclarationUsageAdvisories::default();
+        let mut pub_timings = source_compiler::CompileTimings::default();
+        if let Ok(published) = pstage.publish(&mut pub_adv, &mut pub_usage, &mut pub_timings) {
+            prod_publish_ok += 1;
+            match published.program(target, Vec::new()) {
+                Ok(compiler::Program::SideTableCheckedSource { .. }) => prod_program_st += 1,
+                Ok(_) => prod_program_legacy += 1,
+                Err(err) => eprintln!("[PROGRAM_ERR] {rel}: {err:?}"),
+            }
+        }
+    }
+    eprintln!(
+        "=== SUMMARY ({} selected, {} opened) ===\nPROD_ST: hit={} fallback={}\nPROD_E2E: check_ok={} publish_ok={} Program::SideTable={} Program::Legacy={}",
+        selected.len(),
+        open_ok,
+        prod_st_hit,
+        prod_st_fallback,
+        prod_check_ok,
+        prod_publish_ok,
+        prod_program_st,
+        prod_program_legacy
+    );
+    for (reason, count) in prod_reasons {
+        eprintln!("  PROD_REASON ({count}): {reason}");
+    }
+}

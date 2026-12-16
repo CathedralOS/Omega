@@ -570,7 +570,7 @@ pub fn prepare_in_project(
         && is_planning_source_side_table_eligible(
             inputs.is_some(),
             !supplied_libraries.is_empty(),
-            assembled.anonymous_owner.is_some(),
+            assembled.anonymous_owner.is_some() && build_source.is_default(),
             assembled.build_source_acquisition.is_some(),
             !assembled.generated_source_custody.is_empty(),
             !preparations.stages[preparations.first_stage_in_package..].is_empty(),
@@ -815,14 +815,14 @@ fn resolve(
 fn is_planning_source_side_table_eligible(
     has_package_inputs: bool,
     has_supplied_libraries: bool,
-    has_anonymous_owner: bool,
+    has_default_anonymous_owner: bool,
     has_build_source_acquisition: bool,
     has_generated_source_custody: bool,
     has_preceding_stages: bool,
 ) -> bool {
     !has_package_inputs
         && !has_supplied_libraries
-        && !has_anonymous_owner
+        && !has_default_anonymous_owner
         && !has_build_source_acquisition
         && !has_generated_source_custody
         && !has_preceding_stages
@@ -1402,6 +1402,9 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
         ));
         assert!(!is_planning_source_side_table_eligible(
             false, false, true, false, false, false
+        ));
+        assert!(!is_planning_source_side_table_eligible(
+            false, false, false, true, false, false
         ));
 
         let valid_source = r#"
