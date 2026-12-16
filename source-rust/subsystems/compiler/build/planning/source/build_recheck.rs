@@ -153,16 +153,21 @@ impl BuildRecheck {
                 } else {
                     CompileTimings::default()
                 };
-                if rejoin_build_stage_via_side_tables(
+                if let Ok(judgment) = rejoin_build_stage_via_side_tables(
                     stage.clone(),
                     subject,
                     declaration,
                     &mut scratch_timings,
-                )
-                .is_ok()
+                ) && let Ok(accounting) =
+                    crate::build_execution::settle_rejoined_build_slice_from_side_tables(
+                        &self.constants,
+                        &BuildConstants::default(),
+                        &judgment.invocation,
+                        self.subject_validation,
+                    )
                 {
                     timings.extend(&scratch_timings);
-                    return Ok(SourceCompletionAccounting::default());
+                    return Ok(accounting);
                 }
             }
             let (typed, entry) = stage.rejoin_build_entry(
