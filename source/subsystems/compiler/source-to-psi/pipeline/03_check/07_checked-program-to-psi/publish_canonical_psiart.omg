@@ -1614,8 +1614,12 @@ machine emit_element_view(
             let ty: u32 = program.insts[a - 1].type_id;
             let source: |projection|::Place = workspace.value_places[a - 1];
             let slice: u32 = |typed_table|::type_data_a(@typed.pool, ty);
-            let record: u64 = |collection_views|::nominal_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
-            let tag: u8 = match record != 0 {
+            let declared: u64 = |collection_views|::declared_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
+            let record: u64 = match |collection_views|::scalar_slice(@typed.pool, ty) {
+                true -> 0,
+                false -> declared
+            };
+            let tag: u8 = match declared != 0 && (length || record != 0) {
                 true -> |structural|::OP_ELEMENT_VIEW_LENGTH,
                 false -> |collection_views|::length_tag(@typed.pool, ty, source, @workspace.input)
             };
@@ -1790,7 +1794,7 @@ machine emit_place(
             emit_element_view(typed, verdict, program, slot, state, workspace, slot, @empty),
         inst.op == |lowered_ir|::OP_COLLECTION_WINDOW -> {
             transition |collection_views|::establish(
-                    @typed.pool,
+                    typed,
                     program,
                     slot,
                     state.next_op_id,
@@ -2791,18 +2795,22 @@ machine translate_program(
         transition !local.is_param || access == 0 {
             true -> CANONICAL_PUB_UNSUPPORTED_TYPE,
             false -> {
-                let selected: |storage|::Declaration = match |views|::shared_bytes(@typed.pool, local.type_id) || |views|::shared_byte_list(
-                        @typed.pool,
-                        local.type_id
-                    ) {
-                    true -> {
+                let selected: |storage|::Declaration = match {
+                    |views|::shared_bytes(@typed.pool, local.type_id) || |views|::shared_byte_list(@typed.pool, local.type_id) -> {
                         let id: u64 = |views|::declare(@typed.pool, local.type_id, @mutable workspace.storage_types.ids[..], @mutable workspace.input);
                         match id == 0 {
                             true -> |storage|::Declaration::Full,
                             false -> |storage|::Declaration::Ready { id: id }
                         }
                     },
-                    false -> |storage|::declare(resolved, typed, program, ty, reference, @mutable workspace.storage_types, @mutable workspace.input)
+                    |collection_views|::scalar_slice(@typed.pool, local.type_id) -> {
+                        let id: u64 = |collection_views|::declare_scalar_slice(typed, local.type_id, @mutable workspace.storage_types, @mutable workspace.input);
+                        match id == 0 {
+                            true -> |storage|::Declaration::Full,
+                            false -> |storage|::Declaration::Ready { id: id }
+                        }
+                    },
+                    _ -> |storage|::declare(resolved, typed, program, ty, reference, @mutable workspace.storage_types, @mutable workspace.input)
                 };
                 transition selected {
                     |storage|::Declaration::Unsupported -> CANONICAL_PUB_UNSUPPORTED_TYPE,

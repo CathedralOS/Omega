@@ -2758,16 +2758,20 @@ public machine nominal_sequence_type(
         element == 0 || element > slot || slot >= input.structural_types.length -> 0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[element - 1];
+            // Scalar storage already holds the complete named coordinate.
+            // Only slices use this path. Fixed scalar arrays are interned by extent.
+            let primitive: bool = slice && row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && is_valid_scalar_wire(row.primitive_scalar) && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED
+                && !row.has_target_access;
             let start: u64 = row.name_start;
             let size: u64 = row.name_len;
             transition {
-                row.id != element || (row.shape_tag != |stype|::TAG_RECORD_PACKED && row.shape_tag != |stype|::TAG_SUM && (slice || row.shape_tag != |stype|::TAG_FIXED_ARRAY)) ->
+                row.id != element || (!primitive && row.shape_tag != |stype|::TAG_RECORD_PACKED && row.shape_tag != |stype|::TAG_SUM && (slice || row.shape_tag != |stype|::TAG_FIXED_ARRAY)) ->
                     0,
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
                     mutable text: [u8; CANONICAL_MAX_NAMES];
                     mutable writer: |identity|::Writer = |identity|::start();
-                    let wrap_named: bool = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
+                    let wrap_named: bool = !primitive && !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
                     match shared {
                         true -> |identity|::append(@mutable text[..], @mutable writer, "ref("),
                         false -> {}
