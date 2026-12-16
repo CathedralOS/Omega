@@ -7,6 +7,7 @@ use source_sites.omg as ss;
 use backing_geometry.omg as bg;
 use verify_published_objects.omg as vpo;
 use fact_transport.omg as ft;
+use fact_transport_entry_and_widening.omg as ftew;
 
 public trait PublishedObjectsTests {
     machine run()
@@ -983,4 +984,309 @@ public machine test_fact_transport_reused_field_reads_and_slice_lengths()
     require_true(n_fwd_ok == 1u64 && out[0u64].reused_value_id == 22u64 && out[0u64].original_value_id == 11u64);
     // Without verified eliminated descriptor, rewritten place 1 != original place 2 is refused.
     require_true(|ft|::collect_reused_parameter_lengths(1u64, @entry_lens[..], 1u64, @reads_arr[..], 1u64, false, 1u64, 2u64, @mutable out[..]) == 0u64);
+}
+
+// Mirrors `fact_transport/entry_lengths.rs::tests` and `fact_transport/widening.rs::tests` (`#17674`)
+// plus end-to-end `collect_hoisted_entry_lengths` and `collect_widening_and_exact_cast_aliases`.
+public machine test_fact_transport_entry_lengths_and_widening()
+    satisfies PublishedObjectsTests::run
+    crashes? Trap
+{
+    // 1. `only_a_shared_whole_byte_length_is_an_entry_extent`
+    let obs_ok: |ftew|::ObservedLengthInst = |ftew|::ObservedLengthInst {
+        kind: |ftew|::LENGTH_KIND_BYTE_SEQUENCE,
+        length_byte_offset: 8u64,
+        source_place: 1u64,
+        source_path_len: 0u64,
+        indices_len: 0u64,
+        source_access: |ftew|::ACCESS_SHARED_BORROW,
+        ownership_len: 0u64,
+        has_result: true,
+        result_value: 3u64,
+        result_is_integer: true,
+        result_signed: false,
+        result_bits: 64u16
+    };
+    let r_ok: |ftew|::OptObservedLength = |ftew|::observed_entry_length(obs_ok, false);
+    require_true(r_ok.has && r_ok.place == 1u64 && r_ok.value == 3u64);
+    require_true(!|ftew|::observed_entry_length(obs_ok, true).has);
+
+    mutable obs_path: |ftew|::ObservedLengthInst = obs_ok;
+    obs_path.source_path_len = 1u64;
+    require_true(!|ftew|::observed_entry_length(obs_path, false).has);
+
+    mutable obs_mut: |ftew|::ObservedLengthInst = obs_ok;
+    obs_mut.source_access = |ftew|::ACCESS_MUTABLE_BORROW;
+    require_true(!|ftew|::observed_entry_length(obs_mut, false).has);
+
+    mutable obs_off: |ftew|::ObservedLengthInst = obs_ok;
+    obs_off.length_byte_offset = 0u64;
+    require_true(!|ftew|::observed_entry_length(obs_off, false).has);
+
+    mutable obs_u32: |ftew|::ObservedLengthInst = obs_ok;
+    obs_u32.result_bits = 32u16;
+    require_true(!|ftew|::observed_entry_length(obs_u32, false).has);
+
+    // 2. End-to-end `collect_hoisted_entry_lengths`: binds hoisted register to first
+    //    observation (val 3) and forwards second observation (val 9) to val 3.
+    let contract_ok: [|ftew|::StructuralParamContract; 1] = [|ftew|::StructuralParamContract { place: 1u64, decl_is_parameter: true, decl_position: 0u64, semantic_position: 0u64, semantic_structural_type: 10u64, semantic_access: |ftew|::ACCESS_SHARED_BORROW, semantic_multiplicity: 1u64, target_place: 1u64, target_structural_type: 10u64, target_access: |ftew|::ACCESS_SHARED_BORROW, target_multiplicity: 1u64, module_type_matches_contract: true, is_canonical_view_descriptor: true, is_view_descriptor_parameter: true, shape_kind: |ftew|::SHAPE_BORROWED_BYTE_VIEW_SHARED }];
+    let entry_insts: [|ftew|::SelectedEntryInst; 1] = [|ftew|::SelectedEntryInst { inst_id: 50u64, is_load64: true, byte_offset: 8u64, use_count: 1u8, use0: 100u64, use1: 0u64, def_count: 1u8, def0: 101u64, def1: 0u64 }];
+    let vregs: [|ftew|::SelectedVregInfo; 2] = [
+        |ftew|::SelectedVregInfo {
+            vreg_id: 100u64,
+            origin_kind: |ftew|::VREG_ORIGIN_STRUCTURAL_PARAM,
+            origin_place: 1u64,
+            origin_param_index: 0u64,
+            origin_inst: 0u64,
+            origin_operand: 0u64,
+            origin_source_value: 0u64,
+            has_def_site: false,
+            def_site_id: 0u64,
+            scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
+            scalar_signed: false,
+            scalar_bits: 64u16,
+            scalar_is_address: true
+        },
+        |ftew|::SelectedVregInfo {
+            vreg_id: 101u64,
+            origin_kind: |ftew|::VREG_ORIGIN_INST_SCRATCH,
+            origin_place: 0u64,
+            origin_param_index: 0u64,
+            origin_inst: 50u64,
+            origin_operand: 1u64,
+            origin_source_value: 0u64,
+            has_def_site: false,
+            def_site_id: 0u64,
+            scalar_kind: |ftew|::SCALAR_KIND_INTEGER,
+            scalar_signed: false,
+            scalar_bits: 64u16,
+            scalar_is_address: false
+        }
+    ];
+    let mems: [|ftew|::MemoryAccessRow; 1] = [|ftew|::MemoryAccessRow { inst_id: 50u64, place: 1u64, byte_offset: 8u64, byte_count: 8u64, role: |ftew|::MEM_ROLE_READ_PLACE, origin_kind: |ftew|::MEM_ORIGIN_BLOCK, origin_block: 1u64 }];
+    mutable obs_second: |ftew|::ObservedLengthInst = obs_ok;
+    obs_second.result_value = 9u64;
+    let leg_insts: [|ftew|::ObservedLengthInst; 2] = [obs_ok, obs_second];
+    mutable hoisted_out: [|ftew|::HoistedLengthRow; 4];
+    mutable forwarded_out: [|ftew|::ForwardedLengthRow; 4];
+    let hres: |ftew|::HoistedCollectResult = |ftew|::collect_hoisted_entry_lengths(
+        7u64,
+        1u64,
+        1u64,
+        @entry_insts[..],
+        @entry_insts[..],
+        @vregs[..],
+        @mems[..],
+        @contract_ok[..],
+        @leg_insts[..],
+        @mutable hoisted_out[..],
+        @mutable forwarded_out[..]
+    );
+    require_true(hres.hoisted_count == 1u64 && hres.forwarded_count == 1u64);
+    require_true(hoisted_out[0u64].machine_id == 7u64 && hoisted_out[0u64].vreg_id == 101u64 && hoisted_out[0u64].first_value_id == 3u64);
+    require_true(forwarded_out[0u64].machine_id == 7u64 && forwarded_out[0u64].value_id == 9u64 && forwarded_out[0u64].first_value_id == 3u64);
+
+    // Negative control: redefining `res_id` (101) elsewhere in the function disqualifies hoisting.
+    let redef_all: [|ftew|::SelectedEntryInst; 2] = [
+        entry_insts[0u64],
+        |ftew|::SelectedEntryInst {
+            inst_id: 51u64,
+            is_load64: false,
+            byte_offset: 0u64,
+            use_count: 0u8,
+            use0: 0u64,
+            use1: 0u64,
+            def_count: 1u8,
+            def0: 101u64,
+            def1: 0u64
+        }
+    ];
+    let hres_redef: |ftew|::HoistedCollectResult = |ftew|::collect_hoisted_entry_lengths(
+        7u64,
+        1u64,
+        1u64,
+        @entry_insts[..],
+        @redef_all[..],
+        @vregs[..],
+        @mems[..],
+        @contract_ok[..],
+        @leg_insts[..],
+        @mutable hoisted_out[..],
+        @mutable forwarded_out[..]
+    );
+    require_true(hres_redef.hoisted_count == 0u64 && hres_redef.forwarded_count == 0u64);
+
+    // 3. `widening_requires_a_value_preserving_single_register_conversion`
+    let u32_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
+        is_integer: true,
+        signed: false,
+        bits: 32u16,
+        is_address: false
+    };
+    let u64_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
+        is_integer: true,
+        signed: false,
+        bits: 64u16,
+        is_address: false
+    };
+    let u128_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
+        is_integer: true,
+        signed: false,
+        bits: 128u16,
+        is_address: false
+    };
+    let i32_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
+        is_integer: true,
+        signed: true,
+        bits: 32u16,
+        is_address: false
+    };
+    let i64_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
+        is_integer: true,
+        signed: true,
+        bits: 64u16,
+        is_address: false
+    };
+    let i128_t: |ftew|::IntegerTypeTag = |ftew|::IntegerTypeTag {
+        is_integer: true,
+        signed: true,
+        bits: 128u16,
+        is_address: false
+    };
+    mutable zero_digest: [u8; 32];
+    mutable good_digest: [u8; 32];
+    good_digest[0u64] = 0xabu8;
+
+    let w_u32_u64: |ftew|::WideningInstRow = |ftew|::WideningInstRow {
+        kind: |ftew|::CONV_KIND_INTEGER_WIDEN,
+        operation_id: 1u64,
+        operand: 1u64,
+        source_type: u32_t,
+        obligation_id: 0u64,
+        accepted_fact: zero_digest,
+        ownership_len: 0u64,
+        has_result: true,
+        result_value: 2u64,
+        result_type: u64_t
+    };
+    let wm1: |ftew|::OptWideningMatch = |ftew|::check_integer_widening(w_u32_u64);
+    require_true(wm1.has && wm1.result_value == 2u64 && wm1.operand == 1u64);
+
+    mutable w_i32_i64: |ftew|::WideningInstRow = w_u32_u64;
+    w_i32_i64.source_type = i32_t;
+    w_i32_i64.result_type = i64_t;
+    require_true(|ftew|::check_integer_widening(w_i32_i64).has);
+
+    // Narrowing, same width, >64 bits, and signed->unsigned all refused.
+    mutable w_narrow: |ftew|::WideningInstRow = w_u32_u64;
+    w_narrow.source_type = u64_t;
+    w_narrow.result_type = u32_t;
+    require_true(!|ftew|::check_integer_widening(w_narrow).has);
+
+    mutable w_same: |ftew|::WideningInstRow = w_u32_u64;
+    w_same.result_type = u32_t;
+    require_true(!|ftew|::check_integer_widening(w_same).has);
+
+    mutable w_u128: |ftew|::WideningInstRow = w_u32_u64;
+    w_u128.source_type = u64_t;
+    w_u128.result_type = u128_t;
+    require_true(!|ftew|::check_integer_widening(w_u128).has);
+
+    mutable w_i128: |ftew|::WideningInstRow = w_i32_i64;
+    w_i128.source_type = i64_t;
+    w_i128.result_type = i128_t;
+    require_true(!|ftew|::check_integer_widening(w_i128).has);
+
+    mutable w_sign_flip: |ftew|::WideningInstRow = w_u32_u64;
+    w_sign_flip.source_type = i32_t;
+    w_sign_flip.result_type = u64_t;
+    require_true(!|ftew|::check_integer_widening(w_sign_flip).has);
+
+    // 4. End-to-end `collect_widening_and_exact_cast_aliases`:
+    //    - IntegerWiden (val 1 -> val 2) with single_edge (param 1 <- arg 10) emits (2 -> 1) and (2 -> 10).
+    //    - Verified IntegerExactCast (val 20 -> val 21 with non-zero digest in evidence) emits (20 -> 21).
+    //    - Unverified IntegerExactCast (val 30 -> val 31 missing from evidence) is refused.
+    //    - `requires_entry_integer_normalization == true` refuses all aliases.
+    let exact_cast_ok: |ftew|::WideningInstRow = |ftew|::WideningInstRow {
+        kind: |ftew|::CONV_KIND_INTEGER_EXACT_CAST,
+        operation_id: 2u64,
+        operand: 20u64,
+        source_type: u64_t,
+        obligation_id: 99u64,
+        accepted_fact: good_digest,
+        ownership_len: 0u64,
+        has_result: true,
+        result_value: 21u64,
+        result_type: u32_t
+    };
+    mutable exact_cast_unverified: |ftew|::WideningInstRow = exact_cast_ok;
+    exact_cast_unverified.operation_id = 3u64;
+    exact_cast_unverified.operand = 30u64;
+    exact_cast_unverified.result_value = 31u64;
+
+    let conv_insts: [|ftew|::WideningInstRow; 3] = [w_u32_u64, exact_cast_ok, exact_cast_unverified];
+    let defs: [|ftew|::LegalizedDefRow; 6] = [
+        |ftew|::LegalizedDefRow { value_id: 1u64, scalar_type: u32_t, def_site_id: 11u64 },
+        |ftew|::LegalizedDefRow { value_id: 10u64, scalar_type: u32_t, def_site_id: 12u64 },
+        |ftew|::LegalizedDefRow { value_id: 20u64, scalar_type: u64_t, def_site_id: 13u64 },
+        |ftew|::LegalizedDefRow { value_id: 21u64, scalar_type: u32_t, def_site_id: 14u64 },
+        |ftew|::LegalizedDefRow { value_id: 30u64, scalar_type: u64_t, def_site_id: 15u64 },
+        |ftew|::LegalizedDefRow { value_id: 31u64, scalar_type: u32_t, def_site_id: 16u64 }
+    ];
+    let exact_uses: [|ftew|::ExactOperandUse; 4] = [
+        |ftew|::ExactOperandUse {
+            source_value: 1u64,
+            has_carrier: true,
+            carrier_type: u32_t,
+            carrier_def_site: 11u64
+        },
+        |ftew|::ExactOperandUse {
+            source_value: 10u64,
+            has_carrier: true,
+            carrier_type: u32_t,
+            carrier_def_site: 12u64
+        },
+        |ftew|::ExactOperandUse {
+            source_value: 21u64,
+            has_carrier: true,
+            carrier_type: u32_t,
+            carrier_def_site: 14u64
+        },
+        |ftew|::ExactOperandUse {
+            source_value: 31u64,
+            has_carrier: true,
+            carrier_type: u32_t,
+            carrier_def_site: 16u64
+        }
+    ];
+    let single_edges: [|ftew|::SingleEdgeBinding; 1] = [|ftew|::SingleEdgeBinding { param_value: 1u64, arg_value: 10u64 }];
+    let ev: [|ftew|::VerifiedCastEvidence; 1] = [|ftew|::VerifiedCastEvidence { machine_id: 7u64, operation_id: 2u64, obligation_id: 99u64, accepted_fact: good_digest }];
+    mutable aliases_out: [|ftew|::WideningAliasRow; 8];
+    let n_aliases: u64 = |ftew|::collect_widening_and_exact_cast_aliases(
+        7u64,
+        false,
+        @conv_insts[..],
+        @defs[..],
+        @exact_uses[..],
+        @single_edges[..],
+        @ev[..],
+        @mutable aliases_out[..]
+    );
+    require_true(n_aliases == 3u64);
+    require_true(aliases_out[0u64].alias_from == 2u64 && aliases_out[0u64].alias_to == 1u64);
+    require_true(aliases_out[1u64].alias_from == 2u64 && aliases_out[1u64].alias_to == 10u64);
+    require_true(aliases_out[2u64].alias_from == 20u64 && aliases_out[2u64].alias_to == 21u64);
+
+    // Raw external entry requiring integer normalization refuses all aliases.
+    let n_norm: u64 = |ftew|::collect_widening_and_exact_cast_aliases(
+        7u64,
+        true,
+        @conv_insts[..],
+        @defs[..],
+        @exact_uses[..],
+        @single_edges[..],
+        @ev[..],
+        @mutable aliases_out[..]
+    );
+    require_true(n_norm == 0u64);
 }
