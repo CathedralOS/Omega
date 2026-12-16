@@ -21,7 +21,7 @@ use psiart_to_canonical_native.omg as psiart_bridge;
 public data PsiartMultifuncTestBufs {
     publish_input: |canonical_publish|::CanonicalPublishInput;
     publish_scratch: |canonical_publish|::CanonicalPublishScratch;
-    psiart_bytes: [u8; 16384];
+    psiart_bytes: [u8; 65536];
     bridge_workspace: |psiart_bridge|::PsiartCanonicalNativeWorkspace;
     image_output: [u8; 65536];
 }
@@ -1512,6 +1512,68 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     bufs.publish_input.ops[12].left = 1;
     check_seven(bufs, 8);
 
+    // Reuse the same caller and pass its eight values repeatedly.
+    // The callee now returns its last stack argument directly.
+    bufs.publish_input.ops[6].result.scalar_type = word_ty;
+    bufs.publish_input.op_count = 9;
+    bufs.publish_input.blocks.rows[1].op_count = 0;
+    wide_parameters(@mutable bufs.publish_input, word_ty, 0);
+    check_wide(bufs, 9);
+    check_wide(bufs, 64);
+
+    machine wide_parameters(
+        input: @mutable |canonical_publish|::CanonicalPublishInput,
+        word: |scalar_body|::ScalarType,
+        index: u64
+    )
+        requires index <= 64
+        terminates by 64 - index
+    {
+        transition index < 64 {
+            true -> {
+                input.params[index] = |canonical_publish|::PublishedParameter {
+                    value: |scalar_body|::ScalarValue { id: index + 1, scalar_type: word },
+                    is_mutable: false
+                };
+                input.args[index] = (index & 7) + 1;
+                wide_parameters(input, word, index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine check_wide(
+        state_bufs: @mutable PsiartMultifuncTestBufs,
+        count: u64
+    )
+        requires count == 9 || count == 64
+        crashes? Trap
+    {
+        state_bufs.publish_input.param_count = count;
+        state_bufs.publish_input.machines[1].param_count = count;
+        state_bufs.publish_input.machines[1].result.id = count;
+        state_bufs.publish_input.blocks.rows[1].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: count };
+        state_bufs.publish_input.arg_count = count;
+        state_bufs.publish_input.ops[8].argument_count = count;
+        let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+            @state_bufs.publish_input,
+            @mutable state_bufs.publish_scratch,
+            @mutable state_bufs.psiart_bytes[..]
+        );
+        require_ok(artifact.ok && artifact.written > 0 && artifact.written <= state_bufs.psiart_bytes.length);
+        let native: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+            @state_bufs.psiart_bytes[..artifact.written],
+            |target_profile_mod|::PROFILE_LINUX_X64,
+            @mutable state_bufs.bridge_workspace,
+            @mutable state_bufs.image_output[..]
+        );
+        require_ok(native.admitted && native.failed_stage == |driver|::STAGE_NONE);
+        require_ok(state_bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.count == count);
+        require_ok(state_bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[8].call_arg_count == count);
+        let mask: u64 = state_bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_move_mask;
+        require_ok((count == 9 && (mask & 256) != 0) || (count == 64 && (mask >> 63) == 1));
+    }
+
     machine check_seven(
         state_bufs: @mutable PsiartMultifuncTestBufs,
         bits: u16
@@ -1532,7 +1594,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         );
         require_ok(native.admitted && native.failed_stage == |driver|::STAGE_NONE);
         require_ok((state_bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_move_mask & 192) == 64);
-        require_ok(state_bufs.bridge_workspace.pipeline_workspace.bound_program.parameter_moves[14].carrier.bits == bits);
+        require_ok(state_bufs.bridge_workspace.pipeline_workspace.bound_program.parameter_moves[64 + 6].carrier.bits == bits);
     }
 }
 
@@ -1872,9 +1934,9 @@ public machine test_parameterized_helper_psiart_v4_five_stage_native(
     require_ok(elf_x64.admitted && elf_x64.failed_stage == |driver|::STAGE_NONE);
     require_ok(elf_x64.abstract_operation_count == 4u64);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arg_count == 2u64);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arguments[0].preg < 16u8);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arguments[1].preg < 16u8);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arguments[0].preg != bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arguments[1].preg);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.rows[0].preg < 16u8);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.rows[1].preg < 16u8);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.rows[0].preg != bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.rows[1].preg);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[18] == 62u8);
 
     // 2. macOS x86-64 signed Mach-O (SysV AMD64 parameter prebinding).
@@ -1896,9 +1958,9 @@ public machine test_parameterized_helper_psiart_v4_five_stage_native(
     );
     require_ok(win_x64.admitted && win_x64.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arg_count == 2u64);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arguments[0].preg < 16u8);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arguments[1].preg < 16u8);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arguments[0].preg != bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arguments[1].preg);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.rows[0].preg < 16u8);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.rows[1].preg < 16u8);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.rows[0].preg != bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.rows[1].preg);
     require_ok(bufs.image_output[0] == 77u8 && bufs.image_output[1] == 90u8);
 
     // 4. Linux ARM64 ELF64 (AAPCS64 parameter prebinding).
@@ -1920,9 +1982,9 @@ public machine test_parameterized_helper_psiart_v4_five_stage_native(
     );
     require_ok(mac_arm64.admitted && mac_arm64.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arg_count == 2u64);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arguments[0].preg <= 30u8);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arguments[1].preg <= 30u8);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arguments[0].preg != bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[2].call_arguments[1].preg);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.rows[0].preg <= 30u8);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.rows[1].preg <= 30u8);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.rows[0].preg != bufs.bridge_workspace.pipeline_workspace.bound_program.arguments.rows[1].preg);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[4] == 12u8);
 
     // 6. Windows ARM64 PE64 (AAPCS64 parameter prebinding).

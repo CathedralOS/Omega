@@ -350,7 +350,8 @@ machine instructions(
                     let callee: u64 = target (t, program, op.call_target_id);
                     transition {
                         callee >= program.functions.length || program.functions[callee].parameter_count != op.call_arg_count -> false,
-                        !|frame|::marshal(t, out, func, @op, 0) -> false,
+                        !|bound|::contains_arguments(@program.arguments, op.call_arg_start, op.call_arg_count) -> false,
+                        !|frame|::marshal(t, out, func, @program.arguments.rows[op.call_arg_start..op.call_arg_start + op.call_arg_count], 0) -> false,
                         _ -> {
                             let address: u64 = t.functions[callee];
                             let unit: bool = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;

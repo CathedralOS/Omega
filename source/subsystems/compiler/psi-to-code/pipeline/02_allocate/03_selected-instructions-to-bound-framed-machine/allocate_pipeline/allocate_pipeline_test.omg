@@ -122,9 +122,9 @@ public machine test_call_binds_repeated_arguments_and_refuses_undefined_last(
     require_ok(valid == |bound_ir|::ALLOC_OK);
     let add: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[0];
     let call: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[1];
-    require_ok(call.call_arg_count == 8 && call.call_arguments[0].preg == add.destination_preg);
-    require_ok(call.call_arguments[4].preg == add.source_left_preg && call.call_arguments[6].preg == add.destination_preg);
-    require_ok(call.call_arguments[7].preg == add.source_right_preg && call.call_arguments[7].spill_slot == add.source_right_spill_slot);
+    require_ok(call.call_arg_count == 8 && bufs.bound.arguments.rows[0].preg == add.destination_preg);
+    require_ok(bufs.bound.arguments.rows[4].preg == add.source_left_preg && bufs.bound.arguments.rows[6].preg == add.destination_preg);
+    require_ok(bufs.bound.arguments.rows[7].preg == add.source_right_preg && bufs.bound.arguments.rows[7].spill_slot == add.source_right_spill_slot);
     bufs.selected.arguments.count = 8;
     let truncated: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
     require_ok(truncated != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
@@ -449,7 +449,7 @@ public machine test_backedge_call_preserves_the_loop_input(
     bufs.selected.instructions[1].source_left_vreg = 0u64;
     let loop_status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
     require_ok(loop_status == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].callee_saved_count == 1u64);
-    require_ok(bufs.bound.instructions[1].call_arguments[0].preg == bufs.bound.instructions[0].destination_preg);
+    require_ok(bufs.bound.arguments.rows[0].preg == bufs.bound.instructions[0].destination_preg);
     bufs.selected.terminators[1].fallthrough_target_block = 99u64;
     let once: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
     require_ok(once == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].callee_saved_count == 0u64);
@@ -550,14 +550,14 @@ public machine test_parameter_survives_a_call(
     build_two_param_add_and_call(|selected_ir|::SEL_ARCH_X86_64, @mutable bufs.selected);
     bufs.selected.terminators[0].condition_vreg = 1u64;
     let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
-    require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].parameter_move_mask == 1u8);
+    require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].parameter_move_mask == 1);
     let saved: u8 = bufs.bound.terminators[0].condition_preg;
     require_ok(saved == 3u8 || (saved >= 12u8 && saved <= 15u8));
     require_ok(bufs.bound.parameter_moves[0].source == 7u8 && bufs.bound.parameter_moves[0].destination == saved);
     require_ok(bufs.bound.instructions[0].source_left_preg == saved && bufs.bound.instructions[0].source_right_preg == 6u8);
     bufs.selected.terminators[0].condition_vreg = 4u64;
     let dead: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
-    require_ok(dead == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].parameter_move_mask == 0u8);
+    require_ok(dead == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].parameter_move_mask == 0);
 }
 
 // Six values span six separate calls. SysV has five saved slots, but
@@ -688,7 +688,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
     accumulate(@mutable bufs.selected, 1u64);
     bufs.selected.terminators[0].condition_vreg = 17u64;
     let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
-    require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].parameter_move_mask == 255u8);
+    require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].parameter_move_mask == 255);
     require_ok(bufs.bound.parameter_moves[4].carrier.bits == 16);
     require_ok(bufs.bound.spilled_vreg_count == 4u64 && bufs.bound.callee_saved_count == 4u64);
     require_ok(bufs.bound.parameter_moves[4].spill_slot != 0u16 && bufs.bound.parameter_moves[4].spill_slot != bufs.bound.parameter_moves[7].spill_slot);

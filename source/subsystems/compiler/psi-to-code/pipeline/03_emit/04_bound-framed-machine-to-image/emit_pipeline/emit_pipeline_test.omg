@@ -2107,7 +2107,7 @@ public machine test_parameter_move_precedes_first_branch_target(
     bufs.bound.abi = 1;
     bufs.bound.scalar_calls = |bound_ir|::ScalarCallLayout { register_count: 6, registers: [7, 6, 2, 1, 8, 9, 0, 0], .. };
     bufs.bound.functions[0].parameter_count = 1u64;
-    bufs.bound.functions[0].parameter_move_mask = 1u8;
+    bufs.bound.functions[0].parameter_move_mask = 1;
     bufs.bound.functions[0].callee_saved_mask = 8u32;
     bufs.bound.functions[0].callee_saved_count = 1u64;
     bufs.bound.functions[0].frame_size_bytes = 16u64;

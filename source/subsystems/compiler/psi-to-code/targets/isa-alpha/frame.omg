@@ -109,7 +109,7 @@ public machine enter(
 {
     let func: |bound|::BoundFunctionEntry = program.functions[index];
     transition {
-        func.parameter_count > |alpha|::ARGUMENT_COUNT || func.spill_slot_count > 1024 || func.callee_saved_count > 8 || (func.callee_saved_mask & 16777215u32) != 0 ->
+        func.parameter_count > |alpha|::ARGUMENT_COUNT || func.parameter_move_mask > 255 || func.spill_slot_count > 1024 || func.callee_saved_count > 8 || (func.callee_saved_mask & 16777215u32) != 0 ->
             false,
         (func.spill_slot_count +% func.callee_saved_count) *% 8 > func.frame_size_bytes || (func.frame_size_bytes & 15u64) != 0 -> false,
         _ -> {
@@ -138,9 +138,9 @@ public machine enter(
     {
         transition {
             arg >= |alpha|::ARGUMENT_COUNT -> true,
-            (row.parameter_move_mask & (1u8 <<% (arg as u8))) == 0 -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
+            (row.parameter_move_mask & (1u64 << arg)) == 0 -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
             _ -> {
-                let item: |bound|::ParameterMove = source.parameter_moves[fn_index * |alpha|::ARGUMENT_COUNT + arg];
+                let item: |bound|::ParameterMove = source.parameter_moves[fn_index * |bound|::MAX_PARAMETERS + arg];
                 transition arg < row.parameter_count && item.source == |alpha|::ARGUMENT_FIRST +% (arg as u8) && item.destination >= |alpha|::CALLEE_SAVED_FIRST
                         && write_home(cursor, bytes, row, item.destination, item.spill_slot, item.source) {
                     true -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
@@ -156,19 +156,19 @@ public machine marshal(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
-    op: @|bound|::BoundInstructionEntry,
+    arguments: @[|bound|::CallArgument],
     index: u64
 ) -> bool
     requires index <= 8
     terminates by 8 - index
 {
     transition {
-        op.call_arg_count > |alpha|::ARGUMENT_COUNT -> false,
-        index >= op.call_arg_count -> copy_arguments(t, out, op.call_arg_count),
+        arguments.length > |alpha|::ARGUMENT_COUNT -> false,
+        index >= arguments.length -> copy_arguments(t, out, arguments.length),
         _ -> {
-            let source: |bound|::CallArgument = op.call_arguments[index];
+            let source: |bound|::CallArgument = arguments[index];
             transition read_home(t, out, func, source.preg, source.spill_slot, 128u8 +% (index as u8)) {
-                true -> marshal(t, out, func, op, index + 1),
+                true -> marshal(t, out, func, arguments, index + 1),
                 false -> false
             }
         }

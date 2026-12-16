@@ -30,6 +30,7 @@ public const ALLOC_REFUSAL_CAPACITY: u32 = 308u32;
 public const MAX_BOUND_FUNCTIONS: u64 = 128u64;
 public const MAX_BOUND_INSTRUCTIONS: u64 = 8192u64;
 public const MAX_BOUND_BLOCKS: u64 = 2048u64;
+public const MAX_PARAMETERS: u64 = 64;
 
 // All scalar calls in a bound program use the same argument bank. Words
 // beyond that bank start at shadow_bytes on the caller's stack.
@@ -51,7 +52,7 @@ public data BoundFunctionEntry [copy] {
     machine_id: u64;
     entry_block_id: u64;
     parameter_count: u64;
-    parameter_move_mask: u8;
+    parameter_move_mask: u64;
     blocks_start: u64;
     blocks_len: u64;
     frame_size_bytes: u64;
@@ -103,8 +104,8 @@ public data BoundInstructionEntry [copy] {
     logical_imm_encoded: bool;
     logical_imm_bits: u32;
     call_target_id: u64;
+    call_arg_start: u64;
     call_arg_count: u64;
-    call_arguments: [CallArgument; 8];
     reads_flags: bool;
     writes_flags: bool;
 }
@@ -119,7 +120,28 @@ public data BoundTerminatorEntry [copy] {
     inverted_condition_code: u8;
 }
 
+// Each call owns the ordered span of homes captured before marshaling.
+public data CallArguments {
+    count: u64;
+    rows: [CallArgument; MAX_BOUND_INSTRUCTIONS];
+}
+
+public machine contains_arguments(
+    table: @CallArguments,
+    start: u64,
+    count: u64
+) -> bool
+    ensures !result || (start <= table.rows.length && count <= table.rows.length - start)
+{
+    transition {
+        start > table.rows.length || count > table.rows.length - start -> false,
+        table.count > table.rows.length || start > table.count || count > table.count - start -> false,
+        _ -> count <= MAX_PARAMETERS
+    }
+}
+
 public data BoundFramedMachineProgram {
+    arguments: CallArguments;
     admitted: bool;
     refusal_code: u32;
     refusal_site: u64;
@@ -137,7 +159,7 @@ public data BoundFramedMachineProgram {
     total_frame_bytes: u64;
     callee_saved_count: u64;
     functions: [BoundFunctionEntry; MAX_BOUND_FUNCTIONS];
-    parameter_moves: [ParameterMove; MAX_BOUND_FUNCTIONS * 8];
+    parameter_moves: [ParameterMove; MAX_BOUND_FUNCTIONS * MAX_PARAMETERS];
     blocks: [BoundBlockEntry; MAX_BOUND_BLOCKS];
     instructions: [BoundInstructionEntry; MAX_BOUND_INSTRUCTIONS];
     terminators: [BoundTerminatorEntry; MAX_BOUND_BLOCKS];
