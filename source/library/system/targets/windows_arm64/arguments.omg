@@ -5,12 +5,17 @@ use {omega}/language/core/authority/process_authority.omg as process;
 
 // Win32 Kernel32 command-line queries for Windows ARM64.
 boundary trait WindowsArm64CommandLineIo: |abi|::Calling<|windows_arm64_abi|::WindowsArm64ByteViewCalling> {
-    machine get_command_line_a() -> u64
-    reaches |process|::ProcessArguments;
+    machine get_command_line_a(
+    ) -> u64
+        reaches |process|::ProcessArguments;
 
-    machine copy_cstr_a(destination: @mutable [u8; 4096], source: u64, max_length: i32) -> u64
-    requires max_length > 0 && max_length <= 4096
-    reaches |process|::ProcessArguments;
+    machine copy_cstr_a(
+        destination: @mutable [u8; 4096],
+        source: u64,
+        max_length: i32
+    ) -> u64
+        requires max_length > 0 && max_length <= 4096
+        reaches |process|::ProcessArguments;
 }
 
 data ChunkStep {
@@ -19,49 +24,12 @@ data ChunkStep {
 }
 
 public WindowsArm64CommandLine satisfies |arguments|::CommandLine {
-    machine read_command_line(out_line: @mutable [u8; 4096]) -> u64
-    ensures result <= 4096
-    reaches |process|::ProcessArguments {
-        let cmd_ptr: u64 = WindowsArm64CommandLineIo::get_command_line_a();
-        transition cmd_ptr != 0 {
-            true -> copy_and_measure(out_line, cmd_ptr),
-            false -> 0
-        }
-
-        machine copy_and_measure(out_line: @mutable [u8; 4096], cmd_ptr: u64) -> u64
-        ensures result <= 4096
-        reaches |process|::ProcessArguments {
-            let copied: u64 = WindowsArm64CommandLineIo::copy_cstr_a(out_line, cmd_ptr, 4096);
-            transition copied != 0 {
-                true -> scan_nul(out_line, 0, 4096),
-                false -> 0
-            }
-        }
-
-        machine scan_nul(buf: @[u8; 4096], pos: u64, remaining: u64) -> u64
-        requires pos <= 4096 && remaining <= 4096 && pos + remaining == 4096
-        ensures result <= 4096
-        terminates by remaining {
-            transition remaining > 0 {
-                true -> check_byte(buf, pos, remaining),
-                false -> pos
-            }
-        }
-
-        machine check_byte(buf: @[u8; 4096], pos: u64, remaining: u64) -> u64
-        requires pos < 4096 && remaining > 0 && remaining <= 4096 && pos + remaining == 4096
-        ensures result <= 4096
-        terminates by remaining {
-            transition buf[pos] == 0 {
-                true -> pos,
-                false -> scan_nul(buf, pos + 1, remaining - 1)
-            }
-        }
-    }
-
-    machine read_command_line_slice(out_line: @mutable [u8]) -> u64
-    ensures result <= out_line.length
-    reaches |process|::ProcessArguments {
+    machine read_command_line_slice(
+        out_line: @mutable [u8]
+    ) -> u64
+        ensures result <= out_line.length
+        reaches |process|::ProcessArguments
+    {
         let cmd_ptr: u64 = WindowsArm64CommandLineIo::get_command_line_a();
         let cap: u64 = out_line.length;
         transition cmd_ptr != 0 && cap > 0 {
@@ -74,9 +42,10 @@ public WindowsArm64CommandLine satisfies |arguments|::CommandLine {
             cmd_ptr: u64,
             cap: u64
         ) -> u64
-        requires cmd_ptr != 0, cap > 0, cap == out_line.length
-        ensures result <= out_line.length
-        reaches |process|::ProcessArguments {
+            requires cmd_ptr != 0, cap > 0, cap == out_line.length
+            ensures result <= out_line.length
+            reaches |process|::ProcessArguments
+        {
             let total: u64 = copy_loop(out_line, cmd_ptr, 0, cap, cap);
             transition total <= out_line.length {
                 true -> total,
@@ -91,12 +60,11 @@ public WindowsArm64CommandLine satisfies |arguments|::CommandLine {
             remaining: u64,
             cap: u64
         ) -> u64
-        requires
-            written <= cap,
-            remaining <= cap
-        ensures result <= cap
-        reaches |process|::ProcessArguments
-        terminates by remaining {
+            requires written <= cap, remaining <= cap
+            ensures result <= cap
+            reaches |process|::ProcessArguments
+            terminates by remaining
+        {
             let step: ChunkStep = read_chunk(out_line, cmd_ptr, written);
             let n: u64 = step.copied;
             transition step.more && n > 0 && n <= remaining && n <= cap - written {
@@ -105,8 +73,13 @@ public WindowsArm64CommandLine satisfies |arguments|::CommandLine {
             }
         }
 
-        machine finish_copy(written: u64, extra: u64, cap: u64) -> u64
-        ensures result <= cap {
+        machine finish_copy(
+            written: u64,
+            extra: u64,
+            cap: u64
+        ) -> u64
+            ensures result <= cap
+        {
             transition written <= cap && extra <= cap - written {
                 true -> (written + extra),
                 false -> cap
@@ -118,7 +91,8 @@ public WindowsArm64CommandLine satisfies |arguments|::CommandLine {
             cmd_ptr: u64,
             written: u64
         ) -> ChunkStep
-        reaches |process|::ProcessArguments {
+            reaches |process|::ProcessArguments
+        {
             transition written < out_line.length && written <= 18446744073709551615u64 - cmd_ptr {
                 true -> choose_limit(out_line, cmd_ptr, written),
                 false -> (ChunkStep { copied: 0, more: false })
@@ -130,8 +104,9 @@ public WindowsArm64CommandLine satisfies |arguments|::CommandLine {
             cmd_ptr: u64,
             written: u64
         ) -> ChunkStep
-        requires written < out_line.length, written <= 18446744073709551615u64 - cmd_ptr
-        reaches |process|::ProcessArguments {
+            requires written < out_line.length, written <= 18446744073709551615u64 - cmd_ptr
+            reaches |process|::ProcessArguments
+        {
             let rem: u64 = out_line.length - written;
             transition rem >= 4095 {
                 true -> copy_at_limit(out_line, cmd_ptr, written, 4095),
@@ -145,8 +120,9 @@ public WindowsArm64CommandLine satisfies |arguments|::CommandLine {
             written: u64,
             limit: u64
         ) -> ChunkStep
-        requires limit > 0, limit <= 4095, written < out_line.length, limit <= out_line.length - written, written <= 18446744073709551615u64 - cmd_ptr
-        reaches |process|::ProcessArguments {
+            requires limit > 0, limit <= 4095, written < out_line.length, limit <= out_line.length - written, written <= 18446744073709551615u64 - cmd_ptr
+            reaches |process|::ProcessArguments
+        {
             let max_len: i32 = (limit + 1) as i32;
             mutable chunk: [u8; 4096];
             let copied: u64 = WindowsArm64CommandLineIo::copy_cstr_a(@mutable chunk, cmd_ptr + written, max_len);
@@ -162,7 +138,8 @@ public WindowsArm64CommandLine satisfies |arguments|::CommandLine {
             written: u64,
             limit: u64
         ) -> ChunkStep
-        requires limit > 0, limit <= 4095, written < out_line.length, limit <= out_line.length - written {
+            requires limit > 0, limit <= 4095, written < out_line.length, limit <= out_line.length - written
+        {
             let n: u64 = copy_bytes(chunk, out_line, written, 0, limit);
             transition n == limit {
                 true -> (ChunkStep { copied: limit, more: true }),
@@ -177,15 +154,11 @@ public WindowsArm64CommandLine satisfies |arguments|::CommandLine {
             idx: u64,
             limit: u64
         ) -> u64
-        requires
-            limit > 0,
-            limit <= 4095,
-            written <= out_line.length,
-            limit <= out_line.length - written,
-            idx <= limit
-        ensures result <= limit
-        reaches none
-        terminates by limit - idx {
+            requires limit > 0, limit <= 4095, written <= out_line.length, limit <= out_line.length - written, idx <= limit
+            ensures result <= limit
+            reaches none
+            terminates by limit - idx
+        {
             match idx < limit {
                 false -> limit,
                 true -> {

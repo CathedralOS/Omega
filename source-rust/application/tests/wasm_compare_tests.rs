@@ -1,4 +1,4 @@
-﻿//! Differential WebAssembly (`wasmtime`) vs Psi acceptance tests across all five Wasm target profiles.
+//! Differential WebAssembly (`wasmtime`) vs Psi acceptance tests across all five Wasm target profiles.
 
 #[path = "support/project.rs"]
 mod project;
@@ -661,7 +661,7 @@ blocks? crashes? Trap terminates?
     |con|::Console::write("|");
 
     mutable arg_buf: [u8; 4096];
-    let arg_len: u64 = |args|::CommandLine::read_command_line(@mutable arg_buf);
+    let arg_len: u64 = |args|::CommandLine::read_command_line_slice(@mutable arg_buf[..]);
     expect(arg_len > 0u64 && arg_len <= 4096u64);
     |con|::Console::write(@arg_buf[0..arg_len]);
     |errcon|::ErrorConsole::write("err-ok");

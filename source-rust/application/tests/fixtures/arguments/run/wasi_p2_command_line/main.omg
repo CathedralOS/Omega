@@ -33,7 +33,7 @@ machine entry()
     mutable fixed: [u8; 4096];
     mutable wide: [u8; 5010];
     mutable item: [u8; 5000];
-    let a: u64 = |args|::CommandLine::read_command_line(@mutable fixed);
+    let a: u64 = |args|::CommandLine::read_command_line_slice(@mutable fixed[..]);
     let b: u64 = |args|::CommandLine::read_command_line_slice(@mutable wide[..]);
     let joined: bool = a == 4096 && fixed[0] == 112 && fixed[1] == 32 && fixed[2] == 32 && fixed[4095] == 97 && b == 5005 && wide[0] == 112 && wide[1] == 32
         && wide[2] == 32 && wide[3] == 97 && wide[4098] == 97 && wide[5001] == 97 && wide[5002] == 88 && wide[5003] == 32 && wide[5004] == 122;

@@ -1,7 +1,7 @@
 //! End-to-end verification of Prism M2.1 runtime & stdlib features:
 //! 1. `OsPageMemory` + `VirtualMemoryHost` + `Run::{initialize_zeroed_bytes, as_slice, as_mut_slice, retire_byte_run}`
 //!    (positive 6-target cross-build, native/Psi execution parity, and negative proof twins)
-//! 2. `CommandLine::read_command_line_slice` (>4 KiB command lines + backward-compatible `read_command_line`)
+//! 2. `CommandLine::read_command_line_slice` (>4 KiB and bounded command lines)
 //! 3. Bulk streaming `Console::read_stdin_bytes`, `Console::write_stdout_bytes`, `ErrorConsole::write_stderr_bytes`
 //! 4. Scoped `WorkerPool` dispatch (`parallel_for_ranges`, `scoped_parallel_for_ranges`, `range_for_ticket`,
 //!    `partition_for_worker`, `--threads 1` inline path and `--threads 4` native execution)
@@ -725,7 +725,7 @@ machine build(plan: @mutable BuildPlan) {
 }
 
 #[test]
-fn command_line_slice_supports_long_args_and_preserves_legacy_across_all_targets() {
+fn command_line_slice_supports_long_and_bounded_args_across_all_targets() {
     let scratch = TemporaryDirectory::create("omega_prism_cmdline_slice", false).unwrap();
     let app_dir = scratch.path().join("app");
     fs::create_dir(&app_dir).unwrap();
@@ -739,14 +739,14 @@ use {omega}/language/core/authority/process_authority.omg as process;
 public machine main()
 reaches |process|::ProcessArguments, |process|::StandardOutput
 terminates? {
-    mutable legacy: [u8; 4096];
-    let legacy_len: u64 = |arguments|::CommandLine::read_command_line(@mutable legacy);
+    mutable fixed: [u8; 4096];
+    let fixed_len: u64 = |arguments|::CommandLine::read_command_line_slice(@mutable fixed[..]);
     mutable wide: [u8; 8192];
     let wide_len: u64 = |arguments|::CommandLine::read_command_line_slice(@mutable wide[..]);
     mutable tiny: [u8; 8];
     let tiny_len: u64 = |arguments|::CommandLine::read_command_line_slice(@mutable tiny[..]);
 
-    transition legacy_len <= 4096u64 && wide_len > 4096u64 && wide_len <= 8192u64 && tiny_len == 8u64 {
+    transition fixed_len <= 4096u64 && wide_len > 4096u64 && wide_len <= 8192u64 && tiny_len == 8u64 {
         true -> ok(wide, wide_len),
         false -> bad()
     }
