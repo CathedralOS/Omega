@@ -407,6 +407,125 @@ machine saturating_integer(
     }
 }
 
+// 64-bit division and remainder from R5 (dividend) and R6 (divisor) into R7.
+// Signed exact uses Alpha's trapping DIV/MOD directly; wrapping signed handles
+// `INT64_MIN /% -1` and `INT64_MIN %% -1`; unsigned splits `a >= 2^63` via
+// `a = (2^63 - 1) + (a - 2^63) + 1` so every DIV/MOD stays non-negative.
+machine div_rem(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    is_rem: bool,
+    mode: u8
+) -> bool {
+    let op: u8 = match is_rem {
+        true -> |tape|::MOD,
+        false -> |tape|::DIV
+    };
+    transition {
+        mode == |selected|::SEL_DIV_SIGNED -> {
+            |tape|::pair(t, out, op, 7, 6);
+            true
+        },
+        mode == |selected|::SEL_DIV_WRAPPING_SIGNED -> {
+            |tape|::immediate(t, out, 3, 9223372036854775808u64);
+            |tape|::pair(t, out, |tape|::JEQ, 5, 3);
+            let check_neg1: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let do_op: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, check_neg1);
+            |tape|::immediate(t, out, 4, 18446744073709551615u64);
+            |tape|::pair(t, out, |tape|::JEQ, 6, 4);
+            let wrap_case: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, do_op);
+            |tape|::pair(t, out, op, 7, 6);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, wrap_case);
+            match is_rem {
+                true -> |tape|::immediate(t, out, 7, 0),
+                false -> {}
+            };
+            |tape|::resolve(t, out, done);
+            true
+        },
+        mode == |selected|::SEL_DIV_UNSIGNED -> {
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 6);
+            let trap_zero: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, 3, 0);
+            |tape|::pair(t, out, |tape|::JLT, 6, 3);
+            let big_divisor: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::JLT, 5, 3);
+            let big_dividend: u64 = |tape|::forward(t, out);
+            // Both operands in `[0, 2^63 - 1]`: signed DIV/MOD is exact.
+            |tape|::pair(t, out, op, 7, 6);
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_fast: u64 = |tape|::forward(t, out);
+            // `b >= 2^63`: quotient is 0 if `a <_u b`, else 1.
+            |tape|::resolve(t, out, big_divisor);
+            |tape|::pair(t, out, |tape|::MOV, 8, 5);
+            |tape|::pair(t, out, |tape|::MOV, 9, 6);
+            bias(t, out);
+            |tape|::pair(t, out, |tape|::JLT, 5, 6);
+            let big_div_lt: u64 = |tape|::forward(t, out);
+            match is_rem {
+                true -> {
+                    |tape|::pair(t, out, |tape|::MOV, 7, 8);
+                    |tape|::pair(t, out, |tape|::SUB, 7, 9);
+                },
+                false -> |tape|::immediate(t, out, 7, 1)
+            };
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_big_ge: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, big_div_lt);
+            match is_rem {
+                true -> |tape|::pair(t, out, |tape|::MOV, 7, 8),
+                false -> |tape|::immediate(t, out, 7, 0)
+            };
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_big_lt: u64 = |tape|::forward(t, out);
+            // `a >= 2^63` and `0 < b < 2^63`: `a = (2^63 - 1) + (a - 2^63) + 1`.
+            |tape|::resolve(t, out, big_dividend);
+            |tape|::immediate(t, out, 8, 9223372036854775807u64);
+            |tape|::pair(t, out, |tape|::MOV, 9, 8);
+            |tape|::pair(t, out, |tape|::DIV, 8, 6);
+            |tape|::pair(t, out, |tape|::MOD, 9, 6);
+            |tape|::immediate(t, out, 3, 9223372036854775808u64);
+            |tape|::pair(t, out, |tape|::MOV, 10, 5);
+            |tape|::pair(t, out, |tape|::ADD, 10, 3);
+            |tape|::pair(t, out, |tape|::MOV, 11, 10);
+            |tape|::pair(t, out, |tape|::DIV, 10, 6);
+            |tape|::pair(t, out, |tape|::MOD, 11, 6);
+            |tape|::pair(t, out, |tape|::ADD, 8, 10);
+            |tape|::pair(t, out, |tape|::ADD, 9, 11);
+            |tape|::immediate(t, out, 3, 1);
+            |tape|::pair(t, out, |tape|::ADD, 9, 3);
+            // Both `rem_sum` and `b` lie in `[1, 2^63 - 1]`.
+            |tape|::pair(t, out, |tape|::JLT, 9, 6);
+            let no_carry: u64 = |tape|::forward(t, out);
+            match is_rem {
+                true -> |tape|::pair(t, out, |tape|::SUB, 9, 6),
+                false -> |tape|::pair(t, out, |tape|::ADD, 8, 3)
+            };
+            |tape|::resolve(t, out, no_carry);
+            match is_rem {
+                true -> |tape|::pair(t, out, |tape|::MOV, 7, 9),
+                false -> |tape|::pair(t, out, |tape|::MOV, 7, 8)
+            };
+            |tape|::byte(t, out, |tape|::JMP);
+            let done_big_dividend: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, trap_zero);
+            |tape|::byte(t, out, |tape|::TRAP);
+            |tape|::resolve(t, out, done_fast);
+            |tape|::resolve(t, out, done_big_ge);
+            |tape|::resolve(t, out, done_big_lt);
+            |tape|::resolve(t, out, done_big_dividend);
+            true
+        },
+        _ -> false
+    }
+}
+
 machine calculate(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -422,6 +541,11 @@ machine calculate(
         !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5) -> false,
         code == |selected|::SEL_OP_ALPHA_BOOL_NOT -> {
             |tape|::immediate(t, out, 7, 1);
+            |tape|::pair(t, out, |tape|::SUB, 7, 5);
+            true
+        },
+        code == |selected|::SEL_OP_NEG -> {
+            |tape|::immediate(t, out, 7, 0);
             |tape|::pair(t, out, |tape|::SUB, 7, 5);
             true
         },
@@ -448,6 +572,8 @@ machine calculate(
                         code == |selected|::SEL_OP_ALPHA_MIN_MAX -> min_max(t, out, op.auxiliary_kind),
                         code == |selected|::SEL_OP_ALPHA_COMPARE_RR || code == |selected|::SEL_OP_ALPHA_COMPARE_RI -> compare(t, out, op.auxiliary_kind),
                         code == |selected|::SEL_OP_SATURATING_INTEGER -> saturating_integer(t, out, op.saturating),
+                        code == |selected|::SEL_OP_DIV_RR || code == |selected|::SEL_OP_REM_RR ->
+                            div_rem(t, out, code == |selected|::SEL_OP_REM_RR, op.auxiliary_kind),
                         op.auxiliary_kind != |selected|::SEL_ARITH_WRAPPING -> false,
                         _ -> {
                             let opcode: u8 = match {
