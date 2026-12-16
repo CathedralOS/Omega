@@ -174,6 +174,7 @@ public machine report_resolution(
     table: @|symbols|::ResolvedSyntaxSideTable,
     refusal: |symbols|::ResolveRefusal,
     path: @[u8],
+    package_name: @[u8],
     location: Position
 ) -> bool
     reaches |process|::StandardError
@@ -190,7 +191,7 @@ public machine report_resolution(
                 |symbols|::KIND_TYPE_ALIAS -> "",
                 _ -> "signature"
             };
-            render(@table.names, refusal.missing_name, table.symbol_name[owner], context, path, @location.bytes[..location.length])
+            render(@table.names, refusal.missing_name, table.symbol_name[owner], context, path, package_name, @location.bytes[..location.length])
         }
     }
 }
@@ -201,6 +202,7 @@ machine render(
     owner: u32,
     context: @[u8],
     path: @[u8],
+    package_name: @[u8],
     location: @[u8]
 ) -> bool
     reaches |process|::StandardError
@@ -213,11 +215,11 @@ machine render(
         missing.length == 0 || label.length == 0 -> false,
         context.length == 0 -> {
             let count: u64 = join_message(@mutable message[..], prefix, "", "", "", "");
-            report_named(@mutable message[..], count, missing, "`", path, location)
+            report_named(@mutable message[..], count, missing, "`", path, package_name, location)
         },
         _ -> {
             let count: u64 = join_message(@mutable message[..], prefix, missing, "` while reading the ", context, " of `");
-            report_named(@mutable message[..], count, label, "`", path, location)
+            report_named(@mutable message[..], count, label, "`", path, package_name, location)
         }
     }
 }
@@ -287,6 +289,7 @@ public machine report_arithmetic(
     workspace: @|frontend|::Stage06Workspace,
     refusal: |verdict|::CheckRefusal,
     path: @[u8],
+    package_name: @[u8],
     location: Position
 ) -> bool
     reaches |process|::StandardError
@@ -335,6 +338,7 @@ public machine report_arithmetic(
                         ty,
                         "`: the operands are not provably in range (decision 17 -- exact arithmetic is a proof obligation). (no proof found from the facts available here: the operands' bounds exceed the carrier)",
                         path,
+                        package_name,
                         @location.bytes[..location.length]
                     )
                 }
@@ -349,6 +353,7 @@ machine report_named(
     name: @[u8],
     suffix: @[u8],
     path: @[u8],
+    package_name: @[u8],
     location: @[u8]
 ) -> bool
     reaches |process|::StandardError
@@ -359,7 +364,14 @@ machine report_named(
         false -> false,
         true -> {
             report_error(@message[..tail.next_pos], false);
-            |err|::ErrorConsole::write("    at ");
+            match package_name.length > 0 {
+                true -> {
+                    |err|::ErrorConsole::write("    in package `");
+                    |err|::ErrorConsole::write(package_name);
+                    |err|::ErrorConsole::write("`, ");
+                },
+                false -> |err|::ErrorConsole::write("    at ")
+            };
             |err|::ErrorConsole::write(path);
             |err|::ErrorConsole::write_line(location);
             true

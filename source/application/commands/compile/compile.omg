@@ -422,7 +422,16 @@ machine compile_batch(
             let loaded: bool = match result {
                 |staged|::Preparation::Ready { root_end as _, name_start, end } ->
                     match name_start <= end && end <= path.length {
-                        true -> blocks? |build|::load(inputs, @path[..name_start], @path[..end], entry, request.verbose, project),
+                        true ->
+                            blocks? |build|::load(
+                                inputs,
+                                @path[..name_start],
+                                @path[..end],
+                                entry,
+                                request.verbose,
+                                request.mode in |compile|::ProjectBuildModeKind::Check,
+                                project
+                            ),
                         false -> false
                     },
                 _ -> false
