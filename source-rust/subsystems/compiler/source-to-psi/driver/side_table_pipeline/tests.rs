@@ -1577,6 +1577,61 @@ fn full_samples_standalone_side_table_sweep() {
 }
 
 #[test]
+fn gui_windowed_apps_publish_via_side_tables_and_library_providers_fail_closed() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    for rel in [
+        "samples/programs/gui/image_viewer/main.omg",
+        "samples/programs/gui/window_app/main.omg",
+        "samples/programs/gui/window_demo/main.omg",
+    ] {
+        let artifact = publish_sample_entry_with_imports(&root, rel, &library_root)
+            .unwrap_or_else(|diags| panic!("{rel} failed to publish via side-tables: {diags:?}"));
+        assert!(
+            artifact.semantic_bytes().starts_with(b"PSITERM\0"),
+            "{rel} must publish canonical PSITERM artifact"
+        );
+    }
+
+    // Fail-closed negative twin: a library module with no `main`/`entry_start` that declares
+    // a public conformance to a boundary trait must still refuse as unsupported provider
+    // candidate publication rather than silently lowering an empty entry.
+    let (lib_syntax, lib_sources) = parse_fixture_raw(
+        "public boundary trait Ping { machine ping() -> u64 reaches none; }\n\
+         public Impl satisfies Ping { machine ping() -> u64 { 1 } }",
+    );
+    let mut lib_request = super::SideTablePipelineRequest::from_syntax_trees(lib_syntax);
+    lib_request.resolution.sources = Some(std::sync::Arc::new(lib_sources));
+    let lib_result = super::publish_syntax_via_side_tables(lib_request);
+    assert!(
+        lib_result.is_err(),
+        "library module with public boundary-trait conformance and no main/entry_start must fail closed"
+    );
+
+    // Fail-closed negative twin for Stage 03 qualified const generic argument type checking:
+    // passing a `u64` const to a `const N: i32` parameter must still fail with TypeMismatch.
+    let (neg_syntax, neg_sources) = parse_fixture_raw(
+        "const WIDTH: u64 = 4;\n\
+         data Holder<const N: i32> { x: i32; }\n\
+         machine main(h: Holder<WIDTH>) {}",
+    );
+    let mut neg_request = super::SideTablePipelineRequest::from_syntax_trees(neg_syntax);
+    neg_request.resolution.sources = Some(std::sync::Arc::new(neg_sources));
+    let neg_resolved =
+        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(neg_request.resolution);
+    let neg_typed =
+        symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(neg_resolved);
+    assert!(
+        neg_typed
+            .typed
+            .type_refusals
+            .iter()
+            .any(|r| r.kind == typed_trees::side_table::TypeRefusalKind::TypeMismatch),
+        "mismatched const generic argument type (`u64` for `const N: i32`) must fail closed with TypeMismatch"
+    );
+}
+
+#[test]
 fn gui_samples_stage02_resolution_is_clean() {
     let root = repo_root();
     let library_root = root.join("source/library");
