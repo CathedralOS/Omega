@@ -104,21 +104,21 @@ public data UnfoldingResult [copy] {
 }
 
 machine find_case_with_arity_loop(
-    arities: @[u64; 4],
+    arities: @[u64],
     case_count: u64,
     target_arity: u64,
     idx: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= arities.length
+    terminates by arities.length - idx
 {
-    match idx < case_count && idx < 4u64 {
+    match idx < case_count && idx < arities.length {
         true ->
             match arities[idx] == target_arity {
                 true -> idx,
                 false -> find_case_with_arity_loop(arities, case_count, target_arity, idx + 1u64)
             },
-        false -> 4u64
+        false -> arities.length
     }
 }
 
@@ -139,8 +139,8 @@ public machine validate_fuel_shape(
                         succ_case: 0u64
                     },
                 false -> {
-                    let zero_case: u64 = find_case_with_arity_loop(@shape.case_arities, shape.case_count, 0u64, 0u64);
-                    let succ_case: u64 = find_case_with_arity_loop(@shape.case_arities, shape.case_count, 1u64, 0u64);
+                    let zero_case: u64 = find_case_with_arity_loop(@shape.case_arities[..], shape.case_count, 0u64, 0u64);
+                    let succ_case: u64 = find_case_with_arity_loop(@shape.case_arities[..], shape.case_count, 1u64, 0u64);
                     match zero_case < 4u64 && succ_case < 4u64 {
                         true -> FuelShapeCheck {
                                 status: fuel_ok(),
@@ -231,17 +231,17 @@ public machine plan_by_fuel(
 }
 
 machine scan_unfolding_arms_loop(
-    arms: @[UnfoldingArmSpec; 4],
+    arms: @[UnfoldingArmSpec],
     arm_count: u64,
     target_case: u64,
     match_count: @mutable u64,
     matched_idx: @mutable u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= arms.length
+    terminates by arms.length - idx
 {
-    match idx < arm_count && idx < 4u64 {
+    match idx < arm_count && idx < arms.length {
         true -> {
             match arms[idx].case_id == target_case {
                 true -> {
@@ -291,7 +291,7 @@ public machine plan_unfolding_case(
                 true -> {
                     mutable match_count: u64 = 0u64;
                     mutable matched_idx: u64 = 4u64;
-                    _ = scan_unfolding_arms_loop(@input.arms, input.arm_count, input.ranked_case, @mutable match_count, @mutable matched_idx, 0u64);
+                    _ = scan_unfolding_arms_loop(@input.arms[..], input.arm_count, input.ranked_case, @mutable match_count, @mutable matched_idx, 0u64);
                     match match_count == 1u64 && matched_idx < 4u64 {
                         false ->
                             UnfoldingResult {

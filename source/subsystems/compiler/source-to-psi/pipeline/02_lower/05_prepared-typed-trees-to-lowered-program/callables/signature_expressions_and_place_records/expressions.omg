@@ -108,7 +108,7 @@ public data NatDescentInput [copy] {
 public machine step_prefix_statement(
     stmt: PrefixStatement,
     slot_count: u64,
-    slots: @mutable [u64; 8],
+    slots: @mutable [u64],
     citations_recorded: @mutable u64,
     citation_clones: @mutable u64,
     bound_written: @mutable u64
@@ -148,7 +148,7 @@ public machine step_prefix_statement(
                     };
                     match has_slot && valued {
                         true ->
-                            match (stmt.slot < slot_count) && (stmt.slot < 8u64) {
+                            match (stmt.slot < slot_count) && (stmt.slot < slots.length) {
                                 true -> {
                                     slots[stmt.slot] = stmt.expr_term;
                                     let cur_w: u64 = $bound_written;
@@ -171,19 +171,19 @@ public machine step_prefix_statement(
 }
 
 public machine process_prefix_stmts_loop(
-    stmts: @[PrefixStatement; 8],
+    stmts: @[PrefixStatement],
     count: u64,
     index: u64,
     slot_count: u64,
-    slots: @mutable [u64; 8],
+    slots: @mutable [u64],
     citations_recorded: @mutable u64,
     citation_clones: @mutable u64,
     bound_written: @mutable u64
 ) -> u64
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= stmts.length
+    terminates by stmts.length - index
 {
-    match index >= count || index >= 8u64 {
+    match index >= count || index >= stmts.length {
         true -> 0u64,
         false -> {
             let rc: u64 = step_prefix_statement(stmts[index], slot_count, slots, citations_recorded, citation_clones, bound_written);
@@ -196,11 +196,11 @@ public machine process_prefix_stmts_loop(
 }
 
 public machine evaluate_body_value(
-    before: @[PrefixStatement; 8],
+    before: @[PrefixStatement],
     before_count: u64,
     tail_kind: u64,
     slot_count: u64,
-    slots: @mutable [u64; 8]
+    slots: @mutable [u64]
 ) -> BodyValueResult {
     mutable citations_recorded: u64 = 0u64;
     mutable citation_clones: u64 = 0u64;
@@ -263,17 +263,17 @@ public machine evaluate_body_value(
 }
 
 public machine find_existing_law_loop(
-    laws: @[LawRecord; 8],
+    laws: @[LawRecord],
     count: u64,
     index: u64,
     owner: u64,
     statement_term: u64
 ) -> u64
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= laws.length
+    terminates by laws.length - index
 {
-    match index >= count || index >= 8u64 {
-        true -> 8u64,
+    match index >= count || index >= laws.length {
+        true -> laws.length,
         false -> {
             let law: LawRecord = laws[index];
             match (law.owner == owner) && (law.statement_term == statement_term) {
@@ -285,22 +285,22 @@ public machine find_existing_law_loop(
 }
 
 public machine record_obligation_dedup(
-    laws: @mutable [LawRecord; 8],
+    laws: @mutable [LawRecord],
     law_count: @mutable u64,
     next_entry_id: @mutable u64,
     owner: u64,
     statement_term: u64
 ) -> ObligationResult {
     let cur: u64 = $law_count;
-    let found: u64 = find_existing_law_loop(@$laws, cur, 0u64, owner, statement_term);
-    match found < 8u64 {
+    let found: u64 = find_existing_law_loop(@laws[..], cur, 0u64, owner, statement_term);
+    match found < laws.length {
         true -> ObligationResult {
                 reused: true,
                 entry_id: laws[found].entry_id,
                 total_laws: cur
             },
         false ->
-            match cur < 8u64 {
+            match cur < laws.length {
                 true -> {
                     let id: u64 = $next_entry_id;
                     match id < 1000000u64 {
@@ -319,15 +319,15 @@ public machine record_obligation_dedup(
 }
 
 public machine u64_in_slice_loop(
-    items: @[u64; 8],
+    items: @[u64],
     count: u64,
     index: u64,
     target: u64
 ) -> bool
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= items.length
+    terminates by items.length - index
 {
-    match index >= count || index >= 8u64 {
+    match index >= count || index >= items.length {
         true -> false,
         false ->
             match items[index] == target {
@@ -338,24 +338,24 @@ public machine u64_in_slice_loop(
 }
 
 public machine check_owed_premises_loop(
-    goals: @[u64; 8],
+    goals: @[u64],
     goal_count: u64,
     index: u64,
-    held_premises: @[u64; 8],
+    held_premises: @[u64],
     held_count: u64,
     retained: bool,
     owner: u64,
-    laws: @mutable [LawRecord; 8],
+    laws: @mutable [LawRecord],
     law_count: @mutable u64,
     next_entry_id: @mutable u64,
     reused_held: @mutable u64,
     new_obligations: @mutable u64,
     proofs: @mutable u64
 ) -> bool
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= goals.length
+    terminates by goals.length - index
 {
-    match index >= goal_count || index >= 8u64 {
+    match index >= goal_count || index >= goals.length {
         true -> true,
         false -> {
             let goal: u64 = goals[index];
@@ -433,15 +433,15 @@ public machine check_owed_premises_loop(
 
 public machine evaluate_owed_premises(
     has_membership_requires: bool,
-    goals: @[u64; 8],
+    goals: @[u64],
     goal_count: u64,
     has_valuing: bool,
     is_unfolding: bool,
-    held_premises: @[u64; 8],
+    held_premises: @[u64],
     held_count: u64,
     retained: bool,
     owner: u64,
-    laws: @mutable [LawRecord; 8],
+    laws: @mutable [LawRecord],
     law_count: @mutable u64,
     next_entry_id: @mutable u64
 ) -> PremiseCheckResult {

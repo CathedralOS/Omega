@@ -13,7 +13,7 @@ public machine test_body_value_fast_path_and_citations()
     mutable before: [|e|::PrefixStatement; 8];
     mutable slots: [u64; 8];
     // 1. Empty prefix takes zero-clone fast path.
-    let fast: |e|::BodyValueResult = |e|::evaluate_body_value(@before, 0u64, |e|::tail_stmt_value(), 2u64, @mutable slots);
+    let fast: |e|::BodyValueResult = |e|::evaluate_body_value(@before[..], 0u64, |e|::tail_stmt_value(), 2u64, @mutable slots[..]);
     match (fast.status == |e|::sig_ok()) && (fast.citation_clones == 0u64) && (fast.citations_recorded == 0u64) {
         true -> {},
         false -> {
@@ -36,7 +36,7 @@ public machine test_body_value_fast_path_and_citations()
         names_result: false,
         expr_term: 99u64
     };
-    let mixed: |e|::BodyValueResult = |e|::evaluate_body_value(@before, 2u64, |e|::tail_stmt_dispatch(), 2u64, @mutable slots);
+    let mixed: |e|::BodyValueResult = |e|::evaluate_body_value(@before[..], 2u64, |e|::tail_stmt_dispatch(), 2u64, @mutable slots[..]);
     match (mixed.status == |e|::sig_ok()) && (mixed.citation_clones == 1u64) && (mixed.citations_recorded == 1u64) && (mixed.bound_slots_written == 1u64)
             && (slots[0u64] == 42u64) {
         true -> {},
@@ -63,15 +63,15 @@ public machine test_owed_premises_dedup_and_ranking()
     // Goal 10 is held; goal 20 is added once and reused on second occurrence; all 3 emit proofs when retained.
     let res: |e|::PremiseCheckResult = |e|::evaluate_owed_premises(
         false,
-        @goals,
+        @goals[..],
         3u64,
         true,
         false,
-        @held,
+        @held[..],
         1u64,
         true,
         7u64,
-        @mutable laws,
+        @mutable laws[..],
         @mutable law_count,
         @mutable next_id
     );
@@ -125,9 +125,9 @@ public machine test_record_owner_merge_and_field_minting()
     children[0u64] = |r|::ChildOwnerEntry { is_record: true, has_owner: true, owner: 5u64 };
     children[1u64] = |r|::ChildOwnerEntry { is_record: true, has_owner: false, owner: 0u64 };
     children[2u64] = |r|::ChildOwnerEntry { is_record: true, has_owner: true, owner: 5u64 };
-    let ok_merge: |r|::OwnerMergeResult = |r|::merge_children_owners_loop(@children, 3u64, 0u64, false, 0u64);
+    let ok_merge: |r|::OwnerMergeResult = |r|::merge_children_owners_loop(@children[..], 3u64, 0u64, false, 0u64);
     children[2u64] = |r|::ChildOwnerEntry { is_record: true, has_owner: true, owner: 6u64 };
-    let bad_merge: |r|::OwnerMergeResult = |r|::merge_children_owners_loop(@children, 3u64, 0u64, false, 0u64);
+    let bad_merge: |r|::OwnerMergeResult = |r|::merge_children_owners_loop(@children[..], 3u64, 0u64, false, 0u64);
     match (ok_merge.status == |r|::rec_ok()) && ok_merge.has_owner && (ok_merge.owner == 5u64) && (bad_merge.status == |r|::rec_foreign()) {
         true -> {},
         false -> {
@@ -147,7 +147,7 @@ public machine test_record_owner_merge_and_field_minting()
         symbol: 20u64
     };
     mutable out_rows: [|r|::MintedFieldRow; 16];
-    let minted: |r|::MintResult = |r|::mint_record_fields(@decl_syms, 2u64, @erased, 1u64, 1u64, @mutable out_rows);
+    let minted: |r|::MintResult = |r|::mint_record_fields(@decl_syms[..], 2u64, @erased[..], 1u64, 1u64, @mutable out_rows[..]);
     match (minted.status == |r|::rec_ok()) && (minted.declared_count == 2u64) && (minted.erased_count == 1u64) && (minted.next_field_id == 4u64)
             && !out_rows[0u64].is_erased && (out_rows[0u64].source_symbol == 10u64) && out_rows[1u64].is_erased && (out_rows[1u64].source_symbol == 20u64)
             && !out_rows[2u64].is_erased && (out_rows[2u64].source_symbol == 30u64) {
@@ -167,9 +167,9 @@ public machine test_erased_lifetimes_and_clause_work_fast_paths()
     own[1u64] = 2u64;
     mutable used: [u64; 8];
     used[0u64] = 1u64;
-    let erased_yes: bool = |r|::detect_erased_lifetimes(@own, 2u64, @used, 1u64);
+    let erased_yes: bool = |r|::detect_erased_lifetimes(@own[..], 2u64, @used[..], 1u64);
     used[1u64] = 2u64;
-    let erased_no: bool = |r|::detect_erased_lifetimes(@own, 2u64, @used, 2u64);
+    let erased_no: bool = |r|::detect_erased_lifetimes(@own[..], 2u64, @used[..], 2u64);
     match erased_yes && !erased_no {
         true -> {},
         false -> {

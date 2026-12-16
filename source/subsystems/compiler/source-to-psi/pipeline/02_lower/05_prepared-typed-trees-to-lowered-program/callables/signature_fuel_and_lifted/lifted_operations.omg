@@ -119,15 +119,15 @@ public data LiftFunctionResult [copy] {
 }
 
 machine u64_in_slice4_loop(
-    items: @[u64; 4],
+    items: @[u64],
     count: u64,
     target: u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= items.length
+    terminates by items.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < items.length {
         true ->
             match items[idx] == target {
                 true -> true,
@@ -138,14 +138,14 @@ machine u64_in_slice4_loop(
 }
 
 machine all_received_loop(
-    received: @[bool; 4],
+    received: @[bool],
     count: u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= received.length
+    terminates by received.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < received.length {
         true ->
             match received[idx] {
                 true -> all_received_loop(received, count, idx + 1u64),
@@ -158,12 +158,12 @@ machine all_received_loop(
 machine step_check_lift_arg(
     input: @LiftShapeInput,
     idx: u64,
-    received: @mutable [bool; 4],
+    received: @mutable [bool],
     bijective: @mutable bool,
     define_order_ok: @mutable bool,
     has_computed: @mutable bool,
     class_params: @mutable u64,
-    distinct_classes: @mutable [u64; 4],
+    distinct_classes: @mutable [u64],
     distinct_count: @mutable u64,
     status: @mutable u64
 ) -> bool {
@@ -186,7 +186,7 @@ machine step_check_lift_arg(
                     }
                 },
                 true ->
-                    match arg.formal_slot < input.formal_count && arg.formal_slot < 4u64 {
+                    match arg.formal_slot < input.formal_count && arg.formal_slot < 4u64 && arg.formal_slot < received.length {
                         false -> {
                             $status = lift_err_lost_formal();
                             false
@@ -224,7 +224,7 @@ machine step_check_lift_arg(
                                                 false -> {}
                                             };
                                             let dc: u64 = $distinct_count;
-                                            match dc < 4u64 && !u64_in_slice4_loop(@$distinct_classes, dc, arg.formal_slot, 0u64) {
+                                            match dc < distinct_classes.length && !u64_in_slice4_loop(@distinct_classes[..], dc, arg.formal_slot, 0u64) {
                                                 true -> {
                                                     distinct_classes[dc] = arg.formal_slot;
                                                     $distinct_count = dc + 1u64;
@@ -244,12 +244,12 @@ machine step_check_lift_arg(
 
 machine check_lift_args_loop(
     input: @LiftShapeInput,
-    received: @mutable [bool; 4],
+    received: @mutable [bool],
     bijective: @mutable bool,
     define_order_ok: @mutable bool,
     has_computed: @mutable bool,
     class_params: @mutable u64,
-    distinct_classes: @mutable [u64; 4],
+    distinct_classes: @mutable [u64],
     distinct_count: @mutable u64,
     status: @mutable u64,
     idx: u64
@@ -318,17 +318,17 @@ public machine analyze_lift_shape(
                     mutable status: u64 = lift_ok();
                     _ = check_lift_args_loop(
                         input,
-                        @mutable received,
+                        @mutable received[..],
                         @mutable bijective,
                         @mutable define_order_ok,
                         @mutable has_computed,
                         @mutable class_params,
-                        @mutable distinct_classes,
+                        @mutable distinct_classes[..],
                         @mutable distinct_count,
                         @mutable status,
                         0u64
                     );
-                    let full_bijective: bool = bijective && all_received_loop(@received, input.formal_count, 0u64);
+                    let full_bijective: bool = bijective && all_received_loop(@received[..], input.formal_count, 0u64);
                     match status == lift_ok() {
                         false ->
                             LiftShapeResult {

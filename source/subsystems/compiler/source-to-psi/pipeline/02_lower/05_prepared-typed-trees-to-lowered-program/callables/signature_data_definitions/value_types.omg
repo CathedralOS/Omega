@@ -174,15 +174,15 @@ public machine begin_err_refused_above(
 }
 
 machine find_earlier_field_loop(
-    fields: @[ProductFieldInput; 8],
+    fields: @[ProductFieldInput],
     limit: u64,
     idx: u64,
     target_symbol: u64
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= fields.length
+    terminates by fields.length - idx
 {
-    match idx < limit && idx < 8u64 {
+    match idx < limit && idx < fields.length {
         true ->
             match fields[idx].symbol == target_symbol {
                 true -> idx + 1u64,
@@ -203,15 +203,15 @@ machine max_u64(
 }
 
 machine check_product_fields_loop(
-    fields: @[ProductFieldInput; 8],
+    fields: @[ProductFieldInput],
     field_count: u64,
     idx: u64,
     max_level: u64
 ) -> ProductResult
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= fields.length
+    terminates by fields.length - idx
 {
-    match idx < field_count && idx < 8u64 {
+    match idx < field_count && idx < fields.length {
         true -> {
             let f: ProductFieldInput = fields[idx];
             match f.kind == pf_universe() {
@@ -230,7 +230,7 @@ machine check_product_fields_loop(
                                 true -> ProductResult { status: vt_err_witness_not_earlier(), max_level: 0u64 },
                                 false -> {
                                     let at: u64 = pos1 - 1u64;
-                                    match at < 8u64 && fields[at].kind == pf_universe() {
+                                    match at < fields.length && fields[at].kind == pf_universe() {
                                         true -> check_product_fields_loop(fields, field_count, idx + 1u64, max_u64(max_level, fields[at].universe_level)),
                                         false -> ProductResult { status: vt_err_witness_not_sort(), max_level: 0u64 }
                                     }
@@ -250,7 +250,7 @@ machine check_product_fields_loop(
 }
 
 public machine check_product_record(
-    fields: @[ProductFieldInput; 8],
+    fields: @[ProductFieldInput],
     field_count: u64,
     case_count: u64
 ) -> ProductResult {
