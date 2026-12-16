@@ -1,0 +1,21 @@
+trait Arithmetic {
+    machine check()
+        crashes? Trap;
+}
+
+machine main() {
+}
+
+machine expect(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
