@@ -12,7 +12,7 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use {psi_declaration_encoding}/error.omg as codec;
-use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {wire}/record_views.omg as views;
 
