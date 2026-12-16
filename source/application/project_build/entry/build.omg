@@ -2,6 +2,7 @@ use {omega}/build/dependency.omg;
 use build_entry_test.omg as test;
 use receiver_inputs_test.omg as receiver;
 use returned_product_test.omg as product;
+use staged_children_test.omg as staged;
 use dependency_requests_test.omg as requests;
 
 machine build(
@@ -11,6 +12,10 @@ machine build(
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/syntax-trees" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/project/staged-handoff-and-publication" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/manifest-planner" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/source/anonymous-owner" }));
@@ -42,5 +47,6 @@ machine build(
     _ = builder.tests.group::<|test|::BuildEntryTests::run>();
     _ = builder.tests.group::<|receiver|::ReceiverInputTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|product|::ReturnedProductTests::run, |receiver|::with_buffers>();
+    _ = builder.tests.group::<|staged|::StagedChildrenTests::run, |staged|::with_buffers>();
     _ = builder.tests.group::<|requests|::DependencyRequestTests::run, |receiver|::with_buffers>();
 }
