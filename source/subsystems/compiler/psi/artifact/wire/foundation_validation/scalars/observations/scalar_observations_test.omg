@@ -23,7 +23,6 @@ public machine test_returned_stored_scalar_matching()
     satisfies ScalarObservationsTests::run
     crashes? Trap
 {
-    let scalar_params: [|so|::ScalarParamSpec; 1] = [|so|::ScalarParamSpec { id: 1u64, scalar_type_id: 64u32 }];
     let struct_params: [|so|::StructuralParamSpec; 2] = [
         |so|::StructuralParamSpec {
             place_id: 1u64,
@@ -46,19 +45,13 @@ public machine test_returned_stored_scalar_matching()
     ];
     let path_uncovered: [|so|::PathSegSpec; 1] = [|so|::PathSegSpec { kind: |so|::SEG_FIELD, field_id: 4u64 }];
 
-    // Write-only borrow covered by published write matches with scalar param value.
+    // A write to the containing record covers the selected leaf.
     let m1: |so|::StoredScalarMatch = |so|::match_returned_stored_scalar(
         true,
         |so|::VERSION_CURRENT,
         1u64,
-        64u32,
         @path_covered[..],
-        |so|::TERM_VALUE,
-        1u64,
-        64u32,
-        @scalar_params[..],
         @struct_params[..],
-        true,
         @writes[..],
         @written_fields[..]
     );
@@ -69,47 +62,13 @@ public machine test_returned_stored_scalar_matching()
         true,
         |so|::VERSION_CURRENT,
         1u64,
-        64u32,
         @path_uncovered[..],
-        |so|::TERM_LITERAL,
-        0u64,
-        64u32,
-        @scalar_params[..],
         @struct_params[..],
-        true,
         @writes[..],
         @written_fields[..]
     ).matched);
-    require_true(!|so|::match_returned_stored_scalar(
-        true,
-        |so|::VERSION_CURRENT,
-        2u64,
-        64u32,
-        @path_covered[..],
-        |so|::TERM_LITERAL,
-        0u64,
-        64u32,
-        @scalar_params[..],
-        @struct_params[..],
-        true,
-        @writes[..],
-        @written_fields[..]
-    ).matched);
-    require_true(!|so|::match_returned_stored_scalar(
-        true,
-        |so|::VERSION_PRIOR,
-        1u64,
-        64u32,
-        @path_covered[..],
-        |so|::TERM_LITERAL,
-        0u64,
-        64u32,
-        @scalar_params[..],
-        @struct_params[..],
-        true,
-        @writes[..],
-        @written_fields[..]
-    ).matched);
+    require_true(!|so|::match_returned_stored_scalar(true, |so|::VERSION_CURRENT, 2u64, @path_covered[..], @struct_params[..], @writes[..], @written_fields[..]).matched);
+    require_true(!|so|::match_returned_stored_scalar(true, |so|::VERSION_PRIOR, 1u64, @path_covered[..], @struct_params[..], @writes[..], @written_fields[..]).matched);
 }
 
 public machine test_observation_terms_and_selector_checks()
@@ -136,16 +95,21 @@ public machine test_observation_terms_and_selector_checks()
     // 0: StructuralRead on place 2 (shared borrow), child = node 1 (selector value 1: u64)
     // 1: Value id=1 type=64
     // 2: ViewExtent on place 2 with closed fixed-array tip (fast path -> SCALAR_U64)
-    // 3: Field on write-only place 1 (fails normally, succeeds with override_place=1)
+    // 3: Current field on write-only place 1.
     // 4: StructuralRead on place 2 with child = node 5 (undeclared selector value id=99)
     // 5: Value id=99 type=64
-    let nodes: [|so|::ObsTermNode; 6] = [
+    // 6: A binary expression using the field twice.
+    let nodes: [|so|::ObsTermNode; 7] = [
         |so|::ObsTermNode {
             kind: |so|::TERM_STRUCTURAL_READ,
             scalar_type_id: 32u32,
             value_or_app_id: 0u64,
             catalog_scalar_type_id: 0u32,
             root_place: 2u64,
+            field_is_bool_or_int: false,
+            field_version: |so|::VERSION_CURRENT,
+            field_path_start: 0u64,
+            field_path_len: 0u64,
             is_closed_fixed_array_tip: false,
             resolved_read_scalar_type_id: 32u32,
             child_start: 0u64,
@@ -157,6 +121,10 @@ public machine test_observation_terms_and_selector_checks()
             value_or_app_id: 1u64,
             catalog_scalar_type_id: 0u32,
             root_place: 0u64,
+            field_is_bool_or_int: false,
+            field_version: |so|::VERSION_CURRENT,
+            field_path_start: 0u64,
+            field_path_len: 0u64,
             is_closed_fixed_array_tip: false,
             resolved_read_scalar_type_id: 0u32,
             child_start: 0u64,
@@ -168,6 +136,10 @@ public machine test_observation_terms_and_selector_checks()
             value_or_app_id: 0u64,
             catalog_scalar_type_id: 0u32,
             root_place: 2u64,
+            field_is_bool_or_int: false,
+            field_version: |so|::VERSION_CURRENT,
+            field_path_start: 0u64,
+            field_path_len: 0u64,
             is_closed_fixed_array_tip: true,
             resolved_read_scalar_type_id: 0u32,
             child_start: 0u64,
@@ -179,6 +151,10 @@ public machine test_observation_terms_and_selector_checks()
             value_or_app_id: 0u64,
             catalog_scalar_type_id: 0u32,
             root_place: 1u64,
+            field_is_bool_or_int: true,
+            field_version: |so|::VERSION_CURRENT,
+            field_path_start: 0u64,
+            field_path_len: 1u64,
             is_closed_fixed_array_tip: false,
             resolved_read_scalar_type_id: 64u32,
             child_start: 0u64,
@@ -190,6 +166,10 @@ public machine test_observation_terms_and_selector_checks()
             value_or_app_id: 0u64,
             catalog_scalar_type_id: 0u32,
             root_place: 2u64,
+            field_is_bool_or_int: false,
+            field_version: |so|::VERSION_CURRENT,
+            field_path_start: 0u64,
+            field_path_len: 0u64,
             is_closed_fixed_array_tip: false,
             resolved_read_scalar_type_id: 32u32,
             child_start: 1u64,
@@ -201,33 +181,133 @@ public machine test_observation_terms_and_selector_checks()
             value_or_app_id: 99u64,
             catalog_scalar_type_id: 0u32,
             root_place: 0u64,
+            field_is_bool_or_int: false,
+            field_version: |so|::VERSION_CURRENT,
+            field_path_start: 0u64,
+            field_path_len: 0u64,
             is_closed_fixed_array_tip: false,
             resolved_read_scalar_type_id: 0u32,
             child_start: 0u64,
             child_len: 0u64
+        },
+        |so|::ObsTermNode {
+            kind: |so|::TERM_BINARY,
+            scalar_type_id: 64u32,
+            value_or_app_id: 0u64,
+            catalog_scalar_type_id: 0u32,
+            root_place: 0u64,
+            field_is_bool_or_int: false,
+            field_version: |so|::VERSION_CURRENT,
+            field_path_start: 0u64,
+            field_path_len: 0u64,
+            is_closed_fixed_array_tip: false,
+            resolved_read_scalar_type_id: 0u32,
+            child_start: 2u64,
+            child_len: 2u64
         }
     ];
-    let children: [u64; 2] = [1u64, 5u64];
+    let children: [u64; 4] = [1u64, 5u64, 3u64, 3u64];
+    let paths: [|so|::PathSegSpec; 1] = [|so|::PathSegSpec { kind: |so|::SEG_FIELD, field_id: 3u64 }];
+    let no_writes: [|so|::PublishedWriteSpec; 0] = [];
+    let writes: [|so|::PublishedWriteSpec; 1] = [|so|::PublishedWriteSpec { position: 0u32, fields_start: 0u64, fields_len: 1u64 }];
+    let written: [u64; 1] = [3u64];
+    let sibling: [u64; 1] = [4u64];
 
     // Valid structural read + closed fixed-array extent.
     let roots_ok: [u64; 2] = [0u64, 2u64];
-    require_true(|so|::validate_observation_terms(@nodes[..], @children[..], @roots_ok[..], @struct_params[..], @scalar_params[..], 0u64, 0u64) == |so|::ERR_OK);
+    require_true(|so|::validate_observation_terms(
+        @nodes[..],
+        @children[..],
+        @roots_ok[..],
+        @struct_params[..],
+        @scalar_params[..],
+        @paths[..],
+        @no_writes[..],
+        @written[..]
+    ) == |so|::ERR_OK);
 
-    // Write-only place 1 fails without override, passes with returned-store override.
-    let roots_wo: [u64; 1] = [3u64];
-    require_true(|so|::validate_observation_terms(@nodes[..], @children[..], @roots_wo[..], @struct_params[..], @scalar_params[..], 0u64, 0u64) == |so|::ERR_NO_READABLE_ROOT);
-    require_true(|so|::validate_observation_terms(@nodes[..], @children[..], @roots_wo[..], @struct_params[..], @scalar_params[..], 1u64, 10u64) == |so|::ERR_OK);
+    // Check coverage independently inside expressions and structural selectors.
+    let roots_wo: [u64; 1] = [6u64];
+    require_true(|so|::validate_observation_terms(
+        @nodes[..],
+        @children[..],
+        @roots_wo[..],
+        @struct_params[..],
+        @scalar_params[..],
+        @paths[..],
+        @no_writes[..],
+        @written[..]
+    ) == |so|::ERR_NO_READABLE_ROOT);
+    require_true(|so|::validate_observation_terms(
+        @nodes[..],
+        @children[..],
+        @roots_wo[..],
+        @struct_params[..],
+        @scalar_params[..],
+        @paths[..],
+        @writes[..],
+        @written[..]
+    ) == |so|::ERR_OK);
+    require_true(|so|::validate_observation_terms(
+        @nodes[..],
+        @children[..],
+        @roots_wo[..],
+        @struct_params[..],
+        @scalar_params[..],
+        @paths[..],
+        @writes[..],
+        @sibling[..]
+    ) == |so|::ERR_NO_READABLE_ROOT);
+    let selector: [u64; 1] = [3u64];
+    let read: [u64; 1] = [0u64];
+    require_true(|so|::validate_observation_terms(
+        @nodes[..],
+        @selector[..],
+        @read[..],
+        @struct_params[..],
+        @scalar_params[..],
+        @paths[..],
+        @writes[..],
+        @written[..]
+    ) == |so|::ERR_NO_READABLE_ROOT);
 
     // Undeclared selector value under StructuralRead fails with ERR_SELECTOR_VALUE.
     let roots_bad_sel: [u64; 1] = [4u64];
-    require_true(|so|::validate_observation_terms(@nodes[..], @children[..], @roots_bad_sel[..], @struct_params[..], @scalar_params[..], 0u64, 0u64) == |so|::ERR_SELECTOR_VALUE);
+    require_true(|so|::validate_observation_terms(
+        @nodes[..],
+        @children[..],
+        @roots_bad_sel[..],
+        @struct_params[..],
+        @scalar_params[..],
+        @paths[..],
+        @no_writes[..],
+        @written[..]
+    ) == |so|::ERR_SELECTOR_VALUE);
 
     // Unknown term kind fails closed with ERR_INVALID_TERM_KIND.
-    let bad_kind_nodes: [|so|::ObsTermNode; 1] = [|so|::ObsTermNode { kind: 99u32, scalar_type_id: 64u32, value_or_app_id: 0u64, catalog_scalar_type_id: 0u32, root_place: 0u64, is_closed_fixed_array_tip: false, resolved_read_scalar_type_id: 0u32, child_start: 0u64, child_len: 0u64 }];
+    let bad_kind_nodes: [|so|::ObsTermNode; 1] = [|so|::ObsTermNode { kind: 99u32, scalar_type_id: 64u32, value_or_app_id: 0u64, catalog_scalar_type_id: 0u32, root_place: 0u64, field_is_bool_or_int: false, field_version: |so|::VERSION_CURRENT, field_path_start: 0u64, field_path_len: 0u64, is_closed_fixed_array_tip: false, resolved_read_scalar_type_id: 0u32, child_start: 0u64, child_len: 0u64 }];
     let bad_kind_roots: [u64; 1] = [0u64];
-    require_true(|so|::validate_observation_terms(@bad_kind_nodes[..], @children[..], @bad_kind_roots[..], @struct_params[..], @scalar_params[..], 0u64, 0u64) == |so|::ERR_INVALID_TERM_KIND);
+    require_true(|so|::validate_observation_terms(
+        @bad_kind_nodes[..],
+        @children[..],
+        @bad_kind_roots[..],
+        @struct_params[..],
+        @scalar_params[..],
+        @paths[..],
+        @no_writes[..],
+        @written[..]
+    ) == |so|::ERR_INVALID_TERM_KIND);
 
     // Unknown structural param access (>= 4) fails closed with ERR_NO_READABLE_ROOT.
     let bad_access_params: [|so|::StructuralParamSpec; 1] = [|so|::StructuralParamSpec { place_id: 1u64, position: 0u32, structural_type_id: 10u64, access: 99u32 }];
-    require_true(|so|::validate_observation_terms(@nodes[..], @children[..], @roots_wo[..], @bad_access_params[..], @scalar_params[..], 0u64, 0u64) == |so|::ERR_NO_READABLE_ROOT);
+    require_true(|so|::validate_observation_terms(
+        @nodes[..],
+        @children[..],
+        @roots_wo[..],
+        @bad_access_params[..],
+        @scalar_params[..],
+        @paths[..],
+        @no_writes[..],
+        @written[..]
+    ) == |so|::ERR_NO_READABLE_ROOT);
 }

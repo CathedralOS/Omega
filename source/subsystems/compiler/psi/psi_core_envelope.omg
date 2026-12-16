@@ -212,26 +212,11 @@ public machine validate_psi_core_envelope(
             _ = |pc_37|::validate_role_tag(0u8);
             let e_38_0: [|pc_38|::FieldQualRow; 0] = [];
             _ = |pc_38|::find_field_qual_row(@e_38_0[..], 0u64);
-            let e_39_4: [|pc_39|::PathSegSpec; 0] = [];
-            let e_39_8: [|pc_39|::ScalarParamSpec; 0] = [];
-            let e_39_9: [|pc_39|::StructuralParamSpec; 0] = [];
-            let e_39_11: [|pc_39|::PublishedWriteSpec; 0] = [];
-            let e_39_12: [u64; 0] = [];
-            _ = |pc_39|::match_returned_stored_scalar(
-                false,
-                0u32,
-                0u64,
-                0u32,
-                @e_39_4[..],
-                0u32,
-                0u64,
-                0u32,
-                @e_39_8[..],
-                @e_39_9[..],
-                false,
-                @e_39_11[..],
-                @e_39_12[..]
-            );
+            let e_39_3: [|pc_39|::PathSegSpec; 0] = [];
+            let e_39_4: [|pc_39|::StructuralParamSpec; 0] = [];
+            let e_39_5: [|pc_39|::PublishedWriteSpec; 0] = [];
+            let e_39_6: [u64; 0] = [];
+            _ = |pc_39|::match_returned_stored_scalar(false, 0u32, 0u64, @e_39_3[..], @e_39_4[..], @e_39_5[..], @e_39_6[..]);
             _ = |pc_40|::validate_operator_tag(0u8);
             _ = |pc_41|::strict_carry_policy();
             _ = |pc_42|::validate_unsigned_result(false, false, 0u16, 0u16);

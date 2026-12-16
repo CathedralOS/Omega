@@ -1,5 +1,5 @@
 // Pure Omega port of PSI wire scalar-observation foundation validation:
-// write-only returned-store matching (`stored_scalar`), iterative scalar-term &
+// per-field normal return checks (`returned_scalar_root`), iterative scalar-term &
 // selector-value validation (`validate_terms`), closed fixed-array extent fast path,
 // and boundary formal/result lookup.
 // Mirrors:
@@ -71,6 +71,10 @@ public data ObsTermNode [copy] {
     value_or_app_id: u64;
     catalog_scalar_type_id: u32;
     root_place: u64;
+    field_is_bool_or_int: bool;
+    field_version: u32;
+    field_path_start: u64;
+    field_path_len: u64;
     is_closed_fixed_array_tip: bool;
     resolved_read_scalar_type_id: u32;
     child_start: u64;
@@ -152,56 +156,39 @@ machine find_structural_param(
     }
 }
 
-// 1:1 with `scalar_observations::stored_scalar`: checks whether `field == value` exposes a
-// written field of a write-only borrow formal covered by `published_writes`.
+// Resolve one leaf of a normal return guarantee. A write to a sibling
+// or the same field at entry cannot supply its current scalar value.
 public machine match_returned_stored_scalar(
     field_is_bool_or_int: bool,
     field_version: u32,
     field_root: u64,
-    field_scalar_type: u32,
     field_path: @[PathSegSpec],
-    val_kind: u32,
-    val_id: u64,
-    val_scalar_type: u32,
-    scalar_params: @[ScalarParamSpec],
     sorted_structural_params: @[StructuralParamSpec],
-    has_published_writes: bool,
-    published_writes: @[PublishedWriteSpec],
+    returned_writes: @[PublishedWriteSpec],
     written_field_pool: @[u64]
 ) -> StoredScalarMatch {
-    match !field_is_bool_or_int || field_version != VERSION_CURRENT || val_scalar_type != field_scalar_type || !all_field_segments(field_path, 0u64)
-            || !has_published_writes {
-        true -> StoredScalarMatch { matched: false, place_id: 0u64, structural_type_id: 0u64 },
+    let absent: StoredScalarMatch = StoredScalarMatch { matched: false, place_id: 0u64, structural_type_id: 0u64 };
+    match !field_is_bool_or_int || field_version != VERSION_CURRENT || returned_writes.length == 0u64 || !all_field_segments(field_path, 0u64) {
+        true -> absent,
         false -> {
-            let val_ok: bool = match val_kind == TERM_LITERAL {
-                true -> true,
-                false ->
-                    match val_kind == TERM_VALUE {
-                        true -> has_scalar_param(scalar_params, val_id, val_scalar_type, 0u64),
-                        false -> false
-                    }
-            };
-            match !val_ok {
-                true -> StoredScalarMatch { matched: false, place_id: 0u64, structural_type_id: 0u64 },
+            let slot: u64 = find_structural_param(sorted_structural_params, field_root);
+            match slot >= sorted_structural_params.length {
+                true -> absent,
                 false -> {
-                    let slot: u64 = find_structural_param(sorted_structural_params, field_root);
-                    match slot >= sorted_structural_params.length {
-                        true -> StoredScalarMatch { matched: false, place_id: 0u64, structural_type_id: 0u64 },
-                        false -> {
-                            let formal: StructuralParamSpec = sorted_structural_params[slot];
-                            match formal.access != ACCESS_WRITE_ONLY_BORROW {
-                                true -> StoredScalarMatch { matched: false, place_id: 0u64, structural_type_id: 0u64 },
-                                false ->
-                                    match write_covers(published_writes, written_field_pool, formal.position, field_path, 0u64) {
-                                        true -> StoredScalarMatch {
-                                                matched: true,
-                                                place_id: field_root,
-                                                structural_type_id: formal.structural_type_id
-                                            },
-                                        false -> StoredScalarMatch { matched: false, place_id: 0u64, structural_type_id: 0u64 }
-                                    }
-                            }
-                        }
+                    let formal: StructuralParamSpec = sorted_structural_params[slot];
+                    match formal.access == ACCESS_WRITE_ONLY_BORROW && formal.structural_type_id != 0u64 && write_covers(
+                            returned_writes,
+                            written_field_pool,
+                            formal.position,
+                            field_path,
+                            0u64
+                        ) {
+                        true -> StoredScalarMatch {
+                                matched: true,
+                                place_id: field_root,
+                                structural_type_id: formal.structural_type_id
+                            },
+                        false -> absent
                     }
                 }
             }
@@ -222,27 +209,6 @@ public machine match_returned_stored_scalar(
                     true -> false,
                     false -> all_field_segments(path, idx + 1u64)
                 }
-        }
-    }
-
-    machine has_scalar_param(
-        params: @[ScalarParamSpec],
-        id: u64,
-        ty: u32,
-        idx: u64
-    ) -> bool
-        requires idx <= params.length
-        terminates by params.length - idx
-    {
-        match idx >= params.length {
-            true -> false,
-            false -> {
-                let p: ScalarParamSpec = params[idx];
-                match p.id == id && p.scalar_type_id == ty {
-                    true -> true,
-                    false -> has_scalar_param(params, id, ty, idx + 1u64)
-                }
-            }
         }
     }
 
@@ -301,15 +267,17 @@ public machine match_returned_stored_scalar(
 
 // 1:1 with `scalar_observations::validate_terms`: iterative workstack validation of scalar
 // applications, field/view-extent reads (with closed fixed-array extent fast path),
-// structural reads, and selector value declarations.
+// structural reads, and selector value declarations. Pass an empty write
+// frame outside normal returns of unselected machine bodies.
 public machine validate_observation_terms(
     nodes: @[ObsTermNode],
     child_indices: @[u64],
     root_indices: @[u64],
     sorted_structural_params: @[StructuralParamSpec],
     scalar_params: @[ScalarParamSpec],
-    override_place: u64,
-    override_type: u64
+    field_paths: @[PathSegSpec],
+    returned_writes: @[PublishedWriteSpec],
+    written_field_pool: @[u64]
 ) -> u32 {
     match root_indices.length == 0u64 {
         true -> ERR_OK,
@@ -326,8 +294,9 @@ public machine validate_observation_terms(
                         child_indices,
                         sorted_structural_params,
                         scalar_params,
-                        override_place,
-                        override_type,
+                        field_paths,
+                        returned_writes,
+                        written_field_pool,
                         @mutable stack[..],
                         init_sp,
                         @mutable visited,
@@ -407,22 +376,37 @@ public machine validate_observation_terms(
 
     machine has_readable_root(
         params: @[StructuralParamSpec],
-        place: u64,
-        override_place: u64,
-        override_type: u64
+        place: u64
     ) -> bool {
-        match override_place != 0u64 && place == override_place && override_type != 0u64 {
-            true -> true,
+        let slot: u64 = find_structural_param(params, place);
+        match slot >= params.length {
+            true -> false,
             false -> {
-                let slot: u64 = find_structural_param(params, place);
-                match slot >= params.length {
-                    true -> false,
-                    false -> {
-                        let a: u32 = params[slot].access;
-                        a == ACCESS_OWNED || a == ACCESS_SHARED_BORROW || a == ACCESS_MUTABLE_BORROW
-                    }
-                }
+                let access: u32 = params[slot].access;
+                access == ACCESS_OWNED || access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
             }
+        }
+    }
+
+    machine returned_field(
+        node: ObsTermNode,
+        params: @[StructuralParamSpec],
+        paths: @[PathSegSpec],
+        writes: @[PublishedWriteSpec],
+        pool: @[u64]
+    ) -> bool {
+        match node.kind != TERM_FIELD || node.field_path_start > paths.length || node.field_path_len > paths.length - node.field_path_start {
+            true -> false,
+            false ->
+                match_returned_stored_scalar(
+                    node.field_is_bool_or_int,
+                    node.field_version,
+                    node.root_place,
+                    @paths[node.field_path_start..node.field_path_start + node.field_path_len],
+                    params,
+                    writes,
+                    pool
+                ).matched
         }
     }
 
@@ -452,8 +436,9 @@ public machine validate_observation_terms(
         children: @[u64],
         s_params: @[StructuralParamSpec],
         v_params: @[ScalarParamSpec],
-        override_place: u64,
-        override_type: u64,
+        field_paths: @[PathSegSpec],
+        returned_writes: @[PublishedWriteSpec],
+        written_field_pool: @[u64],
         stack: @mutable [WorkItem],
         sp: u64,
         visited: @mutable [u64; 16],
@@ -488,7 +473,20 @@ public machine validate_observation_terms(
                                 };
                                 let bit_mask: u64 = 1u64 << (slot & 63u64);
                                 match (visited[word_idx] & bit_mask) != 0u64 {
-                                    true -> walk(nodes, children, s_params, v_params, override_place, override_type, stack, next_sp, visited, rem_unvisited),
+                                    true ->
+                                        walk(
+                                            nodes,
+                                            children,
+                                            s_params,
+                                            v_params,
+                                            field_paths,
+                                            returned_writes,
+                                            written_field_pool,
+                                            stack,
+                                            next_sp,
+                                            visited,
+                                            rem_unvisited
+                                        ),
                                     false ->
                                         match rem_unvisited == 0u64 {
                                             true -> ERR_WORKSTACK_OVERFLOW,
@@ -505,7 +503,13 @@ public machine validate_observation_terms(
                                                             false ->
                                                                 match n.kind == TERM_FIELD || n.kind == TERM_VIEW_EXTENT {
                                                                     true ->
-                                                                        match !has_readable_root(s_params, n.root_place, override_place, override_type) {
+                                                                        match !has_readable_root(s_params, n.root_place) && (item.selector || !returned_field(
+                                                                                n,
+                                                                                s_params,
+                                                                                field_paths,
+                                                                                returned_writes,
+                                                                                written_field_pool
+                                                                            )) {
                                                                             true -> ERR_NO_READABLE_ROOT,
                                                                             false -> {
                                                                                 let actual_ty: u32 = match n.kind == TERM_VIEW_EXTENT && n.is_closed_fixed_array_tip {
@@ -520,8 +524,9 @@ public machine validate_observation_terms(
                                                                                             children,
                                                                                             s_params,
                                                                                             v_params,
-                                                                                            override_place,
-                                                                                            override_type,
+                                                                                            field_paths,
+                                                                                            returned_writes,
+                                                                                            written_field_pool,
                                                                                             stack,
                                                                                             next_sp,
                                                                                             visited,
@@ -533,7 +538,7 @@ public machine validate_observation_terms(
                                                                     false ->
                                                                         match n.kind == TERM_STRUCTURAL_READ {
                                                                             true ->
-                                                                                match !has_readable_root(s_params, n.root_place, override_place, override_type) {
+                                                                                match !has_readable_root(s_params, n.root_place) {
                                                                                     true -> ERR_STRUCTURAL_READ_ROOT,
                                                                                     false ->
                                                                                         match n.resolved_read_scalar_type_id != n.scalar_type_id
@@ -560,8 +565,9 @@ public machine validate_observation_terms(
                                                                                                                     children,
                                                                                                                     s_params,
                                                                                                                     v_params,
-                                                                                                                    override_place,
-                                                                                                                    override_type,
+                                                                                                                    field_paths,
+                                                                                                                    returned_writes,
+                                                                                                                    written_field_pool,
                                                                                                                     stack,
                                                                                                                     pushed,
                                                                                                                     visited,
@@ -601,8 +607,9 @@ public machine validate_observation_terms(
                                                                                                             children,
                                                                                                             s_params,
                                                                                                             v_params,
-                                                                                                            override_place,
-                                                                                                            override_type,
+                                                                                                            field_paths,
+                                                                                                            returned_writes,
+                                                                                                            written_field_pool,
                                                                                                             stack,
                                                                                                             pushed,
                                                                                                             visited,
