@@ -160,9 +160,11 @@ public machine prepare(
     tables: @|trees|::SyntaxTreeTables,
     definition: |decl|::DataDefinition,
     selected: u32,
-    rows: @mutable [|answers|::Declaration; 2],
+    rows: @mutable [|answers|::Declaration],
     identities: @mutable [u8]
-) -> bool {
+) -> bool
+    requires 2 <= rows.length
+{
     rows[0] = |answers|::Declaration { .. };
     rows[1] = |answers|::Declaration { .. };
     let slot: u64 = (selected as u64) -| 1;

@@ -155,7 +155,7 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     mutable rows: [|answers|::Declaration; 2];
     mutable arena: [u8; 512];
     mutable payload: [u8; 1024];
-    check(|identities|::prepare(@file, pool, product, @typed, @tables, definition, selected, @mutable rows, @mutable arena[..]));
+    check(|identities|::prepare(@file, pool, product, @typed, @tables, definition, selected, @mutable rows[..], @mutable arena[..]));
     match |answers|::describe(@query, @names, @build, "t", @file, product, @rows[..], @arena[..], pool, @mutable payload[..]) {
         |answers|::Answer::Described { record, written } ->
             match record {
@@ -186,13 +186,13 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
             crash Trap;
         }
     };
-    check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, field, @mutable rows, @mutable arena[..20]));
+    check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..20]));
     check(rows[0].symbol == 0 && rows[1].symbol == 0);
     typed.type_ref_types[0] = |typing|::TYPE_U64;
-    check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, field, @mutable rows, @mutable arena[..]));
+    check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]));
     typed.type_ref_types[0] = |typing|::TYPE_ADDRESS;
     definition.members.start.generation = 8;
-    check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, field, @mutable rows, @mutable arena[..]));
+    check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]));
 
     definition.members = first;
     definition.name = name(12, 18);
@@ -201,8 +201,8 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     typed.sym_types[(sum - 1) as u64] = sum_type;
     typed.sym_types[(variant - 1) as u64] = sum_type;
     typed.variant_owner[(variant - 1) as u64] = sum;
-    check(|identities|::prepare(@file, pool, product, @typed, @tables, definition, variant, @mutable rows, @mutable arena[..]));
+    check(|identities|::prepare(@file, pool, product, @typed, @tables, definition, variant, @mutable rows[..], @mutable arena[..]));
     check(equal(@arena[..], rows[1].identity, "package:0100000000000000000000000000000000000000000000000000000000000000::tables.omg::Result::Ok"));
     typed.variant_owner[(variant - 1) as u64] = owner;
-    check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, variant, @mutable rows, @mutable arena[..]));
+    check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, variant, @mutable rows[..], @mutable arena[..]));
 }

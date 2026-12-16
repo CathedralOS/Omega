@@ -26,9 +26,11 @@ machine prepare(
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
     product: @mutable |frontend|::Stage03Workspace,
-    rows: @mutable [|answers|::Declaration; 2],
+    rows: @mutable [|answers|::Declaration],
     encoded: @mutable [u8]
-) -> bool {
+) -> bool
+    requires 2 <= rows.length
+{
     rows[0] = |answers|::Declaration { .. };
     rows[1] = |answers|::Declaration { .. };
     transition selection {
@@ -116,7 +118,7 @@ public machine resume(
                 pool
             );
             mutable rows: [|answers|::Declaration; 2];
-            transition prepare(selection, member, pool, binding, page, product, @mutable rows, encoded) {
+            transition prepare(selection, member, pool, binding, page, product, @mutable rows[..], encoded) {
                 false -> refuse(@mutable execution.vm),
                 true ->
                     |queries|::resume(

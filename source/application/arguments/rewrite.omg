@@ -30,11 +30,12 @@ machine validate_rewrite_rules_loop(
     cursor: u64,
     rule_count: u64,
     rule_mask: u8,
-    parsed_rules: @mutable [|tokens|::RewriteRuleName; 16],
+    parsed_rules: @mutable [|tokens|::RewriteRuleName],
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
     requires rule_count < 16u64
+    requires rule_count <= parsed_rules.length
     requires cursor <= rule_count
     terminates by rule_count - cursor
 {
@@ -99,7 +100,7 @@ machine finalize_rewrite(
         true -> |request|::Invocation::RewriteUsage,
         false -> {
             mutable parsed_rules: [|tokens|::RewriteRuleName; 16];
-            validate_rewrite_rules_loop(state, 0u64, count - 1u64, 0u8, @mutable parsed_rules, output)
+            validate_rewrite_rules_loop(state, 0u64, count - 1u64, 0u8, @mutable parsed_rules[..], output)
         }
     }
 }
