@@ -1,6 +1,3 @@
-use super::private_inputs::InvocationPrivateInputs;
-use semantic_vocabulary::{InvocationSite, MachineId, ObligationId, Proposition};
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct TerminalIdentityIndex(pub u32);
 
@@ -41,8 +38,6 @@ pub struct TerminalIdentityTable {
     entries: Vec<String>,
     invocation: Option<InvocationCodeScope>,
     invocation_local: Vec<TerminalIdentityIndex>,
-    private_inputs: Option<std::sync::Arc<InvocationPrivateInputs>>,
-    private_results: Option<std::sync::Arc<[super::InvocationPrivateResult]>>,
     // Open-addressed FNV-1a index over `entries`; `EMPTY_BUCKET` marks an empty slot.
     buckets: Vec<u32>,
 }
@@ -52,8 +47,6 @@ impl PartialEq for TerminalIdentityTable {
         self.entries == other.entries
             && self.invocation == other.invocation
             && self.invocation_local == other.invocation_local
-            && self.private_inputs == other.private_inputs
-            && self.private_results == other.private_results
     }
 }
 
@@ -73,8 +66,6 @@ impl Default for TerminalIdentityTable {
             entries: vec![String::new()],
             invocation: None,
             invocation_local: Vec::new(),
-            private_inputs: None,
-            private_results: None,
             buckets: Vec::new(),
         }
     }
@@ -95,118 +86,6 @@ impl TerminalIdentityTable {
                 .as_ref()
                 .zip(other.invocation.as_ref())
                 .is_some_and(|(left, right)| left == right)
-    }
-
-    /// The checker inferred this input from arrivals in this accepted invocation.
-    pub fn inferred_input_clause(&self, callee: MachineId, clause: usize) -> bool {
-        self.private_inputs
-            .as_ref()
-            .is_some_and(|inputs| inputs.clause(callee, clause).is_some())
-    }
-
-    pub fn matches_inferred_input_clause(
-        &self,
-        callee: MachineId,
-        clause: usize,
-        predicate: &Proposition,
-    ) -> bool {
-        self.private_inputs
-            .as_ref()
-            .and_then(|inputs| inputs.clause(callee, clause))
-            == Some(predicate)
-    }
-
-    /// This exact call proved the inferred input when the checker discharged the invocation.
-    pub fn proved_inferred_input(
-        &self,
-        caller: MachineId,
-        site: InvocationSite,
-        callee: MachineId,
-        clause: usize,
-        obligation: ObligationId,
-    ) -> bool {
-        self.private_inputs
-            .as_ref()
-            .is_some_and(|inputs| inputs.proved(caller, site, callee, clause, obligation))
-    }
-
-    /// The invocation checker established this inferred guarantee at the actual
-    /// normal exits of this machine. Portable programs replay their own evidence.
-    pub fn proved_private_result(&self, machine: &crate::TerminalMachine, ordinal: usize) -> bool {
-        let Ok(index) = u32::try_from(ordinal) else {
-            return false;
-        };
-        let Some(results) = &self.private_results else {
-            return false;
-        };
-        let Some(first) = results.first() else {
-            return false;
-        };
-        let key = (machine.id, index);
-        let first_key = (first.machine, first.ordinal);
-        if key < first_key {
-            return false;
-        }
-        if key == first_key {
-            return first.matches(machine, ordinal);
-        }
-        let last_index = results.len() - 1;
-        let last = &results[last_index];
-        let last_key = (last.machine, last.ordinal);
-        if key > last_key {
-            return false;
-        }
-        if key == last_key {
-            return last.matches(machine, ordinal);
-        }
-        if last_index <= 1 {
-            return false;
-        }
-        results[1..last_index]
-            .binary_search_by_key(&key, |row| (row.machine, row.ordinal))
-            .is_ok_and(|offset| results[1 + offset].matches(machine, ordinal))
-    }
-
-    #[doc(hidden)]
-    pub fn retain_checked_private_results(
-        &mut self,
-        mut rows: Vec<super::InvocationPrivateResult>,
-    ) -> Result<(), &'static str> {
-        if self.invocation.is_none() || self.private_results.is_some() {
-            return Err("private result receipts require fresh invocation identities");
-        }
-        if rows.len() > 1
-            && !rows
-                .windows(2)
-                .all(|pair| (pair[0].machine, pair[0].ordinal) < (pair[1].machine, pair[1].ordinal))
-        {
-            if !rows.is_sorted_by_key(|row| (row.machine, row.ordinal)) {
-                rows.sort_unstable_by_key(|row| (row.machine, row.ordinal));
-            }
-            if rows.windows(2).any(|pair| {
-                (pair[0].machine, pair[0].ordinal) == (pair[1].machine, pair[1].ordinal)
-            }) {
-                return Err("an inferred result has competing checked origins");
-            }
-        }
-        if !rows.is_empty() {
-            self.private_results = Some(rows.into());
-        }
-        Ok(())
-    }
-
-    #[doc(hidden)]
-    pub fn retain_checked_private_inputs(
-        &mut self,
-        inputs: InvocationPrivateInputs,
-    ) -> Result<(), &'static str> {
-        if self.invocation.is_none() || self.private_inputs.is_some() {
-            return Err("private input receipts require their fresh invocation identities");
-        }
-        if !inputs.is_empty() {
-            self.private_inputs = Some(std::sync::Arc::new(inputs));
-        }
-        Ok(())
     }
 
     pub fn is_invocation_local(&self, identity: TerminalIdentityIndex) -> bool {
@@ -448,8 +327,6 @@ impl From<Vec<String>> for TerminalIdentityTable {
             entries,
             invocation: None,
             invocation_local: Vec::new(),
-            private_inputs: None,
-            private_results: None,
             buckets,
         }
     }
@@ -497,8 +374,6 @@ impl record_storage::Record for TerminalIdentityTable {
             entries,
             invocation: None,
             invocation_local: Vec::new(),
-            private_inputs: None,
-            private_results: None,
             buckets,
         })
     }

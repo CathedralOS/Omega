@@ -471,12 +471,6 @@ impl FieldRegion {
     pub const fn byte_alignment(&self) -> u64 {
         self.byte_alignment
     }
-    pub const fn permits_read(&self) -> bool {
-        self.permissions.read
-    }
-    pub const fn permits_write(&self) -> bool {
-        self.permissions.write
-    }
     pub const fn observation(&self) -> ObservationModel {
         self.observation
     }

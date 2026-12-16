@@ -334,21 +334,6 @@ pub fn close_providers_with_analyses(
     )
 }
 
-pub fn close_providers_with_numeric_support(
-    module: &TerminalModule,
-    target: &str,
-    entry: Option<MachineId>,
-    selected_requirements: &[BoundaryMachineId],
-    numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
-) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
-    ProviderReach::new(module).close_with_numeric_support(
-        target,
-        entry,
-        selected_requirements,
-        numeric_support,
-    )
-}
-
 impl ProviderReach<'_> {
     pub fn close(
         &self,

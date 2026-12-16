@@ -309,15 +309,6 @@ impl MachineApplicationCommitment {
         Ok(())
     }
 
-    pub fn conformance_argument(&mut self, identity: &str) -> Result<(), &'static str> {
-        use std::hash::Hash;
-        if identity.is_empty() {
-            return Err("machine application has an empty implementation identity");
-        }
-        ("implementation", identity).hash(self);
-        Ok(())
-    }
-
     pub fn machine_argument(&mut self, identity: &str) -> Result<(), &'static str> {
         use std::hash::Hash;
         if identity.is_empty() {

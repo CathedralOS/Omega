@@ -1533,7 +1533,6 @@ fn a_backedge_keeps_candidate_and_backing_uses_live_until_their_definition() {
         (id(2), 0),
         vec![Candidate {
             argument: StructuralArgument::whole(id(2), StructuralAccess::Owned),
-            unproved_case: None,
         }],
     )]);
     let backing = [((id(2), 1), vec![id(2)])].into();
@@ -2239,10 +2238,7 @@ fn an_invalid_last_use_path_keeps_its_scheduled_operation() {
     };
     let candidates = crate::reference_ends::Candidates::from([(
         (block, 0),
-        vec![crate::reference_ends::Candidate {
-            argument,
-            unproved_case: None,
-        }],
+        vec![crate::reference_ends::Candidate { argument }],
     )]);
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);
     let mut analysis = owned_analysis(&analysis_type_index);
@@ -2455,7 +2451,6 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
                 path: vec![StructuralPathSegment::Field(TerminalIdentityIndex(1))],
                 access: StructuralAccess::Owned,
             },
-            unproved_case: None,
         }],
     )]);
     let analysis_type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(&types);

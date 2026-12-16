@@ -318,38 +318,6 @@ impl TerminalMachineProvenance {
         }
     }
 
-    pub fn record_caller(&mut self, machine: MachineId, caller: MachineId) {
-        if let Some(&(last, _)) = self.callers.last() {
-            if last < machine {
-                self.callers.push((machine, caller));
-                return;
-            }
-            if last == machine {
-                return;
-            }
-        } else {
-            self.callers.push((machine, caller));
-            return;
-        }
-        let first = self.callers[0].0;
-        if machine <= first {
-            if machine < first {
-                self.callers.insert(0, (machine, caller));
-            }
-            return;
-        }
-        let last_index = self.callers.len() - 1;
-        if last_index <= 1 {
-            self.callers.insert(1, (machine, caller));
-            return;
-        }
-        if let Err(offset) =
-            self.callers[1..last_index].binary_search_by_key(&machine, |&(id, _)| id)
-        {
-            self.callers.insert(1 + offset, (machine, caller));
-        }
-    }
-
     fn named_ancestor(
         &self,
         machine: MachineId,

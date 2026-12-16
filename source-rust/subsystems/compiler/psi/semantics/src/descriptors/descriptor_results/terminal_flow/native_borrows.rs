@@ -459,21 +459,6 @@ impl DescriptorMachine {
         Some(())
     }
 
-    /// Bind a scalar actual using the cut where its address was exposed. Remaining scalar
-    /// formals are carried to the enclosing caller until backing becomes known.
-    pub fn native_address_actual<'a>(
-        &self,
-        types: &[StructuralTypeDeclaration],
-        _position: DescriptorPosition,
-        parameter: ValueId,
-        sources: impl IntoIterator<Item = (DescriptorPosition, &'a StructuralArgument)>,
-        exact: bool,
-        parameters: Vec<ValueId>,
-        opaque: bool,
-    ) -> Option<NativeAddressActual> {
-        self.native_address_actual_with(types, parameter, sources, exact, parameters, opaque)
-    }
-
     /// A known address follows the storage that produced it. A native address
     /// whose backing the caller asserts has its own formation identity.
     #[allow(clippy::too_many_arguments)]

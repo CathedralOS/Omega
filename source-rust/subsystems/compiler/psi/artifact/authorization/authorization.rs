@@ -309,13 +309,6 @@ impl AdmittedTerminalArtifact {
         }
     }
 
-    pub fn into_authorized(self) -> Result<AuthorizedTerminalArtifact, ArtifactTrustError> {
-        match self {
-            Self::Authorized(authorized) => Ok(authorized),
-            Self::Contained(_) => Err(ArtifactTrustError::ProducerTrustRequired),
-        }
-    }
-
     /// The contained form, for a host that runs this artifact only on the
     /// contained interpreter route.
     pub fn contained(&self) -> Option<&ContainedTerminalArtifact> {

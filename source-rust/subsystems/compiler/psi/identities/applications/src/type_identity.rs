@@ -220,21 +220,6 @@ pub fn closed_requirement_matches_calling_abi(
 
 /// Checks that a closed callable matches the given method template and ABI
 /// arguments during package review. Rejects malformed or unsupported identities.
-pub fn closed_callable_matches_calling_abi(
-    callable: &str,
-    semantic_template: &str,
-    nominal_template: &str,
-    abi: &semantic_vocabulary::CallingAbiIdentity,
-) -> Result<bool, TypeIdentityVisitError> {
-    closed_callable_matches_calling_abi_with_callbacks(
-        callable,
-        semantic_template,
-        nominal_template,
-        abi,
-        &[],
-    )
-}
-
 pub fn closed_callable_matches_calling_abi_with_callbacks(
     callable: &str,
     semantic_template: &str,
