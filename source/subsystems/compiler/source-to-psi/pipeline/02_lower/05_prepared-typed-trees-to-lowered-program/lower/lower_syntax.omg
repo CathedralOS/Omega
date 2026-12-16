@@ -65,6 +65,7 @@ const WORK_BOOLEAN_RESULT: u8 = 19u8;
 const WORK_NESTED_DISPATCH: u8 = 20u8;
 
 data LowerWorkItem [copy] {
+    initializer: u32;
     kind: u8;
     handle: |rel|::PageHandle;
     aux_handle: |rel|::PageHandle;
@@ -73,6 +74,7 @@ data LowerWorkItem [copy] {
 }
 
 data LowerWorkStack {
+    initializer: u32;
     machine_result: u32;
     items: [LowerWorkItem; WORKLIST_CAP];
     len: u64;
@@ -335,6 +337,7 @@ machine push_work_ext(
             transition slot < WORKLIST_CAP {
                 true -> {
                     stack.items[slot] = LowerWorkItem {
+                        initializer: stack.initializer,
                         kind: kind,
                         handle: handle,
                         aux_handle: aux_handle,
@@ -1224,6 +1227,7 @@ machine emit_window(
 }
 
 machine finish_lower_expr(
+    initializer: u32,
     source: @[u8],
     decoded: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -1250,6 +1254,7 @@ machine finish_lower_expr(
                     // An explicit suffix or named constant has its own destination,
                     // even when used under a wrapping or saturating operator.
                     check_integer_destination(tables, typed, prepared, handle, expr_ty, program);
+                    let before: u32 = program.inst_count;
                     let emitted: u32 = match folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL {
                         true -> emit_const_value(program, block_id, expr_ty, folded),
                         false -> {
@@ -1528,6 +1533,19 @@ machine finish_lower_expr(
                                 }
                             }
                         }
+                    };
+                    // Forwarding expressions must leave the original producer's
+                    // location intact. Never retain a page-local syntax handle.
+                    match emitted > before && emitted <= program.inst_count && (emitted as u64) <= program.origins.length && span_start < span_end {
+                        true -> {
+                            program.origins[(emitted - 1) as u64] = |lpir|::OperationOrigin {
+                                source_id: tables.expressions.spans[slot].source_id,
+                                start: span_start,
+                                end: span_end,
+                                initializer: initializer
+                            };
+                        },
+                        false -> {}
                     };
                     val_map.values[slot] = emitted;
                 }
@@ -2292,6 +2310,7 @@ machine drain_lower_worklist(
                 },
                 true -> {
                     let work: LowerWorkItem = stack.items[top_idx];
+                    stack.initializer = work.initializer;
                     match {
                         work.kind == WORK_EXPR_EXPAND || work.kind == WORK_MATCH_ROW -> {
                             match work.handle.arena_index > 0u32 {
@@ -2470,7 +2489,20 @@ machine drain_lower_worklist(
                             block_id
                         },
                         work.kind == WORK_EXPR_FINISH -> {
-                            finish_lower_expr(source, decoded, tables, resolved, typed, prepared, block_id, local_start, work.handle, val_map, program);
+                            finish_lower_expr(
+                                work.initializer,
+                                source,
+                                decoded,
+                                tables,
+                                resolved,
+                                typed,
+                                prepared,
+                                block_id,
+                                local_start,
+                                work.handle,
+                                val_map,
+                                program
+                            );
                             block_id
                         },
                         work.kind == WORK_STMT || work.kind == WORK_NESTED_DISPATCH -> {
@@ -2498,6 +2530,9 @@ machine drain_lower_worklist(
                                                                 local_ty,
                                                                 program
                                                             );
+                                                            // Only the initializer subtree belongs to this binding.
+                                                            // The store and pending siblings keep the enclosing owner.
+                                                            stack.initializer = local_id;
                                                             push_work(stack, WORK_EXPR_EXPAND, value.initial_value, 0u32, program);
                                                         },
                                                         false ->
@@ -3094,6 +3129,7 @@ machine lower_instance(
 
                     // Lower statements into flat SSA instructions.
                     mutable stack: LowerWorkStack;
+                    stack.initializer = |lpir|::LOCAL_NONE;
                     stack.len = 0u64;
                     stack.machine_result = ret_ty;
 

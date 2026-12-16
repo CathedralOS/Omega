@@ -275,7 +275,7 @@ public machine load(
                             let checked: |frontend|::ParseThroughCheckResult = |frontend|::check_parsed_text(source, @mutable project.workspace);
                             project.source_check = SourceCheck::Finished {
                                 outcome: checked,
-                                position: |diagnostics|::position(source, checked)
+                                position: |diagnostics|::position(source, checked, @project.workspace.lowered)
                             };
                         },
                         false -> {}
@@ -391,9 +391,10 @@ machine report_check_failure(
                         false -> failure(fallback)
                     },
                 |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
-                    match refusal.kind == |verdict|::CHECK_REFUSAL_TERMINATION_CEILING {
-                        true -> report_call(workspace, refusal, fallback),
-                        false -> failure(fallback)
+                    match {
+                        refusal.kind == |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> report_call(workspace, refusal, fallback),
+                        |diagnostics|::report_arithmetic(workspace, refusal, path, position) -> false,
+                        _ -> failure(fallback)
                     },
                 _ -> failure(fallback)
             },
@@ -407,52 +408,18 @@ machine report_check_failure(
     ) -> bool
         reaches |process|::StandardError
     {
-        let caller: u64 = name_slot(workspace, refusal.machine_index);
-        let callee: u64 = name_slot(workspace, refusal.related_id);
+        let caller: @[u8] = |diagnostics|::machine_name(workspace, refusal.machine_index);
+        let callee: @[u8] = |diagnostics|::machine_name(workspace, refusal.related_id);
         transition {
-            caller >= |symbols|::MAX_NAMES || callee >= |symbols|::MAX_NAMES -> failure(fallback),
+            caller.length == 0 || callee.length == 0 -> failure(fallback),
             _ -> {
-                let pool: @|symbols|::NamePool = @workspace.resolved.names;
-                let first: u64 = pool.starts[caller] as u64;
-                let last: u64 = first + (pool.lengths[caller] as u64);
-                let start: u64 = pool.starts[callee] as u64;
-                let end: u64 = start + (pool.lengths[callee] as u64);
-                transition {
-                    first >= last || last > pool.bytes.length || start >= end || end > pool.bytes.length -> failure(fallback),
-                    _ -> {
-                        |err|::ErrorConsole::write("omega: termination promise invokes a callable without a termination guarantee: machine `");
-                        |err|::ErrorConsole::write(@pool.bytes[first..last]);
-                        |err|::ErrorConsole::write("` guarantees termination but calls `");
-                        |err|::ErrorConsole::write(@pool.bytes[start..end]);
-                        |err|::ErrorConsole::write("`, which does not; declare `terminates?` on `");
-                        |err|::ErrorConsole::write(@pool.bytes[first..last]);
-                        failure("` (termination)")
-                    }
-                }
-            }
-        }
-    }
-
-    machine name_slot(
-        workspace: @|frontend|::Stage06Workspace,
-        id: u32
-    ) -> u64 {
-        let row: u64 = (id as u64) -| 1;
-        transition {
-            id == 0 || id > workspace.lowered.machine_count || row >= workspace.lowered.machines.length -> |symbols|::MAX_NAMES,
-            _ -> {
-                let symbol: u64 = workspace.lowered.machines[row].sym_id as u64;
-                let index: u64 = symbol -| 1;
-                transition {
-                    symbol == 0 || symbol >(workspace.resolved.symbol_count as u64) || index >= workspace.resolved.symbol_name.length -> |symbols|::MAX_NAMES,
-                    _ -> {
-                        let name: u32 = workspace.resolved.symbol_name[index];
-                        match name > 0 && name <= workspace.resolved.names.count {
-                            true -> (name as u64) - 1,
-                            false -> |symbols|::MAX_NAMES
-                        }
-                    }
-                }
+                |err|::ErrorConsole::write("omega: termination promise invokes a callable without a termination guarantee: machine `");
+                |err|::ErrorConsole::write(caller);
+                |err|::ErrorConsole::write("` guarantees termination but calls `");
+                |err|::ErrorConsole::write(callee);
+                |err|::ErrorConsole::write("`, which does not; declare `terminates?` on `");
+                |err|::ErrorConsole::write(caller);
+                failure("` (termination)")
             }
         }
     }
