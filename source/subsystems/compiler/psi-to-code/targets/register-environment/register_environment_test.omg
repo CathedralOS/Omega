@@ -5,6 +5,7 @@ use {backend_register_model}/register_model.omg as rm;
 use {backend_register_model}/reservation_profiles.omg as rp;
 use catalog.omg as cat;
 use register_environment.omg as re;
+use alpha.omg as al;
 
 public data RegEnvTestBufs {
     enc: |dde|::DomainDigestEncoder;
@@ -509,4 +510,74 @@ machine test_target_exit_abi_model_binding_and_syscalls(
     require_true(|re|::target_exit_abi_allows_system_call(@exit_abi, 101u32));
     require_true(|re|::target_exit_abi_allows_system_call(@exit_abi, 202u32));
     require_true(!|re|::target_exit_abi_allows_system_call(@exit_abi, 303u32));
+}
+
+machine test_alpha_physical_register_model_and_allocation_window(
+    _bufs: @mutable RegEnvTestBufs
+)
+    satisfies RegisterEnvironmentTests::run
+    crashes? Trap
+{
+    mutable model: |al|::AlphaPhysicalModel;
+    |al|::build_alpha_physical_register_model(@mutable model);
+
+    // Verify all 256 views: 1:1 identity mapping, 64-bit exact-view integer lanes,
+    // allocatable iff in R16..R128, and alpha_register lookup rejects view 256.
+    check_views(@model, 0u64);
+    require_true(!|al|::alpha_register(256u16).found);
+    require_true(!|al|::alpha_register(65535u16).found);
+
+    // Convention partition: result = [0], fixed = [1, 2], 112 arg views (16..128),
+    // 254 caller-saved (0, 3..=255), 0 callee-saved, 16-byte stack alignment, 0 red zone.
+    require_true(model.result_views[0u64] == 0u16);
+    require_true(model.fixed[0u64] == 1u16 && model.fixed[1u64] == 2u16);
+    require_true(model.arg_views[0u64] == 16u16 && model.arg_views[111u64] == 127u16);
+    require_true(model.caller_saved[0u64] == 0u16 && model.caller_saved[1u64] == 3u16 && model.caller_saved[253u64] == 255u16);
+    require_true(model.convention.stack_alignment == 16u16 && model.convention.red_zone_bytes == 0u16);
+    require_true(model.convention.callee_saved.start == model.convention.callee_saved.end);
+
+    // Check formatted register names r0, r16, r255.
+    let r0_name: |rv|::SliceRange = model.views[0u64].name;
+    match r0_name.start <= 1276u64 && r0_name.end == r0_name.start + 2u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_true(model.name_pool[r0_name.start] == 114u8 && model.name_pool[r0_name.start + 1u64] == 48u8);
+        }
+    };
+    let r255_name: |rv|::SliceRange = model.views[255u64].name;
+    match r255_name.start <= 1276u64 && r255_name.end == r255_name.start + 4u64 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_true(model.name_pool[r255_name.start] == 114u8 && model.name_pool[r255_name.start + 1u64] == 50u8 && model.name_pool[r255_name.start + 2u64] == 53u8
+                && model.name_pool[r255_name.start + 3u64] == 53u8);
+        }
+    };
+
+    machine check_views(
+        m: @|al|::AlphaPhysicalModel,
+        idx: u64
+    )
+        requires idx <= 256u64
+        terminates by 256u64 - idx
+        crashes? Trap
+    {
+        match idx >= 256u64 {
+            true -> {},
+            false -> {
+                let v: |rv|::RegisterView = m.views[idx];
+                let u: |rv|::RegisterUnit = m.units[idx];
+                let lk: |al|::AlphaRegisterLookup = |al|::alpha_register(v.id);
+                require_true(u.id == (idx as u16) && u.bits == 64u16 && u.kind == |rv|::UNIT_KIND_INTEGER_LANE);
+                require_true(v.id == (idx as u16) && v.bits == 64u16 && v.write_semantics == |rv|::WRITE_SEM_EXACT_VIEW);
+                require_true(lk.found && (lk.register as u64) == idx);
+                let expected_alloc: bool = idx >= 16u64 && idx < 128u64;
+                require_true(v.allocatable == expected_alloc);
+                check_views(m, idx + 1u64)
+            }
+        }
+    }
 }
