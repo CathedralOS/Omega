@@ -15,6 +15,7 @@ data Pass [copy] {
     case Declarations;
     case Bodies;
     case Requested;
+    case RecordPredicates;
 }
 
 machine prepare_page(
@@ -91,6 +92,7 @@ machine prepare_roots(
             let declarations: bool = phase in Pass::Declarations;
             let root: |parser|::Root = roots.items[index];
             match root {
+                _ if (phase in Pass::RecordPredicates) && !(root in |parser|::Root::Data) -> {},
                 |parser|::Root::Machine { declaration } -> {
                     let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MACHINE, prepared);
                     match {
@@ -318,39 +320,32 @@ machine finish(
     }
 }
 
-// The installed calling vocabulary supplies layout declarations without
-// executable roots. Visit each record in its original module scope. In
-// particular, the second field of a record cannot inherit offset zero.
-machine prepare_layouts(
+// The calling and provider pages can share a generation. Check the
+// original source of each layout before replaying its occurrence table.
+machine same_vocabulary(
     roots: @|parser|::ParsedRootItems,
-    scope: u32,
     source_id: u64,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
     index: u64
-)
+) -> bool
     requires index <= roots.count && roots.count <= roots.items.length
     terminates by roots.count - index
 {
-    transition index < roots.count && |pside|::is_ok(prepared) {
-        false -> {},
-        true -> {
+    transition index == roots.count {
+        true -> true,
+        false -> {
             let root: |parser|::Root = roots.items[index];
-            match root {
+            let valid: bool = match root {
                 |parser|::Root::Data { item } ->
                     match item {
-                        |records|::DataItem::Definition { definition } -> {
-                            let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, scope, index as u32, |rside|::KIND_DATA);
-                            match symbol != |rside|::SYMBOL_NONE && definition.name.source_span.source_id == source_id {
-                                true -> |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, symbol, prepared),
-                                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
-                            }
-                        },
-                        _ -> {}
+                        |records|::DataItem::Definition { definition } -> definition.name.source_span.source_id == source_id,
+                        _ -> true
                     },
-                _ -> {}
+                _ -> true
             };
-            prepare_layouts(roots, scope, source_id, resolved, prepared, index + 1)
+            transition valid {
+                false -> false,
+                true -> same_vocabulary(roots, source_id, index + 1)
+            }
         }
     }
 }
@@ -363,6 +358,8 @@ public machine prepare_forwarding_call(
     entry: @|resolve|::ResolvedPage,
     entry_types: @|typing|::TypedPage,
     vocabulary: @|parser|::ParsedRootItems,
+    calling: @|resolve|::ResolvedPage,
+    declarations: @|typing|::TypedPage,
     scope: u32,
     vocabulary_id: u64,
     helpers: @|parser|::ParsedRootItems,
@@ -373,7 +370,7 @@ public machine prepare_forwarding_call(
     provider: u32,
     helper: u32,
     site: |rel|::PageHandle,
-    output: @mutable [PreparedPage; 2],
+    output: @mutable [PreparedPage; 3],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool {
     let call: u64 = site.arena_index as u64;
@@ -383,20 +380,29 @@ public machine prepare_forwarding_call(
         vocabulary.count == 0 || vocabulary.count > vocabulary.items.length || vocabulary.tables.text.count != 1 || vocabulary.tables.text.sources[0].generation != entry.generation ->
             false,
         scope <= |rside|::ROOT_SYMBOL || vocabulary_id == entry.source_id || vocabulary_id == imported.source_id -> false,
+        calling.source_id != vocabulary_id || calling.module_scope != scope || calling.generation != entry.generation -> false,
+        !same_vocabulary(vocabulary, vocabulary_id, 0) -> false,
         site.generation != entry.generation || call == 0 || call > |pside|::MAX_PREPARED_EXPRS -> false,
         _ -> {
             // These pages belong to distinct workspaces. Borrow them in place
             // and restore the provider's occurrences on refusal as well.
             |stage04_prepare|::init_prepared_side_table(prepared);
-            prepare_layouts(vocabulary, scope, vocabulary_id, resolved, prepared, 0);
-            let first: ModuleResult = visit(roots, entry, entry_types, Pass::Declarations, resolved, typed, prepared, @mutable output[0]);
-            let declarations: ModuleResult = match first in ModuleResult::Complete {
+            let layouts: ModuleResult = visit(vocabulary, calling, declarations, Pass::Declarations, resolved, typed, prepared, @mutable output[2]);
+            let first: ModuleResult = match layouts in ModuleResult::Complete {
+                true -> visit(roots, entry, entry_types, Pass::Declarations, resolved, typed, prepared, @mutable output[0]),
+                false -> layouts
+            };
+            let signatures: ModuleResult = match first in ModuleResult::Complete {
                 true -> visit(helpers, imported, helper_types, Pass::Declarations, resolved, typed, prepared, @mutable output[1]),
                 false -> first
             };
-            let body: ModuleResult = match declarations in ModuleResult::Complete {
+            let predicates: ModuleResult = match signatures in ModuleResult::Complete {
+                true -> visit(vocabulary, calling, declarations, Pass::RecordPredicates, resolved, typed, prepared, @mutable output[2]),
+                false -> signatures
+            };
+            let body: ModuleResult = match predicates in ModuleResult::Complete {
                 true -> visit(roots, entry, entry_types, Pass::Bodies, resolved, typed, prepared, @mutable output[0]),
-                false -> declarations
+                false -> predicates
             };
             let result: ModuleResult = match body in ModuleResult::Complete {
                 true -> visit(helpers, imported, helper_types, Pass::Bodies, resolved, typed, prepared, @mutable output[1]),

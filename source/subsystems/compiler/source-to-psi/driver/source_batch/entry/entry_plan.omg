@@ -74,6 +74,8 @@ public machine check(
                                         conformance_index,
                                         row,
                                         @workspace.page.roots,
+                                        @mutable workspace.calling,
+                                        @mutable workspace.calling_types,
                                         @mutable workspace.symbols,
                                         types
                                     ),
@@ -98,6 +100,8 @@ machine bind(
     conformance_index: u64,
     row: |realized|::Realization,
     roots: @|parser|::ParsedRootItems,
+    binding: @mutable |bindings|::ResolvedPage,
+    declarations: @mutable |pages|::TypedPage,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
 ) -> Plan {
@@ -127,7 +131,14 @@ machine bind(
                     table.file_alias_count = 1;
                     table.has_file_selection = true;
                     |types|::extend_typed_side_table(table, typed, first);
-                    let ready: bool = type_fields(imported, page, scope, table, typed);
+                    binding.source_id = vocabulary_id;
+                    binding.generation = row.generation;
+                    binding.module_scope = scope;
+                    binding.root_syms = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
+                    declarations.source_id = vocabulary_id;
+                    declarations.generation = row.generation;
+                    declarations.module_scope = scope;
+                    let ready: bool = type_fields(imported, page, binding, declarations, table, typed);
                     let next: u64 = table.symbol_count as u64;
                     let item: |parser|::Root = roots.items[conformance_index];
                     match item {
@@ -211,26 +222,61 @@ machine index_imports(
 machine type_fields(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
-    scope: u32,
+    binding: @mutable |bindings|::ResolvedPage,
+    declarations: @mutable |pages|::TypedPage,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
 ) -> bool {
     let provider: |bindings|::ResolvedPage = |pages|::current_binding(table);
-    let imported: |bindings|::ResolvedPage = |bindings|::ResolvedPage { module_scope: scope, .. };
-    mutable saved: |pages|::TypedPage;
+    let imported: |bindings|::ResolvedPage = |bindings|::ResolvedPage { module_scope: binding.module_scope, .. };
     let blank: |pages|::TypedPage = |pages|::TypedPage { .. };
+    mutable saved: |pages|::TypedPage;
     |pages|::save_page(typed, @mutable saved);
     |pages|::load_binding(@imported, table);
     |pages|::load_page(@blank, typed);
-    let ready: bool = fields(source, roots, scope, table, typed, 0);
+    let ready: bool = fields(source, roots, binding, table, typed, 0) && predicates(source, roots, table, typed, 0);
+    |bindings|::save_binding(table, binding);
+    |pages|::save_page(typed, declarations);
     |pages|::load_page(@saved, typed);
     |pages|::load_binding(@provider, table);
     ready
 
+    // A default domain can refer to a field of a later declaration.
+    // Type the predicates after all the field types are available.
+    machine predicates(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        table: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @mutable |typed|::TypedSyntaxSideTable,
+        index: u64
+    ) -> bool
+        requires index <= roots.count
+        terminates by roots.count - index
+    {
+        transition {
+            !|typed|::is_ok(typed) -> false,
+            index == roots.count -> true,
+            index >= roots.items.length -> false,
+            _ -> {
+                let root: |parser|::Root = roots.items[index];
+                match root {
+                    |parser|::Root::Data { item } ->
+                        match item {
+                            |records|::DataItem::Definition { definition } ->
+                                |typing|::type_domain_predicates(source, @roots.tables, table, @roots.clauses, definition.requires_facts, typed),
+                            _ -> {}
+                        },
+                    _ -> {}
+                };
+                predicates(source, roots, table, typed, index + 1)
+            }
+        }
+    }
+
     machine fields(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
-        scope: u32,
+        binding: @mutable |bindings|::ResolvedPage,
         table: @mutable |symbols|::ResolvedSyntaxSideTable,
         typed: @mutable |typed|::TypedSyntaxSideTable,
         index: u64
@@ -241,7 +287,7 @@ machine type_fields(
         transition {
             !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> false,
             index == roots.count -> true,
-            index >= roots.items.length -> false,
+            index >= roots.items.length || index >= binding.root_syms.length -> false,
             _ -> {
                 let root: |parser|::Root = roots.items[index];
                 match root {
@@ -249,10 +295,11 @@ machine type_fields(
                         match item {
                             |records|::DataItem::Definition { definition } -> {
                                 let key: u32 = |symbols|::lookup_name_id(@table.names, |calling|::text(source, definition.name));
-                                let id: u32 = |symbols|::lookup_lexical(table, scope, key, |symbols|::NS_TYPE);
-                                match id == |symbols|::SYMBOL_NONE {
+                                let id: u32 = |symbols|::lookup_lexical(table, binding.module_scope, key, |symbols|::NS_TYPE);
+                                match id == |symbols|::SYMBOL_NONE || definition.name.source_span.source_id != binding.source_id {
                                     true -> |symbols|::record_refusal(table, |symbols|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                                     false -> {
+                                        binding.root_syms[index] = id;
                                         |resolve|::resolve_data_types(
                                             source,
                                             @roots.tables,
@@ -271,7 +318,7 @@ machine type_fields(
                         },
                     _ -> {}
                 };
-                fields(source, roots, scope, table, typed, index + 1)
+                fields(source, roots, binding, table, typed, index + 1)
             }
         }
     }
@@ -855,12 +902,14 @@ public machine prepare_policy(
             provider.generation = generation;
             provider.module_scope = entry.module_scope;
             |pages|::save_page(typed, @mutable provider);
-            mutable facts: [|preparation|::PreparedPage; 2];
+            mutable facts: [|preparation|::PreparedPage; 3];
             let ready: bool = |preparation|::prepare_forwarding_call(
                 @workspace.page.roots,
                 @entry,
                 @provider,
                 vocabulary,
+                @workspace.calling,
+                @workspace.calling_types,
                 plan.scope,
                 plan.vocabulary_id,
                 @helpers.parsed.roots,
@@ -879,6 +928,9 @@ public machine prepare_policy(
                     @workspace.page,
                     @entry,
                     @provider,
+                    vocabulary,
+                    @workspace.calling,
+                    @workspace.calling_types,
                     helper_source,
                     @helpers.parsed,
                     @helpers.binding,

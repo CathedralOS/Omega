@@ -165,25 +165,83 @@ public machine lower_policy(
     parsed: @|syntax|::ParsedText,
     entry: @|resolve|::ResolvedPage,
     provider: @|typing|::TypedPage,
+    vocabulary: @|parser|::ParsedRootItems,
+    calling: @|resolve|::ResolvedPage,
+    declarations: @|typing|::TypedPage,
     helper_source: @[u8],
     helpers: @|syntax|::ParsedText,
     imported: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
-    facts: @[|prepare|::PreparedPage; 2],
+    facts: @[|prepare|::PreparedPage; 3],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     body: @mutable PolicyProgram
 ) -> bool {
     clear_policy(body);
-    let first: ModuleResult = visit(Pass::Machines, source, parsed, entry, provider, @facts[0], resolved, typed, @mutable body.facts, @mutable body.program);
-    let result: ModuleResult = match first in ModuleResult::Complete {
-        false -> first,
-        true -> visit(Pass::Machines, helper_source, helpers, imported, types, @facts[1], resolved, typed, @mutable body.facts, @mutable body.program)
+    // The calling page has no executable roots. As with a source module,
+    // lower all layouts and their predicates before the first machine.
+    let valid: bool = vocabulary.count <= vocabulary.items.length && vocabulary.tables.text.count == 1 && calling.source_id != 0 && calling.generation != 0
+        && calling.generation == vocabulary.tables.text.sources[0].generation && calling.source_id == declarations.source_id && calling.generation == declarations.generation
+        && calling.module_scope == declarations.module_scope && calling.source_id == facts[2].source_id && calling.generation == facts[2].generation
+        && calling.module_scope == facts[2].module_scope;
+    match valid {
+        true -> {
+            |typing|::load_binding(calling, resolved);
+            |typing|::load_page(declarations, typed);
+            |prepare|::load_page(@facts[2], @mutable body.facts);
+            emit(Pass::Records, "", "", vocabulary, @calling.root_syms[..], resolved, typed, @body.facts, @mutable body.program, 0);
+        },
+        false -> {}
     };
+    let complete: bool = valid && |lpir|::is_ok(@body.program) && visit(
+        Pass::Records,
+        source,
+        parsed,
+        entry,
+        provider,
+        @facts[0],
+        resolved,
+        typed,
+        @mutable body.facts,
+        @mutable body.program
+    ) in ModuleResult::Complete && visit(
+        Pass::Records,
+        helper_source,
+        helpers,
+        imported,
+        types,
+        @facts[1],
+        resolved,
+        typed,
+        @mutable body.facts,
+        @mutable body.program
+    ) in ModuleResult::Complete && visit(
+        Pass::Machines,
+        source,
+        parsed,
+        entry,
+        provider,
+        @facts[0],
+        resolved,
+        typed,
+        @mutable body.facts,
+        @mutable body.program
+    ) in ModuleResult::Complete && visit(
+        Pass::Machines,
+        helper_source,
+        helpers,
+        imported,
+        types,
+        @facts[1],
+        resolved,
+        typed,
+        @mutable body.facts,
+        @mutable body.program
+    ) in ModuleResult::Complete;
     |typing|::load_binding(entry, resolved);
     |typing|::load_page(provider, typed);
     |prepare|::load_page(@facts[0], @mutable body.facts);
-    result in ModuleResult::Complete
+    complete
 }
 
 // Specialization IDs refer to the shared prepared table. Machine IDs

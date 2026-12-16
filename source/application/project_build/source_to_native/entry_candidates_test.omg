@@ -149,6 +149,22 @@ public machine physical_slot_and_storage_parent(
                 @mutable storage.workspace,
                 @mutable storage.shapes
             ));
+            // A page from the same generation with the wrong source ID
+            // must not supply the field types of the calling vocabulary.
+            storage.workspace.calling_types.source_id = storage.shapes.binding.source_id;
+            require_true(!|plans|::prepare_policy(
+                source,
+                helpers,
+                @storage.calling_page.roots,
+                storage.names.source_id,
+                6,
+                storage.names.plan,
+                @mutable surface.types,
+                @mutable storage.workspace,
+                @mutable storage.shapes
+            ));
+            require_true(storage.shapes.policy.lowered.program.field_count == 0 && storage.shapes.policy.lowered.program.case_count == 0);
+            storage.workspace.calling_types.source_id = storage.names.plan.vocabulary_id;
             require_true(!|plans|::prepare_policy(
                 source,
                 "",
@@ -1035,6 +1051,21 @@ machine check_plan(
     // The signature has six table/count pairs followed by has_result and result.
     let signature_symbol: u32 = |typed|::type_data_a(@typed.pool, argument);
     require_true(|prepared|::get_sym_field_count(@storage.shapes.policy.lowered.facts, signature_symbol) == 14);
+    let program: @|lowered|::LoweredProgram = @storage.shapes.policy.lowered.program;
+    require_true(storage.workspace.calling.module_scope == scope && storage.workspace.calling.source_id == storage.names.plan.vocabulary_id);
+    match |lowered|::record_for(program, signature_symbol) {
+        |lowered|::SourceRecord::Fields { count,.. } -> require_true(count == 14),
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(program.field_bound_count > 0);
+    match |lowered|::record_for(program, |typed|::type_data_a(@typed.pool, result)) {
+        |lowered|::SourceRecord::Cases { count,.. } -> require_true(count == 2),
+        _ -> {
+            crash Trap;
+        }
+    };
     require_true(has_body(@storage.shapes.policy, target));
     require_true(has_body(@storage.shapes.policy, integer_shape));
     require_true(has_body(@storage.shapes.policy, nested));

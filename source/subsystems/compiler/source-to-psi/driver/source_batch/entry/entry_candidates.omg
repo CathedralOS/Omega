@@ -2,6 +2,8 @@
 // The selected syntax and its Stage 02 trait symbols stay together. The
 // symbol is local to this page, prior to applied trait or ABI projection.
 use source-syntax/source_syntax.omg as syntax;
+use driver/source_batch/resolve_source_batch.omg as bindings;
+use driver/source_batch/type_source_batch.omg as pages;
 use {source_admission}/custody.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
@@ -15,6 +17,10 @@ public data Workspace {
     file_index: u64;
     page: |syntax|::ParsedText;
     symbols: |resolve|::ResolvedSyntaxSideTable;
+    // Calling declarations have their own occurrence indices, even when
+    // the installed vocabulary and entry share a parse generation.
+    calling: |bindings|::ResolvedPage;
+    calling_types: |pages|::TypedPage;
     candidates: [|contracts|::BoundaryTraitCandidate; |resolve|::MAX_SYMBOLS];
 }
 
