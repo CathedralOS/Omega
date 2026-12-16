@@ -691,7 +691,7 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
             operation: |arithmetic|::TRAP_OP_DIVIDE,
             carrier: |arithmetic|::SAT_I64
         },
-        right_carrier: |arithmetic|::SAT_I64
+        operand_carrier: |arithmetic|::SAT_I64
     };
     bufs.selected.instructions[1] = |selected_ir|::SelectedInstructionEntry {
         opcode: |selected_ir|::SEL_OP_ADD_RR,
@@ -745,14 +745,14 @@ public machine test_trapping_shift_preserves_psi_site_and_distinct_operand_carri
                 operation: |arithmetic|::TRAP_OP_SHIFT_LEFT,
                 carrier: |arithmetic|::SAT_I16
             },
-            right_carrier: |arithmetic|::SAT_U8
+            operand_carrier: |arithmetic|::SAT_U8
         };
         let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, abi, @mutable bufs.bound);
         require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
         let shift: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[0];
         require_ok(shift.opcode == |selected_ir|::SEL_OP_TRAPPING_INTEGER && shift.writes_flags && shift.trapping.psi_operation == 17);
         require_ok(shift.trapping.form.operation == |arithmetic|::TRAP_OP_SHIFT_LEFT);
-        require_ok(shift.trapping.form.carrier == |arithmetic|::SAT_I16 && shift.trapping.right_carrier == |arithmetic|::SAT_U8);
+        require_ok(shift.trapping.form.carrier == |arithmetic|::SAT_I16 && shift.trapping.operand_carrier == |arithmetic|::SAT_U8);
         require_ok(bufs.bound.functions[0].parameter_move_mask == 0);
         require_ok(shift.source_left_preg == value_register && shift.source_right_preg == count_register);
         require_ok(shift.source_left_spill_slot == |bound_ir|::SPILL_SLOT_NONE && shift.source_right_spill_slot == |bound_ir|::SPILL_SLOT_NONE);

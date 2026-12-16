@@ -225,6 +225,23 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     encoded[266] = 8;
     require_true(!read(@encoded[..], @mutable operations[..], @mutable table).ok);
 
+    // Convert has one source. Remove exactly the second id and give
+    // the input a narrower carrier than the result.
+    mutable unary: [u8; 460];
+    require_true(|bytes|::write_bytes(@mutable unary[..], 0, @encoded[..275]).ok);
+    require_true(|bytes|::write_bytes(@mutable unary[..], 275, @encoded[283..]).ok);
+    unary[155] = 8;
+    let converted: |body|::ScalarBodyResult = read(@unary[..], @mutable operations[..], @mutable table);
+    require_true(converted.ok && converted.next_offset == unary.length && |body|::supports_native_output(@converted));
+    require_true(|body|::is_trapping_conversion(@operations[2]) && operations[2].left == 1 && operations[2].right == 0);
+    unary[267] = 0;
+    require_true(!read(@unary[..], @mutable operations[..], @mutable table).ok);
+    unary[267] = 3;
+    require_true(!read(@unary[..], @mutable operations[..], @mutable table).ok);
+    unary[267] = 1;
+    unary[266] = 9;
+    require_true(!read(@unary[..], @mutable operations[..], @mutable table).ok);
+
     machine read(
         raw: @[u8],
         operations: @mutable [|body|::ScalarOperation],

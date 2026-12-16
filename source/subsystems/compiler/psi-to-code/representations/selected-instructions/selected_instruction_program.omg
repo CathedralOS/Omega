@@ -154,7 +154,7 @@ public data SelectedBlockEntry [copy] {
 public data TrappingInteger [copy] {
     psi_operation: u64;
     form: |arithmetic|::TrappingForm;
-    right_carrier: u8;
+    operand_carrier: u8;
 }
 
 public data SelectedInstructionEntry [copy] {

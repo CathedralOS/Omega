@@ -381,37 +381,41 @@ public machine test_trapping_shift_preserves_the_independent_count_type(
         trapping: |abstract_ir|::TrappingInteger {
             psi_operation: 13,
             primitive: |abstract_ir|::TRAPPING_SHIFT_LEFT,
-            value_bits: 64,
-            right_bits: 8,
-            right_signed: true
+            result_bits: 64,
+            operand_bits: 8,
+            operand_signed: true
         },
         ..
     };
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
     let op: |abstract_ir|::AbstractOperationEntry = bufs.abstract_program.operations[2];
     require_ok(op.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER && op.trapping.psi_operation == 13);
-    require_ok(op.trapping.primitive == |abstract_ir|::TRAPPING_SHIFT_LEFT && op.trapping.value_bits == 64);
-    require_ok(op.trapping.right_bits == 8 && op.trapping.right_signed && op.left_value_id == 1 && op.right_value_id == 2);
-    bufs.input_program.operations[2].trapping.right_bits = 7;
+    require_ok(op.trapping.primitive == |abstract_ir|::TRAPPING_SHIFT_LEFT && op.trapping.result_bits == 64);
+    require_ok(op.trapping.operand_bits == 8 && op.trapping.operand_signed && op.left_value_id == 1 && op.right_value_id == 2);
+    bufs.input_program.operations[2].trapping.operand_bits = 7;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
-    bufs.input_program.operations[2].trapping.right_bits = 8;
-    bufs.input_program.operations[2].trapping.value_bits = 32;
+    bufs.input_program.operations[2].trapping.operand_bits = 8;
+    bufs.input_program.operations[2].trapping.result_bits = 32;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
-    bufs.input_program.operations[2].trapping.value_bits = 64;
+    bufs.input_program.operations[2].trapping.result_bits = 64;
     bufs.input_program.operations[2].trapping.primitive = |abstract_ir|::TRAPPING_DIVIDE;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
     bufs.input_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
-    bufs.input_program.operations[2].trapping.right_bits = 64;
-    bufs.input_program.operations[2].trapping.right_signed = false;
+    bufs.input_program.operations[2].trapping.operand_bits = 64;
+    bufs.input_program.operations[2].trapping.operand_signed = false;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
-    bufs.input_program.operations[2].trapping.right_signed = true;
+    bufs.input_program.operations[2].trapping.operand_signed = true;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
     bufs.input_program.operations[2].trapping.primitive = 0;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
     bufs.input_program.operations[2].trapping.primitive = |abstract_ir|::TRAPPING_SHIFT_LEFT;
     bufs.input_program.operations[2].right_value_id = 0;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.input_program.operations[2].trapping.primitive = |abstract_ir|::TRAPPING_CONVERT;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
     bufs.input_program.operations[2].right_value_id = 2;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
+    bufs.input_program.operations[2].trapping.primitive = |abstract_ir|::TRAPPING_SHIFT_LEFT;
     bufs.input_program.operations[2].has_obligation = true;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT);
     bufs.input_program.operations[2].has_obligation = false;
