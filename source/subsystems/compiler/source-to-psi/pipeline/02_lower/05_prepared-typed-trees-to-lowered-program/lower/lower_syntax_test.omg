@@ -221,6 +221,11 @@ public machine test_lower_add_machine_to_ssa()
     require_ok(program.blocks[0].term_val_a == 5u32);
     require_ok(fn_ty != 0u32);
 
+    let exit_site: |lpir|::ExitOrigin = program.blocks[0].exit_origin;
+    require_ok(exit_site.source_id == 12 && exit_site.start == 10 && exit_site.end == 11 && exit_site.statement == 1);
+    |lpir|::set_block_terminator(@mutable program, 1, |lpir|::TERM_CRASH, |lpir|::CRASH_TRAP, 0, 0, 0);
+    require_ok(program.blocks[0].exit_origin.end == 0 && program.blocks[0].exit_origin.statement == 0);
+
     // Reusing an expression slot for a synthesized parameter clears its origin.
     program.origins[0] = program.origins[4];
     // A folded value cannot materialize a proof type in an ordinary expression.

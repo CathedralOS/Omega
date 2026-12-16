@@ -138,8 +138,18 @@ public machine position(
         },
         |frontend|::ParseThroughCheckResult::CheckRefused { refusal } -> {
             let id: u64 = refusal.inst_index as u64;
-            match id > 0 && id <= lowered.inst_count as u64 && id <= lowered.origins.length {
-                true -> {
+            let block: u64 = refusal.block_index as u64;
+            match {
+                refusal.kind == |verdict|::CHECK_REFUSAL_POSTCONDITION && block > 0 && block <= lowered.block_count as u64 && block <= lowered.blocks.length -> {
+                    let site: |ir|::ExitOrigin = lowered.blocks[block - 1].exit_origin;
+                    match site.source_id == 0 && site.start < site.end && site.end <= source.length {
+                        true -> {
+                            location.length = |src|::format_source_position(source, site.start, @mutable location.bytes[..]);
+                        },
+                        false -> {}
+                    }
+                },
+                id > 0 && id <= lowered.inst_count as u64 && id <= lowered.origins.length -> {
                     let origin: |ir|::OperationOrigin = lowered.origins[id - 1];
                     match origin.source_id == 0 && origin.start < origin.end && origin.end <= source.length {
                         true -> {
@@ -148,7 +158,7 @@ public machine position(
                         false -> {}
                     }
                 },
-                false -> {}
+                _ -> {}
             }
         },
         _ -> {}
@@ -317,6 +327,38 @@ public machine report_refinement(
             };
             let count: u64 = join_message(@mutable message[..], prefix, "", "", "", "");
             report_named(@mutable message[..], count, name, suffix, path, package_name, @position.bytes[..position.length])
+        }
+    }
+}
+
+public machine report_exit(
+    workspace: @|frontend|::Stage06Workspace,
+    refusal: |verdict|::CheckRefusal,
+    path: @[u8],
+    package_name: @[u8],
+    location: Position
+) -> bool
+    reaches |process|::StandardError
+{
+    let block: u64 = refusal.block_index as u64;
+    let owner: @[u8] = machine_name(workspace, refusal.machine_index);
+    transition {
+        refusal.kind != |verdict|::CHECK_REFUSAL_POSTCONDITION || location.length == 0 || location.length > location.bytes.length -> false,
+        owner.length == 0 || block == 0 || block > workspace.lowered.block_count as u64 || block > workspace.lowered.blocks.length -> false,
+        _ -> {
+            let site: |ir|::ExitOrigin = workspace.lowered.blocks[block - 1].exit_origin;
+            mutable message: [u8; 10240];
+            mutable digits: [u8; 20];
+            let count: u64 = match site.statement > 0 {
+                true -> |src|::append_u64_decimal(@mutable digits[..], 0, (site.statement - 1) as u64),
+                false -> 0
+            };
+            let separator: @[u8] = match count > 0 {
+                true -> " at statement ",
+                false -> ""
+            };
+            let size: u64 = join_message(@mutable message[..], "cannot prove ensures contract for exit from ", owner, separator, @digits[..count], "");
+            report_named(@mutable message[..], size, "", "", path, package_name, @location.bytes[..location.length])
         }
     }
 }

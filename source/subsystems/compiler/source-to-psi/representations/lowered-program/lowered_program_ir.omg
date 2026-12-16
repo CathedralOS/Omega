@@ -159,7 +159,18 @@ public data LoweredLocal [copy] {
     is_mutable: bool;
 }
 
+// A written return can forward an existing SSA value. The exit belongs
+// to the terminator, independently of the instruction that made the value.
+// A zero statement means the exit has no known top-level ordinal.
+public data ExitOrigin [copy] {
+    source_id: u64;
+    start: u64;
+    end: u64;
+    statement: u32;
+}
+
 public data LoweredBlock [copy] {
+    exit_origin: ExitOrigin;
     inst_start: u32;
     inst_count: u32;
     terminator_kind: u8;
@@ -475,6 +486,7 @@ public machine append_block(
         },
         true -> {
             program.blocks[slot] = LoweredBlock {
+                exit_origin: ExitOrigin { .. },
                 inst_start: program.inst_count,
                 inst_count: 0u32,
                 terminator_kind: TERM_NONE,
@@ -622,6 +634,7 @@ public machine set_block_terminator(
             let bslot: u64 = (block_id - 1u32) as u64;
             transition bslot < MAX_LOWERED_BLOCKS {
                 true -> {
+                    program.blocks[bslot].exit_origin = ExitOrigin { .. };
                     program.blocks[bslot].terminator_kind = terminator_kind;
                     program.blocks[bslot].term_val_a = term_val_a;
                     program.blocks[bslot].term_val_b = term_val_b;

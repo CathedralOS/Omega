@@ -425,6 +425,7 @@ machine report_check_failure(
                 |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
                     match {
                         refusal.kind == |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> report_call(workspace, refusal, fallback),
+                        |diagnostics|::report_exit(workspace, refusal, path, package_name, position) -> false,
                         |diagnostics|::report_arithmetic(workspace, refusal, path, package_name, position) -> false,
                         _ -> failure(fallback)
                     },

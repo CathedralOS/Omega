@@ -1773,11 +1773,10 @@ machine expand_row(
             match schedule_nested_dispatch(tables, row.value, stack, program) {
                 true -> {},
                 false -> {
-                    let finish: u8 = match terminal {
-                        true -> WORK_RETURN_EXPR,
-                        false -> WORK_MATCH_END_ARM
+                    match terminal {
+                        true -> push_work(stack, WORK_RETURN_EXPR, row.value, 0, program),
+                        false -> push_work_ext(stack, WORK_MATCH_END_ARM, row.value, empty, join, result, program)
                     };
-                    push_work_ext(stack, finish, row.value, empty, join, result, program);
                     push_work(stack, expression_work(terminal), row.value, 0, program);
                 }
             };
@@ -2698,6 +2697,20 @@ machine drain_lower_worklist(
                                     let value_id: u32 = get_expr_val(val_map, work.handle);
                                     _ = land_integer_destination(tables, typed, prepared, work.handle, value_id, stack.machine_result, program);
                                     |lpir|::set_block_terminator(program, block_id, |lpir|::TERM_RETURN, value_id, 0, 0, 0);
+                                    let id: u64 = work.handle.arena_index as u64;
+                                    match block_id > 0 && block_id as u64 <= program.blocks.length && id > 0 && id <= tables.expressions.count
+                                            && id <= tables.expressions.spans.length {
+                                        true -> {
+                                            let site: |rel|::SyntaxSourceSpan = tables.expressions.spans[id - 1];
+                                            program.blocks[(block_id - 1) as u64].exit_origin = |lpir|::ExitOrigin {
+                                                source_id: site.source_id,
+                                                start: site.span.start,
+                                                end: site.span.end,
+                                                statement: work.local_id
+                                            };
+                                        },
+                                        false -> {}
+                                    };
                                 }
                             };
                             block_id
@@ -3189,7 +3202,7 @@ machine lower_instance(
                                                     let lstmt: |flow|::StatementNode = tables.statements.statements[lslot];
                                                     match lstmt {
                                                         |flow|::StatementNode::Expression { expression } ->
-                                                            push_work(@mutable stack, WORK_RETURN_EXPR, expression, 0u32, program),
+                                                            push_work(@mutable stack, WORK_RETURN_EXPR, expression, stmts.count, program),
                                                         _ -> {}
                                                     };
                                                 },
