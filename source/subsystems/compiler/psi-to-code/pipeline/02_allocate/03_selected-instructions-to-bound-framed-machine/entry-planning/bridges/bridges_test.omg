@@ -260,3 +260,162 @@ public machine test_foreign_call_frame_aarch64_lr_save_and_guards()
     );
     assert_eq_u64(bad_res.status, |nf|::NF_STATUS_UNSUPPORTED_TRANSPORT);
 }
+
+public machine test_foreign_call_frame_fail_closed_alignment_result_pieces_and_sext()
+    satisfies EntryBridgesTests::run
+    crashes? Trap
+{
+    let pieces: [|bv|::ValuePiece; 2] = [
+        |bv|::ValuePiece {
+            is_register: true,
+            reg_id: 0u64,
+            stack_offset: 0u32,
+            value_byte_offset: 0u32,
+            byte_size: 8u8
+        },
+        |bv|::ValuePiece {
+            is_register: false,
+            reg_id: 0u64,
+            stack_offset: 16u32,
+            value_byte_offset: 0u32,
+            byte_size: 8u8
+        }
+    ];
+    let ok_args: [|nf|::ForeignArgPlanRow; 1] = [|nf|::ForeignArgPlanRow { is_borrowed: false, byte_size: 8u32, alignment: 8u16, is_indirect: false, has_indirect_copy: false, indirect_copy_offset: 0u32, piece_start: 0u64, piece_count: 1u64, signed_extend_bits: 0u16 }];
+    mutable homes: [|bv|::AlignedHome; 2] = [|bv|::empty_aligned_home(), |bv|::empty_aligned_home()];
+    mutable snapshots: [u32; 2] = [0u32, 0u32];
+    mutable ops: [|bv|::AdapterOpRow; 12] = [
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op(),
+        |bv|::empty_adapter_op()
+    ];
+
+    // Positive twin: register-returned non-indirect result piece with power-of-two alignments succeeds.
+    let base_req: |nf|::ForeignCallPlanRequest = |nf|::ForeignCallPlanRequest {
+        arch: |bv|::BR_ARCH_X86_64,
+        frame_register: 7u64,
+        shadow_bytes: 0u32,
+        stack_commit_granule: 4096u64,
+        has_inline_job: false,
+        inline_arg_offset: 0u32,
+        inline_result_offset: 0u32,
+        has_result: true,
+        result_is_indirect: false,
+        result_is_borrowed: false,
+        result_byte_size: 8u32,
+        result_alignment: 8u16,
+        result_piece_start: 0u64,
+        result_piece_count: 1u64
+    };
+    assert_eq_u64(
+        |nf|::plan_foreign_call_frame(base_req, @ok_args[..], @pieces[..], @mutable homes[..], @mutable snapshots[..], @mutable ops[..]).status,
+        |nf|::NF_STATUS_OK
+    );
+
+    // Negative twin 1: non-power-of-two arg alignment (< 8) must refuse instead of clamping to 8.
+    let bad_arg_align: [|nf|::ForeignArgPlanRow; 1] = [|nf|::ForeignArgPlanRow { is_borrowed: false, byte_size: 4u32, alignment: 3u16, is_indirect: false, has_indirect_copy: false, indirect_copy_offset: 0u32, piece_start: 0u64, piece_count: 1u64, signed_extend_bits: 0u16 }];
+    assert_eq_u64(
+        |nf|::plan_foreign_call_frame(base_req, @bad_arg_align[..], @pieces[..], @mutable homes[..], @mutable snapshots[..], @mutable ops[..]).status,
+        |nf|::NF_STATUS_UNSUPPORTED_TRANSPORT
+    );
+
+    // Negative twin 2: non-power-of-two indirect copy alignment (> 16) refuses.
+    let bad_indirect_align: [|nf|::ForeignArgPlanRow; 1] = [|nf|::ForeignArgPlanRow { is_borrowed: false, byte_size: 32u32, alignment: 24u16, is_indirect: true, has_indirect_copy: true, indirect_copy_offset: 16u32, piece_start: 0u64, piece_count: 1u64, signed_extend_bits: 0u16 }];
+    assert_eq_u64(
+        |nf|::plan_foreign_call_frame(base_req, @bad_indirect_align[..], @pieces[..], @mutable homes[..], @mutable snapshots[..], @mutable ops[..]).status,
+        |nf|::NF_STATUS_UNSUPPORTED_TRANSPORT
+    );
+
+    // Negative twin 3: non-power-of-two result alignment (< 8) refuses instead of clamping to 8.
+    let bad_res_align_req: |nf|::ForeignCallPlanRequest = |nf|::ForeignCallPlanRequest {
+        arch: |bv|::BR_ARCH_X86_64,
+        frame_register: 7u64,
+        shadow_bytes: 0u32,
+        stack_commit_granule: 4096u64,
+        has_inline_job: false,
+        inline_arg_offset: 0u32,
+        inline_result_offset: 0u32,
+        has_result: true,
+        result_is_indirect: false,
+        result_is_borrowed: false,
+        result_byte_size: 8u32,
+        result_alignment: 6u16,
+        result_piece_start: 0u64,
+        result_piece_count: 1u64
+    };
+    assert_eq_u64(
+        |nf|::plan_foreign_call_frame(bad_res_align_req, @ok_args[..], @pieces[..], @mutable homes[..], @mutable snapshots[..], @mutable ops[..]).status,
+        |nf|::NF_STATUS_UNSUPPORTED_TRANSPORT
+    );
+
+    // Negative twin 4: stack-returned non-indirect result piece refuses (Rust native_foreign_bridge.rs parity).
+    let stack_res_req: |nf|::ForeignCallPlanRequest = |nf|::ForeignCallPlanRequest {
+        arch: |bv|::BR_ARCH_X86_64,
+        frame_register: 7u64,
+        shadow_bytes: 0u32,
+        stack_commit_granule: 4096u64,
+        has_inline_job: false,
+        inline_arg_offset: 0u32,
+        inline_result_offset: 0u32,
+        has_result: true,
+        result_is_indirect: false,
+        result_is_borrowed: false,
+        result_byte_size: 8u32,
+        result_alignment: 8u16,
+        result_piece_start: 1u64,
+        result_piece_count: 1u64
+    };
+    assert_eq_u64(
+        |nf|::plan_foreign_call_frame(stack_res_req, @ok_args[..], @pieces[..], @mutable homes[..], @mutable snapshots[..], @mutable ops[..]).status,
+        |nf|::NF_STATUS_UNSUPPORTED_TRANSPORT
+    );
+
+    // Negative twin 5: out-of-bounds result piece span refuses.
+    let oob_res_req: |nf|::ForeignCallPlanRequest = |nf|::ForeignCallPlanRequest {
+        arch: |bv|::BR_ARCH_X86_64,
+        frame_register: 7u64,
+        shadow_bytes: 0u32,
+        stack_commit_granule: 4096u64,
+        has_inline_job: false,
+        inline_arg_offset: 0u32,
+        inline_result_offset: 0u32,
+        has_result: true,
+        result_is_indirect: false,
+        result_is_borrowed: false,
+        result_byte_size: 8u32,
+        result_alignment: 8u16,
+        result_piece_start: 1u64,
+        result_piece_count: 2u64
+    };
+    assert_eq_u64(
+        |nf|::plan_foreign_call_frame(oob_res_req, @ok_args[..], @pieces[..], @mutable homes[..], @mutable snapshots[..], @mutable ops[..]).status,
+        |nf|::NF_STATUS_INCOMPATIBLE_PLAN
+    );
+
+    // Negative twin 6: invalid signed_extend_bits (32) and missing piece for signed_extend_bits (8) refuse.
+    let bad_sext_bits: [|nf|::ForeignArgPlanRow; 1] = [|nf|::ForeignArgPlanRow { is_borrowed: false, byte_size: 4u32, alignment: 4u16, is_indirect: false, has_indirect_copy: false, indirect_copy_offset: 0u32, piece_start: 0u64, piece_count: 1u64, signed_extend_bits: 32u16 }];
+    assert_eq_u64(
+        |nf|::plan_foreign_call_frame(base_req, @bad_sext_bits[..], @pieces[..], @mutable homes[..], @mutable snapshots[..], @mutable ops[..]).status,
+        |nf|::NF_STATUS_SCALAR_MISMATCH
+    );
+    let missing_sext_piece: [|nf|::ForeignArgPlanRow; 1] = [|nf|::ForeignArgPlanRow { is_borrowed: false, byte_size: 1u32, alignment: 1u16, is_indirect: false, has_indirect_copy: false, indirect_copy_offset: 0u32, piece_start: 0u64, piece_count: 0u64, signed_extend_bits: 8u16 }];
+    assert_eq_u64(
+        |nf|::plan_foreign_call_frame(base_req, @missing_sext_piece[..], @pieces[..], @mutable homes[..], @mutable snapshots[..], @mutable ops[..]).status,
+        |nf|::NF_STATUS_INCOMPATIBLE_PLAN
+    );
+
+    // Negative twin 7: too-small ops buffer reports NF_STATUS_CAPACITY_EXCEEDED rather than NF_STATUS_ENCODING.
+    assert_eq_u64(
+        |nf|::plan_foreign_call_frame(base_req, @ok_args[..], @pieces[..], @mutable homes[..], @mutable snapshots[..], @mutable ops[0u64..2u64]).status,
+        |nf|::NF_STATUS_CAPACITY_EXCEEDED
+    );
+}

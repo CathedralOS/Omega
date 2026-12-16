@@ -157,61 +157,72 @@ machine scan_outgoing_args_step(
                             match arg.is_indirect && arg.has_indirect_copy {
                                 false -> scan_outgoing_args_step(args, pieces, cursor + 1u64, end, after_pieces.value, homes, home_count),
                                 true -> {
-                                    let align_u64: u64 = arg.alignment as u64;
-                                    let slack: u32 = match align_u64 > 16u64 {
-                                        true -> (align_u64 - 16u64) as u32,
-                                        false -> 0u32
-                                    };
-                                    let c1: |bv|::CheckedU32 = |bv|::checked_add_u32(arg.indirect_copy_offset, size);
-                                    match c1.ok {
+                                    match |bv|::is_pow2_u16(arg.alignment) {
                                         false -> CursorScanResult {
-                                                status: NF_STATUS_FRAME_OVERFLOW,
+                                                status: NF_STATUS_UNSUPPORTED_TRANSPORT,
                                                 cursor: frame_cursor,
                                                 home_count: home_count
                                             },
                                         true -> {
-                                            let c2: |bv|::CheckedU32 = |bv|::checked_add_u32(c1.value, slack);
-                                            match c2.ok {
+                                            let align_u64: u64 = arg.alignment as u64;
+                                            let slack: u32 = match align_u64 > 16u64 {
+                                                true -> (align_u64 - 16u64) as u32,
+                                                false -> 0u32
+                                            };
+                                            let c1: |bv|::CheckedU32 = |bv|::checked_add_u32(arg.indirect_copy_offset, size);
+                                            match c1.ok {
                                                 false -> CursorScanResult {
                                                         status: NF_STATUS_FRAME_OVERFLOW,
                                                         cursor: frame_cursor,
                                                         home_count: home_count
                                                     },
                                                 true -> {
-                                                    let next_cursor: u32 = max_u32(after_pieces.value, c2.value);
-                                                    match align_u64 > 16u64 {
-                                                        false -> scan_outgoing_args_step(args, pieces, cursor + 1u64, end, next_cursor, homes, home_count),
+                                                    let c2: |bv|::CheckedU32 = |bv|::checked_add_u32(c1.value, slack);
+                                                    match c2.ok {
+                                                        false ->
+                                                            CursorScanResult {
+                                                                status: NF_STATUS_FRAME_OVERFLOW,
+                                                                cursor: frame_cursor,
+                                                                home_count: home_count
+                                                            },
                                                         true -> {
-                                                            match ((arg.indirect_copy_offset as u64) % 16u64) == 0u64 {
+                                                            let next_cursor: u32 = max_u32(after_pieces.value, c2.value);
+                                                            match align_u64 > 16u64 {
                                                                 false ->
-                                                                    CursorScanResult {
-                                                                        status: NF_STATUS_UNSUPPORTED_TRANSPORT,
-                                                                        cursor: next_cursor,
-                                                                        home_count: home_count
-                                                                    },
+                                                                    scan_outgoing_args_step(args, pieces, cursor + 1u64, end, next_cursor, homes, home_count),
                                                                 true -> {
-                                                                    match home_count < homes.length {
+                                                                    match ((arg.indirect_copy_offset as u64) % 16u64) == 0u64 {
                                                                         false ->
                                                                             CursorScanResult {
-                                                                                status: NF_STATUS_CAPACITY_EXCEEDED,
+                                                                                status: NF_STATUS_UNSUPPORTED_TRANSPORT,
                                                                                 cursor: next_cursor,
                                                                                 home_count: home_count
                                                                             },
                                                                         true -> {
-                                                                            homes[home_count] = |bv|::AlignedHome {
-                                                                                offset: arg.indirect_copy_offset,
-                                                                                byte_size: size,
-                                                                                alignment: arg.alignment
-                                                                            };
-                                                                            scan_outgoing_args_step(
-                                                                                args,
-                                                                                pieces,
-                                                                                cursor + 1u64,
-                                                                                end,
-                                                                                next_cursor,
-                                                                                homes,
-                                                                                home_count + 1u64
-                                                                            )
+                                                                            match home_count < homes.length {
+                                                                                false ->
+                                                                                    CursorScanResult {
+                                                                                        status: NF_STATUS_CAPACITY_EXCEEDED,
+                                                                                        cursor: next_cursor,
+                                                                                        home_count: home_count
+                                                                                    },
+                                                                                true -> {
+                                                                                    homes[home_count] = |bv|::AlignedHome {
+                                                                                        offset: arg.indirect_copy_offset,
+                                                                                        byte_size: size,
+                                                                                        alignment: arg.alignment
+                                                                                    };
+                                                                                    scan_outgoing_args_step(
+                                                                                        args,
+                                                                                        pieces,
+                                                                                        cursor + 1u64,
+                                                                                        end,
+                                                                                        next_cursor,
+                                                                                        homes,
+                                                                                        home_count + 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
                                                                         }
                                                                     }
                                                                 }
@@ -227,6 +238,68 @@ machine scan_outgoing_args_step(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine map_bridge_status(
+    br_status: u64
+) -> u64 {
+    match br_status {
+        0u64 -> NF_STATUS_OK,
+        1u64 -> NF_STATUS_UNSUPPORTED_TRANSPORT,
+        2u64 -> NF_STATUS_FRAME_OVERFLOW,
+        4u64 -> NF_STATUS_CAPACITY_EXCEEDED,
+        _ -> NF_STATUS_ENCODING
+    }
+}
+
+machine result_pieces_has_stack_step(
+    pieces: @[|bv|::ValuePiece],
+    cursor: u64,
+    end: u64
+) -> bool
+    requires end <= pieces.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> false,
+        true ->
+            match pieces[cursor].is_register {
+                false -> true,
+                true -> result_pieces_has_stack_step(pieces, cursor + 1u64, end)
+            }
+    }
+}
+
+machine validate_arg_sign_extends_step(
+    args: @[ForeignArgPlanRow],
+    pieces: @[|bv|::ValuePiece],
+    cursor: u64,
+    end: u64
+) -> u64
+    requires end <= args.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> NF_STATUS_OK,
+        true -> {
+            let arg: ForeignArgPlanRow = args[cursor];
+            let bits: u64 = arg.signed_extend_bits as u64;
+            match bits == 0u64 {
+                true -> validate_arg_sign_extends_step(args, pieces, cursor + 1u64, end),
+                false ->
+                    match bits == 8u64 || bits == 16u64 {
+                        false -> NF_STATUS_SCALAR_MISMATCH,
+                        true ->
+                            match arg.piece_count > 0u64 && arg.piece_start < pieces.length {
+                                false -> NF_STATUS_INCOMPATIBLE_PLAN,
+                                true -> validate_arg_sign_extends_step(args, pieces, cursor + 1u64, end)
+                            }
+                    }
             }
         }
     }
@@ -255,25 +328,34 @@ machine alloc_arg_snapshots_step(
             },
         true -> {
             let arg: ForeignArgPlanRow = args[cursor];
-            let size: u32 = extent_u32(arg.is_borrowed, arg.byte_size);
-            let align: u16 = max_u16(arg.alignment, 8u16);
-            let alloc: |bv|::AllocHomeResult = |bv|::allocate_home(frame_cursor, size, align, homes, home_count);
-            match alloc.status == |bv|::BR_STATUS_OK {
+            match |bv|::is_pow2_u16(arg.alignment) {
                 false -> CursorScanResult {
-                        status: NF_STATUS_FRAME_OVERFLOW,
+                        status: NF_STATUS_UNSUPPORTED_TRANSPORT,
                         cursor: frame_cursor,
                         home_count: home_count
                     },
                 true -> {
-                    match alloc.next_home_count <= homes.length {
+                    let size: u32 = extent_u32(arg.is_borrowed, arg.byte_size);
+                    let align: u16 = max_u16(arg.alignment, 8u16);
+                    let alloc: |bv|::AllocHomeResult = |bv|::allocate_home(frame_cursor, size, align, homes, home_count);
+                    match alloc.status == |bv|::BR_STATUS_OK {
                         false -> CursorScanResult {
-                                status: NF_STATUS_CAPACITY_EXCEEDED,
+                                status: map_bridge_status(alloc.status),
                                 cursor: frame_cursor,
                                 home_count: home_count
                             },
                         true -> {
-                            out_snapshots[cursor] = alloc.offset;
-                            alloc_arg_snapshots_step(args, cursor + 1u64, end, alloc.next_cursor, homes, alloc.next_home_count, out_snapshots)
+                            match alloc.next_home_count <= homes.length {
+                                false -> CursorScanResult {
+                                        status: NF_STATUS_CAPACITY_EXCEEDED,
+                                        cursor: frame_cursor,
+                                        home_count: home_count
+                                    },
+                                true -> {
+                                    out_snapshots[cursor] = alloc.offset;
+                                    alloc_arg_snapshots_step(args, cursor + 1u64, end, alloc.next_cursor, homes, alloc.next_home_count, out_snapshots)
+                                }
+                            }
                         }
                     }
                 }
@@ -303,7 +385,10 @@ machine emit_arg_sign_extends_step(
                 false -> emit_arg_sign_extends_step(args, pieces, cursor + 1u64, end, ops, op_count),
                 true -> {
                     match arg.piece_start < pieces.length && arg.piece_count > 0u64 {
-                        false -> emit_arg_sign_extends_step(args, pieces, cursor + 1u64, end, ops, op_count),
+                        false -> |bv|::EmitOpsResult {
+                                status: |bv|::BR_STATUS_UNSUPPORTED_TRANSPORT,
+                                op_count: op_count
+                            },
                         true -> {
                             let p: |bv|::ValuePiece = pieces[arg.piece_start];
                             match p.is_register {
@@ -385,29 +470,33 @@ public machine plan_foreign_call_frame(
                                     }
                             };
                             let scanned: CursorScanResult = scan_outgoing_args_step(args, pieces, 0u64, args.length, req.shadow_bytes, homes, 0u64);
-                            match scanned.status == NF_STATUS_OK {
-                                false -> fail_foreign_plan(scanned.status),
+                            let sext_status: u64 = validate_arg_sign_extends_step(args, pieces, 0u64, args.length);
+                            match scanned.status == NF_STATUS_OK && sext_status == NF_STATUS_OK {
+                                false ->
+                                    match scanned.status != NF_STATUS_OK {
+                                        true -> fail_foreign_plan(scanned.status),
+                                        false -> fail_foreign_plan(sext_status)
+                                    },
                                 true -> {
                                     let fp_alloc: |bv|::AllocHomeResult = |bv|::allocate_value(scanned.cursor, 8u32);
                                     match fp_alloc.status == |bv|::BR_STATUS_OK {
                                         false -> fail_foreign_plan(NF_STATUS_FRAME_OVERFLOW),
                                         true -> {
                                             mutable cur: u32 = fp_alloc.next_cursor;
-                                            mutable cur_ok: bool = true;
+                                            mutable fail_status: u64 = NF_STATUS_OK;
                                             match !req.has_inline_job && args.length > 0u64 {
-                                                false -> {
-                                                },
+                                                false -> {},
                                                 true -> {
                                                     let t1: |bv|::AllocHomeResult = |bv|::allocate_value(cur, 8u32);
                                                     match t1.status == |bv|::BR_STATUS_OK {
                                                         false -> {
-                                                            cur_ok = false;
+                                                            fail_status = NF_STATUS_FRAME_OVERFLOW;
                                                         },
                                                         true -> {
                                                             let t2: |bv|::AllocHomeResult = |bv|::allocate_value(t1.next_cursor, 8u32);
                                                             match t2.status == |bv|::BR_STATUS_OK {
                                                                 false -> {
-                                                                    cur_ok = false;
+                                                                    fail_status = NF_STATUS_FRAME_OVERFLOW;
                                                                 },
                                                                 true -> {
                                                                     cur = t2.next_cursor;
@@ -417,8 +506,8 @@ public machine plan_foreign_call_frame(
                                                     };
                                                 }
                                             };
-                                            match cur_ok {
-                                                false -> fail_foreign_plan(NF_STATUS_FRAME_OVERFLOW),
+                                            match fail_status == NF_STATUS_OK {
+                                                false -> fail_foreign_plan(fail_status),
                                                 true -> {
                                                     match scanned.home_count <= homes.length {
                                                         false -> fail_foreign_plan(NF_STATUS_CAPACITY_EXCEEDED),
@@ -438,13 +527,12 @@ public machine plan_foreign_call_frame(
                                                                     cur = snaps.cursor;
                                                                     mutable home_cnt: u64 = snaps.home_count;
                                                                     match req.has_result && !req.has_inline_job {
-                                                                        false -> {
-                                                                        },
+                                                                        false -> {},
                                                                         true -> {
                                                                             let out_p: |bv|::AllocHomeResult = |bv|::allocate_value(cur, 8u32);
                                                                             match out_p.status == |bv|::BR_STATUS_OK {
                                                                                 false -> {
-                                                                                    cur_ok = false;
+                                                                                    fail_status = NF_STATUS_FRAME_OVERFLOW;
                                                                                 },
                                                                                 true -> {
                                                                                     cur = out_p.next_cursor;
@@ -452,40 +540,67 @@ public machine plan_foreign_call_frame(
                                                                             };
                                                                         }
                                                                     };
-                                                                    match cur_ok && req.has_result && (!req.result_is_indirect || req.has_inline_job) {
-                                                                        false -> {
-                                                                        },
+                                                                    match fail_status == NF_STATUS_OK && req.has_result {
+                                                                        false -> {},
                                                                         true -> {
-                                                                            let res_sz: u32 = extent_u32(req.result_is_borrowed, req.result_byte_size);
-                                                                            let res_al: u16 = max_u16(req.result_alignment, 8u16);
-                                                                            let rs: |bv|::AllocHomeResult = |bv|::allocate_home(
-                                                                                cur,
-                                                                                res_sz,
-                                                                                res_al,
-                                                                                homes,
-                                                                                home_cnt
-                                                                            );
-                                                                            match rs.status == |bv|::BR_STATUS_OK {
+                                                                            match req.result_piece_start <= pieces.length && req.result_piece_count <= pieces.length - req.result_piece_start {
                                                                                 false -> {
-                                                                                    cur_ok = false;
+                                                                                    fail_status = NF_STATUS_INCOMPATIBLE_PLAN;
                                                                                 },
                                                                                 true -> {
-                                                                                    cur = rs.next_cursor;
-                                                                                    home_cnt = rs.next_home_count;
+                                                                                    match !req.result_is_indirect || req.has_inline_job {
+                                                                                        false -> {},
+                                                                                        true -> {
+                                                                                            let res_piece_end: u64 = req.result_piece_start + req.result_piece_count;
+                                                                                            let has_stack_result: bool = !req.result_is_indirect
+                                                                                                && result_pieces_has_stack_step(
+                                                                                                pieces,
+                                                                                                req.result_piece_start,
+                                                                                                res_piece_end
+                                                                                            );
+                                                                                            match has_stack_result || !|bv|::is_pow2_u16(req.result_alignment) {
+                                                                                                true -> {
+                                                                                                    fail_status = NF_STATUS_UNSUPPORTED_TRANSPORT;
+                                                                                                },
+                                                                                                false -> {
+                                                                                                    let res_sz: u32 = extent_u32(
+                                                                                                        req.result_is_borrowed,
+                                                                                                        req.result_byte_size
+                                                                                                    );
+                                                                                                    let res_al: u16 = max_u16(req.result_alignment, 8u16);
+                                                                                                    let rs: |bv|::AllocHomeResult = |bv|::allocate_home(
+                                                                                                        cur,
+                                                                                                        res_sz,
+                                                                                                        res_al,
+                                                                                                        homes,
+                                                                                                        home_cnt
+                                                                                                    );
+                                                                                                    match rs.status == |bv|::BR_STATUS_OK {
+                                                                                                        false -> {
+                                                                                                            fail_status = map_bridge_status(rs.status);
+                                                                                                        },
+                                                                                                        true -> {
+                                                                                                            cur = rs.next_cursor;
+                                                                                                            home_cnt = rs.next_home_count;
+                                                                                                        }
+                                                                                                    };
+                                                                                                }
+                                                                                            };
+                                                                                        }
+                                                                                    };
                                                                                 }
                                                                             };
                                                                         }
                                                                     };
                                                                     mutable has_lr: bool = false;
                                                                     mutable lr_offset: u32 = 0u32;
-                                                                    match cur_ok && req.arch == |bv|::BR_ARCH_AARCH64 {
-                                                                        false -> {
-                                                                        },
+                                                                    match fail_status == NF_STATUS_OK && req.arch == |bv|::BR_ARCH_AARCH64 {
+                                                                        false -> {},
                                                                         true -> {
                                                                             let lr: |bv|::AllocHomeResult = |bv|::allocate_value(cur, 8u32);
                                                                             match lr.status == |bv|::BR_STATUS_OK {
                                                                                 false -> {
-                                                                                    cur_ok = false;
+                                                                                    fail_status = NF_STATUS_FRAME_OVERFLOW;
                                                                                 },
                                                                                 true -> {
                                                                                     has_lr = true;
@@ -495,8 +610,8 @@ public machine plan_foreign_call_frame(
                                                                             };
                                                                         }
                                                                     };
-                                                                    match cur_ok {
-                                                                        false -> fail_foreign_plan(NF_STATUS_FRAME_OVERFLOW),
+                                                                    match fail_status == NF_STATUS_OK {
+                                                                        false -> fail_foreign_plan(fail_status),
                                                                         true -> {
                                                                             let r16: |bv|::CheckedU32 = |bv|::checked_add_u32(cur, 15u32);
                                                                             match r16.ok {
@@ -642,7 +757,7 @@ public machine plan_foreign_call_frame(
                                                                                                             )
                                                                                                     };
                                                                                                     match p7.status == |bv|::BR_STATUS_OK {
-                                                                                                        false -> fail_foreign_plan(NF_STATUS_ENCODING),
+                                                                                                        false -> fail_foreign_plan(map_bridge_status(p7.status)),
                                                                                                         true ->
                                                                                                             PlannedForeignCallResult {
                                                                                                                 status: NF_STATUS_OK,
