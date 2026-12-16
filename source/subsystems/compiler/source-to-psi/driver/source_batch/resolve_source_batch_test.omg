@@ -938,4 +938,72 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
             crash Trap;
         }
     };
+
+    // Positive disambiguation: when the entry file lives in `a/` (`a/helper.omg` shares
+    // its directory), `bind_all_parsed_imports_from_entry` uniquely selects `a/helper.omg`
+    // even though `b/helper.omg` is also in the batch.
+    let disambig_bytes: @[u8] = "a/main.omga/helper.omgb/helper.omgc/main.omguse helper.omg as h; machine main() -> u64 { |h|::step(1u64) }public machine step(v: u64) -> u64 { v +| 1u64 }";
+    let d_entry_src: @[u8] = "use helper.omg as h; machine main() -> u64 { |h|::step(1u64) }";
+    let d_helper_src: @[u8] = "public machine step(v: u64) -> u64 { v +| 1u64 }";
+    let d_files: [|custody|::SourceFile; 3] = [
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(0),
+            path: |custody|::TextSpan { start: 0, len: 10 },
+            source: |custody|::TextSpan { start: 44, len: d_entry_src.length },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(1),
+            path: |custody|::TextSpan { start: 10, len: 12 },
+            source: |custody|::TextSpan { start: 44 + d_entry_src.length, len: d_helper_src.length },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(2),
+            path: |custody|::TextSpan { start: 22, len: 12 },
+            source: |custody|::TextSpan { start: 44 + d_entry_src.length, len: d_helper_src.length },
+            ..
+        }
+    ];
+    mutable d_pages: [|batch|::ParsedSource; 3];
+    check(|batch|::parse_selected(@d_files[..], disambig_bytes, @all, 13u32, @mutable d_pages[..]) in |batch|::BatchResult::Complete);
+    match |resolve_batch|::bind_all_parsed_imports_from_entry(
+            d_entry_src,
+            d_files[0],
+            @d_pages[0].parsed.roots,
+            disambig_bytes,
+            @d_pages[1..],
+            @mutable imports[..]
+        ) {
+        |resolve_batch|::ImportBindResult::Complete { count } -> {
+            check(count == 1 && imports[0].importer_source_id == 0 && imports[0].declaration_source_id == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Fail-closed negative twin: `c/main.omg` shares a directory with neither `a/helper.omg`
+    // nor `b/helper.omg`, so it still refuses with `Ambiguous`.
+    let other_dir_entry: |custody|::SourceFile = |custody|::SourceFile {
+        source_id: |source_text|::source_id_new(0),
+        path: |custody|::TextSpan { start: 34, len: 10 },
+        source: |custody|::TextSpan { start: 44, len: d_entry_src.length },
+        ..
+    };
+    match |resolve_batch|::bind_all_parsed_imports_from_entry(
+            d_entry_src,
+            other_dir_entry,
+            @d_pages[0].parsed.roots,
+            disambig_bytes,
+            @d_pages[1..],
+            @mutable imports[..]
+        ) {
+        |resolve_batch|::ImportBindResult::Ambiguous { import_ordinal } -> {
+            check(import_ordinal == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
 }
