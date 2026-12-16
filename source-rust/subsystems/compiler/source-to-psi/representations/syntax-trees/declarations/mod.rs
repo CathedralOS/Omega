@@ -227,6 +227,10 @@ impl ItemTable {
         self.items.len()
     }
 
+    pub fn dense_item_index(&self) -> crate::DenseHandleIndex<Item> {
+        crate::DenseHandleIndex::from_arena(&self.items)
+    }
+
     pub(crate) fn page_count(&self) -> usize {
         self.items.page_count()
     }
