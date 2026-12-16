@@ -2438,9 +2438,8 @@ public machine test_provider_options_use_source_labels_and_declared_storage(
         index: u64,
         name: @[u8]
     )
-        crashes? Trap
+        requires index < input.structural_cases.length
     {
-        require_ok(index < input.structural_cases.length);
         let start: u64 = |canonical_publish|::push_name_bytes(input, name);
         input.structural_cases[index] = |canonical_publish|::PublishedStructuralCase { id: index + 1, name_start: start, name_len: name.length, .. };
     }
@@ -2458,8 +2457,12 @@ public machine test_provider_options_use_source_labels_and_declared_storage(
             true -> {
                 mutable text: [u8; 32];
                 let length: u64 = |selections|::product_target_write_source_case((16 - left) as u8, @mutable text[..], 0).next_pos;
-                require_ok(length > 0 && length <= text.length);
-                label(input, left, @text[..length]);
+                match length > 0 && length <= text.length {
+                    true -> label(input, left, @text[..length]),
+                    false -> {
+                        crash Trap;
+                    }
+                };
                 targets(input, left - 1)
             }
         }
