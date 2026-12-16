@@ -1165,7 +1165,7 @@ machine check_preconditions(
                         let target: |lpir|::LoweredMachine = program.machines[owner];
                         let left: u32 = actual(program, target, pair.left, pair.carrier, base);
                         let right: u32 = actual(program, target, pair.right, pair.carrier, base);
-                        match same_value(typed, pair.carrier, left, right, verdict) {
+                        match same_value(program, typed, pair.carrier, left, right, verdict) {
                             true -> record_discharged_obligation(verdict),
                             false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, left)
                         };
@@ -1220,9 +1220,10 @@ machine check_preconditions(
         }
     }
 
-    // Equal intervals do not prove equal values. Require the same checked
-    // SSA value or two exact singleton bounds in the written carrier.
+    // Distinct loads can still read the same immutable binding. Otherwise
+    // equal intervals only prove equality when both are exact singletons.
     machine same_value(
+        program: @|lpir|::LoweredProgram,
         typed: @|tside|::TypedSyntaxSideTable,
         carrier: u32,
         left: u32,
@@ -1232,11 +1233,12 @@ machine check_preconditions(
         let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
         let a: u64 = left as u64;
         let b: u64 = right as u64;
+        let local: u32 = |branch_bounds|::stable_local(program, left);
         transition {
             |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
                 false,
             a == 0 || b == 0 || a > |cverdict|::MAX_CHECKED_VALUES || b > |cverdict|::MAX_CHECKED_VALUES -> false,
-            a == b -> true,
+            a == b || (local != |lpir|::LOCAL_NONE && local == |branch_bounds|::stable_local(program, right)) -> true,
             _ -> {
                 let first: |cverdict|::Interval = verdict.ranges[a - 1];
                 let second: |cverdict|::Interval = verdict.ranges[b - 1];
