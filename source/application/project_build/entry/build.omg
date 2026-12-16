@@ -1,12 +1,12 @@
 use {omega}/build/dependency.omg;
-use imported_member_test.omg as imported;
-use product_imports_test.omg as deferred;
+use product/imported_member_test.omg as imported;
+use product/product_imports_test.omg as deferred;
 use build_entry_test.omg as test;
-use receiver_inputs_test.omg as receiver;
-use returned_product_test.omg as product;
-use staged_children_test.omg as staged;
-use provider_requests_test.omg as providers;
-use dependency_requests_test.omg as requests;
+use activation/receiver_inputs_test.omg as receiver;
+use activation/returned_product_test.omg as product;
+use host/staged_children_test.omg as staged;
+use host/provider_requests_test.omg as providers;
+use host/dependency_requests_test.omg as requests;
 
 machine build(
     builder: @mutable BuildPlan

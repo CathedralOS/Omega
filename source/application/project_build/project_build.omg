@@ -1,7 +1,7 @@
 use {source_admission}/custody.omg;
 use arguments/build_inputs.omg as capture;
 use project_build/activation.omg;
-use {build_entry}/receiver_inputs.omg as initial;
+use {build_entry}/activation/receiver_inputs.omg as initial;
 use project_build/host_target.omg as hosted;
 use {compiler_source_to_psi}/driver/source_batch/entry/build_receiver.omg as receiver;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;

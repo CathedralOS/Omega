@@ -1,9 +1,9 @@
-use bundled_requests.omg as bundled;
+use host/bundled_requests.omg as bundled;
 use {pm_bundled_build_store}/catalog.omg;
 use {pm_bundled_build_store}/member.omg;
 use {wire}/record_views.omg as views;
-use dependency_requests.omg as adapter;
-use receiver_inputs_test.omg as fixtures;
+use host/dependency_requests.omg as adapter;
+use activation/receiver_inputs_test.omg as fixtures;
 use {build_host_requests}/registrations.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/instructions/values.omg;

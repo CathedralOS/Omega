@@ -15,8 +15,8 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {wire}/record_views.omg as views;
-use returned_product.omg as product;
-use returned_tests.omg as tests;
+use activation/returned_product.omg as product;
+use activation/returned_tests.omg as tests;
 
 public data Invocation [copy] {
     case InvalidPublication;

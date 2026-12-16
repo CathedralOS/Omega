@@ -1,7 +1,7 @@
-use staged_children.omg as children;
-use dependency_requests.omg as requests;
-use receiver_inputs.omg as receiver;
-use returned_product.omg as product;
+use host/staged_children.omg as children;
+use host/dependency_requests.omg as requests;
+use activation/receiver_inputs.omg as receiver;
+use activation/returned_product.omg as product;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_host_requests}/registrations.omg;
 use {wire}/record_views.omg as views;
