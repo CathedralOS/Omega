@@ -1364,14 +1364,40 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             term: init_expr,
                         });
                     } else if is_ref && !is_stored_ref_local && init_is_ref_descriptor {
-                        if let Some(ref_ty) = init_expr.result {
-                            self.scope.slots[slot] = ref_ty;
+                        let is_non_write_match = matches!(
+                            init_expr.kind,
+                            ExpressionKind::Match { .. }
+                        ) && matches!(
+                            init_expr.result,
+                            Some(ValueType::Record(ref_rec_id, _, _))
+                                if matches!(
+                                    self.context.records.get(ref_rec_id).map(|rec| &rec.shape),
+                                    Some(StorageShape::Reference { access, .. })
+                                        if *access != terminal_psi::StructuralAccess::WriteOnlyBorrow
+                                )
+                        );
+                        if is_non_write_match {
+                            let referent_expr = Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Referent(Box::new(init_expr)),
+                                result: Some(value_type),
+                                source: self.origin_for_expression(local.initial_value),
+                            };
+                            out.push(Statement::Observe {
+                                slot,
+                                value: referent_expr,
+                                home: None,
+                            });
+                        } else {
+                            if let Some(ref_ty) = init_expr.result {
+                                self.scope.slots[slot] = ref_ty;
+                            }
+                            self.scope.borrowed_slots[slot] = None;
+                            out.push(Statement::Bind {
+                                slot,
+                                value: init_expr,
+                            });
                         }
-                        self.scope.borrowed_slots[slot] = None;
-                        out.push(Statement::Bind {
-                            slot,
-                            value: init_expr,
-                        });
                     } else if is_ref
                         && !is_stored_ref_local
                         && let ExpressionKind::Slot(original) = init_expr.kind
@@ -1417,6 +1443,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             source,
                         });
                     } else {
+                        if needs_home && matches!(value_type, ValueType::Record(..)) {
+                            self.scope.mark_homed(slot);
+                        }
                         out.push(Statement::Bind {
                             slot,
                             value: init_expr,
@@ -5429,6 +5458,78 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         if let Some(default_box) = default.take() {
             default = Some(Box::new(unwrap_slice_view_borrow(*default_box)));
         }
+        let borrow_arm_access = arms
+            .iter()
+            .map(|(_, val)| val)
+            .chain(default.as_deref())
+            .find_map(|val| match &val.kind {
+                ExpressionKind::Borrow { access, .. } => Some(*access),
+                ExpressionKind::Block {
+                    value: Some(inner), ..
+                } => match &inner.kind {
+                    ExpressionKind::Borrow { access, .. } => Some(*access),
+                    _ => None,
+                },
+                _ => None,
+            });
+        if let Some(borrow_access) = borrow_arm_access
+            && let Some(referent_ty) = inferred_result.or(result_type)
+        {
+            let is_view_or_ref = matches!(
+                referent_ty,
+                ValueType::Record(rec_id, _, _)
+                    if matches!(
+                        self.context.records.get(rec_id).map(|rec| &rec.shape),
+                        Some(
+                            StorageShape::ByteSequence(_)
+                                | StorageShape::ElementView { .. }
+                                | StorageShape::Reference { .. }
+                        )
+                    )
+            );
+            if !is_view_or_ref {
+                let structural_access = match borrow_access {
+                    language_core::ReferenceAccess::Shared => {
+                        terminal_psi::StructuralAccess::SharedBorrow
+                    }
+                    language_core::ReferenceAccess::Mutable => {
+                        terminal_psi::StructuralAccess::MutableBorrow
+                    }
+                    language_core::ReferenceAccess::WriteOnly => {
+                        terminal_psi::StructuralAccess::WriteOnlyBorrow
+                    }
+                };
+                let ref_rec_id = self.context.intern_reference_record(
+                    self.machine_id,
+                    referent_ty,
+                    structural_access,
+                )?;
+                let ref_ty = ValueType::record(ref_rec_id);
+                for (_, arm_val) in &mut arms {
+                    if let ExpressionKind::Block {
+                        value: Some(inner), ..
+                    } = &mut arm_val.kind
+                    {
+                        self.coerce_reference_field_value(inner, ref_ty, inner.source);
+                        arm_val.result = Some(ref_ty);
+                    } else {
+                        self.coerce_reference_field_value(arm_val, ref_ty, arm_val.source);
+                    }
+                }
+                if let Some(default_val) = default.as_deref_mut() {
+                    if let ExpressionKind::Block {
+                        value: Some(inner), ..
+                    } = &mut default_val.kind
+                    {
+                        self.coerce_reference_field_value(inner, ref_ty, inner.source);
+                        default_val.result = Some(ref_ty);
+                    } else {
+                        self.coerce_reference_field_value(default_val, ref_ty, default_val.source);
+                    }
+                }
+                inferred_result = Some(ref_ty);
+            }
+        }
         let match_expr = Expression {
             call_context: None,
             kind: ExpressionKind::Match {
@@ -8120,15 +8221,22 @@ fn collect_borrowed_names_in_expr(
     }
     match syntax.expressions.expression(expr_handle) {
         ExpressionNode::Borrow(borrow) => {
-            if let ExpressionNode::Name { members, .. } =
-                syntax.expressions.expression(borrow.target)
-            {
-                let idents = syntax.expressions.identifier_path_members(*members);
-                if idents.len() == 1 {
-                    let name = idents[0].as_str(syntax).to_owned();
-                    if !out.contains(&name) {
-                        out.push(name);
+            let mut root = borrow.target;
+            while root.is_valid() {
+                match syntax.expressions.expression(root) {
+                    ExpressionNode::Name { members, .. } => {
+                        let idents = syntax.expressions.identifier_path_members(*members);
+                        if idents.len() == 1 {
+                            let name = idents[0].as_str(syntax).to_owned();
+                            if !out.contains(&name) {
+                                out.push(name);
+                            }
+                        }
+                        break;
                     }
+                    ExpressionNode::Indexed(index) => root = index.collection,
+                    ExpressionNode::Member(member) => root = member.receiver,
+                    _ => break,
                 }
             }
             collect_borrowed_names_in_expr(syntax, borrow.target, out);
