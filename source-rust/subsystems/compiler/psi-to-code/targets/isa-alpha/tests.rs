@@ -232,3 +232,38 @@ fn tape_resolves_out_of_order_function_block_and_local_labels() {
     }
     assert_eq!(&bytes[27..29], &[0x00, 0]);
 }
+
+#[test]
+fn load_byte_and_store_byte_bind_spills_and_encode_opcodes_08_09() {
+    let addr = ValueId::new(1).unwrap();
+    let val = ValueId::new(2).unwrap();
+    let out = ValueId::new(3).unwrap();
+    let frame = ScalarFrame {
+        size_bytes: 16,
+        spill_offsets: vec![0, 8],
+        ..empty_frame()
+    };
+    let bound = bind(
+        &[
+            Instruction::StoreByte(Value(addr), Value(val)),
+            Instruction::LoadByte(Value(out), Value(addr)),
+        ],
+        &[
+            (addr, ScalarHome::Spill(0)),
+            (val, ScalarHome::Spill(1)),
+            (out, register_home(16)),
+        ],
+        &frame,
+    )
+    .unwrap();
+    assert!(bound.contains(&Instruction::StoreByte(Fixed(6), Fixed(7))));
+    assert!(bound.contains(&Instruction::LoadByte(Fixed(16), Fixed(7))));
+
+    let mut tape = Tape::default();
+    tape.append(&[
+        Instruction::StoreByte(Fixed(6), Fixed(7)),
+        Instruction::LoadByte(Fixed(16), Fixed(7)),
+    ])
+    .unwrap();
+    assert_eq!(tape.finish().unwrap(), [0x09, 6, 7, 0x08, 16, 7]);
+}

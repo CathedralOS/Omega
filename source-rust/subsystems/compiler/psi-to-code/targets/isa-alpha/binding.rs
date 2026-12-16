@@ -226,6 +226,15 @@ impl Binding<'_> {
             Mul(destination, source) => self.arithmetic(destination, source, Mul)?,
             Div(destination, source) => self.arithmetic(destination, source, Div)?,
             Mod(destination, source) => self.arithmetic(destination, source, Mod)?,
+            LoadByte(destination, address) => {
+                let address = self.read(address, RIGHT)?;
+                self.write(destination, |target| LoadByte(target, address))?;
+            }
+            StoreByte(address, source) => {
+                let address = self.read(address, LEFT)?;
+                let source = self.read(source, RIGHT)?;
+                self.code.push(StoreByte(address, source));
+            }
             Load(destination, address) => {
                 let address = self.read(address, RIGHT)?;
                 self.write(destination, |target| Load(target, address))?;

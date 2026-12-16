@@ -4,20 +4,25 @@
 mod integer;
 mod operands;
 
-use calling_conventions::{CallingPolicy, MachineRegister, ValuePlacement};
-use legalized_operations::{
-    LegalizedExactIntegerOperator as Operator, LegalizedScalarArgument as Argument,
-    LegalizedScalarCall, LegalizedScalarFunction, LegalizedScalarInstruction,
-    LegalizedScalarInstructionKind as Operation, LegalizedScalarReturnValue as Returned,
-    LegalizedScalarSuccessor, LegalizedScalarTerminator as Terminator,
+use calling_conventions::{
+    CallingPolicy, MachineRegister, ValuePlacement, terminal_layout::ScalarArrayStorage,
 };
-use semantic_vocabulary::{BlockId, ClosedScalarType, IntegerType, IntegerValue, PlaceId};
+use legalized_operations::{
+    LegalizedExactIntegerOperator as Operator, LegalizedRuntimeIndexOperand,
+    LegalizedScalarArgument as Argument, LegalizedScalarCall, LegalizedScalarFunction,
+    LegalizedScalarInstruction, LegalizedScalarInstructionKind as Operation,
+    LegalizedScalarReturnValue as Returned, LegalizedScalarSuccessor,
+    LegalizedScalarTerminator as Terminator,
+};
+use semantic_vocabulary::{
+    BlockId, ClosedScalarType, IntegerSign, IntegerType, IntegerValue, PlaceId,
+};
 use target_vocabulary::NativeCallTarget;
-use terminal_psi::CrashCause;
+use terminal_psi::{CrashCause, StructuralPathSegment};
 
 use super::{
     ALPHA_ARGUMENT_REGISTERS, FIRST_STAGING, Instruction, Label, MachineId, RESULT, Register,
-    Register::Fixed, Register::Value, ValueId,
+    Register::Fixed, Register::Value, ValueId, WORD_BYTES,
 };
 
 pub(super) const SCRATCH: Register = Fixed(3);
@@ -34,6 +39,7 @@ const TEMP7: Register = Fixed(15);
 struct Selector {
     machine: MachineId,
     locals: Vec<(PlaceId, usize)>,
+    array_locals: Vec<(PlaceId, ScalarArrayStorage)>,
     value_types: Vec<(ValueId, ClosedScalarType)>,
     code: Vec<Instruction>,
     next_label: usize,
@@ -189,19 +195,41 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     }
     value_types.sort_unstable_by_key(|&(id, _)| id);
     value_types.dedup_by_key(|(id, _)| *id);
-    let mut locals: Vec<(PlaceId, usize)> = function
-        .instructions()
-        .filter_map(|instruction| match &instruction.kind {
-            Operation::EstablishPrimitiveLocal { result, .. } => Some(result.place),
-            _ => None,
-        })
-        .enumerate()
-        .map(|(index, place)| (place, index))
-        .collect();
+    let mut locals: Vec<(PlaceId, usize)> = Vec::new();
+    let mut array_locals: Vec<(PlaceId, ScalarArrayStorage)> = Vec::new();
+    let mut next_local_word = 0usize;
+    for instruction in function.instructions() {
+        match &instruction.kind {
+            Operation::EstablishPrimitiveLocal { result, .. } => {
+                locals.push((result.place, next_local_word));
+                next_local_word = next_local_word
+                    .checked_add(1)
+                    .ok_or("Alpha local frame slot count overflow")?;
+            }
+            Operation::EstablishScalarArray {
+                result, storage, ..
+            } => {
+                let byte_size = usize::try_from(storage.shape().byte_size)
+                    .map_err(|_| "Alpha local array exceeds frame geometry")?;
+                let words = byte_size.div_ceil(WORD_BYTES as usize).max(1);
+                locals.push((result.place, next_local_word));
+                next_local_word = next_local_word
+                    .checked_add(words)
+                    .ok_or("Alpha local frame slot count overflow")?;
+                array_locals.push((result.place, *storage));
+            }
+            _ => {}
+        }
+    }
     locals.sort_unstable_by_key(|&(place, _)| place);
+    if locals.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err("duplicate Alpha local place establishment".into());
+    }
+    array_locals.sort_unstable_by_key(|&(place, _)| place);
     let mut selector = Selector {
         machine: function.machine,
         locals,
+        array_locals,
         value_types,
         code: vec![
             Instruction::Label(Label::Function(function.machine)),
@@ -254,7 +282,7 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     }
     Ok(SelectedFunction {
         machine: function.machine,
-        locals: selector.locals.len(),
+        locals: next_local_word,
         entry: function.entry_block,
         prologue,
         blocks,
@@ -440,6 +468,13 @@ impl Selector {
                 self.code
                     .push(Instruction::Store(SCRATCH, Value(value.value)));
             }
+            Operation::EstablishScalarArray {
+                result,
+                elements,
+                storage,
+            } => {
+                self.establish_scalar_array(result.place, elements, *storage)?;
+            }
             Operation::PrimitiveLocalStore { destination, value } => {
                 self.local_address(*destination)?;
                 self.code
@@ -450,10 +485,33 @@ impl Selector {
                 path,
                 indices,
                 ..
-            } if path.is_empty() && indices.is_empty() => {
-                self.local_address(*source)?;
-                self.code.push(Instruction::Load(Value(result()?), SCRATCH));
+            } => {
+                if path.is_empty() && indices.is_empty() {
+                    self.local_address(*source)?;
+                    self.code.push(Instruction::Load(Value(result()?), SCRATCH));
+                } else {
+                    self.read_local_scalar_array(*source, path, indices, result()?)?;
+                }
             }
+            Operation::WriteOnlyPrimitiveStore {
+                destination,
+                path,
+                value,
+                byte_offset,
+                byte_size,
+                indices,
+            } => {
+                self.store_local_scalar_array(
+                    destination.place(),
+                    path,
+                    indices,
+                    value.value,
+                    *byte_offset,
+                    *byte_size,
+                )?;
+            }
+            Operation::DecomposeStructuralValue { .. }
+            | Operation::EstablishTrivialAffineLocal { .. } => {}
             Operation::Call(call) => {
                 self.call(call, instruction.result.as_ref().map(|r| r.value), next)?
             }
@@ -554,7 +612,8 @@ impl Selector {
             Terminator::Crash {
                 cause: CrashCause::Trap,
                 ..
-            } => self.code.push(Instruction::Trap),
+            }
+            | Terminator::EliminateEmpty { .. } => self.code.push(Instruction::Trap),
             _ => {
                 return Err(format!(
                     "unsupported Alpha terminator in {:?}: {terminator:?}",
@@ -603,11 +662,232 @@ impl Selector {
         Ok(())
     }
 
+    fn array_storage(&self, place: PlaceId) -> Result<ScalarArrayStorage, String> {
+        self.array_locals
+            .binary_search_by_key(&place, |&(slot, _)| slot)
+            .map(|pos| self.array_locals[pos].1)
+            .map_err(|_| format!("unsupported Alpha non-local scalar array {place:?}"))
+    }
+
+    fn establish_scalar_array(
+        &mut self,
+        place: PlaceId,
+        elements: &[ValueId],
+        storage: ScalarArrayStorage,
+    ) -> Result<(), String> {
+        for (ordinal, &element) in elements.iter().enumerate() {
+            let (offset, width) = storage
+                .element_offset(ordinal)
+                .ok_or("Alpha scalar array initializer element out of bounds")?;
+            self.local_address(place)?;
+            if offset != 0 {
+                self.code.extend([
+                    Instruction::Imm(RIGHT_SCRATCH, u64::from(offset)),
+                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                ]);
+            }
+            self.store_le_bytes(Value(element), width)?;
+        }
+        Ok(())
+    }
+
+    fn array_element_address(
+        &mut self,
+        place: PlaceId,
+        storage: ScalarArrayStorage,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+    ) -> Result<(u32, u8), String> {
+        self.local_address(place)?;
+        match path {
+            [StructuralPathSegment::FixedIndex(ordinal)] if indices.is_empty() => {
+                let ordinal = usize::try_from(*ordinal)
+                    .map_err(|_| "Alpha array fixed index exceeds addressable range")?;
+                let (offset, width) = storage
+                    .element_offset(ordinal)
+                    .ok_or("Alpha array fixed index out of bounds")?;
+                if offset != 0 {
+                    self.code.extend([
+                        Instruction::Imm(RIGHT_SCRATCH, u64::from(offset)),
+                        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                    ]);
+                }
+                Ok((offset, width))
+            }
+            [StructuralPathSegment::RuntimeIndex { index, .. }] => {
+                let [runtime] = indices else {
+                    return Err("Alpha runtime array access requires one index operand".into());
+                };
+                if runtime.operand.value != *index {
+                    return Err("Alpha runtime array index operand mismatch".into());
+                }
+                let (_, width) = storage
+                    .element_offset(0)
+                    .ok_or("Alpha runtime array access on empty scalar array")?;
+                if let Some(expected_stride) = storage.element_byte_offset(1) {
+                    if runtime.stride != expected_stride {
+                        return Err("Alpha runtime array stride mismatch".into());
+                    }
+                } else if runtime.stride < u32::from(width) {
+                    return Err("Alpha runtime array stride narrower than element".into());
+                }
+                self.code
+                    .push(Instruction::Mov(RIGHT_SCRATCH, Value(*index)));
+                if runtime.stride != 1 {
+                    self.code.extend([
+                        Instruction::Imm(AUXILIARY, u64::from(runtime.stride)),
+                        Instruction::Mul(RIGHT_SCRATCH, AUXILIARY),
+                    ]);
+                }
+                self.code.push(Instruction::Add(SCRATCH, RIGHT_SCRATCH));
+                Ok((0, width))
+            }
+            _ => Err(format!("unsupported Alpha array access path: {path:?}")),
+        }
+    }
+
+    fn read_local_scalar_array(
+        &mut self,
+        place: PlaceId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+        destination: ValueId,
+    ) -> Result<(), String> {
+        let storage = self.array_storage(place)?;
+        let (_, width) = self.array_element_address(place, storage, path, indices)?;
+        self.load_le_bytes(destination, width, storage.element())
+    }
+
+    fn store_local_scalar_array(
+        &mut self,
+        place: PlaceId,
+        path: &[StructuralPathSegment],
+        indices: &[LegalizedRuntimeIndexOperand],
+        value: ValueId,
+        byte_offset: u32,
+        byte_size: u8,
+    ) -> Result<(), String> {
+        let storage = self.array_storage(place)?;
+        let (resolved_offset, resolved_width) =
+            self.array_element_address(place, storage, path, indices)?;
+        if resolved_offset != byte_offset || resolved_width != byte_size {
+            return Err("Alpha scalar array store geometry mismatch".into());
+        }
+        self.store_le_bytes(Value(value), byte_size)
+    }
+
+    fn sign_extend_scratch(&mut self, bits: u16) {
+        if bits >= 64 {
+            return;
+        }
+        let done = self.label();
+        let modulus = 1u64 << bits;
+        self.code.extend([
+            Instruction::Imm(AUXILIARY, modulus / 2),
+            Instruction::JumpLess(SCRATCH, AUXILIARY, done),
+            Instruction::Imm(RIGHT_SCRATCH, modulus),
+            Instruction::Sub(SCRATCH, RIGHT_SCRATCH),
+            Instruction::Label(done),
+        ]);
+    }
+
+    fn load_le_bytes(
+        &mut self,
+        destination: ValueId,
+        byte_size: u8,
+        scalar_type: ClosedScalarType,
+    ) -> Result<(), String> {
+        let signed = matches!(
+            scalar_type,
+            ClosedScalarType::Integer(integer)
+                if integer.as_checking().sign() == IntegerSign::Signed
+        );
+        match byte_size {
+            8 => {
+                self.code
+                    .push(Instruction::Load(Value(destination), SCRATCH));
+                Ok(())
+            }
+            1 => {
+                self.code.push(Instruction::LoadByte(SCRATCH, SCRATCH));
+                if signed {
+                    self.sign_extend_scratch(8);
+                }
+                self.code
+                    .push(Instruction::Mov(Value(destination), SCRATCH));
+                Ok(())
+            }
+            2 | 4 => {
+                self.code.extend([
+                    Instruction::Mov(TEMP1, SCRATCH),
+                    Instruction::Imm(TEMP2, 1),
+                    Instruction::LoadByte(SCRATCH, TEMP1),
+                ]);
+                for byte in 1..byte_size {
+                    self.code.extend([
+                        Instruction::Add(TEMP1, TEMP2),
+                        Instruction::LoadByte(RIGHT_SCRATCH, TEMP1),
+                        Instruction::Imm(AUXILIARY, 1u64 << (u32::from(byte) * 8)),
+                        Instruction::Mul(RIGHT_SCRATCH, AUXILIARY),
+                        Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                    ]);
+                }
+                if signed {
+                    self.sign_extend_scratch(u16::from(byte_size) * 8);
+                }
+                self.code
+                    .push(Instruction::Mov(Value(destination), SCRATCH));
+                Ok(())
+            }
+            _ => Err(format!("unsupported Alpha load byte width {byte_size}")),
+        }
+    }
+
+    fn store_le_bytes(&mut self, value: Register, byte_size: u8) -> Result<(), String> {
+        match byte_size {
+            8 => {
+                self.code.push(Instruction::Store(SCRATCH, value));
+                Ok(())
+            }
+            1 => {
+                self.code.push(Instruction::StoreByte(SCRATCH, value));
+                Ok(())
+            }
+            2 | 4 => {
+                let modulus = 1u64 << (u32::from(byte_size) * 8);
+                let nonneg = self.label();
+                self.code.extend([
+                    Instruction::Mov(TEMP1, SCRATCH),
+                    Instruction::Mov(TEMP2, value),
+                    Instruction::Imm(AUXILIARY, u64::MAX),
+                    Instruction::JumpLess(AUXILIARY, TEMP2, nonneg),
+                    Instruction::Imm(RIGHT_SCRATCH, modulus),
+                    Instruction::Add(TEMP2, RIGHT_SCRATCH),
+                    Instruction::Label(nonneg),
+                    Instruction::Imm(TEMP3, 1),
+                    Instruction::Imm(TEMP4, 256),
+                ]);
+                for byte in 0..byte_size {
+                    if byte > 0 {
+                        self.code.extend([
+                            Instruction::Div(TEMP2, TEMP4),
+                            Instruction::Add(TEMP1, TEMP3),
+                        ]);
+                    }
+                    self.code.push(Instruction::StoreByte(TEMP1, TEMP2));
+                }
+                Ok(())
+            }
+            _ => Err(format!("unsupported Alpha store byte width {byte_size}")),
+        }
+    }
+
     fn successor(&mut self, successor: &LegalizedScalarSuccessor) -> Result<(), String> {
-        if !successor.structural_bindings.is_empty() || !successor.cleanup_calls.is_empty() {
-            return Err(
-                "Alpha cannot transfer structural block arguments or run edge calls".into(),
-            );
+        if !successor.structural_bindings.is_empty() {
+            return Err("Alpha cannot transfer structural block arguments".into());
+        }
+        for (_, cleanup) in &successor.cleanup_calls {
+            self.call(cleanup, None, None)?;
         }
         self.parallel_copy(
             successor

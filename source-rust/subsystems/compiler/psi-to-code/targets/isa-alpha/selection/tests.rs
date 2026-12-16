@@ -8,6 +8,7 @@ fn selector() -> Selector {
     Selector {
         machine: MachineId::new(1).unwrap(),
         locals: vec![],
+        array_locals: vec![],
         value_types: Vec::new(),
         code: vec![],
         next_label: 0,
@@ -15,10 +16,20 @@ fn selector() -> Selector {
 }
 
 fn eval_selected(code: &[Instruction], inputs: &[(ValueId, u64)], out: ValueId) -> Result<u64, ()> {
+    eval_selected_with_locals(code, inputs, out, 0)
+}
+
+fn eval_selected_with_locals(
+    code: &[Instruction],
+    inputs: &[(ValueId, u64)],
+    out: ValueId,
+    local_words: usize,
+) -> Result<u64, ()> {
     let model = validated_alpha_physical_register_model().model();
+    let frame_size = (local_words as u64 * 8).div_ceil(16) * 16;
     let frame = ScalarFrame {
-        size_bytes: 0,
-        local_offsets: vec![],
+        size_bytes: frame_size,
+        local_offsets: (0..local_words).map(|i| i as u64 * 8).collect(),
         spill_offsets: vec![],
         saved_registers: vec![],
     };
@@ -36,7 +47,10 @@ fn eval_selected(code: &[Instruction], inputs: &[(ValueId, u64)], out: ValueId) 
     }
     homes.sort_by_key(|(id, _)| *id);
 
-    let mut full = Vec::with_capacity(code.len() + inputs.len() + 2);
+    let mut full = Vec::with_capacity(code.len() + inputs.len() + 3);
+    if frame_size != 0 {
+        full.push(Instruction::EnterFrame);
+    }
     for &(id, value) in inputs {
         full.push(Instruction::Imm(Value(id), value));
     }
@@ -49,7 +63,9 @@ fn eval_selected(code: &[Instruction], inputs: &[(ValueId, u64)], out: ValueId) 
     tape.append(&bound).unwrap();
     let bytes = tape.finish().unwrap();
 
+    let mut mem = vec![0u8; 4096];
     let mut regs = [0u64; 256];
+    regs[1] = 256; // frame base inside test RAM
     let mut pc = 0usize;
     let mut steps = 0usize;
     while pc < bytes.len() {
@@ -105,6 +121,42 @@ fn eval_selected(code: &[Instruction], inputs: &[(ValueId, u64)], out: ValueId) 
                     return Err(());
                 }
                 regs[d] = (a % b) as u64;
+                pc += 3;
+            }
+            0x08 => {
+                let d = usize::from(bytes[pc + 1]);
+                let a = regs[usize::from(bytes[pc + 2])] as usize;
+                if a >= mem.len() {
+                    return Err(());
+                }
+                regs[d] = u64::from(mem[a]);
+                pc += 3;
+            }
+            0x09 => {
+                let a = regs[usize::from(bytes[pc + 1])] as usize;
+                let s = regs[usize::from(bytes[pc + 2])];
+                if a >= mem.len() {
+                    return Err(());
+                }
+                mem[a] = (s & 0xff) as u8;
+                pc += 3;
+            }
+            0x0a => {
+                let d = usize::from(bytes[pc + 1]);
+                let a = regs[usize::from(bytes[pc + 2])] as usize;
+                if a + 8 > mem.len() {
+                    return Err(());
+                }
+                regs[d] = u64::from_le_bytes(mem[a..a + 8].try_into().unwrap());
+                pc += 3;
+            }
+            0x0b => {
+                let a = regs[usize::from(bytes[pc + 1])] as usize;
+                let s = regs[usize::from(bytes[pc + 2])];
+                if a + 8 > mem.len() {
+                    return Err(());
+                }
+                mem[a..a + 8].copy_from_slice(&s.to_le_bytes());
                 pc += 3;
             }
             0x0c => {
@@ -967,6 +1019,285 @@ fn sorted_local_address_and_return_cleanup_and_invoke_no_normal_select_cleanly()
             Instruction::Mov(RESULT, Value(ret_val)),
             Instruction::LeaveFrame,
             Instruction::Return,
+        ]
+    );
+}
+
+#[test]
+fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups() {
+    use calling_conventions::{
+        CallSignature, CallingPolicy, evaluate_call_plan, terminal_layout::StructuralLayouts,
+    };
+    use legalized_operations::LegalizedScalarSuccessor;
+    use semantic_vocabulary::{
+        ClosedIntegerType, EdgeId, ObligationId, OperationId, ScalarType, StructuralTypeId,
+    };
+    use target_vocabulary::{CallSiteOwner, NativeCallOrigin, ValueBinding};
+    use terminal_psi::{
+        ArrayExtent, StructuralMultiplicity, StructuralTypeDeclaration, StructuralTypeShape,
+        TerminalIdentityIndex,
+    };
+
+    let make_array_storage = |scalar: ScalarType, len: u64| {
+        let leaf_id = StructuralTypeId::new(1).unwrap();
+        let arr_id = StructuralTypeId::new(2).unwrap();
+        let rows = [
+            StructuralTypeDeclaration {
+                declaration_identity: TerminalIdentityIndex(1),
+                quotient_carrier: None,
+                id: leaf_id,
+                identity: TerminalIdentityIndex(1),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(scalar),
+                scalar_restriction: None,
+                requires: vec![],
+            },
+            StructuralTypeDeclaration {
+                declaration_identity: TerminalIdentityIndex(2),
+                quotient_carrier: None,
+                id: arr_id,
+                identity: TerminalIdentityIndex(2),
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::FixedArray {
+                    element: leaf_id,
+                    length: ArrayExtent::Literal(len),
+                },
+                scalar_restriction: None,
+                requires: vec![],
+            },
+        ];
+        StructuralLayouts::new(&rows)
+            .unwrap()
+            .scalar_array_storage(arr_id)
+            .unwrap()
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let place = PlaceId::new(1).unwrap();
+
+    // Test 1-, 2-, 4-, and 8-byte signed and unsigned arrays with fixed-index
+    // establish, runtime-index store, and fixed-index readback.
+    let cases: &[(ScalarType, u8, u32, [u64; 3], u64)] = &[
+        (
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap()),
+            1,
+            1,
+            [0, 127, 255],
+            201,
+        ),
+        (
+            ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 8).unwrap()),
+            1,
+            1,
+            [(-128i64) as u64, (-1i64) as u64, 127],
+            (-42i64) as u64,
+        ),
+        (
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 16).unwrap()),
+            2,
+            2,
+            [0, 0x1234, 0xffff],
+            0xabcd,
+        ),
+        (
+            ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 16).unwrap()),
+            2,
+            2,
+            [(-32768i64) as u64, (-1i64) as u64, 32767],
+            (-12345i64) as u64,
+        ),
+        (
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
+            4,
+            4,
+            [0, 0x1234_5678, 0xffff_ffff],
+            0xdead_beef,
+        ),
+        (
+            ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap()),
+            4,
+            4,
+            [(i32::MIN as i64) as u64, (-1i64) as u64, i32::MAX as u64],
+            (-987_654_321i64) as u64,
+        ),
+        (
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+            8,
+            8,
+            [0, 0x0123_4567_89ab_cdef, u64::MAX],
+            0xfedc_ba98_7654_3210,
+        ),
+        (
+            ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 64).unwrap()),
+            8,
+            8,
+            [i64::MIN as u64, (-1i64) as u64, i64::MAX as u64],
+            (-999_999_999_999i64) as u64,
+        ),
+    ];
+
+    for &(scalar, byte_size, stride, init_vals, overwrite_val) in cases {
+        let storage = make_array_storage(scalar, 3);
+        let words = (storage.shape().byte_size as usize)
+            .div_ceil(WORD_BYTES as usize)
+            .max(1);
+        let mut sel = selector();
+        sel.locals = vec![(place, 0)];
+        sel.array_locals = vec![(place, storage)];
+
+        sel.establish_scalar_array(place, &[v(1), v(2), v(3)], storage)
+            .unwrap();
+        // Fixed-index readback of element 0 (tests negative MIN values).
+        sel.read_local_scalar_array(place, &[StructuralPathSegment::FixedIndex(0)], &[], v(6))
+            .unwrap();
+        let res0 = eval_selected_with_locals(
+            &sel.code,
+            &[
+                (v(1), init_vals[0]),
+                (v(2), init_vals[1]),
+                (v(3), init_vals[2]),
+            ],
+            v(6),
+            words,
+        )
+        .unwrap();
+        assert_eq!(res0, init_vals[0], "fixed read elem 0 for {scalar:?}");
+
+        // Runtime-index store into index 1, then fixed-index read of index 1.
+        let mut sel_rw = selector();
+        sel_rw.locals = vec![(place, 0)];
+        sel_rw.array_locals = vec![(place, storage)];
+        sel_rw
+            .establish_scalar_array(place, &[v(1), v(2), v(3)], storage)
+            .unwrap();
+        let ob = ObligationId::new(1).unwrap();
+        let rt_op = LegalizedRuntimeIndexOperand {
+            operand: abstract_operations::values::AbstractResult {
+                value: v(4),
+                scalar_type: ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                ),
+            },
+            stride,
+            extent: Some(3),
+            obligation: ob,
+            accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
+        };
+        let rt_path = [StructuralPathSegment::RuntimeIndex {
+            index: v(4),
+            obligation: ob,
+        }];
+        sel_rw
+            .store_local_scalar_array(place, &rt_path, &[rt_op.clone()], v(5), 0, byte_size)
+            .unwrap();
+        sel_rw
+            .read_local_scalar_array(place, &rt_path, &[rt_op], v(6))
+            .unwrap();
+        let res1 = eval_selected_with_locals(
+            &sel_rw.code,
+            &[
+                (v(1), init_vals[0]),
+                (v(2), init_vals[1]),
+                (v(3), init_vals[2]),
+                (v(4), 1),
+                (v(5), overwrite_val),
+            ],
+            v(6),
+            words,
+        )
+        .unwrap();
+        assert_eq!(res1, overwrite_val, "runtime store/read for {scalar:?}");
+    }
+
+    // Fail-closed controls: out-of-bounds fixed index, wrong store width, unknown place.
+    let u16_storage = make_array_storage(
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 16).unwrap()),
+        2,
+    );
+    let mut bad = selector();
+    bad.locals = vec![(place, 0)];
+    bad.array_locals = vec![(place, u16_storage)];
+    assert!(
+        bad.read_local_scalar_array(place, &[StructuralPathSegment::FixedIndex(2)], &[], v(6))
+            .is_err()
+    );
+    assert!(
+        bad.store_local_scalar_array(
+            place,
+            &[StructuralPathSegment::FixedIndex(0)],
+            &[],
+            v(5),
+            0,
+            4,
+        )
+        .is_err()
+    );
+    assert!(
+        bad.read_local_scalar_array(
+            PlaceId::new(99).unwrap(),
+            &[StructuralPathSegment::FixedIndex(0)],
+            &[],
+            v(6),
+        )
+        .is_err()
+    );
+
+    // Edge cleanup calls execute before parallel block-parameter copies and jump.
+    let callee = MachineId::new(2).unwrap();
+    let empty_sig = CallSignature {
+        parameters: vec![],
+        result: None,
+    };
+    let call_plan = evaluate_call_plan(CallingPolicy::Alpha, &empty_sig).unwrap();
+    let cleanup_call = LegalizedScalarCall {
+        suspension_crossing: None,
+        descriptor_origins: vec![],
+        access_bindings: vec![],
+        source: NativeCallOrigin::Authored,
+        target: NativeCallTarget::Machine(callee),
+        call_plan,
+        arguments: vec![],
+        result_placement: None,
+        structural_result: None,
+        claim_transfers: vec![],
+        requirement_obligations: vec![],
+        crash_continuations: vec![],
+    };
+    let target_block = BlockId::new(4).unwrap();
+    let succ = LegalizedScalarSuccessor {
+        edge: EdgeId::new(1).unwrap(),
+        target: target_block,
+        bindings: vec![ValueBinding {
+            parameter: v(2),
+            argument: v(1),
+            scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+        }],
+        structural_bindings: vec![],
+        work: vec![],
+        cleanup_calls: vec![(
+            CallSiteOwner::Operation(OperationId::new(3).unwrap()),
+            cleanup_call,
+        )],
+    };
+    let mut sel_edge = selector();
+    sel_edge.successor(&succ).unwrap();
+    assert_eq!(
+        sel_edge.code,
+        [
+            Instruction::Call(Label::Function(callee)),
+            Instruction::Mov(Fixed(FIRST_STAGING), Value(v(1))),
+            Instruction::Mov(Value(v(2)), Fixed(FIRST_STAGING)),
+            Instruction::Jump(Label::Block(MachineId::new(1).unwrap(), target_block)),
         ]
     );
 }
