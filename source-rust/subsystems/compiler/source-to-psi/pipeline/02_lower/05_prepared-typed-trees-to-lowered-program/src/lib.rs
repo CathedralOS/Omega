@@ -109,6 +109,8 @@ mod read;
 mod references;
 #[path = "read/shared.rs"]
 mod shared;
+#[path = "side_table_lowering/side_table_lowering.rs"]
+pub mod side_table_lowering;
 #[path = "elaboration/sum_disposal.rs"]
 mod sum_disposal;
 mod unserved;
@@ -119,6 +121,7 @@ pub use compilation::{
     DemandedRosterLowering, LoweredRosterClosure, LoweringRequest, RosterClosureLowering,
     RosterConcreteWitnessLowering, RosterLowering, lower,
 };
+pub use side_table_lowering::{SideTableLoweringInput, lower_from_side_tables};
 
 // Crate-internal orchestration and representation imports.
 pub(crate) use callables::formations::check_bound_callable_shapes;
