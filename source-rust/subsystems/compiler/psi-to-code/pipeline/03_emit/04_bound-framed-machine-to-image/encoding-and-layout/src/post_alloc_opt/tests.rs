@@ -2547,3 +2547,68 @@ fn x86_dead_vector_load_elision_respects_vmovss_and_vmovsd_vvvv_read() {
         );
     }
 }
+
+#[test]
+fn x86_decode_fails_closed_on_16bit_prefix_and_tracks_partial_movb_and_zero_shift_flags() {
+    use super::aarch64_decode::REG_FLAGS;
+
+    // 1. 0x66 without REX.W selects 16-bit operands/immediates -> must decode as BARRIER
+    // (matching Omega `decode_x86_64_insn`), while 0x66 + REX.W stays 64-bit.
+    assert!(decode_x86_64(&[0x66, 0x31, 0xc0]).is_barrier); // xor %ax, %ax
+    assert!(decode_x86_64(&[0x66, 0xb8, 0x01, 0x00]).is_barrier); // mov $1, %ax
+    assert!(decode_x86_64(&[0x66, 0x8b, 0x00]).is_barrier); // mov (%rax), %ax
+    assert!(decode_x86_64(&[0x66, 0x89, 0xd8]).is_barrier); // mov %bx, %ax
+    let xor_rax_66 = decode_x86_64(&[0x66, 0x48, 0x31, 0xc0]); // xor %rax, %rax (REX.W overrides 0x66)
+    assert!(!xor_rax_66.is_barrier);
+    assert_eq!(xor_rax_66.reads, 0);
+    assert_eq!(xor_rax_66.writes, 1 | REG_FLAGS);
+
+    // 2. 8-bit register-writing `movb` (`0x8a` / `0x88` reg-reg) preserves upper 56 bits of destination,
+    // so the destination register must appear in `reads`.
+    let movb_reg_reg = decode_x86_64(&[0x40, 0x88, 0xd8]); // movb %bl, %al
+    assert!(!movb_reg_reg.is_barrier);
+    assert_ne!(
+        movb_reg_reg.reads & (1 << 0),
+        0,
+        "movb %bl, %al must read %rax"
+    );
+    assert_ne!(
+        movb_reg_reg.reads & (1 << 3),
+        0,
+        "movb %bl, %al must read %rbx"
+    );
+    assert_eq!(movb_reg_reg.writes, 1 << 0);
+
+    let movb_mem_reg = decode_x86_64(&[0x40, 0x8a, 0x06]); // movb (%rsi), %al
+    assert!(!movb_mem_reg.is_barrier);
+    assert_ne!(
+        movb_mem_reg.reads & (1 << 0),
+        0,
+        "movb (%rsi), %al must read %rax"
+    );
+    assert_ne!(
+        movb_mem_reg.reads & (1 << 6),
+        0,
+        "movb (%rsi), %al must read %rsi"
+    );
+    assert_eq!(movb_mem_reg.writes, 1 << 0);
+
+    // 3. `0xc1` shifts by masked count 0 leave RFLAGS untouched; nonzero shifts write RFLAGS.
+    let shl_nonzero = decode_x86_64(&[0x48, 0xc1, 0xe1, 3]); // shlq $3, %rcx
+    assert!(!shl_nonzero.is_barrier);
+    assert_ne!(shl_nonzero.writes & REG_FLAGS, 0);
+
+    for zero_shift in [
+        &[0x48, 0xc1, 0xe1, 0][..],  // shlq $0, %rcx
+        &[0x48, 0xc1, 0xe1, 64][..], // shlq $64, %rcx (64 & 63 == 0)
+        &[0xc1, 0xe1, 32][..],       // shll $32, %ecx (32 & 31 == 0)
+    ] {
+        let d = decode_x86_64(zero_shift);
+        assert!(!d.is_barrier);
+        assert_eq!(
+            d.writes & REG_FLAGS,
+            0,
+            "zero-count 0xc1 shift must not claim to overwrite RFLAGS"
+        );
+    }
+}

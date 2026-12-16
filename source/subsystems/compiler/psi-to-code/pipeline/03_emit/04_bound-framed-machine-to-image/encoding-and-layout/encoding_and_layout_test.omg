@@ -3051,6 +3051,16 @@ public machine test_x86_liveness_decode_and_bmi2_carry_fold()
     require_true(!d_addi.is_barrier && !d_addi.reads_flags && d_addi.writes_flags && d_addi.writes_gpr == (1u16 << 1u16));
     require_true(!d_cmpi.is_barrier && !d_cmpi.reads_flags && d_cmpi.writes_flags && d_cmpi.writes_gpr == 0u16);
     require_true(!d_shli.is_barrier && !d_shli.reads_flags && d_shli.writes_flags && d_shli.writes_gpr == (1u16 << 1u16));
+    // Zero masked shift count (`shl $0, rcx` / `shl $64, rcx` / `shl $32, ecx`) leaves RFLAGS untouched.
+    let shl_zero64: [u8; 4] = [0x48u8, 0xc1u8, 0xe1u8, 0u8];
+    let shl_wrap64: [u8; 4] = [0x48u8, 0xc1u8, 0xe1u8, 64u8];
+    let shl_wrap32: [u8; 3] = [0xc1u8, 0xe1u8, 32u8];
+    let d_shl0: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@shl_zero64[..]);
+    let d_shl64: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@shl_wrap64[..]);
+    let d_shl32: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@shl_wrap32[..]);
+    require_true(!d_shl0.is_barrier && !d_shl0.writes_flags && d_shl0.writes_gpr == (1u16 << 1u16));
+    require_true(!d_shl64.is_barrier && !d_shl64.writes_flags && d_shl64.writes_gpr == (1u16 << 1u16));
+    require_true(!d_shl32.is_barrier && !d_shl32.writes_flags && d_shl32.writes_gpr == (1u16 << 1u16));
     require_true(|pdl|::decode_x86_64_insn(@rcl_imm[..]).is_barrier);
 
     // 4. BMI2 register-only shift (`shrx r8, rax, r9`: `c4 62 bb f7 c8`) preserves flags,
