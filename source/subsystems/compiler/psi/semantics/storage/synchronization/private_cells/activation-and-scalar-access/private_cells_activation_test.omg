@@ -98,6 +98,13 @@ public machine test_bindings_arguments_and_case_membership()
     let two_tags: [u64; 8] = [3u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_true(|act|::eval_case_membership(true, two_tags, 2u64, 5u64) == |act|::MEMBERSHIP_UNKNOWN);
     assert_true(|act|::eval_case_membership(true, two_tags, 2u64, 8u64) == |act|::MEMBERSHIP_FALSE);
+    assert_true(|act|::eval_case_membership(true, two_tags, 9u64, 8u64) == |act|::MEMBERSHIP_UNKNOWN);
+
+    // Count > 8 or unknown access tags fail closed in plan_bindings_arguments.
+    assert_true(!|act|::plan_bindings_arguments(9u64, 9u64, present, 3u64, 3u64, f_acc, a_acc_ok, located).valid);
+    assert_true(!|act|::plan_bindings_arguments(3u64, 3u64, present, 9u64, 9u64, f_acc, a_acc_ok, located).valid);
+    let bad_tag_acc: [u64; 8] = [99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(!|act|::plan_bindings_arguments(1u64, 1u64, present, 1u64, 1u64, bad_tag_acc, bad_tag_acc, located).valid);
 }
 
 public machine test_frame_arrival_and_forget_storage()
@@ -122,4 +129,8 @@ public machine test_frame_arrival_and_forget_storage()
     // First visit does not clear prior ops.
     let first: |act|::ArrivalPlan = |act|::plan_frame_arrival(true, 0u64, false, false, 3u64, in_scalars, 2u64, in_places);
     assert_true(first.accepted && first.next_visits == 1u64 && !first.clear_prior_ops);
+
+    // Formal counts exceeding fixed capacity fail closed.
+    assert_true(!|act|::plan_frame_arrival(true, 0u64, false, false, 9u64, in_scalars, 2u64, in_places).accepted);
+    assert_true(!|act|::plan_frame_arrival(true, 0u64, false, false, 3u64, in_scalars, 9u64, in_places).accepted);
 }

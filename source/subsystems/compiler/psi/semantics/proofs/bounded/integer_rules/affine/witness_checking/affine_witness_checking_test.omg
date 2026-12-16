@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -112,4 +111,12 @@ public machine test_canonical_order_and_affine_chain_fold()
     assert_true(shift_res.status == |awc|::CHAIN_OK);
     assert_true(shift_res.coefficient == 1i64);
     assert_true(shift_res.offset == 5i64);
+
+    // Negative twins: count > 8 and unknown step kind fail closed.
+    let eight_defs: [u64; 8] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64];
+    let no_lits: [bool; 8] = [false, false, false, false, false, false, false, false];
+    assert_true(|awc|::check_definition_chain_order(eight_defs, no_lits, lits_ok_idx, 9u64, 9u64) == |awc|::ORDER_NON_CANONICAL);
+    assert_true(|awc|::evaluate_affine_chain(steps, lits, 9u64).status == |awc|::CHAIN_OVERFLOW);
+    let bad_steps: [u64; 8] = [99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|awc|::evaluate_affine_chain(bad_steps, lits, 1u64).status == |awc|::CHAIN_OVERFLOW);
 }

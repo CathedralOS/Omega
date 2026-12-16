@@ -87,6 +87,7 @@ public machine test_blocking_homes_and_selected_write_guard()
         pad
     ];
     assert_eq_bool(|pcsd|::only_caller_can_block(@caller_only, 2u64), true);
+    assert_eq_bool(|pcsd|::only_caller_can_block(@caller_only, 9u64), false);
 
     let local_blocks: [|pcsd|::CandidateHome; 8] = [
         |pcsd|::CandidateHome {

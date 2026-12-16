@@ -9,6 +9,7 @@ public const MAX_FRAME_BLOCK_VISITS: u64 = 4u64;
 public const STRUCTURAL_ACCESS_SHARED: u64 = 0u64;
 public const STRUCTURAL_ACCESS_MUTABLE: u64 = 1u64;
 public const STRUCTURAL_ACCESS_OWNED: u64 = 2u64;
+public const STRUCTURAL_ACCESS_WRITE_ONLY: u64 = 3u64;
 
 public const DEST_NO_RETURN: u64 = 0u64;
 public const DEST_UNIT: u64 = 1u64;
@@ -237,7 +238,7 @@ public machine eval_case_membership(
     tag_count: u64,
     query_case: u64
 ) -> u64 {
-    transition !has_target || tag_count == 0u64 {
+    transition !has_target || tag_count == 0u64 || tag_count > 8u64 {
         true -> MEMBERSHIP_UNKNOWN,
         false -> {
             transition tag_count == 1u64 {
@@ -266,7 +267,7 @@ machine check_access_match_loop(
     transition rem == 0u64 || idx >= count || idx >= 8u64 {
         true -> true,
         false -> {
-            transition formal_access[idx] != actual_access[idx] {
+            transition formal_access[idx] > STRUCTURAL_ACCESS_WRITE_ONLY || formal_access[idx] != actual_access[idx] {
                 true -> false,
                 false -> check_access_match_loop(formal_access, actual_access, count, idx + 1u64, rem - 1u64)
             }
@@ -324,7 +325,8 @@ public machine plan_bindings_arguments(
     actual_access: [u64; 8],
     actual_located: [bool; 8]
 ) -> ArgumentPlan {
-    let counts_ok: bool = formal_place_count == actual_place_count && formal_scalar_count == actual_scalar_count;
+    let counts_ok: bool = formal_place_count == actual_place_count && formal_scalar_count == actual_scalar_count && formal_place_count <= 8u64
+        && formal_scalar_count <= 8u64;
     let access_ok: bool = counts_ok && check_access_match_loop(formal_access, actual_access, formal_place_count, 0u64, 8u64);
     transition !access_ok {
         true -> ArgumentPlan {
@@ -387,7 +389,7 @@ public machine plan_frame_arrival(
     incoming_place_bound: [bool; 8]
 ) -> ArrivalPlan {
     let max_visits: u64 = select_u64(certain || machine_terminates, MAX_CERTAIN_BLOCK_REVISITS, MAX_FRAME_BLOCK_VISITS);
-    transition !has_arrival || prior_visits >= max_visits {
+    transition !has_arrival || prior_visits >= max_visits || scalar_formal_count > 8u64 || place_formal_count > 8u64 {
         true -> ArrivalPlan {
                 accepted: false,
                 next_visits: prior_visits,
