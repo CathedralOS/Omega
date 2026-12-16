@@ -1211,9 +1211,29 @@ machine bind_value_decl_params_loop(
     }
 }
 
+// A captured element view carries the element type for indexing and
+// representation changes. Match it against the formal slice without
+// replacing that evidence or confusing a single element with a slice.
+machine parameter_type_matches(
+    stypes: @[|structural|::StructuralRow],
+    binding: |st|::PlaceBinding,
+    formal: u64
+) -> bool {
+    transition {
+        binding.type_id == 0 || formal == 0 -> false,
+        binding.kind != |st|::PLACE_ELEM_VIEW -> binding.type_id == formal,
+        _ -> {
+            let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, formal, 0);
+            row.found && row.index < stypes.length && stypes[row.index].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && stypes[row.index].target_type == binding.type_id
+                && (stypes[row.index].target_access == 0 || stypes[row.index].target_access == binding.access)
+        }
+    }
+}
+
 machine bind_struct_param_rows_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     call: bool,
     idx: u64,
@@ -1260,7 +1280,7 @@ machine bind_struct_param_rows_loop(
                     // Keep the caller's projected type and borrow mode. A formal
                     // declaration cannot supply missing type evidence or upgrade a loan.
                     let b: |st|::PlaceBinding = vm.tmp_places[idx];
-                    let matches: bool = (pos.value as u64) == idx && b.type_id != 0u64 && b.type_id == ty_id.value && b.access == acc.value && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK;
+                    let matches: bool = (pos.value as u64) == idx && b.access == acc.value && parameter_type_matches(stypes, b, ty_id.value) && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK;
                     let bound: bool = match {
                         !matches -> false,
                         call -> |st|::bind_argument(vm, place_id.value, b, mult.value),
@@ -1268,7 +1288,7 @@ machine bind_struct_param_rows_loop(
                     };
                     match bound {
                         false -> false,
-                        true -> bind_struct_param_rows_loop(reader, semantic, vm, call, idx + 1u64, total)
+                        true -> bind_struct_param_rows_loop(reader, semantic, stypes, vm, call, idx + 1u64, total)
                     }
                 }
             }
@@ -1280,6 +1300,7 @@ machine bind_struct_param_rows_loop(
 // `vm.tmp_scalars` and `in_structs` from `vm.tmp_places`.
 machine enter_block(
     semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     target_block_id: u64,
     is_entry: bool,
@@ -1320,7 +1341,7 @@ machine enter_block(
                                             transition scnt.status == |codec|::CODEC_OK && (scnt.value as u64) == in_structs {
                                                 false -> false,
                                                 true -> {
-                                                    match bind_struct_param_rows_loop(@mutable r, semantic, vm, false, 0u64, in_structs) {
+                                                    match bind_struct_param_rows_loop(@mutable r, semantic, stypes, vm, false, 0u64, in_structs) {
                                                         false -> false,
                                                         true -> {
                                                             let ocnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable r, semantic);
@@ -1357,6 +1378,7 @@ machine enter_block(
 machine push_call_frame(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
+    stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     callee_machine_id: u64,
     in_scalars: u64,
@@ -1393,7 +1415,7 @@ machine push_call_frame(
             let cells: u64 = vm.cell_count;
             let cases: u64 = vm.case_count;
             let fields: u64 = vm.byte_field_count;
-            let bound: bool = bind_arguments(semantic, vm, m, in_scalars, in_structs);
+            let bound: bool = bind_arguments(semantic, stypes, vm, m, in_scalars, in_structs);
             // A refused call must not leave a partially bound callee active.
             match bound {
                 true -> true,
@@ -1413,6 +1435,7 @@ machine push_call_frame(
 
     machine bind_arguments(
         semantic: @[u8],
+        stypes: @[|structural|::StructuralRow],
         vm: @mutable |st|::InterpreterState,
         m: |catalog|::MachineEntryRow,
         in_scalars: u64,
@@ -1431,9 +1454,9 @@ machine push_call_frame(
                         transition scnt.status == |codec|::CODEC_OK && (scnt.value as u64) == in_structs {
                             false -> false,
                             true ->
-                                match bind_struct_param_rows_loop(@mutable sr, semantic, vm, true, 0u64, in_structs) {
+                                match bind_struct_param_rows_loop(@mutable sr, semantic, stypes, vm, true, 0u64, in_structs) {
                                     false -> false,
-                                    true -> enter_block(semantic, vm, m.body.entry_block, true, 0u64, 0u64)
+                                    true -> enter_block(semantic, stypes, vm, m.body.entry_block, true, 0u64, 0u64)
                                 }
                         }
                     }
@@ -1501,7 +1524,7 @@ machine launch_entry(
 ) -> u8 {
     transition input.record_type == 0 {
         true ->
-            match push_call_frame(semantic, machines, vm, id, 0, 0, false) {
+            match push_call_frame(semantic, machines, stypes, vm, id, 0, 0, false) {
                 true -> INIT_OK,
                 false -> INIT_ERR_MALFORMED
             },
@@ -1524,7 +1547,7 @@ machine launch_entry(
                     INIT_ERR_MALFORMED,
                 !establish_zero_cases(stypes, vm, home, true) -> INIT_ERR_MALFORMED,
                 fields.has_scalar && !|st|::apply_zero_initialized_override(vm, @zeroed[..], fields.scalar) -> INIT_ERR_MALFORMED,
-                !push_call_frame(semantic, machines, vm, id, 0, 1, false) -> INIT_ERR_MALFORMED,
+                !push_call_frame(semantic, machines, stypes, vm, id, 0, 1, false) -> INIT_ERR_MALFORMED,
                 _ -> {
                     input.root_id = home.root_id;
                     INIT_OK
@@ -2000,9 +2023,7 @@ machine select_retained_view(
                 !stored.found || stored.binding.kind != |st|::PLACE_ELEM_VIEW || stored.binding.root_id != root -> unchanged,
                 projected.access != |tags|::ACCESS_SHARED_BORROW -> invalid,
                 |st|::path_equal(path, field) -> {
-                    mutable view: |st|::PlaceBinding = stored.binding;
-                    view.type_id = projected.type_id;
-                    StructArgRead { status: |codec|::CODEC_OK, binding: view }
+                    StructArgRead { status: |codec|::CODEC_OK, binding: stored.binding }
                 },
                 |st|::path_equal(path, |st|::path_append(field, |st|::SEG_KIND_INDEX, path.ids[1])) -> select_element(vm, stored.binding, path.ids[1]),
                 _ -> invalid
@@ -5823,7 +5844,7 @@ machine exec_call_op(
                     vm.frames[fidx].result_value_id = sres_id;
                     vm.frames[fidx].has_struct_result = has_pres;
                     vm.frames[fidx].result_place_id = pres_id;
-                    match push_call_frame(semantic, @tables.machines[..mcount], vm, callee_id.value, in_sc, in_st, false) {
+                    match push_call_frame(semantic, @tables.machines[..mcount], stypes, vm, callee_id.value, in_sc, in_st, false) {
                         true -> pushed_op(),
                         false -> yield_op(RunEvent::Malformed { code: 92u8 })
                     }
@@ -6196,6 +6217,7 @@ machine exec_boundary_call_op(
                                                     match push_call_frame(
                                                             semantic,
                                                             @tables.machines[..mcount],
+                                                            stypes,
                                                             vm,
                                                             exp.machine_id,
                                                             counts.scalars,
@@ -6271,7 +6293,7 @@ machine exec_successor_edge(
                     transition st_ok {
                         false -> yield_op(RunEvent::Malformed { code: 110u8 }),
                         true ->
-                            match enter_block(semantic, vm, target.value, false, scnt.value as u64, stcnt.value as u64) {
+                            match enter_block(semantic, stypes, vm, target.value, false, scnt.value as u64, stcnt.value as u64) {
                                 true -> cont_op(),
                                 false -> yield_op(RunEvent::Malformed { code: 111u8 })
                             }
@@ -6377,7 +6399,7 @@ machine exec_structural_case_arms(
                                         0u64,
                                         stcnt.value as u64
                                     );
-                                    match st_ok && enter_block(semantic, vm, target.value, false, fcnt.value as u64, stcnt.value as u64) {
+                                    match st_ok && enter_block(semantic, stypes, vm, target.value, false, fcnt.value as u64, stcnt.value as u64) {
                                         true -> cont_op(),
                                         false -> yield_op(RunEvent::Malformed { code: 117u8 })
                                     }
@@ -6663,6 +6685,7 @@ machine exec_terminator(
                                             match push_call_frame(
                                                     semantic,
                                                     @tables.machines[..mcount],
+                                                    stypes,
                                                     vm,
                                                     callee.value,
                                                     scnt.value as u64,
