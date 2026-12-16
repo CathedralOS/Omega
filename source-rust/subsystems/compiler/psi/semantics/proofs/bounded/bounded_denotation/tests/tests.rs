@@ -3416,6 +3416,70 @@ fn closed_exact_shift_left_large_counts_pass_kernel_budget() {
 }
 
 #[test]
+fn mixed_width_shift_transport_checks_the_count_and_representability() {
+    let value_type = u32_ty();
+    let count_type = u8_ty();
+    let context = ctx_of(&[
+        (0, ScalarType::Integer(value_type)),
+        (1, ScalarType::Integer(count_type)),
+    ]);
+    let maximum = u128::from(u32::MAX);
+    let fits = |value, count| {
+        mle(
+            IntegerMathTerm::ShiftLeft {
+                value: Box::new(value),
+                count: Box::new(count),
+            },
+            mlit_u(maximum),
+        )
+    };
+    let goal = fits(mvar(0, value_type), mvar(1, count_type));
+    let check = |value, count, premise_count, expected: bool| {
+        let axioms = [
+            eq(val(0, value_type), u(value_type, value)),
+            eq(val(1, count_type), u(count_type, count)),
+        ];
+        let proof = node(
+            goal.clone(),
+            ProofRule::ValueEqualityTransport {
+                premise: std::sync::Arc::new(prim(
+                    PrimitiveJudgment::ClosedIntegerRelation,
+                    fits(mlit_u(value), mlit_u(premise_count)),
+                )),
+                equalities: vec![
+                    std::sync::Arc::new(sax(0, axioms[0].clone())),
+                    std::sync::Arc::new(sax(1, axioms[1].clone())),
+                ],
+            },
+        );
+        // Exercise the mathematical checker directly even if the admission layer
+        // would reject the derivation before handing it to the kernel.
+        if expected {
+            verify_ok(&context, &goal, &[], &axioms, &proof);
+        } else {
+            expect_err(&context, &goal, &[], &axioms, &proof);
+        }
+        let result = crate::accept_proof_evidence(&context, &goal, &[], &axioms, &proof);
+        assert_eq!(
+            result.is_ok(),
+            expected,
+            "value {value}, count {count}, premise count {premise_count}"
+        );
+    };
+    for count in 0..32 {
+        let limit = maximum >> count;
+        check(limit, count, count, true);
+        // Both closed shifts of one fit. Only the matching premise can prove the goal.
+        check(1, count, count, true);
+        check(1, count, count ^ 1, false);
+        if count != 0 {
+            // The conclusion and operand identities still match, but the premise is false.
+            check(limit + 1, count, count, false);
+        }
+    }
+}
+
+#[test]
 fn value_equality_transport_shift_left_passes_kernel_budget() {
     let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
     let v3 = ValueId::new(3).unwrap();
