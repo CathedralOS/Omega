@@ -1,9 +1,38 @@
 // Rust structural/projections/primitive_place.rs, preceding_collection_length
-// and the measured-extent arm of visit_runtime_index_goals.
+// and visit_runtime_index_goals.
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/scalars/integer_types.omg as integers;
 use {psi_access_capabilities}/capabilities.omg;
 use static_path.omg as path;
+
+// Which comparisons remain for a fixed-width selector? The caller owns
+// the operand and the extent. Only the projection rules interpret the
+// selector's carrier and decide whether the extent fits.
+public data FixedIndexChecks [copy] {
+    valid: bool;
+    nonnegative: bool;
+    below_extent: bool;
+}
+
+public machine fixed_index_checks(
+    index: u64,
+    signed: bool,
+    width: u16,
+    extent: u64
+) -> FixedIndexChecks {
+    let sign: u8 = match signed {
+        true -> |carrier|::SIGN_SIGNED,
+        false -> |carrier|::SIGN_UNSIGNED
+    };
+    let integer: |integers|::OptIntegerType = |integers|::int_type_new(sign, width);
+    match |path|::runtime_index_bound(index, integer, extent) {
+        |path|::RuntimeIndexBound::Truth -> FixedIndexChecks { valid: true, .. },
+        |path|::RuntimeIndexBound::Nonnegative { .. } -> FixedIndexChecks { valid: true, nonnegative: true, .. },
+        |path|::RuntimeIndexBound::LessThan { .. } -> FixedIndexChecks { valid: true, below_extent: true, .. },
+        |path|::RuntimeIndexBound::Conjunction { .. } -> FixedIndexChecks { valid: true, nonnegative: true, below_extent: true },
+        |path|::RuntimeIndexBound::Invalid -> FixedIndexChecks { .. }
+    }
+}
 
 // One row per preceding operation in the current block, in execution order.
 // Only ByteSequenceLength and ElementViewLength have a View operand.

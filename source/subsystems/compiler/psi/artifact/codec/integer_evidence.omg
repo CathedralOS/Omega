@@ -3,9 +3,7 @@
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as wire;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
-use {psi_semantics_structural_projections}/static_path.omg as projections;
-use {compiler_foundation}/numerics/integer_carrier.omg as carrier_kind;
-use {compiler_foundation}/semantic-records/scalars/integer_types.omg as integers;
+use {psi_semantics_structural_projections}/primitive_place.omg as projections;
 use {psi_semantics_proof_bearing_scalar}/canonical_goal.omg as goal;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_declaration_encoding}/declarations/places.omg;
@@ -929,17 +927,13 @@ public machine encode_index(
     extent: u64,
     fact: OperandFact
 ) -> bool {
-    let sign: u8 = match ty.signed {
-        true -> |carrier_kind|::SIGN_SIGNED,
-        false -> |carrier_kind|::SIGN_UNSIGNED
-    };
-    let integer: |integers|::OptIntegerType = |integers|::int_type_new(sign, ty.width);
-    let shape: u8 = match |projections|::runtime_index_bound(index, integer, extent) {
-        |projections|::RuntimeIndexBound::Truth -> |goal|::PROP_TRUTH,
-        |projections|::RuntimeIndexBound::LessThan { .. } -> |goal|::PROP_UPPER_ONLY,
-        |projections|::RuntimeIndexBound::Nonnegative { .. } -> |goal|::PROP_LOWER_ONLY,
-        |projections|::RuntimeIndexBound::Conjunction { .. } -> |goal|::PROP_BOTH_BOUNDS,
-        _ -> |goal|::PROP_ERR
+    let checks: |projections|::FixedIndexChecks = |projections|::fixed_index_checks(index, ty.signed, ty.width, extent);
+    let shape: u8 = match {
+        !checks.valid -> |goal|::PROP_ERR,
+        checks.nonnegative && checks.below_extent -> |goal|::PROP_BOTH_BOUNDS,
+        checks.nonnegative -> |goal|::PROP_LOWER_ONLY,
+        checks.below_extent -> |goal|::PROP_UPPER_ONLY,
+        _ -> |goal|::PROP_TRUTH
     };
     w.cursor = |bytes|::WriteResult { .. };
     w.carrier = ty;
