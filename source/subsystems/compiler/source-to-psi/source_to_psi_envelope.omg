@@ -645,12 +645,13 @@ machine supported_clauses(
     }
 }
 
-machine names_local(
+machine names_kind(
     kinds: @[u8],
-    symbol: u32
+    symbol: u32,
+    kind: u8
 ) -> bool {
     transition symbol > 0u32 && symbol as u64 <= kinds.length {
-        true -> kinds[(symbol - 1u32) as u64] == |rside|::KIND_LOCAL,
+        true -> kinds[(symbol - 1u32) as u64] == kind,
         false -> false
     }
 }
@@ -688,10 +689,14 @@ machine local_receiver(
             let symbol: u32 = workspace.resolved.expr_syms[receiver - 1];
             transition {
                 receiver > workspace.typed.expr_types.length -> false,
-                !record_reference(@workspace.typed, workspace.typed.expr_types[receiver - 1]) -> names_local(@workspace.resolved.symbol_kind[..], symbol),
-                symbol == 0 || symbol as u64 > workspace.resolved.symbol_kind.length -> false,
+                !record_reference(@workspace.typed, workspace.typed.expr_types[receiver - 1]) ->
+                    names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_LOCAL),
                 _ ->
-                    |tside|::type_data_b(@workspace.typed.pool, workspace.typed.expr_types[receiver - 1]) == |tside|::REF_ACCESS_MUTABLE && workspace.resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_PARAMETER
+                    |tside|::type_data_b(@workspace.typed.pool, workspace.typed.expr_types[receiver - 1]) == |tside|::REF_ACCESS_MUTABLE && names_kind(
+                        @workspace.resolved.symbol_kind[..],
+                        symbol,
+                        |rside|::KIND_PARAMETER
+                    )
             }
         }
     }
@@ -751,8 +756,10 @@ machine supported_local_store(
             let type_id: u32 = workspace.typed.expr_types[slot];
             match roots.tables.expressions.nodes[slot] {
                 |values|::ExpressionNode::Name { .. } ->
-                    names_local(@workspace.resolved.symbol_kind[..], symbol) && (type_id == |tside|::TYPE_BOOL || local_integer(@workspace.typed, type_id)
-                        || |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA),
+                    names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_LOCAL) && (type_id == |tside|::TYPE_BOOL || local_integer(
+                        @workspace.typed,
+                        type_id
+                    ) || |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA),
                 |values|::ExpressionNode::Member { value } -> {
                     let receiver: u64 = value.receiver.arena_index as u64;
                     scalar_value(type_id) && local_receiver(workspace, receiver) && direct_field(roots, @workspace.typed, value, type_id)
