@@ -13,8 +13,6 @@ use call_arguments.omg as args;
 use machine_results.omg;
 use {psi_declaration_encoding}/tags.omg;
 use storage_types.omg as storage;
-use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
-use {psi_wire_structural_type_wire}/structural_type_wire.omg as layouts;
 
 public data Catalog {
     applications: [u32; |codec|::CANONICAL_MAX_BOUNDARY_MACHINES];
@@ -73,28 +71,7 @@ machine independent_result(
     let kind: u8 = |types|::type_kind(@typed.pool, shape.source);
     transition {
         id == 0 -> kind == |types|::TY_KIND_UNIT || kind == |types|::TY_KIND_BOOL || kind == |types|::TY_KIND_INT,
-        id > input.structural_type_count || id > input.structural_types.length -> false,
-        _ -> {
-            let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
-            row.id == id && row.shape_tag == |layouts|::TAG_RECORD_PACKED && !row.has_erased_lifetimes && scalar_fields(input, row.first_field, row.field_count)
-        }
-    }
-}
-
-machine scalar_fields(
-    input: @|codec|::CanonicalPublishInput,
-    start: u64,
-    count: u64
-) -> bool
-    terminates by count
-{
-    transition {
-        input.structural_field_count > input.structural_fields.length || start > input.structural_field_count -> false,
-        count > input.structural_field_count - start -> false,
-        count == 0 -> true,
-        start >= input.structural_fields.length -> false,
-        !(input.structural_fields[start].field_type in |fields|::FieldType::Scalar) -> false,
-        _ -> scalar_fields(input, start + 1, count - 1)
+        _ -> |storage|::scalar_record(input, id)
     }
 }
 
