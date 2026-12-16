@@ -1,0 +1,113 @@
+// Canonical coordinates for closed, monomorphic free machines. This fragment
+// has immutable scalar arguments, no captures, an empty service ceiling and
+// no extra proof or operational clauses. The publisher checks eligibility.
+use encoding.omg;
+
+public data Scalar [copy] {
+    case Unit;
+    case Boolean;
+    case Integer(signed: bool, width: u16);
+}
+
+public machine contract(
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer,
+    parameters: @[Scalar],
+    result: Scalar
+) {
+    |encoding|::append(output, writer, "callable(callable-record(kind(signature),callable-record(kind(static-binders)),callable-record(kind(parameters)");
+    formals(output, writer, parameters, 0);
+    |encoding|::append(output, writer, "),callable-type(kind(result),");
+    match result {
+        Scalar::Unit -> |encoding|::append(output, writer, "unit"),
+        _ -> scalar(output, writer, result)
+    };
+    |encoding|::append(output, writer, "),callable-atom(kind(lifetime-binders),encoding(0)),callable-record(kind(conformances))");
+    |encoding|::append(output, writer, ",callable-record(kind(clauses),callable-atom(kind(crash-interface),encoding(none)))");
+    |encoding|::append(output, writer, ",callable-record(kind(reach),callable-atom(kind(ceiling),encoding(finite))),callable-record(kind(invokes))");
+    |encoding|::append(output, writer, ",callable-atom(kind(suspends),encoding(no)),callable-atom(kind(blocks),encoding(no))");
+    |encoding|::append(output, writer, ",callable-record(kind(terminates)),callable-record(kind(native-callbacks))))");
+}
+
+machine formals(
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer,
+    parameters: @[Scalar],
+    index: u64
+)
+    requires index <= parameters.length
+    terminates by parameters.length - index
+{
+    transition {
+        index == parameters.length || !writer.ok -> {},
+        _ -> {
+            |encoding|::append(output, writer, ",callable-record(kind(parameter),callable-atom(kind(mutable),encoding(no))");
+            |encoding|::append(output, writer, ",callable-atom(kind(constant),encoding(no)),callable-atom(kind(relevance),encoding(relevant))");
+            |encoding|::append(output, writer, ",callable-type(kind(type),");
+            scalar(output, writer, parameters[index]);
+            |encoding|::append(output, writer, "))");
+            formals(output, writer, parameters, index + 1)
+        }
+    }
+}
+
+machine scalar(
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer,
+    ty: Scalar
+) {
+    transition ty {
+        Scalar::Unit -> {
+            writer.ok = false;
+        },
+        Scalar::Boolean -> |encoding|::append(output, writer, "named(name(bool))"),
+        Scalar::Integer { signed, width } -> {
+            transition width > 0 && width <= 64 {
+                false -> {
+                    writer.ok = false;
+                },
+                true -> {
+                    match signed {
+                        true -> |encoding|::append(output, writer, "named(name(i"),
+                        false -> |encoding|::append(output, writer, "named(name(u")
+                    };
+                    |encoding|::decimal(output, writer, width as u64);
+                    |encoding|::append(output, writer, "))");
+                }
+            }
+        }
+    }
+}
+
+// The static application contains the synthetic entry coordinate. Both
+// source symbols name the free declaration. Escape name atoms exactly once
+// at each level and keep the child contract's own framing.
+public machine selection(
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer,
+    nominal: @[u8],
+    entry: @[u8],
+    signature: @[u8],
+    callable: @[u8]
+) {
+    transition {
+        nominal.length == 0 || entry.length == 0 || signature.length == 0 || callable.length == 0 -> {
+            writer.ok = false;
+        },
+        _ -> {
+            |encoding|::append(output, writer, "machine-value(callable-record(kind(machine-selection),callable-index(kind(selection),static-application(");
+            |encoding|::atom(output, writer, "const-name", nominal);
+            |encoding|::append(output, writer, ",");
+            |encoding|::atom(output, writer, "const-name", entry);
+            |encoding|::append(output, writer, ",");
+            |encoding|::atom(output, writer, "const-name", signature);
+            |encoding|::append(output, writer, ")),callable-type(kind(contract),");
+            |encoding|::append(output, writer, callable);
+            |encoding|::append(output, writer, "),callable-name(kind(declaration),");
+            |encoding|::atom(output, writer, "symbol", nominal);
+            |encoding|::append(output, writer, "),callable-name(kind(entry),");
+            |encoding|::atom(output, writer, "symbol", nominal);
+            |encoding|::append(output, writer, "),callable-record(kind(application))))");
+        }
+    }
+}
