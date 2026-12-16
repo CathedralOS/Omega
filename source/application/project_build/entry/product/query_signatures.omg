@@ -96,18 +96,18 @@ machine signature_parameters(
     requirement: u32,
     span: |syntax|::PageHandleSpan,
     first: u32,
-    offset: u32,
+    remaining: u32,
     output: @mutable [u8],
     writer: @mutable |encoding|::Writer
 ) -> bool
-    requires offset <= span.count
-    terminates by span.count - offset
+    terminates by remaining
 {
+    let offset: u32 = span.count -| remaining;
     let at: u64 = ((span.start.arena_index as u64) -| 1) + (offset as u64);
     let arg: u64 = (first as u64) + (offset as u64);
     transition {
-        !writer.ok -> false,
-        offset == span.count -> true,
+        !writer.ok || remaining > span.count -> false,
+        remaining == 0 -> true,
         at >= (parameters.used as u64) || at >= parameters.items.length || arg >= (typed.pool.args_count as u64) || arg >= typed.pool.args.length -> false,
         _ -> {
             let parameter: |machines|::StateParameterNode = parameters.items[at];
@@ -146,7 +146,7 @@ machine signature_parameters(
                     |encoding|::append(output, writer, ")");
                     transition name.len != 0 {
                         false -> false,
-                        true -> signature_parameters(file, source, product, typed, tables, parameters, requirement, span, first, offset + 1, output, writer)
+                        true -> signature_parameters(file, source, product, typed, tables, parameters, requirement, span, first, remaining - 1, output, writer)
                     }
                 }
             }
@@ -270,7 +270,7 @@ public machine prepare(
                                     false,
                                 !plain_return(tables, product, typed, signature.return_type, first.generation, |typing|::type_data_c(@typed.pool, header)) ->
                                     false,
-                                !signature_parameters(file, source, product, typed, tables, parameters, requirement, span, |typing|::type_data_a(@typed.pool, header), 0, @mutable text[..], @mutable names) ->
+                                !signature_parameters(file, source, product, typed, tables, parameters, requirement, span, |typing|::type_data_a(@typed.pool, header), span.count, @mutable text[..], @mutable names) ->
                                     false,
                                 !names.ok || names.length > text.length -> false,
                                 _ -> {
