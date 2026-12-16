@@ -1459,6 +1459,52 @@ machine OmegaScalarCompiler::prove_result_predicate(
         let other: i32 = self.is_result_field_binding(source, state_index, right_expr);
         transition (other >= 0) && (other != field) && (self.field_types[other] == field_kind) {
             true -> field_result_pair_prove(field, other, strict)
+            _ -> field_result_diff(right_expr, field, field_kind, strict)
+        }
+    }
+    machine field_result_diff(right_expr: i32, field: i32, field_kind: i32, strict: i32) {
+        transition omega_unsigned_width(field_kind) > 0 {
+            true -> field_result_diff_kind(self.parser.expressions[right_expr], field, field_kind, strict)
+            _ -> unsupported()
+        }
+    }
+    machine field_result_diff_kind(rex: OmegaExpressionSyntax, field: i32, field_kind: i32, strict: i32) {
+        transition rex.kind {
+            OmegaExpressionKind::Binary -> field_result_diff_op(self.parser.binary_expressions[rex.payload0], field, field_kind, strict)
+            _ -> unsupported()
+        }
+    }
+    machine field_result_diff_op(brow: OmegaBinaryExpressionSyntax, field: i32, field_kind: i32, strict: i32) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Subtract -> field_result_diff_other(brow, field, field_kind, strict,
+                self.is_result_field_binding(source, state_index, brow.right))
+            _ -> unsupported()
+        }
+    }
+    machine field_result_diff_other(brow: OmegaBinaryExpressionSyntax, field: i32, field_kind: i32, strict: i32, other: i32) {
+        transition (other >= 0) && (other != field) && (self.field_types[other] == field_kind) {
+            true -> field_result_diff_param(brow.left, field, other, field_kind, strict,
+                self.resolve_exit_upper_param(source, state_index, brow.left, field_kind))
+            _ -> unsupported()
+        }
+    }
+    machine field_result_diff_param(left_expr: i32, field: i32, other: i32, field_kind: i32, strict: i32, slot: i32) {
+        transition slot >= 0 {
+            true -> field_result_diff_prove(field, other, slot, 0, strict)
+            _ -> field_result_diff_slice(left_expr, field, other, field_kind, strict,
+                self.resolve_exit_upper_slice(source, state_index, left_expr))
+        }
+    }
+    machine field_result_diff_slice(left_expr: i32, field: i32, other: i32, field_kind: i32, strict: i32, slot: i32) {
+        transition (field_kind == 64) && (slot >= 0) {
+            true -> field_result_diff_prove(field, other, slot, 1, strict)
+            _ -> unsupported()
+        }
+    }
+    machine field_result_diff_prove(field: i32, other: i32, slot: i32, is_slice_len: i32, strict: i32) {
+        transition self.prove_result_field_param_diff(source, state_index, before, result_expression,
+            field, other, slot, is_slice_len, strict, self.value_guard.condition, self.value_guard.truth, 8) {
+            1 -> return 1
             _ -> unsupported()
         }
     }
@@ -2631,6 +2677,247 @@ machine OmegaScalarCompiler::prove_result_field_param_upper(
             (self.place_offsets[value] >= 0) &&
             (self.parameter_order(source, state_index, before, self.place_roots[value],
                 self.place_offsets[value] + self.field_offsets[field], param, is_slice_len * 8, guard, truth, strict) == 1);
+    }
+}
+
+// Prove `value.<field> <= param - value.<other>` (or `<` when `strict == 1`,
+// and against `param.length` when `is_slice_len == 1`), verifying also that
+// `value.<other> <= param` so the unsigned subtraction never underflows.
+machine OmegaScalarCompiler::prove_result_field_param_diff(
+    @mutable self, source: @[u8], state_index: i32, before: i32, value: i32,
+    field: i32, other: i32, param: i32, is_slice_len: i32, strict: i32,
+    guard: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (value >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> return 0
+    }
+    machine kind() {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::RecordLiteral ->
+                record_scan(self.parser.struct_literals[self.parser.expressions[value].payload0], 0, -1, -1)
+            OmegaCheckedValueKind::MatchExpr -> match_expr(self.parser.expressions[value])
+            OmegaCheckedValueKind::JoinedMatchValue -> joined_match(self.value_payloads[value])
+            OmegaCheckedValueKind::Place -> place_origin()
+            _ -> return 0
+        }
+    }
+    machine record_scan(row: OmegaStructLiteralSyntax, offset: i32, count_expr: i32, start_expr: i32) {
+        transition offset < row.field_count {
+            true -> record_field(row, offset, count_expr, start_expr,
+                self.struct_field_slots[row.first_field + offset],
+                self.parser.struct_literal_fields[row.first_field + offset].value)
+            _ -> record_ready(row, count_expr, start_expr)
+        }
+    }
+    machine record_field(row: OmegaStructLiteralSyntax, offset: i32, count_expr: i32, start_expr: i32,
+        slot: i32, fval: i32) {
+        transition slot == field {
+            true -> record_scan(row, offset + 1, fval, start_expr)
+            _ -> record_field_other(row, offset, count_expr, start_expr, slot, fval)
+        }
+    }
+    machine record_field_other(row: OmegaStructLiteralSyntax, offset: i32, count_expr: i32, start_expr: i32,
+        slot: i32, fval: i32) {
+        transition slot == other {
+            true -> record_scan(row, offset + 1, count_expr, fval)
+            _ -> record_scan(row, offset + 1, count_expr, start_expr)
+        }
+    }
+    machine record_ready(row: OmegaStructLiteralSyntax, count_expr: i32, start_expr: i32) {
+        transition ((count_expr >= 0) || (row.has_omission == 1)) &&
+            ((start_expr >= 0) || (row.has_omission == 1)) {
+            true -> check_start(count_expr, start_expr)
+            _ -> return 0
+        }
+    }
+    machine check_start(count_expr: i32, start_expr: i32) {
+        transition (start_expr < 0) || (self.interval_literal(start_expr) == 0) {
+            true -> check_zero_start(count_expr)
+            _ -> check_start_bound(count_expr, start_expr)
+        }
+    }
+    machine check_zero_start(count_expr: i32) {
+        transition (count_expr < 0) || (self.interval_literal(count_expr) == 0) {
+            true -> return (strict == 0) ||
+                (self.entry_place_floor(state_index, before, param, is_slice_len * 8, -1, 1) == 1) ||
+                (self.prove_place_bound(source, state_index, before, param, is_slice_len * 8, -1,
+                    self.diff_param_kind(param, is_slice_len), 1, -1, guard, truth) == 1)
+            _ -> return self.prove_result_param_upper(source, state_index, before, count_expr,
+                param, is_slice_len, strict, guard, truth, depth - 1)
+        }
+    }
+    machine check_start_bound(count_expr: i32, start_expr: i32) {
+        transition self.prove_result_param_upper(source, state_index, before, start_expr,
+            param, is_slice_len, 0, guard, truth, depth - 1) {
+            1 -> check_count(count_expr, start_expr)
+            _ -> return 0
+        }
+    }
+    machine check_count(count_expr: i32, start_expr: i32) {
+        transition (count_expr < 0) || (self.interval_literal(count_expr) == 0) {
+            true -> check_count_zero(start_expr)
+            _ -> check_count_sub(count_expr, start_expr, self.immutable_value_source(count_expr))
+        }
+    }
+    machine check_count_zero(start_expr: i32) {
+        transition strict {
+            0 -> return 1
+            _ -> return self.prove_result_param_upper(source, state_index, before, start_expr,
+                param, is_slice_len, 1, guard, truth, depth - 1)
+        }
+    }
+    machine check_count_sub(count_expr: i32, start_expr: i32, origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub_row(count_expr, start_expr,
+                self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word_sub(count_expr, start_expr,
+                self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word_sub(count_expr, start_expr,
+                self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> check_count_lit(count_expr, start_expr, self.interval_literal(count_expr))
+        }
+    }
+    machine check_word_sub(count_expr: i32, start_expr: i32, brow: OmegaBinaryExpressionSyntax) {
+        transition brow.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_sub_row(count_expr, start_expr, brow)
+            _ -> check_count_lit(count_expr, start_expr, self.interval_literal(count_expr))
+        }
+    }
+    machine check_sub_row(count_expr: i32, start_expr: i32, brow: OmegaBinaryExpressionSyntax) {
+        transition (self.same_unsigned_value(brow.right, start_expr) == 1) &&
+            (self.prove_result_param_upper(source, state_index, before, brow.left,
+                param, is_slice_len, strict, guard, truth, depth - 1) == 1) {
+            true -> return 1
+            _ -> check_count_lit(count_expr, start_expr, self.interval_literal(count_expr))
+        }
+    }
+    machine check_count_lit(count_expr: i32, start_expr: i32, lit: i32) {
+        transition (lit >= 1) && (lit <= 2147483647 - strict) {
+            true -> check_count_lit_need(count_expr, start_expr, lit + strict)
+            _ -> check_guard_sum(count_expr, start_expr)
+        }
+    }
+    machine check_count_lit_need(count_expr: i32, start_expr: i32, need: i32) {
+        transition (need == 1) &&
+            (self.prove_result_param_upper(source, state_index, before, start_expr,
+                param, is_slice_len, 1, guard, truth, depth - 1) == 1) {
+            true -> return 1
+            _ -> check_count_lit_const(count_expr, start_expr, need, self.interval_literal(start_expr))
+        }
+    }
+    machine check_count_lit_const(count_expr: i32, start_expr: i32, need: i32, slit: i32) {
+        transition (slit >= 0) && (slit <= 2147483647 - need) &&
+            ((self.entry_place_floor(state_index, before, param, is_slice_len * 8, -1, slit + need) == 1) ||
+             (self.prove_place_bound(source, state_index, before, param, is_slice_len * 8, -1,
+                 self.diff_param_kind(param, is_slice_len), slit + need, -1, guard, truth) == 1)) {
+            true -> return 1
+            _ -> check_guard_sum(count_expr, start_expr)
+        }
+    }
+    machine check_guard_sum(count_expr: i32, start_expr: i32) {
+        return (self.guard_implies(OmegaGuardGoal::SumBelowCell(state_index, start_expr, count_expr,
+                param, is_slice_len * 8, strict), guard, truth) == 1) ||
+            (self.statement_arm_stable_goal(state_index, before,
+                OmegaGuardGoal::SumBelowCell(state_index, start_expr, count_expr,
+                    param, is_slice_len * 8, strict)) == 1);
+    }
+    machine match_expr(row: OmegaExpressionSyntax) {
+        transition true { true -> match_next(row, row.payload0, -1, 0) }
+    }
+    machine match_next(row: OmegaExpressionSyntax, idx: i32, last_cond: i32, arm_count: i32) {
+        transition idx >= 0 {
+            true -> match_arm(row, self.parser.match_arms[idx], arm_count)
+            _ -> match_fallback(row.payload1, last_cond, arm_count)
+        }
+    }
+    machine match_arm(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, arm_count: i32) {
+        transition (row.payload2 < 0) && (choice.condition >= 0) {
+            true -> match_arm_check(row, choice, choice.condition, 1, choice.condition, arm_count + 1)
+            _ -> match_arm_check(row, choice, -1, 0, -1, arm_count + 1)
+        }
+    }
+    machine match_arm_check(row: OmegaExpressionSyntax, choice: OmegaValueMatchArm,
+        ag: i32, at: i32, next_last: i32, next_count: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        self.enter_branch_outcome(state_index, ag, at, 1);
+        let ok: i32 = self.prove_result_field_param_diff(source, state_index, before, choice.value,
+            field, other, param, is_slice_len, strict, self.value_guard.condition, self.value_guard.truth, depth - 1);
+        self.restore_branch_scope(outer, first, count);
+        transition ok {
+            1 -> match_next(row, choice.next_arm, next_last, next_count)
+            _ -> return 0
+        }
+    }
+    machine match_fallback(fallback: i32, last_cond: i32, arm_count: i32) {
+        transition (arm_count == 1) && (last_cond >= 0) {
+            true -> match_fallback_guarded(fallback, last_cond)
+            _ -> match_fallback_guarded(fallback, -1)
+        }
+    }
+    machine match_fallback_guarded(fallback: i32, cond: i32) {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        self.enter_branch_outcome(state_index, cond, 0, 1);
+        let ok: i32 = self.prove_result_field_param_diff(source, state_index, before, fallback,
+            field, other, param, is_slice_len, strict, self.value_guard.condition, self.value_guard.truth, depth - 1);
+        self.restore_branch_scope(outer, first, count);
+        return ok;
+    }
+    machine joined_match(test: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        let end: i32 = self.parser.match_ends[test];
+        transition (test >= body.first_statement) && (end > test) &&
+            (end < body.first_statement + body.statement_count) {
+            true -> joined_walk(body.first_statement, test, test + 1, end, 0)
+            _ -> return 0
+        }
+    }
+    machine joined_walk(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32) {
+        transition cursor < limit {
+            true -> joined_inspect(first_stmt, test, cursor, limit, found, self.parser.statements[cursor])
+            _ -> return found
+        }
+    }
+    machine joined_inspect(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::ArmResult -> joined_arm(first_stmt, test, cursor, limit, found, row.item_index)
+            _ -> joined_walk(first_stmt, test, cursor + 1, limit, found)
+        }
+    }
+    machine joined_arm(first_stmt: i32, test: i32, cursor: i32, limit: i32, found: i32, expr: i32) {
+        transition self.arm_belongs_to_match(cursor, test) {
+            1 -> joined_prove(first_stmt, test, cursor, limit, expr)
+            _ -> joined_walk(first_stmt, test, cursor + 1, limit, found)
+        }
+    }
+    machine joined_prove(first_stmt: i32, test: i32, cursor: i32, limit: i32, expr: i32) {
+        transition (expr >= 0) &&
+            (self.prove_result_field_param_diff(source, state_index, cursor - first_stmt, expr,
+                field, other, param, is_slice_len, strict, -1, 0, depth - 1) == 1) {
+            true -> joined_walk(first_stmt, test, cursor + 1, limit, 1)
+            _ -> return 0
+        }
+    }
+    machine place_origin() {
+        let origin: i32 = self.immutable_value_source(value);
+        transition (origin >= 0) && (origin != value) {
+            true -> return self.prove_result_field_param_diff(source, state_index, before, origin,
+                field, other, param, is_slice_len, strict, guard, truth, depth - 1)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::diff_param_kind(@mutable self, param: i32, is_slice_len: i32) -> i32 {
+    transition is_slice_len {
+        1 -> return 64
+        _ -> return self.parameter_types[param]
     }
 }
 

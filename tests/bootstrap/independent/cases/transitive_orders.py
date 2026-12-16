@@ -16813,6 +16813,279 @@ machine bad(pool: @[u8], a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> 
     )
 
 
+def result_field_diff_and_weighted_triple_rank_cases():
+    from compiler_cases import application_packet
+
+    pos_src = b"""
+data Span [copy] {
+    start: u64;
+    count: u64;
+}
+
+data StepOut [copy] {
+    next_p: u64;
+    next_d: u64;
+}
+
+machine find_span(rows: @[u64], len: u64, start: u64, end: u64, mode: u64) -> Span
+    requires len <= rows.length
+    ensures result.start <= len, result.count <= len - result.start
+{
+    transition {
+        mode == 0u64 -> Span { .. },
+        mode == 1u64 -> Span { start: len, .. },
+        start >= len -> Span { start: len, .. },
+        mode == 2u64 -> Span { start: start, count: len - start },
+        mode == 3u64 -> Span { start: start, count: 1u64 },
+        mode == 4u64 && end >= start && end <= len -> Span { start: start, count: end - start },
+        _ -> Span { .. }
+    }
+}
+
+machine find_span_slice(rows: @[u64], start: u64) -> Span
+    ensures result.start <= rows.length, result.count <= rows.length - result.start
+{
+    match start < rows.length {
+        true -> Span { start: start, count: rows.length - start },
+        false -> Span { start: rows.length, .. }
+    }
+}
+
+machine step_node(rem: u64, p: u64, d: u64) -> StepOut
+    requires rem <= 64u64 && p <= 128u64 && d <= 128u64
+    ensures result.next_p <= 128u64 && result.next_d <= 128u64
+{
+    let np: u64 = match p + 2u64 <= 128u64 { true -> p + 2u64, false -> 128u64 };
+    let nd: u64 = match d + 1u64 <= 128u64 { true -> d + 1u64, false -> 128u64 };
+    StepOut { next_p: np, next_d: nd }
+}
+
+machine triple_rank_left(rem: u64, pending: u64, described: u64, acc: u64) -> u64
+    requires rem <= 64u64 && pending <= 128u64 && described <= 128u64 && acc <= 1000u64
+    terminates by 257u64 * rem + pending + described
+{
+    match pending > 0u64 {
+        true -> {
+            let pop_p: u64 = pending - 1u64;
+            match rem > 0u64 && pop_p == 0u64 {
+                true -> {
+                    let st: StepOut = step_node(rem, pop_p, described);
+                    let np: u64 = st.next_p;
+                    let nd: u64 = st.next_d;
+                    match acc < 1000u64 {
+                        true -> triple_rank_left(rem - 1u64, np, nd, acc + 1u64),
+                        false -> acc
+                    }
+                },
+                false -> triple_rank_left(rem, pop_p, described, acc)
+            }
+        },
+        false ->
+            match described > 0u64 {
+                true -> triple_rank_left(rem, pending, described - 1u64, acc),
+                false -> acc
+            }
+    }
+}
+
+machine triple_rank_grouped(rem: u64, pending: u64, described: u64, acc: u64) -> u64
+    requires rem <= 64u64 && pending <= 128u64 && described <= 128u64 && acc <= 1000u64
+    terminates by 257u64 * rem + (pending + described)
+{
+    match pending > 0u64 {
+        true -> triple_rank_grouped(rem, pending - 1u64, described, acc),
+        false ->
+            match described > 0u64 {
+                true -> triple_rank_grouped(rem, pending, described - 1u64, acc),
+                false ->
+                    match rem > 0u64 && acc < 1000u64 {
+                        true -> triple_rank_grouped(rem - 1u64, 2u64, 1u64, acc + 1u64),
+                        false -> acc
+                    }
+            }
+    }
+}
+
+machine triple_rank_sum_entry(rem: u64, pending: u64, described: u64, acc: u64) -> u64
+    requires rem <= 64u64 && pending + described <= 256u64 && acc <= 1000u64
+    terminates by 257u64 * rem + pending + described
+{
+    match rem > 0u64 && acc < 1000u64 {
+        true -> triple_rank_sum_entry(rem - 1u64, 100u64, 156u64, acc + 1u64),
+        false -> acc
+    }
+}
+
+machine main() -> u8 {
+    let rows: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
+    let s0: Span = find_span(@rows[0..6], 6u64, 2u64, 5u64, 0u64);
+    let s1: Span = find_span(@rows[0..6], 6u64, 2u64, 5u64, 1u64);
+    let s2: Span = find_span(@rows[0..6], 6u64, 2u64, 5u64, 2u64);
+    let s3: Span = find_span(@rows[0..6], 6u64, 2u64, 5u64, 3u64);
+    let s4: Span = find_span(@rows[0..6], 6u64, 2u64, 5u64, 4u64);
+    let ss: Span = find_span_slice(@rows[0..6], 1u64);
+    let r1: u64 = triple_rank_left(2u64, 1u64, 1u64, 0u64);
+    let r2: u64 = triple_rank_grouped(3u64, 1u64, 1u64, 0u64);
+    let r3: u64 = triple_rank_sum_entry(2u64, 100u64, 156u64, 0u64);
+    match s0.count == 0u64 && s1.start == 6u64 && s2.count == 4u64 && s3.count == 1u64 &&
+        s4.count == 3u64 && ss.count == 5u64 && r1 == 2u64 && r2 == 3u64 && r3 == 2u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[len(pkt) - arena_len:]
+        off = arena.index(marker)
+        return (name, pkt, (code, off))
+
+    neg_cases = [
+        neg_case(
+            "result-field-diff-unproved-start-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Span [copy] { start: u64; count: u64; }
+machine bad(len: u64, start: u64) -> Span
+    ensures result.count <= len - result.start
+{
+    Span { start: start, count: 0u64 }
+}
+""",
+            2,
+            b"ensures result.count <= len - result.start",
+        ),
+        neg_case(
+            "result-field-diff-count-two-from-lt-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Span [copy] { start: u64; count: u64; }
+machine bad(len: u64, start: u64) -> Span
+    requires start < len
+    ensures result.count <= len - result.start
+{
+    Span { start: start, count: 2u64 }
+}
+""",
+            2,
+            b"ensures result.count <= len - result.start",
+        ),
+        neg_case(
+            "result-field-diff-sub-unbounded-left-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Span [copy] { start: u64; count: u64; }
+machine bad(len: u64, start: u64, end: u64) -> Span
+    requires start <= len && start <= end
+    ensures result.count <= len - result.start
+{
+    Span { start: start, count: end - start }
+}
+""",
+            2,
+            b"ensures result.count <= len - result.start",
+        ),
+        neg_case(
+            "result-field-diff-strict-from-incl-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Span [copy] { start: u64; count: u64; }
+machine bad(len: u64, start: u64) -> Span
+    requires start < len
+    ensures result.count < len - result.start
+{
+    Span { start: start, count: len - start }
+}
+""",
+            2,
+            b"ensures result.count < len - result.start",
+        ),
+        neg_case(
+            "weighted-triple-entry-sum-overflow-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(rem: u64, p: u64, d: u64) -> u64
+    requires rem <= 64u64 && p <= 129u64 && d <= 128u64
+    terminates by 257u64 * rem + p + d
+{
+    match p > 0u64 {
+        true -> bad(rem, p - 1u64, d),
+        false -> 0u64
+    }
+}
+""",
+            1,
+            b"machine bad(rem: u64",
+        ),
+        neg_case(
+            "weighted-triple-call-bc-exceeds-weight-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(rem: u64, p: u64, d: u64) -> u64
+    requires rem <= 64u64 && p <= 128u64 && d <= 128u64
+    terminates by 257u64 * rem + p + d
+{
+    match rem > 0u64 {
+        true -> bad(rem - 1u64, 129u64, 128u64),
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"bad(rem - 1u64, 129u64, 128u64)",
+        ),
+        neg_case(
+            "weighted-triple-call-b-dec-c-inc-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(rem: u64, p: u64, d: u64) -> u64
+    requires rem <= 64u64 && p <= 128u64 && d <= 128u64
+    terminates by 257u64 * rem + p + d
+{
+    match p > 0u64 && d < 128u64 {
+        true -> bad(rem, p - 1u64, d + 1u64),
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"bad(rem, p - 1u64, d + 1u64)",
+        ),
+        neg_case(
+            "weighted-triple-call-all-equal-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(rem: u64, p: u64, d: u64) -> u64
+    requires rem <= 64u64 && p <= 128u64 && d <= 128u64
+    terminates by 257u64 * rem + p + d
+{
+    bad(rem, p, d)
+}
+""",
+            2,
+            b"bad(rem, p, d)",
+        ),
+        neg_case(
+            "weighted-triple-call-a-inc-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(rem: u64, p: u64, d: u64) -> u64
+    requires rem <= 64u64 && p <= 128u64 && d <= 128u64
+    terminates by 257u64 * rem + p + d
+{
+    match rem < 64u64 && p > 0u64 {
+        true -> bad(rem + 1u64, p - 1u64, d),
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"bad(rem + 1u64, p - 1u64, d)",
+        ),
+    ]
+
+    return (
+        [
+            ("result-field-diff-and-weighted-triple-rank",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -17110,6 +17383,9 @@ if __name__ == "__main__":
     sl_pr98_pos, sl_pr98_neg = subrange_lower_local_slice_and_monotone_extent_cases()
     programs.extend(sl_pr98_pos)
     refusals.extend(sl_pr98_neg)
+    rd_pr99_pos, rd_pr99_neg = result_field_diff_and_weighted_triple_rank_cases()
+    programs.extend(rd_pr99_pos)
+    refusals.extend(rd_pr99_neg)
     run_cases(__doc__, programs, refusals)
 
 
