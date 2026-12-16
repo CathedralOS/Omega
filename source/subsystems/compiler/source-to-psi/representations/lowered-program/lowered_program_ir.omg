@@ -656,25 +656,42 @@ public machine find_machine_by_spec(
     }
 }
 
-// Only established, plain scalar fields may take the zero path. Retain
-// the declaring page's decision even when lowering another module.
+// Only the declaring page can establish the default domain. Check the
+// retained layout too. A sum selects its first case, whose payload may
+// be empty even when later cases carry fields.
 public machine can_zero_record(
     program: @LoweredProgram,
     owner: u32
 ) -> bool {
-    transition record_for(program, owner) {
-        SourceRecord::Fields { first, count } -> {
-            let base: u64 = first as u64;
-            let size: u64 = count as u64;
-            let id: u64 = owner as u64;
-            transition id > 0 && id <= program.zeroable_records.length {
-                false -> false,
-                true ->
-                    program.zeroable_records[id - 1] && size > 0 && base <= program.field_count && size <= program.field_count - base && base <= program.fields.length
-                        && size <= program.fields.length - base
+    let id: u64 = owner as u64;
+    transition id > 0 && id <= program.zeroable_records.length && program.zeroable_records[id - 1] {
+        false -> false,
+        true ->
+            match record_for(program, owner) {
+                SourceRecord::Absent -> false,
+                SourceRecord::Fields { first, count } -> count > 0 && fields_fit(program, first, count),
+                SourceRecord::Cases { first, count } -> {
+                    let base: u64 = first as u64;
+                    let size: u64 = count as u64;
+                    transition size > 0 && base < program.case_count && size <= program.case_count - base && base < program.cases.length && size <= program.cases.length - base {
+                        false -> false,
+                        true -> {
+                            let active: SourceCase = program.cases[base];
+                            active.symbol != 0 && !active.explicit_identity && !active.has_retired && fields_fit(program, active.first, active.count)
+                        }
+                    }
+                }
             }
-        },
-        _ -> false
+    }
+
+    machine fields_fit(
+        program: @LoweredProgram,
+        first: u32,
+        count: u32
+    ) -> bool {
+        let base: u64 = first as u64;
+        let size: u64 = count as u64;
+        base <= program.field_count && size <= program.field_count - base && base <= program.fields.length && size <= program.fields.length - base
     }
 }
 

@@ -5108,6 +5108,36 @@ public machine test_canonical_publish_external_completion(
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 }
 
+public machine test_zeroed_sum_requires_a_first_case_and_complete_payload(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    bufs.input.structural_type_count = 1;
+    bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 1,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_SUM,
+        first_case: 1,
+        case_count: 1,
+        ..
+    };
+    bufs.input.structural_case_count = 1;
+    require_ok(|canon|::push_zeroed_storage(@mutable bufs.input, 1, 1) == 0);
+    bufs.input.structural_case_count = 2;
+    bufs.input.structural_cases[1] = |canon|::PublishedStructuralCase { id: 1, field_count: 1, .. };
+    require_ok(|canon|::push_zeroed_storage(@mutable bufs.input, 1, 1) == 0);
+    bufs.input.structural_cases[1].field_count = 0;
+    bufs.input.structural_types[0].multiplicity = |decl_tags|::MULTIPLICITY_LINEAR;
+    require_ok(|canon|::push_zeroed_storage(@mutable bufs.input, 1, 1) == 0);
+    require_ok(bufs.input.op_count == 0 && bufs.input.structural_place_count == 0);
+    bufs.input.structural_types[0].multiplicity = |decl_tags|::MULTIPLICITY_AFFINE;
+    require_ok(|canon|::push_zeroed_storage(@mutable bufs.input, 1, 1) == 1);
+    require_ok(bufs.input.struct_ops[0].op_tag == |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+}
+
 public machine test_canonical_publish_structural_machines_and_ops(
     bufs: @mutable PublishTestBufs
 )

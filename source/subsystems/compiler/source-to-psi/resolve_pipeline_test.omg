@@ -1516,6 +1516,37 @@ public machine test_defaulted_application_locals()
     require_ok(!workspace.lowered.locals[0].defaulted);
 }
 
+public machine test_defaulted_case_application()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let empty: @[u8] = "data Choice [copy] { case Empty; case Full(value: u64); } machine main() { let row: Choice; }";
+    require_ok(|envelope|::parse_through_check_text(empty, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.locals[0].defaulted && workspace.lowered.insts[0].op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+    let first: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(first.ok && first.written > 0);
+    let payload: @[u8] = "data Choice [copy] { case Full(value: u64, flag: bool); case Empty; } machine main() { mutable row: Choice; }";
+    require_ok(|envelope|::parse_through_check_text(payload, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(workspace.lowered.locals[0].defaulted && workspace.lowered.insts[0].op == |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+    let second: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(second.ok && second.written > 0);
+    workspace.lowered.field_count = 1;
+    let partial: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!partial.ok && partial.written == 0);
+    workspace.lowered.field_count = 2;
+    workspace.lowered.case_count = 0;
+    let missing: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!missing.ok && missing.written == 0);
+    let constrained: @[u8] = "data Choice [copy] requires self in Choice::Full { case Empty; case Full(value: u64); } machine main() { let row: Choice; }";
+    require_ok(|envelope|::parse_through_check_text(constrained, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(!workspace.lowered.locals[0].defaulted);
+    let refused: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!refused.ok && refused.written == 0);
+}
+
 public machine test_defaulted_array_application()
     satisfies ResolvePipelineTests::run
     crashes? Trap
