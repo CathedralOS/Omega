@@ -318,6 +318,43 @@ machine finish(
     }
 }
 
+// The installed calling vocabulary supplies layout declarations without
+// executable roots. Visit each record in its original module scope. In
+// particular, the second field of a record cannot inherit offset zero.
+machine prepare_layouts(
+    roots: @|parser|::ParsedRootItems,
+    scope: u32,
+    source_id: u64,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    index: u64
+)
+    requires index <= roots.count && roots.count <= roots.items.length
+    terminates by roots.count - index
+{
+    transition index < roots.count && |pside|::is_ok(prepared) {
+        false -> {},
+        true -> {
+            let root: |parser|::Root = roots.items[index];
+            match root {
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } -> {
+                            let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, scope, index as u32, |rside|::KIND_DATA);
+                            match symbol != |rside|::SYMBOL_NONE && definition.name.source_span.source_id == source_id {
+                                true -> |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, symbol, prepared),
+                                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
+                            }
+                        },
+                        _ -> {}
+                    },
+                _ -> {}
+            };
+            prepare_layouts(roots, scope, source_id, resolved, prepared, index + 1)
+        }
+    }
+}
+
 // Preparing a named policy requires the concrete body of its forwarder.
 // A boundary call or a target selected only on the helper page cannot
 // stand in for the provider's closed machine specialization.
@@ -325,6 +362,9 @@ public machine prepare_forwarding_call(
     roots: @|parser|::ParsedRootItems,
     entry: @|resolve|::ResolvedPage,
     entry_types: @|typing|::TypedPage,
+    vocabulary: @|parser|::ParsedRootItems,
+    scope: u32,
+    vocabulary_id: u64,
     helpers: @|parser|::ParsedRootItems,
     imported: @|resolve|::ResolvedPage,
     helper_types: @|typing|::TypedPage,
@@ -333,18 +373,22 @@ public machine prepare_forwarding_call(
     provider: u32,
     helper: u32,
     site: |rel|::PageHandle,
+    output: @mutable [PreparedPage; 2],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool {
     let call: u64 = site.arena_index as u64;
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> false,
         imported.source_id <= entry.source_id || imported.generation <= entry.generation -> false,
+        vocabulary.count == 0 || vocabulary.count > vocabulary.items.length || vocabulary.tables.text.count != 1 || vocabulary.tables.text.sources[0].generation != entry.generation ->
+            false,
+        scope <= |rside|::ROOT_SYMBOL || vocabulary_id == entry.source_id || vocabulary_id == imported.source_id -> false,
         site.generation != entry.generation || call == 0 || call > |pside|::MAX_PREPARED_EXPRS -> false,
         _ -> {
             // These pages belong to distinct workspaces. Borrow them in place
             // and restore the provider's occurrences on refusal as well.
-            mutable output: [PreparedPage; 2];
             |stage04_prepare|::init_prepared_side_table(prepared);
+            prepare_layouts(vocabulary, scope, vocabulary_id, resolved, prepared, 0);
             let first: ModuleResult = visit(roots, entry, entry_types, Pass::Declarations, resolved, typed, prepared, @mutable output[0]);
             let declarations: ModuleResult = match first in ModuleResult::Complete {
                 true -> visit(helpers, imported, helper_types, Pass::Declarations, resolved, typed, prepared, @mutable output[1]),
@@ -362,9 +406,6 @@ public machine prepare_forwarding_call(
                 ModuleResult::Complete -> {
                     let owner: u32 = |pside|::find_monomorphic_spec(@prepared.specs, provider);
                     let target: u32 = |pside|::find_monomorphic_spec(@prepared.specs, helper);
-                    // finish clears page-local facts. Restore only the provider's
-                    // occurrences alongside its resolved and typed pages.
-                    load_page(@output[0], prepared);
                     owner != |pside|::SPEC_NONE && owner != target && target != |pside|::SPEC_NONE && |pside|::machine_spec(output[0].calls[call - 1]) == target
                 },
                 _ -> false

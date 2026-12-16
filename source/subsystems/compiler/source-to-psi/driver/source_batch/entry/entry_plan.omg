@@ -27,6 +27,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 
 public data Plan [copy] {
     scope: u32;
+    vocabulary_id: u64;
     helper: u32;
     realization_index: u64;
     root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
@@ -67,6 +68,7 @@ public machine check(
                                         file.source_id,
                                         @input[b..b + width],
                                         vocabulary,
+                                        imported.source_id,
                                         policy_index,
                                         import_index,
                                         conformance_index,
@@ -90,6 +92,7 @@ machine bind(
     source_id: u64,
     imported: @[u8],
     page: @|parser|::ParsedRootItems,
+    vocabulary_id: u64,
     policy_index: u64,
     import_index: u64,
     conformance_index: u64,
@@ -145,7 +148,7 @@ machine bind(
                         true -> {
                             root_syms[row.root_index] = row.
                             machine;
-                            forwarding_body(source, roots, row, root_syms, next, scope, table, typed)
+                            forwarding_body(source, roots, row, root_syms, next, scope, vocabulary_id, table, typed)
                         }
                     }
                 }
@@ -325,6 +328,7 @@ machine forwarding_body(
     root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY],
     first: u64,
     scope: u32,
+    vocabulary_id: u64,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed|::TypedSyntaxSideTable
 ) -> Plan {
@@ -380,6 +384,7 @@ machine forwarding_body(
                                         true ->
                                             Plan {
                                                 scope: scope,
+                                                vocabulary_id: vocabulary_id,
                                                 helper: target,
                                                 realization_index: row.root_index,
                                                 root_syms: root_syms,
@@ -490,12 +495,12 @@ public data Shapes {
     parsed: |syntax|::ParsedText;
 }
 
-// The lowered provider still calls a module-local specialization. Its
-// helper closure and ABI storage have to be supplied before publication.
+// The provider shares lowered bodies with its helpers. These rows still
+// need checking and ABI storage before they can enter a saved artifact.
 public data PolicyBody {
     source_id: u64;
     generation: u32;
-    lowered: |lowering|::Forwarder;
+    lowered: |lowering|::PolicyProgram;
 }
 
 machine clear_policy(
@@ -503,7 +508,7 @@ machine clear_policy(
 ) {
     body.source_id = 0;
     body.generation = 0;
-    |lowering|::clear_forwarder(@mutable body.lowered);
+    |lowering|::clear_policy(@mutable body.lowered);
 }
 
 public machine clear_shapes(
@@ -519,6 +524,7 @@ public machine bind_shapes(
     input: @[u8],
     entry: |driver|::EntryContractSourceFile,
     shapes: |driver|::EntryContractSourceFile,
+    vocabulary: @|parser|::ParsedRootItems,
     generation: u32,
     plan: Plan,
     typed: @mutable |typed|::TypedSyntaxSideTable,
@@ -575,7 +581,7 @@ public machine bind_shapes(
                                     |types|::extend_typed_side_table(@workspace.symbols, typed, first);
                                     let ready: bool = type_shapes(source, page, @mutable workspace.symbols, typed);
                                     ready && resolve_provider_helper(entry_source, @workspace.page.roots, plan, @mutable workspace.symbols, typed)
-                                        && prepare_policy(entry_source, entry.source_id, generation, plan, typed, workspace, page)
+                                        && prepare_policy(entry_source, source, vocabulary, entry.source_id, generation, plan, typed, workspace, page)
                                 }
                             }
                         }
@@ -819,6 +825,8 @@ machine resolve_provider_helper(
 // closed specialization on the provider page may satisfy the plan slot.
 public machine prepare_policy(
     source: @[u8],
+    helper_source: @[u8],
+    vocabulary: @|parser|::ParsedRootItems,
     source_id: u64,
     generation: u32,
     plan: Plan,
@@ -836,7 +844,7 @@ public machine prepare_policy(
         workspace.symbols.file_alias_count != 3 || workspace.symbols.file_aliases[0].importer != source_id || workspace.symbols.file_aliases[1].importer != source_id || workspace.symbols.file_aliases[2].importer != helpers.binding.source_id ->
             false,
         workspace.symbols.file_aliases[1].scope != helpers.binding.module_scope || workspace.symbols.file_aliases[2].scope != plan.scope -> false,
-        root >= plan.root_syms.length || root >= workspace.page.roots.count || plan.helper == 0 -> false,
+        root >= plan.root_syms.length || root >= workspace.page.roots.count || workspace.page.roots.count - root != 1 || plan.helper == 0 -> false,
         _ -> {
             mutable entry: |bindings|::ResolvedPage = |pages|::current_binding(@workspace.symbols);
             entry.source_id = source_id;
@@ -847,10 +855,14 @@ public machine prepare_policy(
             provider.generation = generation;
             provider.module_scope = entry.module_scope;
             |pages|::save_page(typed, @mutable provider);
+            mutable facts: [|preparation|::PreparedPage; 2];
             let ready: bool = |preparation|::prepare_forwarding_call(
                 @workspace.page.roots,
                 @entry,
                 @provider,
+                vocabulary,
+                plan.scope,
+                plan.vocabulary_id,
                 @helpers.parsed.roots,
                 @helpers.binding,
                 @helpers.types,
@@ -859,10 +871,27 @@ public machine prepare_policy(
                 plan.root_syms[root],
                 plan.helper,
                 site,
+                @mutable facts,
                 @mutable helpers.policy.lowered.facts
             );
-            transition ready && |lowering|::lower_forwarder(source, @workspace.page, @entry, root, @workspace.symbols, typed, @mutable helpers.policy.lowered) {
-                false -> false,
+            transition ready && |lowering|::lower_policy(
+                    source,
+                    @workspace.page,
+                    @entry,
+                    @provider,
+                    helper_source,
+                    @helpers.parsed,
+                    @helpers.binding,
+                    @helpers.types,
+                    @facts,
+                    @mutable workspace.symbols,
+                    typed,
+                    @mutable helpers.policy.lowered
+                ) && |lowering|::returns_call_to(@helpers.policy.lowered, plan.root_syms[root], plan.helper) {
+                false -> {
+                    clear_policy(@mutable helpers.policy);
+                    false
+                },
                 true -> {
                     helpers.policy.source_id = source_id;
                     helpers.policy.generation = generation;

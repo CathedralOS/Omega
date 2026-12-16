@@ -1,3 +1,6 @@
+use {compiler_source_to_psi}/driver/source_batch/lower_source_batch.omg as batch;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared;
+use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_plan.omg as plans;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_realization.omg as realized;
@@ -105,6 +108,7 @@ public machine physical_slot_and_storage_parent(
             crash Trap;
         }
     };
+    let helpers: @[u8] = |embedded|::installed_source((|selection|::CONTRACT_COUNT as u64) + 1);
     let source_start: u64 = storage.sources.files[0].source.offset;
     let size: u64 = storage.sources.files[0].source.length;
     match source_start <= storage.bytes.length && size <= storage.bytes.length - source_start {
@@ -112,6 +116,8 @@ public machine physical_slot_and_storage_parent(
             let source: @[u8] = @storage.bytes[source_start..source_start + size];
             require_true(!|plans|::prepare_policy(
                 source,
+                helpers,
+                @storage.calling_page.roots,
                 storage.names.source_id,
                 6,
                 wrong,
@@ -121,6 +127,8 @@ public machine physical_slot_and_storage_parent(
             ));
             require_true(!|plans|::prepare_policy(
                 source,
+                helpers,
+                @storage.calling_page.roots,
                 storage.names.source_id,
                 7,
                 storage.names.plan,
@@ -128,9 +136,36 @@ public machine physical_slot_and_storage_parent(
                 @mutable storage.workspace,
                 @mutable storage.shapes
             ));
+            wrong = storage.names.plan;
+            wrong.vocabulary_id = 99;
+            require_true(!|plans|::prepare_policy(
+                source,
+                helpers,
+                @storage.calling_page.roots,
+                storage.names.source_id,
+                6,
+                wrong,
+                @mutable surface.types,
+                @mutable storage.workspace,
+                @mutable storage.shapes
+            ));
+            require_true(!|plans|::prepare_policy(
+                source,
+                "",
+                @storage.calling_page.roots,
+                storage.names.source_id,
+                6,
+                storage.names.plan,
+                @mutable surface.types,
+                @mutable storage.workspace,
+                @mutable storage.shapes
+            ));
+            require_true(storage.shapes.policy.lowered.program.machine_count == 0);
             require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, storage.names.plan.helper, storage.names.source_id));
             require_true(|plans|::prepare_policy(
                 source,
+                helpers,
+                @storage.calling_page.roots,
                 storage.names.source_id,
                 6,
                 storage.names.plan,
@@ -997,6 +1032,12 @@ machine check_plan(
         }
     };
     require_true(retained_call(@storage.shapes, nested, 0));
+    // The signature has six table/count pairs followed by has_result and result.
+    let signature_symbol: u32 = |typed|::type_data_a(@typed.pool, argument);
+    require_true(|prepared|::get_sym_field_count(@storage.shapes.policy.lowered.facts, signature_symbol) == 14);
+    require_true(has_body(@storage.shapes.policy, target));
+    require_true(has_body(@storage.shapes.policy, integer_shape));
+    require_true(has_body(@storage.shapes.policy, nested));
     // Both machines receive the same borrowed shape and byte count.
     // Their signature symbols survive restoration of the provider page.
     match nested > 0 && nested as u64 <= typed.sym_types.length && integer_shape > 0 && integer_shape as u64 <= typed.sym_types.length {
@@ -1130,6 +1171,18 @@ machine check_plan(
         }
     }
 
+    machine has_body(
+        body: @|plans|::PolicyBody,
+        symbol: u32
+    ) -> bool {
+        let spec: u32 = |prepared|::find_monomorphic_spec(@body.lowered.facts.specs, symbol);
+        let id: u64 = |lowered|::find_machine_by_spec(@body.lowered.program, spec) as u64;
+        transition id > 0 && id <= body.lowered.program.machines.length {
+            true -> body.lowered.program.machines[id - 1].sym_id == symbol && body.lowered.program.machines[id - 1].block_count != 0,
+            false -> false
+        }
+    }
+
     machine named(
         table: @|symbols|::ResolvedSyntaxSideTable,
         id: u64,
@@ -1141,4 +1194,84 @@ machine check_plan(
             false -> false
         }
     }
+}
+
+public trait PolicyForwardingTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine returned_call_and_parameter()
+    satisfies PolicyForwardingTests::run
+    crashes? Trap
+{
+    mutable body: |batch|::PolicyProgram;
+    |prepared|::init_prepared_side_table(@mutable body.facts);
+    |batch|::clear_policy(@mutable body);
+    // Prepare the provider first, then lower its helper first. A specialization
+    // number cannot be used as a machine index or vice versa.
+    let provider: u32 = |prepared|::register_monomorphic_spec(@mutable body.facts, 11, 6, false);
+    let helper: u32 = |prepared|::register_monomorphic_spec(@mutable body.facts, 18, 3, false);
+    let argument: u32 = |lowered|::append_local(@mutable body.program, 19, |typed|::TYPE_U64, true, false);
+    let target: u32 = |lowered|::append_block(@mutable body.program);
+    let base: u32 = |lowered|::append_inst(@mutable body.program, target, |lowered|::OP_PARAM, |typed|::TYPE_U64, argument, 0, 0);
+    body.program.blocks[0].terminator_kind = |lowered|::TERM_RETURN;
+    body.program.blocks[0].term_val_a = base;
+    body.program.machine_count = 1;
+    body.program.machines[0] = |lowered|::LoweredMachine {
+        sym_id: 18,
+        spec_id: helper,
+        param_count: 1,
+        entry_block: target,
+        block_count: 1,
+        local_count: 1,
+        return_type: |typed|::TYPE_U64,
+        ..
+    };
+    require_true(!|batch|::returns_call_to(@body, 11, 18));
+    let parameter: u32 = |lowered|::append_local(@mutable body.program, 12, |typed|::TYPE_U64, true, false);
+    let caller: u32 = |lowered|::append_block(@mutable body.program);
+    let source: u32 = |lowered|::append_inst(@mutable body.program, caller, |lowered|::OP_PARAM, |typed|::TYPE_U64, parameter, 0, 0);
+    require_true(|lowered|::append_arg(@mutable body.program, source));
+    let returned: u32 = |lowered|::append_inst(@mutable body.program, caller, |lowered|::OP_CALL, |typed|::TYPE_U64, helper, 0, 1);
+    body.program.blocks[1].terminator_kind = |lowered|::TERM_RETURN;
+    body.program.blocks[1].term_val_a = returned;
+    body.program.machines[1] = |lowered|::LoweredMachine {
+        sym_id: 11,
+        spec_id: provider,
+        param_start: 1,
+        param_count: 1,
+        entry_block: caller,
+        block_start: 1,
+        block_count: 1,
+        local_start: 1,
+        local_count: 1,
+        return_type: |typed|::TYPE_U64
+    };
+    body.program.machine_count = 2;
+    require_true(target == 1 && caller == 2 && provider == 1 && helper == 2);
+    require_true(|batch|::returns_call_to(@body, 11, 18));
+    require_true(!|batch|::returns_call_to(@body, 11, 11));
+    require_true(!|batch|::returns_call_to(@body, 18, 11));
+    require_true(!|batch|::returns_call_to(@body, 11, 42));
+    // Reject a value from another block, a future result and a different local.
+    body.program.args[0] = base;
+    require_true(!|batch|::returns_call_to(@body, 11, 18));
+    body.program.args[0] = returned;
+    require_true(!|batch|::returns_call_to(@body, 11, 18));
+    body.program.args[0] = source;
+    body.program.insts[1].arg_a = argument;
+    require_true(!|batch|::returns_call_to(@body, 11, 18));
+    body.program.insts[1].arg_a = parameter;
+    body.program.insts[1].op = |lowered|::OP_LOAD_LOCAL;
+    require_true(|batch|::returns_call_to(@body, 11, 18));
+    // A well-typed call to the wrong target or a return of the original
+    // parameter does not realize the selected helper.
+    body.program.insts[2].arg_a = provider;
+    require_true(!|batch|::returns_call_to(@body, 11, 18));
+    body.program.insts[2].arg_a = helper;
+    body.program.blocks[1].term_val_a = source;
+    require_true(!|batch|::returns_call_to(@body, 11, 18));
+    |batch|::clear_policy(@mutable body);
+    require_true(!|batch|::returns_call_to(@body, 11, 18));
 }
