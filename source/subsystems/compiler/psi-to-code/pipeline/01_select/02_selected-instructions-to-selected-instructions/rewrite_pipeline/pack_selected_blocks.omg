@@ -1,0 +1,69 @@
+// Blocks own instruction spans in selection order. Local rewrites shrink
+// those spans without moving their successors. Slide survivors left in
+// order so the next pass sees only instructions still owned by a block.
+use {native_selected_instructions}/selected_instruction_program.omg as ir;
+
+data Result [copy] {
+    case Packed(count: u64);
+    case Invalid(block: u64);
+}
+
+machine pack(
+    blocks: @mutable [|ir|::SelectedBlockEntry],
+    instructions: @mutable [|ir|::SelectedInstructionEntry]
+) -> Result {
+    visit(blocks, instructions, 0, 0, 0)
+
+    machine visit(
+        blocks: @mutable [|ir|::SelectedBlockEntry],
+        instructions: @mutable [|ir|::SelectedInstructionEntry],
+        index: u64,
+        read_end: u64,
+        write: u64
+    ) -> Result
+        requires index <=
+        blocks.length
+        terminates by
+        blocks.length - index
+    {
+        transition index < blocks.length {
+            false -> Result::Packed { count: write },
+            true -> {
+                let start: u64 = blocks[index].instructions_start;
+                let length: u64 = blocks[index].instructions_len;
+                transition {
+                    start > instructions.length || length > instructions.length - start || write > instructions.length || length > instructions.length - write ->
+                        Result::Invalid { block: index },
+                    length == 0 -> {
+                        blocks[index].instructions_start = write;
+                        visit(blocks, instructions, index + 1, read_end, write)
+                    },
+                    start < read_end || start < write -> Result::Invalid { block: index },
+                    _ -> {
+                        move_left(instructions, start, write, length);
+                        blocks[index].instructions_start = write;
+                        visit(blocks, instructions, index + 1, start + length, write + length)
+                    }
+                }
+            }
+        }
+    }
+
+    machine move_left(
+        rows: @mutable [|ir|::SelectedInstructionEntry],
+        from: u64,
+        to: u64,
+        count: u64
+    )
+        requires to <= from && from <= rows.length && count <= rows.length - from
+        terminates by count
+    {
+        transition count > 0 && to < from && from < rows.length {
+            true -> {
+                rows[to] = rows[from];
+                move_left(rows, from + 1, to + 1, count - 1)
+            },
+            false -> {}
+        }
+    }
+}

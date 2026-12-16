@@ -109,6 +109,9 @@ public machine select_batch(
             }
         },
         false -> {
+            // Report the size produced by selection. The rewritten program
+            // publishes its own live count for allocation.
+            let selected_count: u64 = selected_out.instruction_count;
             let rewrite_status: u32 = |stage02_rewrite|::rewrite_selected_instructions(selected_out);
             match rewrite_status != |selected_ir|::REWRITE_OK {
                 true -> {
@@ -119,7 +122,7 @@ public machine select_batch(
                         status_code: rewrite_status,
                         refusal_site: selected_out.refusal_site,
                         abstract_operation_count: abstract_out.operation_count,
-                        selected_instruction_count: selected_out.instruction_count,
+                        selected_instruction_count: selected_count,
                         shifted_alu_fusions: selected_out.shifted_alu_fusions,
                         branch_fusions: selected_out.branch_fusions,
                         immediate_folds: selected_out.immediate_folds,
@@ -138,7 +141,7 @@ public machine select_batch(
                         status_code: |selected_ir|::REWRITE_OK,
                         refusal_site: 0u64,
                         abstract_operation_count: abstract_out.operation_count,
-                        selected_instruction_count: selected_out.instruction_count,
+                        selected_instruction_count: selected_count,
                         shifted_alu_fusions: selected_out.shifted_alu_fusions,
                         branch_fusions: selected_out.branch_fusions,
                         immediate_folds: selected_out.immediate_folds,
