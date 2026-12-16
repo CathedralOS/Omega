@@ -509,14 +509,12 @@ pub(crate) fn thread_trivial_jump_blocks(function: &mut SelectedFunction) -> boo
         resolved.clear();
         let mut resolved_any = false;
         for &start in &trivial_keys {
-            let mut cur = start;
             visited.clear();
-            while let Some(&next) = trivial_next.get(cur.0) {
-                if !visited.insert(cur.0) {
-                    break;
-                }
-                cur = next;
-            }
+            let cur = crate::follow_trivial_jumps(
+                start,
+                |id| trivial_next.get(id.0).copied(),
+                |id| visited.insert(id.0),
+            );
             if cur != start
                 && let Some(&idx) = by_id.get(cur.0)
                 && matches!(function.blocks[idx].origin, SelectedBlockOrigin::Source(_))

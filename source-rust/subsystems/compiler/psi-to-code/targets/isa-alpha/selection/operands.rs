@@ -1,10 +1,10 @@
 //! Describe the selected instructions to shared register placement. Fixed
-//! scratch and ABI registers live outside the allocation window. A parallel
+//! scratch and staging registers live outside the allocation window. A parallel
 //! move into another block binds its parameters there, never in the sender.
 
 use super::{FIRST_STAGING, Fixed, Instruction, Label, Register, Value, ValueId};
-use abstract_operations::{AbstractBlock, AbstractFunction};
 use allocation::{ScalarBlock, ScalarInstruction};
+use semantic_vocabulary::BlockId;
 
 impl Register {
     fn virtual_value(self) -> Option<ValueId> {
@@ -16,16 +16,10 @@ impl Register {
 }
 
 pub(super) fn block(
-    function: &AbstractFunction,
-    block: &AbstractBlock,
+    source: BlockId,
+    parameters: Vec<ValueId>,
     code: &[Instruction],
 ) -> ScalarBlock {
-    let mut parameters = Vec::new();
-    if block.block == function.entry {
-        parameters.extend(function.parameters.iter().map(|parameter| parameter.value));
-    }
-    parameters.extend(block.parameters.iter().map(|parameter| parameter.value));
-
     let mut successors = Vec::new();
     let mut instructions = Vec::new();
     for &instruction in code {
@@ -64,17 +58,19 @@ pub(super) fn block(
             Instruction::Jump(_)
             | Instruction::Label(_)
             | Instruction::Call(_)
-            | Instruction::SaveCaller
-            | Instruction::RestoreCaller
+            | Instruction::EnterFrame
+            | Instruction::LeaveFrame
+            | Instruction::LocalAddress(_)
             | Instruction::Return
             | Instruction::Trap => None,
         };
-        if !reads.is_empty() || write.is_some() {
-            instructions.push(ScalarInstruction { reads, write });
+        let call = matches!(instruction, Instruction::Call(_));
+        if call || !reads.is_empty() || write.is_some() {
+            instructions.push(ScalarInstruction { reads, write, call });
         }
     }
     ScalarBlock {
-        source: block.block,
+        source,
         parameters,
         instructions,
         successors,
