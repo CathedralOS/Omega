@@ -856,6 +856,11 @@ public machine test_scalar_type_identity_and_trailing_catalogs()
     let names: [|prefix|::IdentitySlot; 1] = [|prefix|::IdentitySlot { start: 4, end: 46 }];
     require_true(|scalar_scope|::scalar_types(@boolean[..], @names[..], @mutable retained[..]));
     require_true(|scalar_values|::is_boolean(retained[0]));
+    mutable sparse: [|prefix|::IdentitySlot; 4097];
+    sparse[4096] = names[0];
+    require_true(|scalar_scope|::signature_matches(@boolean[..], @sparse[..], 4096, retained[0]));
+    require_true(!|scalar_scope|::signature_matches(@boolean[..], @sparse[..4096], 4096, retained[0]));
+    require_true(!|scalar_scope|::signature_matches(@boolean[..45], @sparse[..], 4096, retained[0]));
     require_true(!|scalar_values|::same_type(retained[0], |scalar_values|::unsigned_type(1)));
     require_true(!|scalar_scope|::scalar_types(@boolean[0..45], @names[..], @mutable retained[..]));
     // Present machine, two identities, empty sentinel, then canonical u32.

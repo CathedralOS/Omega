@@ -29,14 +29,19 @@ public machine release(
     |vm|::VirtualMemoryHost::deallocate(move retired);
 }
 
-public machine allocate(
+public machine required(
     bytes: @[u8]
+) -> u64 {
+    |records|::identity_slots(bytes, |closed|::default_load_limits())
+}
+
+public machine allocate(
+    needed: u64
 ) -> Allocation
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort
 {
-    let needed: u64 = |records|::identity_slots(bytes, |closed|::default_load_limits());
     let stride: u64 = size_of::<|prefix|::IdentitySlot>();
     transition {
         stride == 0 || needed > 9223372036854775807u64 / stride -> Allocation::Failed,

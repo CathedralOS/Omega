@@ -329,25 +329,13 @@ machine prepare_targets(
                     let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
                     let ok: bool = match length <= storage.length {
                         true ->
-                            match |index_pages|::allocate(@storage[..length]) {
+                            match |index_pages|::allocate(|index_pages|::required(@storage[..length])) {
                                 |index_pages|::Allocation::Failed -> {
                                     |err|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
                                     false
                                 },
                                 |index_pages|::Allocation::Ready { index } -> {
-                                    mutable active: |index_pages|::Index = move index;
-                                    let accepted: bool = blocks? prepare_snapshot(
-                                        @storage[..length],
-                                        |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage),
-                                        entry,
-                                        directory,
-                                        targets,
-                                        request,
-                                        inputs,
-                                        slots
-                                    );
-                                    |index_pages|::release(move active);
-                                    accepted
+                                    blocks? prepare_indexed(@storage[..length], move index, entry, directory, targets, request, inputs, slots)
                                 }
                             },
                         false -> false
@@ -358,6 +346,29 @@ machine prepare_targets(
             }
         }
     }
+}
+
+machine prepare_indexed(
+    artifact: @[u8],
+    index: |index_pages|::Index,
+    entry: @[u8],
+    directory: @[u8],
+    targets: |compile|::RequestedTargets,
+    request: |compile|::ProjectBuildRequest,
+    inputs: @|capture|::Inventory,
+    slots: @mutable [|build|::Project]
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable active: |index_pages|::Index = move index;
+    let index_slots: @mutable [|prefix|::IdentitySlot] = |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage);
+    let accepted: bool = blocks? prepare_snapshot(artifact, index_slots, entry, directory, targets, request, inputs, slots);
+    |index_pages|::release(move active);
+    accepted
 }
 
 machine prepare_snapshot(

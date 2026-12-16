@@ -350,21 +350,15 @@ machine inspect_in_scratch(
             let storage: @[u8] = |run|::Run::as_slice::<u8 in |pages|::Placement, u8>(@buffer.storage);
             let ok: bool = match length <= storage.length {
                 true ->
-                    match |index_pages|::allocate(@storage[..length]) {
+                    match |index_pages|::allocate(|index_pages|::required(@storage[..length])) {
                         |index_pages|::Allocation::Failed -> {
                             |err|::ErrorConsole::write_line("cannot allocate saved Psi identity index");
                             false
                         },
                         |index_pages|::Allocation::Ready { index } -> {
                             mutable active: |index_pages|::Index = move index;
-                            let accepted: bool = blocks? inspect_bytes(
-                                @storage[..length],
-                                |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage),
-                                has_max_bytes,
-                                max_bytes,
-                                profile,
-                                scratch
-                            );
+                            let index_slots: @mutable [|prefix|::IdentitySlot] = |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage);
+                            let accepted: bool = blocks? inspect_bytes(@storage[..length], index_slots, has_max_bytes, max_bytes, profile, scratch);
                             |index_pages|::release(move active);
                             accepted
                         }
