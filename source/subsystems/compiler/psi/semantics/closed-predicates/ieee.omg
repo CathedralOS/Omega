@@ -138,7 +138,7 @@ public machine closed_ieee_relation(
 ) -> u8 {
     let left_index: u64 = left_id as u64;
     let right_index: u64 = right_id as u64;
-    transition left_index < scalars.length && right_index < scalars.length && format != IEEE_FMT_NONE {
+    transition left_index < scalars.length && right_index < scalars.length && format != IEEE_FMT_NONE && cmp_kind <= IEEE_CMP_NOT_LESS_OR_EQUAL {
         true -> {
             let ls: |bud|::ScalarNode = scalars[left_index];
             let rs: |bud|::ScalarNode = scalars[right_index];
@@ -200,6 +200,22 @@ machine round_meaning_to_format(
     }
 }
 
+machine expected_float_op_arity(
+    op: u8
+) -> u8 {
+    match op {
+        1u8 -> 1u8,
+        2u8 -> 1u8,
+        3u8 -> 2u8,
+        4u8 -> 2u8,
+        5u8 -> 2u8,
+        6u8 -> 2u8,
+        7u8 -> 3u8,
+        8u8 -> 3u8,
+        _ -> 0u8
+    }
+}
+
 machine eval_float_op(
     op: u8,
     format: u8,
@@ -250,10 +266,13 @@ public machine closed_float_meaning_equality(
     ) -> OptFloatMeaning
         requires row_index <= values.length
     {
+        let expected_arity: u8 = expected_float_op_arity(row.op);
+        let format_ok: bool = row.format == IEEE_FMT_BINARY32 || row.format == IEEE_FMT_BINARY64;
+        let op_ok: bool = expected_arity != 0u8 && row.arity == expected_arity && format_ok;
         let arg0_index: u64 = row.arg0 as u64;
         let arg1_index: u64 = row.arg1 as u64;
         let arg2_index: u64 = row.arg2 as u64;
-        let args_ok: bool = arg0_index < row_index && (row.arity < 2u8 || arg1_index < row_index) && (row.arity < 3u8 || arg2_index < row_index);
+        let args_ok: bool = op_ok && arg0_index < row_index && (row.arity < 2u8 || arg1_index < row_index) && (row.arity < 3u8 || arg2_index < row_index);
         transition args_ok {
             true -> {
                 let va: |bn|::ExactFloat = values[arg0_index];
@@ -302,11 +321,16 @@ public machine closed_float_meaning_equality(
                         }
                     },
                     _ -> {
-                        let app_res: OptFloatMeaning = eval_app_value(@values[..], row_index, row);
-                        transition app_res.some {
+                        transition row.kind == FM_ROW_APPLICATION {
                             true -> {
-                                values[row_index] = app_res.value;
-                                eval_rows(rows, row_start, row_len, left_slot, right_slot, scalars, values, row_index + 1u64)
+                                let app_res: OptFloatMeaning = eval_app_value(@values[..], row_index, row);
+                                transition app_res.some {
+                                    true -> {
+                                        values[row_index] = app_res.value;
+                                        eval_rows(rows, row_start, row_len, left_slot, right_slot, scalars, values, row_index + 1u64)
+                                    },
+                                    _ -> TRI_UNKNOWN
+                                }
                             },
                             _ -> TRI_UNKNOWN
                         }

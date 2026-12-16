@@ -63,8 +63,10 @@ public machine test_schedule_and_meter_budget()
     require_true(|sch|::schedule_operation_units(cur, 0u8) == 1u64);
     require_true(|sch|::schedule_terminator_units(cur, |sch|::TERM_RETURN) == 1u64);
     require_true(|sch|::terminator_is_single_edge(|sch|::TERM_JUMP));
+    require_true(|sch|::terminator_is_single_edge(|sch|::TERM_EXTERNAL_COMPLETION));
     require_true(!|sch|::terminator_is_single_edge(|sch|::TERM_CONDITIONAL));
     require_true(!|sch|::terminator_is_single_edge(|sch|::TERM_STRUCTURAL_CASE));
+    require_true(!|sch|::terminator_is_single_edge(99u8));
 
     // Meter with budget 3: charge operation twice, single-edge terminator once, then exhaust.
     mutable m: |mtr|::WorkMeter;

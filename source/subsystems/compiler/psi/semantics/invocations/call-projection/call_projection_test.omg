@@ -287,4 +287,51 @@ machine boundary_descriptor_access_and_outputs_test()
         anchors_len: 1u64
     };
     expect(|br|::validate_boundary_reference_outputs(@params[..], @outputs[..], 1u64, @anchors[..]) == |br|::OUT_NOT_WRITABLE);
+
+    // Unknown or NONE access tags fail closed in descriptor access and output/anchor validation.
+    expect(|br|::resolve_boundary_descriptor_access(|br|::B_ACCESS_NONE, |br|::B_ACCESS_SHARED) == |br|::B_ACCESS_NONE);
+    expect(|br|::resolve_boundary_descriptor_access(99u8, |br|::B_ACCESS_SHARED) == |br|::B_ACCESS_NONE);
+    expect(|br|::resolve_boundary_descriptor_access(|br|::B_ACCESS_MUTABLE, 99u8) == |br|::B_ACCESS_NONE);
+
+    outputs[0u64] = |br|::BoundaryRefOutputRow {
+        dest_param: 0u32,
+        dest_path_tag: 1u32,
+        output_access: 99u8,
+        anchors_start: 0u64,
+        anchors_len: 1u64
+    };
+    expect(|br|::validate_boundary_reference_outputs(@params[..], @outputs[..], 1u64, @anchors[..]) == |br|::OUT_BAD_ANCHOR_ACCESS);
+
+    mutable bad_params: [|br|::BoundaryParamRow; 2];
+    bad_params[0u64] = |br|::BoundaryParamRow { position: 0u32, access: |br|::B_ACCESS_MUTABLE };
+    bad_params[1u64] = |br|::BoundaryParamRow { position: 1u32, access: 99u8 };
+    mutable bad_anchors: [|br|::BoundaryAnchorRow; 2];
+    bad_anchors[0u64] = |br|::BoundaryAnchorRow {
+        is_stored: false,
+        arg_index: 1u32,
+        access: 99u8,
+        path_tag: 0u32
+    };
+    bad_anchors[1u64] = |br|::BoundaryAnchorRow {
+        is_stored: true,
+        arg_index: 1u32,
+        access: |br|::B_ACCESS_SHARED,
+        path_tag: 7u32
+    };
+    outputs[0u64] = |br|::BoundaryRefOutputRow {
+        dest_param: 0u32,
+        dest_path_tag: 1u32,
+        output_access: |br|::B_ACCESS_SHARED,
+        anchors_start: 0u64,
+        anchors_len: 1u64
+    };
+    expect(|br|::validate_boundary_reference_outputs(@bad_params[..], @outputs[..], 1u64, @bad_anchors[..]) == |br|::OUT_BAD_ANCHOR_ACCESS);
+    outputs[0u64] = |br|::BoundaryRefOutputRow {
+        dest_param: 0u32,
+        dest_path_tag: 1u32,
+        output_access: |br|::B_ACCESS_SHARED,
+        anchors_start: 1u64,
+        anchors_len: 1u64
+    };
+    expect(|br|::validate_boundary_reference_outputs(@bad_params[..], @outputs[..], 1u64, @bad_anchors[..]) == |br|::OUT_BAD_ANCHOR_ACCESS);
 }

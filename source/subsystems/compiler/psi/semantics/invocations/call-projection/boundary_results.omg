@@ -235,12 +235,30 @@ public machine validate_declared_result_leaves(
     }
 }
 
+machine is_valid_access(
+    access: u8
+) -> bool {
+    access >= B_ACCESS_OWNED && access <= B_ACCESS_WRITE_ONLY
+}
+
+machine is_borrowed_access(
+    access: u8
+) -> bool {
+    access >= B_ACCESS_SHARED && access <= B_ACCESS_WRITE_ONLY
+}
+
+machine is_readable_access(
+    access: u8
+) -> bool {
+    access >= B_ACCESS_OWNED && access <= B_ACCESS_MUTABLE
+}
+
 // Mirrors `boundary_descriptor_access` shared-borrow degradation rule.
 public machine resolve_boundary_descriptor_access(
     param_access: u8,
     declared_endpoint_access: u8
 ) -> u8 {
-    transition declared_endpoint_access == B_ACCESS_NONE {
+    transition !is_valid_access(param_access) || !is_valid_access(declared_endpoint_access) {
         true -> B_ACCESS_NONE,
         false -> {
             transition param_access == B_ACCESS_SHARED {
@@ -326,8 +344,8 @@ machine validate_anchors_step(
                         false -> OUT_BAD_ANCHOR_ACCESS,
                         true -> {
                             let param: BoundaryParamRow = params[pos];
-                            let valid: bool = (!dep.is_stored && dep.access != B_ACCESS_OWNED && param.access == dep.access) || (dep.is_stored
-                                && param.access != B_ACCESS_WRITE_ONLY && dep.access != B_ACCESS_OWNED);
+                            let valid: bool = (!dep.is_stored && is_borrowed_access(dep.access) && param.access == dep.access) || (dep.is_stored
+                                && is_borrowed_access(dep.access) && is_readable_access(param.access));
                             transition valid {
                                 false -> OUT_BAD_ANCHOR_ACCESS,
                                 true -> validate_anchors_step(params, anchors, start, idx + 1u64, end)
@@ -367,25 +385,30 @@ machine validate_outputs_step(
                             transition !writable {
                                 true -> OUT_NOT_WRITABLE,
                                 false -> {
-                                    transition row.anchors_len == 0u64 {
-                                        true -> OUT_EMPTY_ANCHORS,
+                                    transition !is_borrowed_access(row.output_access) {
+                                        true -> OUT_BAD_ANCHOR_ACCESS,
                                         false -> {
-                                            transition row.anchors_start <= anchors.length {
-                                                false -> OUT_BAD_ANCHOR_ACCESS,
-                                                true -> {
-                                                    transition row.anchors_len <= anchors.length - row.anchors_start {
+                                            transition row.anchors_len == 0u64 {
+                                                true -> OUT_EMPTY_ANCHORS,
+                                                false -> {
+                                                    transition row.anchors_start <= anchors.length {
                                                         false -> OUT_BAD_ANCHOR_ACCESS,
                                                         true -> {
-                                                            let st: u8 = validate_anchors_step(
-                                                                params,
-                                                                anchors,
-                                                                row.anchors_start,
-                                                                row.anchors_start,
-                                                                row.anchors_start + row.anchors_len
-                                                            );
-                                                            transition st != OUT_OK {
-                                                                true -> st,
-                                                                false -> validate_outputs_step(params, outputs, out_idx + 1u64, out_len, anchors)
+                                                            transition row.anchors_len <= anchors.length - row.anchors_start {
+                                                                false -> OUT_BAD_ANCHOR_ACCESS,
+                                                                true -> {
+                                                                    let st: u8 = validate_anchors_step(
+                                                                        params,
+                                                                        anchors,
+                                                                        row.anchors_start,
+                                                                        row.anchors_start,
+                                                                        row.anchors_start + row.anchors_len
+                                                                    );
+                                                                    transition st != OUT_OK {
+                                                                        true -> st,
+                                                                        false -> validate_outputs_step(params, outputs, out_idx + 1u64, out_len, anchors)
+                                                                    }
+                                                                }
                                                             }
                                                         }
                                                     }

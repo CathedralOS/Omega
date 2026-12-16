@@ -344,4 +344,46 @@ machine scalar_read_endpoint_and_alignment_test()
         field_scalar: |so|::OBS_SCALAR_NONE
     };
     expect(!|so|::scalar_read_endpoint(@types[..], 4u32, @wo_steps[..], 1u64).valid);
+
+    // Unknown view access tag, unknown step kind, and unknown scalar kind fail closed.
+    types[3u64] = |so|::ObsTypeRow {
+        type_id: 4u32,
+        shape: |so|::OBS_SHAPE_BYTE_VIEW,
+        access: 99u8,
+        child_type: 0u32,
+        extent: 0u64,
+        scalar_kind: |so|::OBS_SCALAR_NONE
+    };
+    expect(!|so|::scalar_read_endpoint(@types[..], 4u32, @wo_steps[..], 1u64).valid);
+    wo_steps[0u64] = |so|::ReadProjStep {
+        kind: |so|::STEP_FIXED_INDEX,
+        index_value: 0u64,
+        is_address_index: false,
+        field_scalar: |so|::OBS_SCALAR_NONE
+    };
+    expect(!|so|::scalar_read_endpoint(@types[..], 4u32, @wo_steps[..], 1u64).valid);
+
+    wo_steps[0u64] = |so|::ReadProjStep {
+        kind: 99u8,
+        index_value: 0u64,
+        is_address_index: false,
+        field_scalar: |so|::OBS_SCALAR_NONE
+    };
+    expect(!|so|::scalar_read_endpoint(@types[..], 3u32, @wo_steps[..], 1u64).valid);
+
+    types[3u64] = |so|::ObsTypeRow {
+        type_id: 4u32,
+        shape: |so|::OBS_SHAPE_RECORD,
+        access: |so|::OBS_ACCESS_NONE,
+        child_type: 0u32,
+        extent: 0u64,
+        scalar_kind: |so|::OBS_SCALAR_NONE
+    };
+    wo_steps[0u64] = |so|::ReadProjStep {
+        kind: |so|::STEP_FIELD_SCALAR,
+        index_value: 0u64,
+        is_address_index: false,
+        field_scalar: 99u8
+    };
+    expect(!|so|::scalar_read_endpoint(@types[..], 4u32, @wo_steps[..], 1u64).valid);
 }
