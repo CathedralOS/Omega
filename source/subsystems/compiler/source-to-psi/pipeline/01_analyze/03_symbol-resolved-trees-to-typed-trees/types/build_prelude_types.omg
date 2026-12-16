@@ -29,6 +29,7 @@ public machine seed_build_prelude_types(
             let args_slice_ty: u32 = intern_ref_shared(typed, args_inner_slice);
             let selected_arr_ty: u32 = |tside|::intern_array(@mutable typed.pool, |tside|::TYPE_U8, |tside|::FixedArrayLength::Literal { value: 69u64 });
             seed_prelude_type_aliases(resolved, typed);
+            seed_prelude_data_lifetimes(resolved, typed);
             seed_prelude_struct_fields(resolved, typed, byte_slice_ty, args_slice_ty, selected_arr_ty);
             seed_prelude_variants(resolved, typed);
             seed_prelude_variant_fields(resolved, typed, byte_slice_ty);
@@ -481,6 +482,41 @@ machine prelude_variant_arity(
                 false -> 1u32
             },
         _ -> 0u32
+    }
+}
+
+machine seed_prelude_data_lifetimes(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let limit: u64 = resolved.symbol_count as u64;
+    transition limit <= |rside|::MAX_SYMBOLS && limit <= typed.data_parameters.length {
+        false -> {},
+        true -> walk(resolved, typed, 0u64, limit)
+    }
+
+    machine walk(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= typed.data_parameters.length
+        terminates by limit - slot
+    {
+        transition slot < limit && |tside|::is_ok(typed) {
+            false -> {},
+            true -> {
+                match slot < resolved.build_prelude_data.length && resolved.build_prelude_data[slot] && resolved.symbol_kind[slot] == |rside|::KIND_DATA
+                        && slot < resolved.data_lifetime_count.length && resolved.data_lifetime_count[slot] > 0u32 {
+                    true -> {
+                        typed.data_parameters[slot].lifetimes = resolved.data_lifetime_count[slot];
+                    },
+                    false -> {}
+                };
+                walk(resolved, typed, slot + 1u64, limit)
+            }
+        }
     }
 }
 

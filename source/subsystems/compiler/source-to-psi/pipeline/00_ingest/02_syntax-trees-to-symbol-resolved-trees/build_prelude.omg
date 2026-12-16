@@ -94,6 +94,22 @@ machine seed_field(
     _ = seed_child_symbol(resolved, owner, |rside|::KIND_FIELD, name_text);
 }
 
+machine seed_view_field(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    parent: u32,
+    lifetime_owner: u32,
+    name_text: @[u8]
+) {
+    let field_sym: u32 = seed_child_symbol(resolved, parent, |rside|::KIND_FIELD, name_text);
+    let slot: u64 = (field_sym -| 1u32) as u64;
+    match field_sym != |rside|::SYMBOL_NONE && slot < resolved.stored_view_owner.length {
+        true -> {
+            resolved.stored_view_owner[slot] = lifetime_owner;
+        },
+        false -> {}
+    };
+}
+
 machine seed_prelude_data_types(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) {
@@ -202,8 +218,8 @@ machine seed_prelude_data_types(
     seed_field(resolved, out_retry, "file");
 
     let elf_interp: u32 = seed_prelude_data(resolved, "ElfInterpreterSelection", 1u32);
-    seed_field(resolved, elf_interp, "linux_arm64");
-    seed_field(resolved, elf_interp, "linux_x86_64");
+    seed_view_field(resolved, elf_interp, elf_interp, "linux_arm64");
+    seed_view_field(resolved, elf_interp, elf_interp, "linux_x86_64");
 
     let build_tests: u32 = seed_prelude_data(resolved, "BuildTests", 0u32);
     seed_field(resolved, build_tests, "disabled");
@@ -239,15 +255,15 @@ machine seed_prelude_data_types(
     let build_product: u32 = seed_prelude_data(resolved, "BuildProduct", 1u32);
     seed_variant(resolved, build_product, "Unselected");
     let bp_pkg: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "Package");
-    seed_field(resolved, bp_pkg, "name");
+    seed_view_field(resolved, bp_pkg, build_product, "name");
     let bp_app: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "Application");
-    seed_field(resolved, bp_app, "name");
+    seed_view_field(resolved, bp_app, build_product, "name");
     let bp_shlib: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "SharedLibrary");
-    seed_field(resolved, bp_shlib, "name");
+    seed_view_field(resolved, bp_shlib, build_product, "name");
     let bp_ws: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "Workspace");
     seed_field(resolved, bp_ws, "members");
     let bp_interp: u32 = seed_child_symbol(resolved, build_product, |rside|::KIND_VARIANT, "InterpretedBuild");
-    seed_field(resolved, bp_interp, "entry");
+    seed_view_field(resolved, bp_interp, build_product, "entry");
 
     let package_root: u32 = seed_prelude_data(resolved, "BuildPackageRoot", 0u32);
     seed_variant(resolved, package_root, "Current");
@@ -261,16 +277,16 @@ machine seed_prelude_data_types(
 
     let build_plan: u32 = seed_prelude_data(resolved, "BuildPlan", 1u32);
     resolved.build_plan = build_plan;
-    seed_field(resolved, build_plan, "arguments");
-    seed_field(resolved, build_plan, "product");
+    seed_view_field(resolved, build_plan, build_plan, "arguments");
+    seed_view_field(resolved, build_plan, build_plan, "product");
     seed_field(resolved, build_plan, "package_root");
     seed_field(resolved, build_plan, "directories");
     seed_field(resolved, build_plan, "seal");
     seed_field(resolved, build_plan, "x86_deployment_features");
     seed_field(resolved, build_plan, "cpu_features");
     seed_field(resolved, build_plan, "subsystem");
-    seed_field(resolved, build_plan, "identifier");
-    seed_field(resolved, build_plan, "elf_interpreter");
+    seed_view_field(resolved, build_plan, build_plan, "identifier");
+    seed_view_field(resolved, build_plan, build_plan, "elf_interpreter");
     seed_field(resolved, build_plan, "optimizations");
     seed_field(resolved, build_plan, "proof");
     seed_field(resolved, build_plan, "log");
@@ -280,31 +296,31 @@ machine seed_prelude_data_types(
     let package_selection: u32 = seed_prelude_data(resolved, "PackageSelection", 1u32);
     seed_variant(resolved, package_selection, "Root");
     let pkg_sel_named: u32 = seed_child_symbol(resolved, package_selection, |rside|::KIND_VARIANT, "Named");
-    seed_field(resolved, pkg_sel_named, "package");
+    seed_view_field(resolved, pkg_sel_named, package_selection, "package");
 
     let source_data: u32 = seed_prelude_data(resolved, "Source", 1u32);
     let src_path: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, "Path");
-    seed_field(resolved, src_path, "location");
+    seed_view_field(resolved, src_path, source_data, "location");
     let src_git: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, "Git");
-    seed_field(resolved, src_git, "repository");
-    seed_field(resolved, src_git, "revision");
-    seed_field(resolved, src_git, "selection");
+    seed_view_field(resolved, src_git, source_data, "repository");
+    seed_view_field(resolved, src_git, source_data, "revision");
+    seed_view_field(resolved, src_git, source_data, "selection");
     let src_bundled: u32 = seed_child_symbol(resolved, source_data, |rside|::KIND_VARIANT, "Bundled");
-    seed_field(resolved, src_bundled, "name");
+    seed_view_field(resolved, src_bundled, source_data, "name");
 
     _ = seed_prelude_data(resolved, "ChildFilesystem", 1u32);
 
     let dep_desc: u32 = seed_prelude_data(resolved, "DependencyDescription", 1u32);
-    seed_field(resolved, dep_desc, "source");
+    seed_view_field(resolved, dep_desc, dep_desc, "source");
     seed_field(resolved, dep_desc, "explicit_alias");
-    seed_field(resolved, dep_desc, "alias");
-    seed_field(resolved, dep_desc, "filesystem");
+    seed_view_field(resolved, dep_desc, dep_desc, "alias");
+    seed_view_field(resolved, dep_desc, dep_desc, "filesystem");
 
     _ = seed_prelude_data(resolved, "DependencyRegistration", 0u32);
 
     let borrowed_reg: u32 = seed_prelude_data(resolved, "BorrowedRegistration", 1u32);
     seed_field(resolved, borrowed_reg, "registration");
-    seed_field(resolved, borrowed_reg, "filesystem");
+    seed_view_field(resolved, borrowed_reg, borrowed_reg, "filesystem");
 
     _ = seed_prelude_data(resolved, "PackageBinding", 0u32);
     _ = seed_prelude_data(resolved, "BoundaryServiceReference", 0u32);

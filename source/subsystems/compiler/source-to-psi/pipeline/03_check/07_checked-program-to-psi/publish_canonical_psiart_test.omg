@@ -5984,6 +5984,217 @@ public machine test_publish_registered_group_and_release_its_settings(
     }
 }
 
+public machine test_publish_build_prelude_product_target_and_stub_call(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::test_groups
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    |resolved_table|::init_side_table(@mutable resolved);
+    |typed_table|::init_typed_side_table(@mutable typed);
+    |lowered_ir|::init_lowered_program(@mutable program);
+    resolved.has_file_selection = true;
+    resolved.module_in_build_scope[0] = true;
+
+    let plan_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "BuildPlan");
+    let product_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "BuildProduct");
+    let target_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "BuildTarget");
+    let plan_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, plan_sym, 0u32, 0u32);
+    let product_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_GENERIC_INSTANCE, product_sym, 0u32, 0u32);
+    let target_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, target_sym, 0u32, 0u32);
+    resolved.build_plan = plan_sym;
+
+    let u8_slice: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0u32, 0u32);
+    let byte_slice: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, u8_slice, |typed_table|::REF_ACCESS_SHARED, 0u32);
+    let mut_plan_ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, plan_ty, |typed_table|::REF_ACCESS_MUTABLE, 0u32);
+
+    let product_field: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, plan_sym, "product");
+    let target_field: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, plan_sym, "target");
+    let app_var: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, product_sym, "Application");
+    let app_name_field: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_FIELD, app_var, "name");
+    let win_var: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_VARIANT, target_sym, "WindowsX86_64");
+    let build_fn: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build");
+    let builder_param: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, build_fn, "builder");
+    let artifact_fn: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "artifact_only");
+
+    require_ok(plan_sym > 0u32 && (plan_sym as u64) <= program.records.length && (plan_sym as u64) <= typed.data_parameters.length && product_sym > 0u32
+        && (product_sym as u64) <= program.records.length && (product_sym as u64) <= typed.data_parameters.length && target_sym > 0u32 && (target_sym as u64) <= program.records.length
+        && product_field > 0u32 && (product_field as u64) <= typed.sym_types.length && target_field > 0u32 && (target_field as u64) <= typed.sym_types.length
+        && app_var > 0u32 && (app_var as u64) <= typed.sym_types.length && app_name_field > 0u32 && (app_name_field as u64) <= typed.sym_types.length
+        && (app_name_field as u64) <= resolved.stored_view_owner.length && win_var > 0u32 && (win_var as u64) <= typed.sym_types.length && build_fn > 0u32
+        && (build_fn as u64) <= typed.sym_types.length && builder_param > 0u32 && (builder_param as u64) <= typed.sym_types.length && artifact_fn > 0u32
+        && (artifact_fn as u64) <= typed.sym_types.length);
+
+    resolved.data_lifetime_count[(plan_sym - 1u32) as u64] = 1u32;
+    typed.data_parameters[(plan_sym - 1u32) as u64].lifetimes = 1u32;
+    resolved.data_lifetime_count[(product_sym - 1u32) as u64] = 1u32;
+    typed.data_parameters[(product_sym - 1u32) as u64].lifetimes = 1u32;
+    resolved.stored_view_owner[(product_field - 1u32) as u64] = plan_sym;
+    resolved.stored_view_owner[(app_name_field - 1u32) as u64] = product_sym;
+
+    typed.sym_types[(plan_sym - 1u32) as u64] = plan_ty;
+    typed.sym_types[(product_sym - 1u32) as u64] = product_ty;
+    typed.sym_types[(target_sym - 1u32) as u64] = target_ty;
+    typed.sym_types[(product_field - 1u32) as u64] = product_ty;
+    typed.sym_types[(target_field - 1u32) as u64] = target_ty;
+    typed.sym_types[(app_var - 1u32) as u64] = product_ty;
+    typed.sym_types[(app_name_field - 1u32) as u64] = byte_slice;
+    typed.sym_types[(win_var - 1u32) as u64] = target_ty;
+    typed.variant_owner[(app_var - 1u32) as u64] = product_sym;
+    typed.variant_arity[(app_var - 1u32) as u64] = 1u32;
+    typed.variant_owner[(win_var - 1u32) as u64] = target_sym;
+    typed.variant_arity[(win_var - 1u32) as u64] = 0u32;
+
+    let build_args_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, mut_plan_ty));
+    typed.sym_types[(builder_param - 1u32) as u64] = mut_plan_ty;
+    typed.sym_types[(build_fn - 1u32) as u64] = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_MACHINE,
+        build_args_start,
+        1u32,
+        |typed_table|::TYPE_UNIT
+    );
+
+    let art_args_start: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, mut_plan_ty));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_BOOL));
+    typed.sym_types[(artifact_fn - 1u32) as u64] = |typed_table|::intern_type(
+        @mutable typed.pool,
+        |typed_table|::TY_KIND_MACHINE,
+        art_args_start,
+        2u32,
+        |typed_table|::TYPE_UNIT
+    );
+
+    // Populate BuildPlan (Fields 0..2), BuildProduct (Cases 0..1 -> Field 2), BuildTarget (Cases 1..2 -> 0 fields).
+    program.fields[0] = |lowered_ir|::SourceField { symbol: product_field, type_id: product_ty, .. };
+    program.fields[1] = |lowered_ir|::SourceField { symbol: target_field, type_id: target_ty, .. };
+    program.fields[2] = |lowered_ir|::SourceField { symbol: app_name_field, type_id: byte_slice, .. };
+    program.field_count = 3u64;
+    program.cases[0] = |lowered_ir|::SourceCase { symbol: app_var, first: 2u32, count: 1u32, .. };
+    program.cases[1] = |lowered_ir|::SourceCase { symbol: win_var, first: 3u32, count: 0u32, .. };
+    program.case_count = 2u64;
+    program.records[(plan_sym - 1u32) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0u32, count: 2u32 };
+    program.records[(product_sym - 1u32) as u64] = |lowered_ir|::SourceRecord::Cases { first: 0u32, count: 1u32 };
+    program.records[(target_sym - 1u32) as u64] = |lowered_ir|::SourceRecord::Cases { first: 1u32, count: 1u32 };
+
+    // Machine 1: build(builder: @mutable BuildPlan)
+    let b0: u32 = |lowered_ir|::append_block(@mutable program);
+    let l_builder: u32 = |lowered_ir|::append_local(@mutable program, builder_param, mut_plan_ty, true, false);
+    _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_PARAM, mut_plan_ty, l_builder, 0u32, 0u64);
+    let name_bytes: u32 = |lowered_ir|::append_bytes(@mutable program, b0, byte_slice, "app");
+    let app_arg_start: u32 = program.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable program, name_bytes));
+    let app_val: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CASE_INIT, product_ty, app_arg_start, 1u32, app_var as u64);
+    let load_b1: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_LOAD_LOCAL, mut_plan_ty, l_builder, 0u32, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_FIELD_WRITE, product_ty, load_b1, app_val, 0u64);
+    let target_arg_start: u32 = program.arg_count;
+    let win_val: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CASE_INIT, target_ty, target_arg_start, 0u32, win_var as u64);
+    let load_b2: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_LOAD_LOCAL, mut_plan_ty, l_builder, 0u32, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_FIELD_WRITE, target_ty, load_b2, win_val, 1u64);
+    let load_b3: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_LOAD_LOCAL, mut_plan_ty, l_builder, 0u32, 0u64);
+    let flag_val: u32 = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CONST_BOOL, |typed_table|::TYPE_BOOL, 0u32, 0u32, 1u64);
+    let call_arg_start: u32 = program.arg_count;
+    require_ok(|lowered_ir|::append_arg(@mutable program, load_b3));
+    require_ok(|lowered_ir|::append_arg(@mutable program, flag_val));
+    _ = |lowered_ir|::append_inst(@mutable program, b0, |lowered_ir|::OP_CALL, |typed_table|::TYPE_UNIT, 2u32, call_arg_start, 2u64);
+    |lowered_ir|::set_block_terminator(@mutable program, b0, |lowered_ir|::TERM_RETURN, |lowered_ir|::VALUE_NONE, 0u32, 0u32, 0u32);
+    _ = |lowered_ir|::append_machine(
+        @mutable program,
+        |lowered_ir|::LoweredMachine {
+            sym_id: build_fn,
+            spec_id: 1u32,
+            param_start: 0u32,
+            param_count: 1u32,
+            return_type: |typed_table|::TYPE_UNIT,
+            entry_block: b0,
+            block_start: 0u32,
+            block_count: 1u32,
+            local_start: 0u32,
+            local_count: 1u32
+        }
+    );
+
+    // Machine 2: materialized Build::artifact_only(builder: @mutable BuildPlan, enabled: bool) stub
+    let b1: u32 = |lowered_ir|::append_block(@mutable program);
+    let stub_local_start: u32 = program.local_count;
+    let s_p0: u32 = |lowered_ir|::append_local(@mutable program, artifact_fn, mut_plan_ty, true, false);
+    let s_p1: u32 = |lowered_ir|::append_local(@mutable program, artifact_fn, |typed_table|::TYPE_BOOL, true, false);
+    _ = |lowered_ir|::append_inst(@mutable program, b1, |lowered_ir|::OP_PARAM, mut_plan_ty, s_p0, 0u32, 0u64);
+    _ = |lowered_ir|::append_inst(@mutable program, b1, |lowered_ir|::OP_PARAM, |typed_table|::TYPE_BOOL, s_p1, 1u32, 0u64);
+    |lowered_ir|::set_block_terminator(@mutable program, b1, |lowered_ir|::TERM_RETURN, |lowered_ir|::VALUE_NONE, 0u32, 0u32, 0u32);
+    _ = |lowered_ir|::append_machine(
+        @mutable program,
+        |lowered_ir|::LoweredMachine {
+            sym_id: artifact_fn,
+            spec_id: 2u32,
+            param_start: stub_local_start,
+            param_count: 2u32,
+            return_type: |typed_table|::TYPE_UNIT,
+            entry_block: b1,
+            block_start: 1u32,
+            block_count: 1u32,
+            local_start: stub_local_start,
+            local_count: 2u32
+        }
+    );
+
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    let publication: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_build_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        1u32,
+        build_fn,
+        plan_sym,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    let size: u64 = publication.result.written;
+    require_ok(publication.result.ok && size > 0u64 && size <= bufs.out_bytes.length);
+    require_ok(|report|::reopen_publication(@bufs.out_bytes[..size], @publication.closed_module.identity, 1u64, 2u64, 0u64, 0u64) in |report|::ReopenedPublication::Checked);
+
+    // Negative twin 1: mismatched build_plan_symbol (BuildProduct instead of BuildPlan) must refuse fail-closed.
+    let wrong_plan: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_build_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        1u32,
+        build_fn,
+        product_sym,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!wrong_plan.result.ok && wrong_plan.result.written == 0u64);
+
+    // Negative twin 2: unadmitted Stage 06 verdict must refuse fail-closed.
+    verdict.admitted = false;
+    let unadmitted: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_build_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        1u32,
+        build_fn,
+        plan_sym,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!unadmitted.result.ok);
+}
+
 public machine test_write_only_borrow_parameter_and_field_store(
     bufs: @mutable CanonicalPsiartTestBufs
 )
