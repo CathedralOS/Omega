@@ -1,6 +1,7 @@
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
 use {psi_artifact_codec}/publication/declaration_tags.omg as decl;
 use product/group_imports.omg as groups;
+use product/group_declarations_test.omg as declarations;
 use product/product_imports.omg as deferred;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs}/package_construction.omg as bytes;
@@ -672,6 +673,7 @@ public machine test_executed_group_selects_the_issuing_pages_requirement_and_fix
     let fixture: |groups|::Role = |groups|::Role::Fixture;
     selects(b, @page, source, requirement, "suite.omg");
     selects(b, @page, source, fixture, "data/setup.omg");
+    |declarations|::verify(@b.session, @page.file, @page.resolved, @page.items[..], @page.members[..]);
     page.file.source_id.index = 1;
     selects(b, @page, source, requirement, "");
     page.file.source_id.index = 0;
