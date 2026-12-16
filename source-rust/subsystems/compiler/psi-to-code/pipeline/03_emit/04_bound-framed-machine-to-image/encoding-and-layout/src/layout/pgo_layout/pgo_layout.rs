@@ -97,11 +97,30 @@ pub(crate) fn compute_block_order(
     let mut jumps: Vec<(usize, usize)> = Vec::new(); // (src, dst)
 
     for (src, block) in fragment.blocks.iter().enumerate() {
+        let non_last_len = block.instructions.len().saturating_sub(1);
+        if block.instructions[..non_last_len]
+            .iter()
+            .any(|row| row.branch.is_some())
+        {
+            return identity();
+        }
         let Some(branch) = block
             .instructions
             .last()
             .and_then(|row| row.branch.as_deref())
         else {
+            let exits = block
+                .instructions
+                .iter()
+                .any(|row| profile::is_exiting_control(&row.control));
+            if !exits && src + 1 < count {
+                let fall = src + 1;
+                if preceding[fall].is_some() {
+                    return identity();
+                }
+                following[src] = Some(fall);
+                preceding[fall] = Some(src);
+            }
             continue;
         };
         match branch {

@@ -526,12 +526,17 @@ impl FunctionBranchWeights {
         let mut any_directly_cold = false;
 
         for (src, block) in fragment.blocks.iter().enumerate() {
+            let mut terminated = false;
             for row in &block.instructions {
                 if src > 0 && is_cold_control(&row.control) {
                     directly_cold[src] = true;
                     any_directly_cold = true;
                 }
+                if is_exiting_control(&row.control) {
+                    terminated = true;
+                }
                 if let Some(branch) = row.branch.as_deref() {
+                    terminated = true;
                     match branch {
                         FunctionFragmentBranchEvidence::Jump(jump) => {
                             if let Some(dst) = index_of(jump.target_block) {
@@ -548,6 +553,9 @@ impl FunctionBranchWeights {
                         }
                     }
                 }
+            }
+            if !terminated && src + 1 < count {
+                succ_targets.push(src + 1);
             }
             succ_offsets.push(succ_targets.len());
         }
@@ -758,6 +766,23 @@ fn is_cold_control(control: &FunctionFragmentControlProvenance) -> bool {
             | FunctionFragmentControlProvenance::PrivilegeExit { .. }
             | FunctionFragmentControlProvenance::InternalCall {
                 owner: CallSiteOwner::InvokeNoNormal(_) | CallSiteOwner::CleanupAction { .. },
+                ..
+            }
+    )
+}
+
+pub(super) fn is_exiting_control(control: &FunctionFragmentControlProvenance) -> bool {
+    matches!(
+        control,
+        FunctionFragmentControlProvenance::Return { .. }
+            | FunctionFragmentControlProvenance::TailCall { .. }
+            | FunctionFragmentControlProvenance::EliminateEmpty { .. }
+            | FunctionFragmentControlProvenance::OperationTrap { .. }
+            | FunctionFragmentControlProvenance::Crash { .. }
+            | FunctionFragmentControlProvenance::PrivilegeExit { .. }
+            | FunctionFragmentControlProvenance::HostedExitProcess { .. }
+            | FunctionFragmentControlProvenance::InternalCall {
+                owner: CallSiteOwner::InvokeNoNormal(_),
                 ..
             }
     )
