@@ -19,6 +19,7 @@ pub struct CallableFormationFailure {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallableFormationCause {
     NoEntry,
+    UndeclaredType,
     Shape(CallableShapeMismatch),
 }
 
@@ -26,6 +27,7 @@ impl CallableFormationFailure {
     pub fn reject_diagnostic(&self) -> Diagnostic {
         let refusal_kind = match self.cause {
             CallableFormationCause::NoEntry => CheckingRefusalKind::CallableFormationNoEntry,
+            CallableFormationCause::UndeclaredType => CheckingRefusalKind::RuleViolation,
             CallableFormationCause::Shape(_) => CheckingRefusalKind::CallableFormationShapeMismatch,
         };
         let diagnostic = Diagnostic::error(&self.detail).with_refusal_kind(refusal_kind);

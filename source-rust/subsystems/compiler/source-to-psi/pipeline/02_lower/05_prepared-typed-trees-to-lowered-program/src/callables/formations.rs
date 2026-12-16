@@ -8,6 +8,7 @@ use crate::source_state::callable_signature_shapes::{
     BoundCallableShape, CallableShapeMismatch, CallableSignatureShape,
     compare_callable_signature_shapes,
 };
+use crate::source_state::deferred_refusals::{DeferredRefusal, DeferredRequest};
 use crate::source_state::product_operand::ProductEntryDeclaration;
 use crate::source_state::references::{TypedReferences, visit_type_reference};
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
@@ -116,8 +117,28 @@ pub fn check_bound_callable_shapes(
                 })
                 .cloned(),
         );
-        for parameter in projected.iter().chain(&visible) {
-            types.resolve(parameter.type_reference).map_err(defect)?;
+        for (parameters, result, owner) in [
+            (&projected, required.return_type, requirement),
+            (&visible, actual.return_type, binding.implementation),
+        ] {
+            let references = parameters
+                .iter()
+                .map(|parameter| parameter.type_reference)
+                .chain(result.is_valid().then_some(result));
+            for reference in references {
+                if let Err(detail) = types.resolve(reference) {
+                    let Some(row) = types.undeclared_type(owner) else {
+                        return Err(defect(detail));
+                    };
+                    let mut rejected = failure(
+                        CallableFormationCause::UndeclaredType,
+                        format!("{}: {}", row.request.construct(), row.detail),
+                    );
+                    rejected.source_span = Some(row.source_span);
+                    failures.push(rejected);
+                    return Ok(failures);
+                }
+            }
         }
         let mismatches = compare_callable_signature_shapes(
             CallableSignatureShape {
@@ -130,7 +151,7 @@ pub fn check_bound_callable_shapes(
                 parameters: visible.as_slice().into(),
                 return_type: actual.return_type,
             },
-            |actual, required| types.matches(actual, required).map_err(defect),
+            |actual, required| Ok::<_, CallableFormationDefect>(types.matches(actual, required)),
         )?;
         for mismatch in mismatches {
             let detail = match mismatch {
@@ -220,6 +241,8 @@ struct TypeResolution<'a> {
     typed: &'a TypedTrees,
     visited: VisitedBitset,
     error: Option<&'static str>,
+    unresolved: bool,
+    alias_violation: Option<&'a DeferredRefusal>,
 }
 impl Extend<SymbolHandle> for TypeResolution<'_> {
     fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
@@ -284,6 +307,15 @@ impl TypedReferences for TypeResolution<'_> {
         {
             return false;
         }
+        // The expanded type can hide the alias that wrote the name.
+        // Follow the application records at each depth of this same walk.
+        if !self.typed.deferred_refusals.is_empty() && self.alias_violation.is_none() {
+            self.alias_violation = self
+                .typed
+                .type_reference_table
+                .type_alias_applications(reference)
+                .find_map(|alias| undeclared_type(self.typed, alias.declaration));
+        }
         let node = self.typed.type_reference_table.type_reference(reference);
         match node {
             TypeReferenceNode::Callable { contract } => {
@@ -319,6 +351,9 @@ impl TypedReferences for TypeResolution<'_> {
                         )
                         .is_none())
                 {
+                    if *symbol == SymbolHandle::invalid() {
+                        self.unresolved = true;
+                    }
                     self.extend([*symbol]);
                 }
             }
@@ -327,6 +362,9 @@ impl TypedReferences for TypeResolution<'_> {
                 arguments,
                 ..
             } => {
+                if *base_symbol == SymbolHandle::invalid() {
+                    self.unresolved = true;
+                }
                 self.extend([*base_symbol]);
                 self.arguments(
                     self.typed
@@ -386,13 +424,31 @@ impl TypedReferences for TypeResolution<'_> {
     }
 }
 
+fn undeclared_type(typed: &TypedTrees, owner: SymbolHandle) -> Option<&DeferredRefusal> {
+    typed
+        .deferred_refusals_of(owner)
+        .find(|row| row.request == DeferredRequest::UndeclaredTypeName)
+}
+
 impl<'a> TypeResolution<'a> {
     fn new(typed: &'a TypedTrees) -> Self {
         Self {
             typed,
             visited: Default::default(),
             error: None,
+            unresolved: false,
+            alias_violation: None,
         }
+    }
+
+    // A stale handle or a missing name without a recorded typing
+    // violation remains a formation defect.
+    fn undeclared_type(&self, owner: SymbolHandle) -> Option<&'a DeferredRefusal> {
+        if !self.unresolved {
+            return None;
+        }
+        self.alias_violation
+            .or_else(|| undeclared_type(self.typed, owner))
     }
 
     fn resolve(&mut self, reference: TypeReferenceHandle) -> Result<(), &'static str> {
@@ -403,24 +459,18 @@ impl<'a> TypeResolution<'a> {
         {
             return Err("callable parameter has no resolved type");
         }
+        self.alias_violation = None;
         visit_type_reference(self.typed, self, reference);
         self.error.map_or(Ok(()), Err)
     }
 
-    fn matches(
-        &mut self,
-        actual: TypeReferenceHandle,
-        required: TypeReferenceHandle,
-    ) -> Result<bool, &'static str> {
-        // Parameters were resolved above. Only the absent result lane denotes
+    fn matches(&self, actual: TypeReferenceHandle, required: TypeReferenceHandle) -> bool {
+        // Both signatures were resolved above. Only the absent result lane denotes
         // no result; a missing parameter type never reaches this comparison.
         if !actual.is_valid() || !required.is_valid() {
-            return Ok(actual.is_valid() == required.is_valid());
+            return actual.is_valid() == required.is_valid();
         }
-        self.resolve(actual)?;
-        self.resolve(required)?;
-        Ok(self.typed.normalized_type_identity(actual)
-            == self.typed.normalized_type_identity(required))
+        self.typed.normalized_type_identity(actual) == self.typed.normalized_type_identity(required)
     }
 }
 
