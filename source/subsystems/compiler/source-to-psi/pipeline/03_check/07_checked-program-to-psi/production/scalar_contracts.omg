@@ -490,14 +490,21 @@ public machine emit(
                     let req_count: u64 = input.contract_require_count -| first_req;
                     let clause: |ir|::ScalarGuarantee = program.guarantees[machine_slot];
                     let interval: |ir|::EntryRange = program.result_ranges[machine_slot];
-                    let checked_clean: bool = verdict.checked_machine_count == program.machine_count && verdict.unproved_obligations == 0u64 && !program.residual_ensures[machine_slot]
-                        && declared_mask == 0u8 && declared_result_id != 0u64 && is_integer_carrier(return_scalar_type);
-                    let codec_verifiable: bool = body_within_codec_guarantee_fragment(input, first_block, block_count, block_ext_count, interval);
+                    let stage06_proved: bool = verdict.checked_machine_count == program.machine_count && verdict.unproved_obligations == 0u64
+                        && !program.residual_ensures[machine_slot];
+                    let integer_result: bool = declared_result_id != 0u64 && is_integer_carrier(return_scalar_type);
+                    let codec_verifiable: bool = declared_mask == 0u8 && integer_result && body_within_codec_guarantee_fragment(
+                        input,
+                        first_block,
+                        block_count,
+                        block_ext_count,
+                        interval
+                    );
                     transition clause {
                         |ir|::ScalarGuarantee::Pending -> invalid,
                         |ir|::ScalarGuarantee::Relation { .. } -> {
                             transition {
-                                !checked_clean || !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
+                                !stage06_proved || !integer_result || !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
                                 !codec_verifiable -> make_emitted(first_req, req_count, first_ens, 0u64, false),
                                 !return_scalar_type.signed -> make_emitted(first_req, req_count, first_ens, 0u64, true),
                                 _ -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
@@ -505,7 +512,13 @@ public machine emit(
                         },
                         |ir|::ScalarGuarantee::Other -> {
                             transition {
-                                !checked_clean || !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
+                                !stage06_proved -> invalid,
+                                !integer_result ->
+                                    match interval in |ir|::EntryRange::Unrestricted {
+                                        true -> make_emitted(first_req, req_count, first_ens, 0u64, false),
+                                        false -> invalid
+                                    },
+                                !interval_in_carrier_range(interval, return_scalar_type) -> invalid,
                                 !codec_verifiable -> make_emitted(first_req, req_count, first_ens, 0u64, false),
                                 _ -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
                             }
