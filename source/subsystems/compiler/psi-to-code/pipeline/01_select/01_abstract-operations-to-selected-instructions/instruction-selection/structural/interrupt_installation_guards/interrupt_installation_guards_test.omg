@@ -66,6 +66,9 @@ public machine test_roster_layout_and_simultaneous_pairs()
 
     assert_true(|ig|::intervals_are_disjoint(100u64, 200u64, 200u64, 300u64));
     assert_true(!|ig|::intervals_are_disjoint(100u64, 201u64, 200u64, 300u64));
+    // Inverted intervals fail closed instead of reporting disjoint.
+    assert_true(!|ig|::intervals_are_disjoint(100u64, 10u64, 50u64, 200u64));
+    assert_true(!|ig|::intervals_are_disjoint(50u64, 200u64, 300u64, 100u64));
 }
 
 public machine test_x86_vector_frames_and_runtime_stack_bounds()
@@ -87,6 +90,7 @@ public machine test_x86_vector_frames_and_runtime_stack_bounds()
     assert_true(!|ig|::validate_arrival_frame_agreement(14u64 * 16u64, |ig|::PROTOCOL_OTHER, 99u64).valid);
 
     assert_true(|ig|::validate_stack_requirement(4096u64, 64u64, 16u64));
+    assert_true(!|ig|::validate_stack_requirement(0u64, 0u64, 16u64));
     assert_true(!|ig|::validate_stack_requirement(32u64, 64u64, 16u64));
     assert_true(!|ig|::validate_stack_requirement(4096u64, 64u64, 8u64));
 
@@ -107,9 +111,12 @@ public machine test_x86_vector_frames_and_runtime_stack_bounds()
     );
     assert_true(st_ok.valid && st_ok.root_word == 8128u64);
 
-    // Alignment < 16 and inverted root interval [4096..0) fail closed.
+    // Alignment < 16, inverted root interval [4096..0), zero words/bytes, and under-8B or unaligned ack root slot fail closed.
     assert_true(!|ig|::validate_runtime_stack_bounds(1u64, 4096u64, 512u64, 8192u64, 8u64, 4096u64, 64u64, false, 0u64, 0u64, true, 0u64).valid);
     assert_true(!|ig|::validate_runtime_stack_bounds(1u64, 4096u64, 512u64, 8192u64, 16u64, 4096u64, 64u64, true, 4096u64, 0u64, true, 0u64).valid);
+    assert_true(!|ig|::validate_runtime_stack_bounds(1u64, 4096u64, 0u64, 4096u64, 16u64, 0u64, 0u64, false, 0u64, 0u64, false, 0u64).valid);
+    assert_true(!|ig|::validate_runtime_stack_bounds(1u64, 4096u64, 512u64, 8192u64, 16u64, 4096u64, 4u64, false, 0u64, 0u64, true, 0u64).valid);
+    assert_true(!|ig|::validate_runtime_stack_bounds(1u64, 4096u64, 512u64, 8192u64, 16u64, 4096u64, 12u64, false, 0u64, 0u64, true, 0u64).valid);
 
     // Mismatched prior_root rejected; IST=0 rejected.
     let st_mismatch: |ig|::RuntimeStackCheckResult = |ig|::validate_runtime_stack_bounds(

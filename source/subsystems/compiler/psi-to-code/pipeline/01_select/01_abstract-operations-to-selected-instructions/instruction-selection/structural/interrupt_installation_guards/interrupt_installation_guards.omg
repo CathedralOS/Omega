@@ -190,7 +190,7 @@ public machine intervals_are_disjoint(
     b_base: u64,
     b_end: u64
 ) -> bool {
-    a_end <= b_base || b_end <= a_base
+    a_base <= a_end && b_base <= b_end && (a_end <= b_base || b_end <= a_base)
 }
 
 public machine x86_vector_has_error_code(
@@ -219,7 +219,7 @@ public machine validate_stack_requirement(
     root_slot_from_top: u64,
     alignment: u64
 ) -> bool {
-    required_bytes >= root_slot_from_top && alignment >= 16u64 && (alignment & (alignment - 1u64)) == 0u64
+    required_bytes > 0u64 && required_bytes >= root_slot_from_top && alignment >= 16u64 && (alignment & (alignment - 1u64)) == 0u64
 }
 
 public machine validate_runtime_stack_bounds(
@@ -237,8 +237,8 @@ public machine validate_runtime_stack_bounds(
     prior_root: u64
 ) -> RuntimeStackCheckResult {
     let invalid: RuntimeStackCheckResult = RuntimeStackCheckResult { valid: false, root_word: 0u64 };
-    match ist == 0u64 || ist > 7u64 || backing == 0u64 || words > 1073741824u64 || backing > 4294967296u64 || alignment < 16u64 || (alignment & (alignment - 1u64)) != 0u64
-            || (has_root_interval && root_start > root_end) {
+    match ist == 0u64 || ist > 7u64 || backing == 0u64 || words == 0u64 || required_bytes == 0u64 || words > 1073741824u64 || backing > 4294967296u64
+            || alignment < 16u64 || (alignment & (alignment - 1u64)) != 0u64 || (has_root_interval && root_start > root_end) {
         true -> invalid,
         false -> {
             let end_addr: u64 = backing + words * 8u64;
@@ -254,7 +254,7 @@ public machine validate_runtime_stack_bounds(
                     match !is_ack {
                         true -> RuntimeStackCheckResult { valid: true, root_word: prior_root },
                         false ->
-                            match top < root_slot_from_top {
+                            match root_slot_from_top < 8u64 || (root_slot_from_top & 7u64) != 0u64 || top < root_slot_from_top {
                                 true -> invalid,
                                 false -> {
                                     let root_word: u64 = top - root_slot_from_top;
