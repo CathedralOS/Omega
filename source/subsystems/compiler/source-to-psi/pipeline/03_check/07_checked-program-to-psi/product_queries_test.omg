@@ -265,3 +265,35 @@ public machine test_wrong_author_or_core_role_cannot_publish_a_query(
     program.insts[1].selection = 0;
     |fixtures|::require_ok(!publish(@resolved, @typed, @program, bufs));
 }
+
+public machine test_imported_description_keeps_the_installed_result_owner(
+    bufs: @mutable |fixtures|::CanonicalPsiartTestBufs
+)
+    satisfies ProductQueryTests::run
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable program: |ir|::LoweredProgram;
+    prepare(@mutable resolved, @mutable typed, @mutable program);
+    let owner: u32 = |types|::type_data_a(@typed.pool, program.insts[1].type_id);
+    let index: u64 = (owner as u64) -| 1;
+    let scope: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    |fixtures|::require_ok(scope > |symbols|::ROOT_SYMBOL && owner != 0 && index < resolved.core_vocabulary.length);
+    resolved.symbol_parent[index] = scope;
+    resolved.core_vocabulary[index] = |vocabulary|::CoreVocabularyResult { .. };
+    |fixtures|::require_ok(!publish(@resolved, @typed, @program, bufs));
+    resolved.core_vocabulary[index] = reflection(|vocabulary|::REFL_FIELD_INFO);
+    |fixtures|::require_ok(!publish(@resolved, @typed, @program, bufs));
+    resolved.core_vocabulary[index] = reflection(|vocabulary|::REFL_PARAMETER_INFO);
+    |fixtures|::require_ok(publish(@resolved, @typed, @program, bufs));
+    let answer: u64 = bufs.workspace.input.boundary_machines[0].result.structural_type;
+    |fixtures|::require_ok(answer != 0 && answer <= bufs.workspace.input.structural_types.length);
+    let start: u64 = bufs.workspace.input.structural_types[answer - 1].name_start;
+    let size: u64 = bufs.workspace.input.structural_types[answer - 1].name_len;
+    |fixtures|::require_ok(start <= bufs.workspace.input.name_pool.length && size <= bufs.workspace.input.name_pool.length - start);
+    |fixtures|::require_ok(|fixtures|::slices_equal(
+        @bufs.workspace.input.name_pool[start..start + size],
+        "named(name(nominal\\(toolchain-owner\\,path\\(ParameterInfo\\)\\)))"
+    ));
+}
