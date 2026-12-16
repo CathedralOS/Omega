@@ -793,7 +793,7 @@ fn assign_type_value_expressions_with_declarations(
                             declaration_references,
                         );
                     }
-                    TypeConstraint::Named(_) | TypeConstraint::ArithmeticDomain(_) => {}
+                    TypeConstraint::Named(_) => {}
                 }
             }
         }

@@ -374,7 +374,6 @@ pub(crate) fn constraint_slug(
                 indices.join(",")
             ))
         }
-        TypeConstraintNode::ArithmeticDomain(domain) => Some(domain.name().to_string()),
     }
 }
 
@@ -596,9 +595,6 @@ pub(crate) fn closed_argument_identity(
                 .iter()
             {
                 identities.push(match constraint {
-                    TypeConstraintNode::ArithmeticDomain(domain) => {
-                        ClosedConstraintIdentity::Arithmetic(*domain)
-                    }
                     TypeConstraintNode::Domain(domain) if !domain.arguments.is_empty() => {
                         indexed_domain_identity(
                             syntax,

@@ -127,7 +127,6 @@ pub(super) fn collect_binder_mentions(
                             mentions.push(position);
                         }
                     }
-                    TypeConstraintNode::ArithmeticDomain(_) => {}
                 }
             }
         }
@@ -239,7 +238,6 @@ fn has_binder_mention(
                                     })
                         }
                         TypeConstraintNode::Named(name) => has_name(name.as_str(syntax)),
-                        TypeConstraintNode::ArithmeticDomain(_) => false,
                     })
         }
         TypeReferenceNode::SomeOpening(_) | TypeReferenceNode::Unit => false,

@@ -150,7 +150,7 @@ impl<'program> Collector<'program, '_> {
                 for constraint in constraints {
                     match constraint {
                         TypeConstraint::Domain(domain) => self.type_arguments(domain.arguments)?,
-                        TypeConstraint::Named(_) | TypeConstraint::ArithmeticDomain(_) => {}
+                        TypeConstraint::Named(_) => {}
                     }
                 }
             }

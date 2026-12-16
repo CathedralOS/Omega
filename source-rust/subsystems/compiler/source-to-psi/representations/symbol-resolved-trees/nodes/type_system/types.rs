@@ -795,8 +795,6 @@ pub enum TypeReferenceNode {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum TypeConstraint {
     Named(DiagnosticName),
-
-    ArithmeticDomain(numerics::arithmetic::ArithmeticDomain),
     Domain(DomainConstraint),
 }
 
@@ -810,8 +808,6 @@ pub struct DomainConstraint {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum TypeConstraintNode {
     Named(DiagnosticName),
-
-    ArithmeticDomain(numerics::arithmetic::ArithmeticDomain),
     Domain(DomainConstraintNode),
 }
 
@@ -832,8 +828,6 @@ impl TypeConstraintNode {
     ) -> Self {
         match constraint {
             TypeConstraint::Named(name) => Self::Named(name.clone()),
-
-            TypeConstraint::ArithmeticDomain(domain) => Self::ArithmeticDomain(*domain),
             TypeConstraint::Domain(domain) => Self::Domain(DomainConstraintNode {
                 name: domain.name.clone(),
                 arguments: type_references.insert_type_reference_handle_span_from_trees(
