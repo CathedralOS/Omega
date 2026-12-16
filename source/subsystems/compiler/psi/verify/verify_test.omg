@@ -4,7 +4,7 @@
 
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
-use {psi_artifact_codec}/envelope.omg as artifact_envelope;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_execution}/roots.omg as execution_roots;
@@ -435,11 +435,16 @@ public machine test_positive_psiart_v4_modules(
     let arith_len: u64 = arith_pub.written;
     require_true(arith_pub.ok && arith_len > 64u64 && arith_len <= 16384u64);
 
-    let arith_manifest: |artifact_envelope|::TerminalArtifactManifest = |verify|::compute_artifact_manifest(
-        @buffers.artifact_bytes[0u64..arith_len],
-        |closed_module|::default_load_limits(),
-        @mutable buffers.workspace
-    );
+    let arith_manifest: |loading|::TerminalArtifactManifest = match |verify|::inspect_artifact_manifest(
+            @buffers.artifact_bytes[0u64..arith_len],
+            |closed_module|::default_load_limits(),
+            @mutable buffers.workspace
+        ) {
+        |verify|::ManifestInspection::Inspected { value } -> value,
+        |verify|::ManifestInspection::Failed { reason as _ } -> {
+            crash Trap;
+        }
+    };
     mutable host_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
     host_policy.manifest = |verify|::ManifestRequirement::Exact { expected: arith_manifest };
 
@@ -460,6 +465,18 @@ public machine test_positive_psiart_v4_modules(
             _ -> false
         }
     );
+
+    // Exact custody compares every field, even when the supplied digest
+    // is unchanged and a subsequent identity-only request succeeds.
+    mutable stale: |loading|::TerminalArtifactManifest = arith_manifest;
+    stale.publication[31] = stale.publication[31] ^ 1u8;
+    host_policy.manifest = |verify|::ManifestRequirement::Exact { expected: stale };
+    let stale_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
+        @buffers.artifact_bytes[..arith_len],
+        @host_policy,
+        @mutable buffers.workspace
+    );
+    require_true(outcome_refusal_code(stale_outcome) == |refusals|::REFUSAL_MANIFEST_CUSTODY);
 
     host_policy.manifest = |verify|::ManifestRequirement::Identity { digest: arith_manifest.identity };
     let trusted: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
@@ -540,11 +557,16 @@ public machine test_negative_psiart_v4_refusals(
     let published: |canonical_publish|::CanonicalPublishResult = publish_arithmetic_module(buffers, 7u64, 35u64, true);
     let artifact_len: u64 = published.written;
     require_true(published.ok && artifact_len > 64u64 && artifact_len < 16380u64);
-    let valid_manifest: |artifact_envelope|::TerminalArtifactManifest = |verify|::compute_artifact_manifest(
-        @buffers.artifact_bytes[0u64..artifact_len],
-        |closed_module|::default_load_limits(),
-        @mutable buffers.workspace
-    );
+    let valid_manifest: |loading|::TerminalArtifactManifest = match |verify|::inspect_artifact_manifest(
+            @buffers.artifact_bytes[0u64..artifact_len],
+            |closed_module|::default_load_limits(),
+            @mutable buffers.workspace
+        ) {
+        |verify|::ManifestInspection::Inspected { value } -> value,
+        |verify|::ManifestInspection::Failed { reason as _ } -> {
+            crash Trap;
+        }
+    };
     let base_policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
 
     // 1. Truncated envelope fails closed.

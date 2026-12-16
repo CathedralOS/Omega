@@ -270,7 +270,6 @@ public machine artifact_identity_digest(
     debug: [u8; 32]
 ) -> [u8; 32] {
     mutable payload: [u8; 134];
-    zero_buf(@mutable payload[..], 0u64);
     let marker: [u8; 2] = |cb|::u16_to_le_bytes(MANIFEST_FORMAT_MARKER);
     let vocab: [u8; 2] = |cb|::u16_to_le_bytes(semantic.vocabulary_marker);
     payload[0] = marker[0];
@@ -305,22 +304,6 @@ public machine artifact_identity_digest(
     };
     let domain: [u8; 31] = "psi-terminal-artifact-manifest\0";
     |de|::dde_content(enc, @domain[..], @payload[0u64..final_len])
-
-    machine zero_buf(
-        buf: @mutable [u8],
-        byte_index: u64
-    )
-        requires byte_index <= buf.length
-        terminates by buf.length - byte_index
-    {
-        transition byte_index < buf.length {
-            true -> {
-                buf[byte_index] = 0u8;
-                zero_buf(buf, byte_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
 }
 
 public machine artifact_manifest_build(
@@ -377,7 +360,6 @@ public machine artifact_manifest_with_publication(
         _ -> manifest.identity
     };
     mutable subject: [u8; 64];
-    zero_64(@mutable subject[..], 0u64);
     copy_bytes32_into(@mutable subject[0u64..32u64], @base[..]);
     copy_bytes32_into(@mutable subject[32u64..64u64], @pub_fp[..]);
     let published_domain: [u8; 23] = "psi-published-artifact\0";
@@ -393,22 +375,15 @@ public machine artifact_manifest_with_publication(
         publication: pub_fp,
         identity: final_id
     }
+}
 
-    machine zero_64(
-        buf: @mutable [u8],
-        byte_index: u64
-    )
-        requires byte_index <= buf.length
-        terminates by buf.length - byte_index
-    {
-        transition byte_index < buf.length {
-            true -> {
-                buf[byte_index] = 0u8;
-                zero_64(buf, byte_index + 1u64)
-            },
-            _ -> {}
-        }
-    }
+public machine artifact_manifest_eq(
+    a: @TerminalArtifactManifest,
+    b: @TerminalArtifactManifest
+) -> bool {
+    terminal_psi_identity_eq(a.semantic, b.semantic) && bytes32_eq(a.optimization, b.optimization) && a.has_installation == b.has_installation
+        && (!a.has_installation || bytes32_eq(a.installation, b.installation)) && a.has_debug == b.has_debug && (!a.has_debug || bytes32_eq(a.debug, b.debug))
+        && a.has_publication == b.has_publication && (!a.has_publication || bytes32_eq(a.publication, b.publication)) && bytes32_eq(a.identity, b.identity)
 }
 
 // ---- Optimization Execution Record (`sections/optimization_execution.rs`) ----

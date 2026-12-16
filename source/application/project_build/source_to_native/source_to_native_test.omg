@@ -11,7 +11,6 @@ use canonical_thirteen_stage.omg as canonical_thirteen;
 use application_image.omg as application;
 use {psi_verify}/verify.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
-use {psi_artifact_codec}/envelope.omg;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publisher;
 use {psi_artifact_codec}/publication/entry_signatures.omg as signatures;
@@ -599,22 +598,21 @@ public machine test_checked_application_batch_and_entry_refusals(
     );
     require_ok(published.ok && published.written > 0 && published.written <= buffers.retained.bytes.length);
     let bytes: @[u8] = @buffers.retained.bytes[..published.written];
-    let expected: |envelope|::TerminalArtifactManifest = |verify|::compute_artifact_manifest(
-        bytes,
-        |closed|::default_load_limits(),
-        @mutable buffers.application_workspace.verification
-    );
+    let expected: [u8; 32] = match |verify|::inspect_artifact_manifest(
+            bytes,
+            |closed|::default_load_limits(),
+            @mutable buffers.application_workspace.verification
+        ) {
+        |verify|::ManifestInspection::Inspected { value } -> value.identity,
+        |verify|::ManifestInspection::Failed { reason as _ } -> {
+            crash Trap;
+        }
+    };
     require_ok(|application|::inspect_saved_application(@bytes[..0], manifest, @mutable buffers.application_workspace) in |application|::SavedInspection::Malformed);
     require_ok(|application|::inspect_saved_application(bytes, manifest, @mutable buffers.application_workspace) in |application|::SavedInspection::ManifestMismatch);
-    require_ok(|application|::inspect_saved_application(bytes, expected.identity, @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
+    require_ok(|application|::inspect_saved_application(bytes, expected, @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
     buffers.image_output[0] = 33;
-    require_ok(|application|::emit_saved_application(
-        bytes,
-        expected.identity,
-        linux.owner,
-        @mutable buffers.application_workspace,
-        @mutable buffers.image_output[..]
-    ) in |application|::Outcome::MissingEntryContract);
+    require_ok(|application|::emit_saved_application(bytes, expected, linux.owner, @mutable buffers.application_workspace, @mutable buffers.image_output[..]) in |application|::Outcome::MissingEntryContract);
     require_ok(|application|::emit_saved_application(
         @buffers.retained.bytes[..published.written],
         manifest,

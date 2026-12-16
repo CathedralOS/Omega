@@ -12,6 +12,7 @@ use {psi_publication_records}/published_entry.omg as publication;
 use inspection/inspection_records.omg as records;
 use publication/closed_module.omg as closed;
 use envelope.omg;
+use {wire}/hashes/digest_encoder.omg;
 
 // Execution lends the codec storage without naming the publication record.
 // A type alias would retain the publication package as the type's owner.
@@ -31,6 +32,40 @@ public data ModuleSummary [copy] {
     matched_seal_count: u64;
     counts: |catalog|::ModuleSectionCounts;
     work: |loading|::LoadAccount;
+}
+
+// Module inspection has already checked the semantic and optimization
+// identities. Neither v3 nor v4 carries an installation section. Debug
+// maps remain outside the inspected subset. Only success sets out.
+public machine derive_manifest(
+    bytes: @[u8],
+    summary: @ModuleSummary,
+    enc: @mutable |digest_encoder|::DomainDigestEncoder,
+    out: @mutable |loading|::TerminalArtifactManifest
+) -> bool {
+    let at: |envelope|::EnvelopeSlices = summary.sections;
+    let start: u64 = at.publication_start;
+    let size: u64 = at.publication_len;
+    transition {
+        at.has_debug -> false,
+        at.has_publication && (start > bytes.length || size > bytes.length - start) -> false,
+        _ -> {
+            let base: |loading|::TerminalArtifactManifest = |loading|::artifact_manifest_build(
+                enc,
+                summary.identity,
+                summary.optimization_identity,
+                false,
+                "",
+                false,
+                ""
+            );
+            $out = match at.has_publication {
+                true -> |loading|::artifact_manifest_with_publication(enc, base, @bytes[start..start + size]),
+                false -> base
+            };
+            true
+        }
+    }
 }
 
 public data ModuleInspection {

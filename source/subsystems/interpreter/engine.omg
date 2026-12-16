@@ -16,7 +16,7 @@ use {interpreter_host_numerics}/integer_division.omg as c_div;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
 use {interpreter_scalar_array_init_loans}/ieee_binary16.omg as f16;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
-use {psi_artifact_codec}/envelope.omg as env;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {wire}/hashes/digest_encoder.omg as digest;
@@ -6784,26 +6784,8 @@ public machine verify_trusted_manifest(
     requires hex.length == 64u64
 {
     mutable enc: |digest|::DomainDigestEncoder;
-    let empty_slice: [u8; 1] = [0u8];
-    let sem_id: |closed|::TerminalPsiIdentity = |closed|::TerminalPsiIdentity {
-        vocabulary_marker: summary.identity.vocabulary_marker,
-        program_fingerprint: summary.identity.program_fingerprint
-    };
-    let base: |env|::TerminalArtifactManifest = |env|::manifest_build(
-        @mutable enc,
-        sem_id,
-        summary.optimization_identity,
-        false,
-        @empty_slice[..0],
-        false,
-        @empty_slice[..0]
-    );
-    let at: |env|::EnvelopeSlices = summary.sections;
-    let final_manifest: |env|::TerminalArtifactManifest = match at.has_publication && at.publication_start <= artifact.length && at.publication_len <= artifact.length - at.publication_start {
-        true -> |env|::manifest_with_publication(@mutable enc, base, @artifact[at.publication_start..at.publication_start + at.publication_len]),
-        false -> base
-    };
-    digest_matches_hex_loop(@final_manifest.identity, hex, 0u64)
+    mutable manifest: |loading|::TerminalArtifactManifest;
+    |mi|::derive_manifest(artifact, summary, @mutable enc, @mutable manifest) && digest_matches_hex_loop(@manifest.identity, hex, 0u64)
 }
 
 // A freshly compiled product already has its target binding selected by Build.
