@@ -115,6 +115,34 @@ pub(crate) struct CompletedProductSource {
 }
 
 impl CompletedProductSource {
+    pub(crate) fn from_side_table(
+        advisories: lowered_program_to_checked_program::AcceptedAdvisories,
+        stats: crate::driver::frontend_stats::FrontendStageStats,
+    ) -> Self {
+        Self {
+            reach_policy: Arc::new(
+                semantic_vocabulary::dependency_reach::ExecutionReachPolicy::default(),
+            ),
+            program: Arc::new(crate::source_state::FrozenTypedTrees::from(
+                typed_trees::TypedTrees::default(),
+            )),
+            grants: Vec::new(),
+            declarations:
+                crate::compile_product::declarations::AdmittedProductDeclarations::default(),
+            exclusions: Vec::new(),
+            terminal_publication: Arc::new(
+                judge_lowered_source::SourcePublication::from_side_table(advisories, stats),
+            ),
+            review_package: false,
+            deployments: Vec::new(),
+            numeric_supports: Vec::new(),
+            explicit_providers: Vec::new(),
+            native_supplies: Vec::new(),
+            declaration_usage: crate::DeclarationUsageAdvisories::default(),
+            cohort_entries: Vec::new(),
+        }
+    }
+
     pub fn terminal_publication(&self) -> &Arc<judge_lowered_source::SourcePublication> {
         &self.terminal_publication
     }

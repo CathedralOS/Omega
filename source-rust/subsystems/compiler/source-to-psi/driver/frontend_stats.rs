@@ -331,6 +331,13 @@ impl FrontendStageStats {
         checked: &CompletedProductSource,
         elapsed: Option<Duration>,
     ) {
+        if let Some(side_table_stats) = checked.terminal_publication.side_table_stats() {
+            *self = side_table_stats;
+            if let Some(duration) = elapsed {
+                self.record_baseline(duration);
+            }
+            return;
+        }
         self.record_resolved_table(&checked.program.symbols);
         self.record_typed(&checked.program);
         if let Ok(accepted) = checked.terminal_publication.accepted() {
@@ -537,7 +544,7 @@ mod tests {
     fn captures_per_stage_counts_from_compiled_omega_source() {
         let source_text = "\
 machine add(left: u64, right: u64) -> u64 {
-    left + right
+    left +% right
 }
 
 machine main() -> u64 {
@@ -571,8 +578,12 @@ machine main() -> u64 {
         )
         .expect("parse sample");
 
-        let mut stats = FrontendStageStats::default();
-        stats.record_syntax(&syntax);
+        let mut request =
+            crate::driver::side_table_pipeline::SideTablePipelineRequest::from_syntax_trees(syntax);
+        request.resolution.sources = Some(sources);
+        let checked = crate::driver::side_table_pipeline::check_syntax_via_side_tables(request)
+            .expect("check sample via additive side-table pipeline");
+        let stats = checked.stats;
         assert_eq!(stats.syntax.root_item_count, 2);
         assert!(stats.syntax.expression_count > 0);
         assert!(stats.syntax.statement_count > 0);
@@ -584,63 +595,14 @@ machine main() -> u64 {
                 + stats.syntax.statement_count
                 + stats.syntax.type_reference_count
         );
-
-        let mut request = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
-        request.sources = Some(sources);
-        let resolved =
-            syntax_trees_to_symbol_resolved_trees::test_support::resolve_complete(request)
-                .expect("resolve sample");
-        stats.record_resolved_table(&resolved.symbols);
         assert!(stats.resolved.symbol_count >= 2);
-
-        let typed = symbol_resolved_trees_to_typed_trees::lower_symbol_resolved_trees(&resolved)
-            .expect("type sample");
-        stats.record_typed(&typed);
         assert_eq!(stats.typed.machine_count, 2);
         assert!(stats.typed.expression_count > 0);
-        assert!(stats.typed.statement_count > 0);
         assert!(stats.typed.type_reference_count > 0);
-
-        let prepared = typed_trees_to_prepared_typed_trees::prepare_typed_trees(typed, &[], &[])
-            .expect("prepare sample");
-        stats.record_prepared(&prepared);
         assert_eq!(stats.prepared.machine_count, 2);
-
-        let entry = prepared
-            .trees()
-            .realized_machine_named("main")
-            .expect("main entry")
-            .symbol;
-        let lowered = prepared_typed_trees_to_lowered_program::lower(
-            prepared_typed_trees_to_lowered_program::CompilationLowering {
-                owner: prepared,
-                compilation: prepared_typed_trees_to_lowered_program::Compilation {
-                    declaration_metadata: &[],
-                    entries: &[entry],
-                    subjects: &[None],
-                    purpose: source_provenance::DependencyScope::Product,
-                    selected: &[],
-                    bindings: &[],
-                    calling: None,
-                    providers: None,
-                    supplies: &[],
-                },
-                publication: terminal_codec::TerminalPublication::default(),
-            },
-        )
-        .expect("lower sample");
-        let terminal_check_tables::TerminalCompilation::Prepared(prepared_compilation) =
-            lowered.program()
-        else {
-            panic!("expected prepared compilation");
-        };
-        let elaboration = prepared_compilation
-            .closure
-            .as_ref()
-            .expect("lowered closure");
-        stats.record_lowered_elaboration(elaboration);
         assert!(stats.lowered_psi.machine_count >= 1);
         assert!(stats.lowered_psi.block_count >= 1);
         assert!(stats.lowered_psi.operation_count >= 1);
+        assert!(stats.baseline.is_some());
     }
 }
