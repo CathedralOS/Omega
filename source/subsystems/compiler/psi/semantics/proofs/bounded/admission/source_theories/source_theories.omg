@@ -38,10 +38,16 @@ machine check_offsets_loop(
     transition rem == 0u64 || idx >= 9u64 {
         true -> true,
         false -> {
-            let expected: u64 = (carrier & 1048575u64) + (first_offset & 15u64) + (idx & 15u64);
-            transition positions[idx] != expected {
+            let pos: u64 = positions[idx];
+            transition pos < carrier {
                 true -> false,
-                false -> check_offsets_loop(carrier, first_offset, positions, idx + 1u64, rem - 1u64)
+                false -> {
+                    let rel: u64 = pos - carrier;
+                    transition rel < first_offset || rel - first_offset != idx {
+                        true -> false,
+                        false -> check_offsets_loop(carrier, first_offset, positions, idx + 1u64, rem - 1u64)
+                    }
+                }
             }
         }
     }
@@ -74,20 +80,25 @@ public machine source_head_fast_path_whnf(
     decl_has_body: bool,
     decl_kind: u64
 ) -> bool {
-    transition outer_term_kind == TERM_KIND_NON_FOCUS || outer_term_kind == TERM_KIND_LAMBDA {
-        true -> true,
+    transition outer_term_kind > TERM_KIND_LAMBDA || spine_head_kind > TERM_KIND_LAMBDA {
+        true -> false,
         false -> {
-            transition outer_term_kind == TERM_KIND_ELIMINATOR {
-                true -> false,
+            transition outer_term_kind == TERM_KIND_NON_FOCUS || outer_term_kind == TERM_KIND_LAMBDA {
+                true -> true,
                 false -> {
-                    transition spine_head_kind == TERM_KIND_VARIABLE {
-                        true -> true,
+                    transition outer_term_kind == TERM_KIND_ELIMINATOR {
+                        true -> false,
                         false -> {
-                            transition spine_head_kind == TERM_KIND_CONSTANT && decl_in_bounds {
-                                true -> {
-                                    decl_is_retained || (!decl_has_body && decl_kind != DECL_KIND_RECURSOR)
-                                },
-                                false -> false
+                            transition spine_head_kind == TERM_KIND_VARIABLE {
+                                true -> true,
+                                false -> {
+                                    transition spine_head_kind == TERM_KIND_CONSTANT && decl_in_bounds {
+                                        true -> {
+                                            decl_is_retained || (!decl_has_body && decl_kind <= DECL_KIND_OTHER && decl_kind != DECL_KIND_RECURSOR)
+                                        },
+                                        false -> false
+                                    }
+                                }
                             }
                         }
                     }

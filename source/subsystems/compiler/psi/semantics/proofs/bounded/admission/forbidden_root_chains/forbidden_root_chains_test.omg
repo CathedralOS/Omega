@@ -12,8 +12,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -49,6 +48,9 @@ public machine test_solve_divisor_and_evidence_count()
     // Solve (root * 2) + 4 = -1 => 2*root = -5 => REFUTED (odd != even).
     let sm1: |frc|::SolveResult = |frc|::solve_divisor_chain(rev_ops, rev_lits, 2u64, -1i64);
     assert_true(sm1.kind == |frc|::SOLVE_REFUTED);
+
+    // Count exceeding fixed 8-step capacity fails closed as SOLVE_NONE.
+    assert_true(|frc|::solve_divisor_chain(rev_ops, rev_lits, 9u64, 0i64).kind == |frc|::SOLVE_NONE);
 }
 
 public machine test_eval_dividend_and_disjunct_3()
@@ -70,6 +72,7 @@ public machine test_eval_dividend_and_disjunct_3()
     let ev: |frc|::EvalResult = |frc|::eval_dividend_chain(ops, lits, 2u64, 4i64);
     assert_true(ev.ok);
     assert_true(ev.value == 7i64);
+    assert_true(!|frc|::eval_dividend_chain(ops, lits, 9u64, 4i64).ok);
 
     let d0: |frc|::Disjunct3Encoding = |frc|::encode_disjunct_3(0u64);
     assert_true(d0.outer_tag == 0u64 && !d0.has_inner_tag);

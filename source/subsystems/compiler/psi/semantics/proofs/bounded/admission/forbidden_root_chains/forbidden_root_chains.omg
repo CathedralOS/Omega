@@ -184,7 +184,10 @@ public machine solve_divisor_chain(
     count: u64,
     target_val: i64
 ) -> SolveResult {
-    solve_divisor_loop(rev_ops, rev_lits, count, 0u64, target_val, 8u64)
+    transition count > 8u64 {
+        true -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
+        false -> solve_divisor_loop(rev_ops, rev_lits, count, 0u64, target_val, 8u64)
+    }
 }
 
 // 1:1 with `eval_dividend` evaluating forward dividend chain at root value.
@@ -242,7 +245,10 @@ public machine eval_dividend_chain(
     count: u64,
     root_val: i64
 ) -> EvalResult {
-    eval_dividend_loop(ops, lits, count, 0u64, root_val, 8u64)
+    transition count > 8u64 {
+        true -> EvalResult { ok: false, value: 0i64 },
+        false -> eval_dividend_loop(ops, lits, count, 0u64, root_val, 8u64)
+    }
 }
 
 // 1:1 with `disjunct_3` 3-way right-nested tagged sum encoding.

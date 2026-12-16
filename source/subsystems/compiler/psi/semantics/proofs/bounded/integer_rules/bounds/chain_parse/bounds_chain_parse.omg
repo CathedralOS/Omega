@@ -78,7 +78,7 @@ public machine classify_div_policy(
     has_fixed_bits: bool,
     divisor: i64
 ) -> u64 {
-    transition divisor == 0i64 {
+    transition divisor == 0i64 || div_op > DIV_OP_SATURATING {
         true -> DIV_POLICY_REJECT,
         false -> {
             transition div_op == DIV_OP_EXACT || is_unsigned {

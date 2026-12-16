@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -32,6 +31,23 @@ public machine test_source_integer_positions_validation()
     assert_true(|st|::validate_source_integer_positions(10u64, |st|::DECL_KIND_INDUCTIVE, 5u64, ind_rest));
     assert_true(!|st|::validate_source_integer_positions(10u64, |st|::DECL_KIND_INDUCTIVE, 5u64, ord_rest));
     assert_true(!|st|::validate_source_integer_positions(10u64, |st|::DECL_KIND_OTHER, 5u64, ind_rest));
+
+    // High carrier (>= 2^20) and model length (>= 16) do not silently wrap via bitmasks.
+    let big_carrier: u64 = 1048576u64;
+    let big_rest: [u64; 9] = [
+        1048592u64,
+        1048593u64,
+        1048594u64,
+        1048595u64,
+        1048596u64,
+        1048597u64,
+        1048598u64,
+        1048599u64,
+        1048600u64
+    ];
+    let wrapped_rest: [u64; 9] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64];
+    assert_true(|st|::validate_source_integer_positions(big_carrier, |st|::DECL_KIND_INDUCTIVE, 16u64, big_rest));
+    assert_true(!|st|::validate_source_integer_positions(big_carrier, |st|::DECL_KIND_INDUCTIVE, 16u64, wrapped_rest));
 }
 
 public machine test_source_head_whnf_fast_path()
@@ -53,6 +69,8 @@ public machine test_source_head_whnf_fast_path()
     assert_true(!|st|::source_head_fast_path_whnf(|st|::TERM_KIND_APPLY, |st|::TERM_KIND_CONSTANT, true, false, false, |st|::DECL_KIND_RECURSOR));
     assert_true(!|st|::source_head_fast_path_whnf(|st|::TERM_KIND_CONSTANT, |st|::TERM_KIND_CONSTANT, false, false, false, |st|::DECL_KIND_ORDINARY));
     assert_true(!|st|::source_head_fast_path_whnf(|st|::TERM_KIND_ELIMINATOR, |st|::TERM_KIND_VARIABLE, false, false, false, |st|::DECL_KIND_ORDINARY));
+    assert_true(!|st|::source_head_fast_path_whnf(|st|::TERM_KIND_APPLY, |st|::TERM_KIND_CONSTANT, true, false, false, 99u64));
+    assert_true(!|st|::source_head_fast_path_whnf(99u64, |st|::TERM_KIND_VARIABLE, false, false, false, |st|::DECL_KIND_ORDINARY));
 }
 
 public machine test_source_order_goal_dispatch()
