@@ -527,6 +527,69 @@ public machine test_redundant_extension_matrix_and_admission(
         50u64
     );
     require_true(adm_dup.status == |re|::EXT_ERR_UNSUPPORTED_PRODUCER);
+
+    // #19132: entry-defined or entry_fixed_view input must be rejected even with 1 body producer.
+    bufs.vregs[0u64].origin_kind = |cr|::ORIGIN_ENTRY_DEFINED;
+    let adm_entry: |re|::RedundantExtensionAdmission = |re|::admit_redundant_extension(
+        @bufs.ext_insts[0u64..2u64],
+        @bufs.operands[0u64..3u64],
+        @bufs.vregs[0u64..2u64],
+        21u32,
+        5u64,
+        50u64
+    );
+    require_true(adm_entry.status == |re|::EXT_ERR_UNSUPPORTED_PRODUCER);
+    bufs.vregs[0u64].origin_kind = |cr|::ORIGIN_INSTRUCTION_RESULT;
+    bufs.vregs[0u64].has_entry_fixed_view = true;
+    let adm_fixed: |re|::RedundantExtensionAdmission = |re|::admit_redundant_extension(
+        @bufs.ext_insts[0u64..2u64],
+        @bufs.operands[0u64..3u64],
+        @bufs.vregs[0u64..2u64],
+        21u32,
+        5u64,
+        50u64
+    );
+    require_true(adm_fixed.status == |re|::EXT_ERR_UNSUPPORTED_PRODUCER);
+    bufs.vregs[0u64].has_entry_fixed_view = false;
+
+    // #19132: terminator def and successor parameter binding reject, while read-only terminator use / argument pass admit.
+    let term_use_only: [|cr|::SelectedOperand; 1] = [mk_op(0u16, 0u32, |cr|::ACCESS_USE, 0u16, false, 0u16)];
+    let term_def_v0: [|cr|::SelectedOperand; 1] = [mk_op(0u16, 0u32, |cr|::ACCESS_DEF, 0u16, false, 0u16)];
+    let succ_arg_only: [|cr|::SuccessorBinding; 1] = [|cr|::SuccessorBinding { block_index: 1u32, argument_vreg: 0u32, parameter_vreg: 9u32, has_argument: true, has_parameter: true, has_local_spill_vreg: false, local_spill_vreg: 0u32, has_borrowed_case_pointer: false, borrowed_case_pointer_vreg: 0u32 }];
+    let succ_param_v0: [|cr|::SuccessorBinding; 1] = [|cr|::SuccessorBinding { block_index: 1u32, argument_vreg: 9u32, parameter_vreg: 0u32, has_argument: true, has_parameter: true, has_local_spill_vreg: false, local_spill_vreg: 0u32, has_borrowed_case_pointer: false, borrowed_case_pointer_vreg: 0u32 }];
+    let adm_cfg_ok: |re|::RedundantExtensionAdmission = |re|::admit_redundant_extension_with_cfg(
+        @bufs.ext_insts[0u64..2u64],
+        @bufs.operands[0u64..3u64],
+        @bufs.vregs[0u64..2u64],
+        @term_use_only[..],
+        @succ_arg_only[..],
+        21u32,
+        5u64,
+        50u64
+    );
+    require_true(adm_cfg_ok.status == |re|::EXT_OK);
+    let adm_term_def: |re|::RedundantExtensionAdmission = |re|::admit_redundant_extension_with_cfg(
+        @bufs.ext_insts[0u64..2u64],
+        @bufs.operands[0u64..3u64],
+        @bufs.vregs[0u64..2u64],
+        @term_def_v0[..],
+        @succ_arg_only[..],
+        21u32,
+        5u64,
+        50u64
+    );
+    require_true(adm_term_def.status == |re|::EXT_ERR_UNSUPPORTED_PRODUCER);
+    let adm_succ_param: |re|::RedundantExtensionAdmission = |re|::admit_redundant_extension_with_cfg(
+        @bufs.ext_insts[0u64..2u64],
+        @bufs.operands[0u64..3u64],
+        @bufs.vregs[0u64..2u64],
+        @term_use_only[..],
+        @succ_param_v0[..],
+        21u32,
+        5u64,
+        50u64
+    );
+    require_true(adm_succ_param.status == |re|::EXT_ERR_UNSUPPORTED_PRODUCER);
 }
 
 public machine test_copied_call_operand_roster_views_and_rewrite(
