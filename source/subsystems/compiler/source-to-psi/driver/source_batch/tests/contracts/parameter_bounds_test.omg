@@ -371,6 +371,50 @@ public machine test_ordered_parameters_require_all_actual_values_to_fit()
     expect("machine f(x: u64, y: u64) requires x < y { } machine g(a: u64, b: u64) { f(a, b); }", fail, @mutable workspace);
 }
 
+public machine test_parameter_order_on_the_call_edge()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let fail: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    expect(
+        "machine less(x: u64, y: u64) -> u64 requires x < y { x } machine choose(a: u64, b: u64, c: u64) -> u64 { transition a < b { true -> less(a, b), false -> 0 } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine less(x: u64, y: u64) -> u64 requires x < y { x } machine choose(a: u64, b: u64, c: u64) -> u64 { transition a >= b { true -> 0, false -> less(a, b) } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine less(x: u64, y: u64) -> u64 requires x < y { x } machine choose(a: u64, b: u64, c: u64) -> u64 { transition a <= b { true -> less(a, b), false -> 0 } }",
+        fail,
+        @mutable workspace
+    );
+    expect(
+        "machine less(x: u64, y: u64) -> u64 requires x <= y { x } machine choose(a: u64, b: u64, c: u64) -> u64 { transition a <= b { true -> less(a, b), false -> 0 } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "machine less(x: u64, y: u64) -> u64 requires x < y { x } machine choose(a: u64, b: u64, c: u64) -> u64 { transition a < b { true -> less(b, a), false -> 0 } }",
+        fail,
+        @mutable workspace
+    );
+    expect(
+        "machine less(x: u64, y: u64) -> u64 requires x < y { x } machine choose(a: u64, b: u64, c: u64) -> u64 { transition a < b { true -> 0, false -> less(a, b) } }",
+        fail,
+        @mutable workspace
+    );
+    expect(
+        "machine less(x: u64, y: u64) -> u64 requires x < y { x } machine choose(a: u64, b: u64, c: u64) -> u64 { transition a < b { true -> less(a, c), false -> 0 } }",
+        fail,
+        @mutable workspace
+    );
+}
+
 public machine test_parameter_equality_in_conjunctions()
     satisfies ParameterBoundsTests::run
     crashes? Trap

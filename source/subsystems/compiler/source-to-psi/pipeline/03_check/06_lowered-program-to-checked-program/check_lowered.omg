@@ -1221,6 +1221,7 @@ machine check_preconditions(
     typed: @|tside|::TypedSyntaxSideTable,
     callee_id: u32,
     base: u32,
+    block: u64,
     machine_idx: u32,
     block_idx: u32,
     inst_id: u32,
@@ -1239,7 +1240,7 @@ machine check_preconditions(
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, callee_id),
                 true -> {
                     prove(program, typed, base, callee_id, target.param_start, target.param_count, 0, machine_idx, block_idx, inst_id, workspace, verdict);
-                    prove_comparisons(program, typed, base, index - 1, machine_idx, block_idx, inst_id, program.comparison_count, verdict)
+                    prove_comparisons(program, typed, workspace, block, base, index - 1, machine_idx, block_idx, inst_id, program.comparison_count, verdict)
                 }
             }
         }
@@ -1265,6 +1266,8 @@ machine check_preconditions(
     machine prove_comparisons(
         program: @|lpir|::LoweredProgram,
         typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @MachineCheckWorkspace,
+        block: u64,
         base: u32,
         owner: u64,
         machine_idx: u32,
@@ -1288,14 +1291,14 @@ machine check_preconditions(
                         let target: |lpir|::LoweredMachine = program.machines[owner];
                         let left: u32 = actual(program, target, pair.left, pair.carrier, base);
                         let right: u32 = actual(program, target, pair.right, pair.carrier, base);
-                        match comparison_holds(program, typed, pair.carrier, pair.relation, left, right, verdict) {
+                        match comparison_holds(program, typed, workspace, block, pair.carrier, pair.relation, left, right, verdict) {
                             true -> record_discharged_obligation(verdict),
                             false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left)
                         };
                     },
                     _ -> {}
                 };
-                prove_comparisons(program, typed, base, owner, machine_idx, block_idx, inst_id, remaining - 1, verdict)
+                prove_comparisons(program, typed, workspace, block, base, owner, machine_idx, block_idx, inst_id, remaining - 1, verdict)
             }
         }
     }
@@ -1348,6 +1351,8 @@ machine check_preconditions(
     machine comparison_holds(
         program: @|lpir|::LoweredProgram,
         typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @MachineCheckWorkspace,
+        block: u64,
         carrier: u32,
         relation: |lpir|::ParameterRelation,
         left: u32,
@@ -1374,10 +1379,36 @@ machine check_preconditions(
                         match relation {
                             |lpir|::ParameterRelation::Equal ->
                                 first.minimum == first.maximum && second.minimum == second.maximum && first.minimum == second.minimum,
-                            |lpir|::ParameterRelation::Less -> first.maximum < second.minimum,
-                            |lpir|::ParameterRelation::LessOrEqual -> first.maximum <= second.minimum
+                            |lpir|::ParameterRelation::Less ->
+                                first.maximum < second.minimum || guarded(program, typed, workspace, block, left, right, true, verdict),
+                            |lpir|::ParameterRelation::LessOrEqual ->
+                                first.maximum <= second.minimum || guarded(program, typed, workspace, block, left, right, false, verdict)
                         }
                 }
+            }
+        }
+    }
+
+    // A dominating edge can order the two arguments even when their
+    // independent intervals overlap. Only reuse immutable bindings.
+    machine guarded(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @MachineCheckWorkspace,
+        block: u64,
+        left: u32,
+        right: u32,
+        strict: bool,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool {
+        let a: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, left);
+        let b: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, right);
+        transition {
+            block >= workspace.dominators.length || a.local == 0 || b.local == 0 -> false,
+            _ -> {
+                let guard: Dominators = workspace.dominators[block];
+                let order: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, a, b);
+                !order.greater && (order.less || order.equal) && (!strict || !order.equal)
             }
         }
     }
@@ -3895,7 +3926,18 @@ machine check_instruction(
                                     ),
                                 false -> {
                                     check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
-                                    check_preconditions(program, typed, callee_id, inst.arg_b, machine_idx, block_idx, inst_id, workspace, verdict);
+                                    check_preconditions(
+                                        program,
+                                        typed,
+                                        callee_id,
+                                        inst.arg_b,
+                                        block_local_slot,
+                                        machine_idx,
+                                        block_idx,
+                                        inst_id,
+                                        workspace,
+                                        verdict
+                                    );
                                     let first: u64 = callee.param_start as u64;
                                     match |cverdict|::is_ok(verdict) && callee.return_type == inst.type_id {
                                         true -> finish_call_borrow(program, typed, inst, inst_id, first, states, workspace),
