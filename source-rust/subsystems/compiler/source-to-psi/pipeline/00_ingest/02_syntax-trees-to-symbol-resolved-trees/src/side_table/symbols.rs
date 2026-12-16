@@ -110,38 +110,120 @@ impl SideTableSymbolKind {
     }
 }
 
+#[inline]
+const fn mix_u64(mut value: u64) -> u64 {
+    value ^= value >> 33;
+    value = value.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    value ^= value >> 33;
+    value = value.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    value ^ (value >> 33)
+}
+
+#[inline]
+fn hash_name_bytes(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    mix_u64(hash)
+}
+
+#[inline]
+const fn hash_parent_name(parent: SymbolId, name_id: u32) -> u64 {
+    mix_u64(((parent.raw() as u64) << 32) | (name_id as u64))
+}
+
 /// Flat contiguous byte pool assigning deterministic 1-based `u32` name IDs
-/// with zero `HashMap`/`BTreeMap` usage.
+/// with an open-addressed lookup table and zero `HashMap`/`BTreeMap` usage.
 #[derive(Debug, Default)]
 pub(crate) struct NamePool {
     bytes: Vec<u8>,
     spans: Vec<(u32, u32)>,
+    hashes: Vec<u64>,
+    /// Open-addressed hash table storing 1-based name IDs (`0` = empty slot).
+    buckets: Vec<u32>,
 }
 
 impl NamePool {
+    fn grow_buckets(&mut self, new_capacity: usize) {
+        let capacity = new_capacity.next_power_of_two().max(64);
+        let mask = capacity - 1;
+        let mut buckets = vec![0u32; capacity];
+        for (slot_index, &hash) in self.hashes.iter().enumerate() {
+            let mut bucket = (hash as usize) & mask;
+            while buckets[bucket] != 0 {
+                bucket = (bucket + 1) & mask;
+            }
+            buckets[bucket] = (slot_index as u32) + 1;
+        }
+        self.buckets = buckets;
+    }
+
     pub(crate) fn lookup(&self, text: &str) -> Option<u32> {
+        if self.buckets.is_empty() {
+            return None;
+        }
         let needle = text.as_bytes();
-        for (slot, &(start, length)) in self.spans.iter().enumerate() {
-            if length as usize == needle.len() {
-                let start_index = start as usize;
-                let end_index = start_index + length as usize;
-                if &self.bytes[start_index..end_index] == needle {
-                    return Some((slot as u32) + 1);
+        let hash = hash_name_bytes(needle);
+        let mask = self.buckets.len() - 1;
+        let mut bucket = (hash as usize) & mask;
+        loop {
+            let entry_id = self.buckets[bucket];
+            if entry_id == 0 {
+                return None;
+            }
+            let slot = (entry_id - 1) as usize;
+            if self.hashes[slot] == hash {
+                let (start, length) = self.spans[slot];
+                if length as usize == needle.len() {
+                    let start_index = start as usize;
+                    let end_index = start_index + length as usize;
+                    if &self.bytes[start_index..end_index] == needle {
+                        return Some(entry_id);
+                    }
                 }
             }
+            bucket = (bucket + 1) & mask;
         }
-        None
     }
 
     pub(crate) fn intern(&mut self, text: &str) -> u32 {
-        if let Some(existing) = self.lookup(text) {
-            return existing;
+        let needle = text.as_bytes();
+        let hash = hash_name_bytes(needle);
+        if self.buckets.is_empty() || (self.spans.len() + 1) * 10 >= self.buckets.len() * 7 {
+            let next_capacity = self.buckets.len().saturating_mul(2).max(64);
+            self.grow_buckets(next_capacity);
         }
-        let start = u32::try_from(self.bytes.len()).expect("name pool byte offset exceeds u32");
-        let length = u32::try_from(text.len()).expect("identifier length exceeds u32");
-        self.bytes.extend_from_slice(text.as_bytes());
-        self.spans.push((start, length));
-        u32::try_from(self.spans.len()).expect("name pool entry count exceeds u32")
+        let mask = self.buckets.len() - 1;
+        let mut bucket = (hash as usize) & mask;
+        loop {
+            let entry_id = self.buckets[bucket];
+            if entry_id == 0 {
+                let start =
+                    u32::try_from(self.bytes.len()).expect("name pool byte offset exceeds u32");
+                let length = u32::try_from(needle.len()).expect("identifier length exceeds u32");
+                self.bytes.extend_from_slice(needle);
+                self.spans.push((start, length));
+                self.hashes.push(hash);
+                let new_id =
+                    u32::try_from(self.spans.len()).expect("name pool entry count exceeds u32");
+                self.buckets[bucket] = new_id;
+                return new_id;
+            }
+            let slot = (entry_id - 1) as usize;
+            if self.hashes[slot] == hash {
+                let (start, length) = self.spans[slot];
+                if length as usize == needle.len() {
+                    let start_index = start as usize;
+                    let end_index = start_index + length as usize;
+                    if &self.bytes[start_index..end_index] == needle {
+                        return entry_id;
+                    }
+                }
+            }
+            bucket = (bucket + 1) & mask;
+        }
     }
 }
 
@@ -160,10 +242,33 @@ pub(crate) struct SymbolRecord {
     pub(crate) item_handle: Option<ItemHandle>,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct ParentNameBucket {
+    /// 1-based slot of the oldest symbol for `(parent, name_id)` (`0` = empty bucket).
+    first: u32,
+    /// 1-based slot of the newest symbol for `(parent, name_id)`.
+    last: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct ParentNameLinks {
+    /// 1-based slot of the next newer symbol with the same `(parent, name_id)` (`0` = end).
+    next: u32,
+    /// 1-based slot of the previous older symbol with the same `(parent, name_id)` (`0` = start).
+    prev: u32,
+}
+
 /// Flat dense resolver state paired with a target [`ResolvedSideTable`].
 pub(crate) struct SideTableSymbolIndex {
     pub(crate) names: NamePool,
     pub(crate) records: Vec<SymbolRecord>,
+    /// Open-addressed index keyed by `(parent, name_id)` pointing to the head/tail of
+    /// that key's doubly-linked chain in `parent_name_links`.
+    parent_name_buckets: Vec<ParentNameBucket>,
+    parent_name_key_count: usize,
+    parent_name_links: Vec<ParentNameLinks>,
+    /// Sorted `(overload_group, member_symbol)` pairs for O(log M + group_size) arity selection.
+    overload_group_members: Vec<(SymbolId, SymbolId)>,
     /// Sorted by `SourceId.0` for O(log F) lookup of each file's module scope.
     source_modules: Vec<(SourceId, SymbolId)>,
     /// Sorted list of toolchain `SourceId`s (for compiler-supplied core namespaces).
@@ -230,6 +335,10 @@ impl SideTableSymbolIndex {
         let mut index = Self {
             names: NamePool::default(),
             records: Vec::with_capacity(128),
+            parent_name_buckets: Vec::new(),
+            parent_name_key_count: 0,
+            parent_name_links: Vec::with_capacity(128),
+            overload_group_members: Vec::new(),
             source_modules: Vec::new(),
             toolchain_sources: Vec::new(),
             build_prelude_module: None,
@@ -318,6 +427,51 @@ impl SideTableSymbolIndex {
         index
     }
 
+    fn grow_parent_name_buckets(&mut self, new_capacity: usize) {
+        let capacity = new_capacity.next_power_of_two().max(128);
+        let mask = capacity - 1;
+        let mut buckets = vec![ParentNameBucket::default(); capacity];
+        for entry in &self.parent_name_buckets {
+            if entry.first == 0 {
+                continue;
+            }
+            let record = &self.records[(entry.first - 1) as usize];
+            let Some(parent) = record.parent else {
+                continue;
+            };
+            let mut bucket = (hash_parent_name(parent, record.name_id) as usize) & mask;
+            while buckets[bucket].first != 0 {
+                bucket = (bucket + 1) & mask;
+            }
+            buckets[bucket] = *entry;
+        }
+        self.parent_name_buckets = buckets;
+    }
+
+    #[inline]
+    fn lookup_parent_name_bucket(
+        &self,
+        parent: SymbolId,
+        name_id: u32,
+    ) -> Option<ParentNameBucket> {
+        if name_id == 0 || self.parent_name_buckets.is_empty() {
+            return None;
+        }
+        let mask = self.parent_name_buckets.len() - 1;
+        let mut bucket = (hash_parent_name(parent, name_id) as usize) & mask;
+        loop {
+            let entry = self.parent_name_buckets[bucket];
+            if entry.first == 0 {
+                return None;
+            }
+            let first_record = &self.records[(entry.first - 1) as usize];
+            if first_record.parent == Some(parent) && first_record.name_id == name_id {
+                return Some(entry);
+            }
+            bucket = (bucket + 1) & mask;
+        }
+    }
+
     pub(crate) fn insert_symbol(
         &mut self,
         kind: SideTableSymbolKind,
@@ -341,6 +495,41 @@ impl SideTableSymbolIndex {
             alias_target_symbol: None,
             item_handle,
         });
+        self.parent_name_links.push(ParentNameLinks::default());
+        if let Some(parent_id) = parent
+            && name_id != 0
+        {
+            if self.parent_name_buckets.is_empty()
+                || (self.parent_name_key_count + 1) * 10 >= self.parent_name_buckets.len() * 7
+            {
+                let next_capacity = self.parent_name_buckets.len().saturating_mul(2).max(128);
+                self.grow_parent_name_buckets(next_capacity);
+            }
+            let one_based =
+                u32::try_from(slot_index + 1).expect("side-table symbol count exceeds u32");
+            let mask = self.parent_name_buckets.len() - 1;
+            let mut bucket = (hash_parent_name(parent_id, name_id) as usize) & mask;
+            loop {
+                let entry = self.parent_name_buckets[bucket];
+                if entry.first == 0 {
+                    self.parent_name_buckets[bucket] = ParentNameBucket {
+                        first: one_based,
+                        last: one_based,
+                    };
+                    self.parent_name_key_count += 1;
+                    break;
+                }
+                let first_record = &self.records[(entry.first - 1) as usize];
+                if first_record.parent == Some(parent_id) && first_record.name_id == name_id {
+                    let old_last = entry.last;
+                    self.parent_name_links[(old_last - 1) as usize].next = one_based;
+                    self.parent_name_links[slot_index].prev = old_last;
+                    self.parent_name_buckets[bucket].last = one_based;
+                    break;
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
         SymbolId::from_zero_based(slot_index)
     }
 
@@ -410,17 +599,14 @@ impl SideTableSymbolIndex {
         name_id: u32,
         namespace_mask: u32,
     ) -> Option<SymbolId> {
-        if name_id == 0 {
-            return None;
-        }
-        for (slot, record) in self.records.iter().enumerate() {
-            if record.parent == Some(parent)
-                && record.name_id == name_id
-                && record.is_public
-                && record.kind.in_namespace(namespace_mask)
-            {
+        let mut cursor = self.lookup_parent_name_bucket(parent, name_id)?.first;
+        while cursor != 0 {
+            let slot = (cursor - 1) as usize;
+            let record = &self.records[slot];
+            if record.is_public && record.kind.in_namespace(namespace_mask) {
                 return Some(SymbolId::from_zero_based(slot));
             }
+            cursor = self.parent_name_links[slot].next;
         }
         None
     }
@@ -454,16 +640,14 @@ impl SideTableSymbolIndex {
         name_id: u32,
         namespace_mask: u32,
     ) -> Option<SymbolId> {
-        if name_id == 0 {
-            return None;
-        }
-        for (slot, record) in self.records.iter().enumerate() {
-            if record.parent == Some(parent)
-                && record.name_id == name_id
-                && record.kind.in_namespace(namespace_mask)
-            {
+        let mut cursor = self.lookup_parent_name_bucket(parent, name_id)?.first;
+        while cursor != 0 {
+            let slot = (cursor - 1) as usize;
+            let record = &self.records[slot];
+            if record.kind.in_namespace(namespace_mask) {
                 return Some(SymbolId::from_zero_based(slot));
             }
+            cursor = self.parent_name_links[slot].next;
         }
         None
     }
@@ -474,13 +658,13 @@ impl SideTableSymbolIndex {
         name_id: u32,
         kind: SideTableSymbolKind,
     ) -> Option<SymbolId> {
-        if name_id == 0 {
-            return None;
-        }
-        for (slot, record) in self.records.iter().enumerate() {
-            if record.parent == Some(parent) && record.name_id == name_id && record.kind == kind {
+        let mut cursor = self.lookup_parent_name_bucket(parent, name_id)?.first;
+        while cursor != 0 {
+            let slot = (cursor - 1) as usize;
+            if self.records[slot].kind == kind {
                 return Some(SymbolId::from_zero_based(slot));
             }
+            cursor = self.parent_name_links[slot].next;
         }
         None
     }
@@ -500,12 +684,14 @@ impl SideTableSymbolIndex {
                 break;
             }
             depth += 1;
-            for (slot, record) in self.records.iter().enumerate().rev() {
-                if record.parent == Some(scope_symbol)
-                    && record.name_id == name_id
-                    && record.kind.is_runtime_binding()
-                {
-                    return Some(SymbolId::from_zero_based(slot));
+            if let Some(bucket) = self.lookup_parent_name_bucket(scope_symbol, name_id) {
+                let mut cursor = bucket.last;
+                while cursor != 0 {
+                    let slot = (cursor - 1) as usize;
+                    if self.records[slot].kind.is_runtime_binding() {
+                        return Some(SymbolId::from_zero_based(slot));
+                    }
+                    cursor = self.parent_name_links[slot].prev;
                 }
             }
             let Some(record) = self.record(scope_symbol) else {
@@ -529,17 +715,16 @@ impl SideTableSymbolIndex {
         namespace_mask: u32,
         allow_runtime: bool,
     ) -> Option<SymbolId> {
-        if name_id == 0 {
-            return None;
-        }
-        for (slot, record) in self.records.iter().enumerate().rev() {
-            if record.parent == Some(parent)
-                && record.name_id == name_id
-                && (allow_runtime || !record.kind.is_runtime_binding())
+        let mut cursor = self.lookup_parent_name_bucket(parent, name_id)?.last;
+        while cursor != 0 {
+            let slot = (cursor - 1) as usize;
+            let record = &self.records[slot];
+            if (allow_runtime || !record.kind.is_runtime_binding())
                 && record.kind.in_namespace(namespace_mask)
             {
                 return Some(SymbolId::from_zero_based(slot));
             }
+            cursor = self.parent_name_links[slot].prev;
         }
         None
     }
@@ -634,18 +819,31 @@ impl SideTableSymbolIndex {
         argument_count: usize,
     ) -> Option<SymbolId> {
         let group = self.record(candidate)?.overload_group?;
+        let start = self
+            .overload_group_members
+            .partition_point(|&(existing_group, _)| existing_group < group);
         let mut matched: Option<SymbolId> = None;
-        for (slot, record) in self.records.iter().enumerate() {
-            if record.overload_group == Some(group)
+        for &(existing_group, member) in &self.overload_group_members[start..] {
+            if existing_group != group {
+                break;
+            }
+            if let Some(record) = self.record(member)
                 && record.parameter_count as usize == argument_count
             {
                 if matched.is_some() {
                     return None;
                 }
-                matched = Some(SymbolId::from_zero_based(slot));
+                matched = Some(member);
             }
         }
         matched
+    }
+
+    fn record_overload_group_member(&mut self, group: SymbolId, member: SymbolId) {
+        let key = (group, member);
+        if let Err(position) = self.overload_group_members.binary_search(&key) {
+            self.overload_group_members.insert(position, key);
+        }
     }
 
     pub(crate) fn record_overload_pair(
@@ -670,6 +868,7 @@ impl SideTableSymbolIndex {
                 group,
                 first_parameter_slot: prior_first_slot,
             });
+            self.record_overload_group_member(group, prior_symbol);
         }
 
         if let Some(new_record) = self.record_mut(new_symbol) {
@@ -677,6 +876,7 @@ impl SideTableSymbolIndex {
             new_record.overload_group = Some(group);
             new_record.parameter_count = new_parameter_count;
             new_record.first_parameter_slot = new_first_parameter_slot;
+            self.record_overload_group_member(group, new_symbol);
         }
         side_table.record_machine_overload(MachineOverloadEntry {
             machine_symbol: new_symbol,
@@ -1005,4 +1205,103 @@ pub(crate) enum QualifiedNameLookup {
     Resolved { symbol: SymbolId, public_only: bool },
     UnknownMember { parent: SymbolId },
     NotFound,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn name_pool_and_parent_name_index_preserve_forward_reverse_and_overload_order() {
+        let mut index = SideTableSymbolIndex::new();
+        // Force multiple rehashes of both NamePool and parent_name_buckets.
+        let module = index.ensure_source_module(SourceId(1));
+        for i in 0..200 {
+            let name = format!("ident_{i}");
+            let name_id = index.names.intern(&name);
+            assert_eq!(index.names.lookup(&name), Some(name_id));
+            assert_eq!(index.names.intern(&name), name_id);
+            let sym = index.insert_symbol(
+                SideTableSymbolKind::Data,
+                Some(module),
+                name_id,
+                SourceId(1),
+                i % 2 == 0,
+                None,
+            );
+            assert_eq!(
+                index.find_direct_child_in_namespace(module, name_id, NS_TYPE),
+                Some(sym)
+            );
+            assert_eq!(
+                index.find_public_direct_child_in_namespace(module, name_id, NS_TYPE),
+                (i % 2 == 0).then_some(sym)
+            );
+        }
+
+        // Duplicate `(parent, name_id)` entries must return oldest for forward lookup
+        // and newest for reverse lexical / runtime lookup.
+        let shadow_name = index.names.intern("x");
+        let older_local = index.insert_symbol(
+            SideTableSymbolKind::Local,
+            Some(module),
+            shadow_name,
+            SourceId(1),
+            false,
+            None,
+        );
+        let newer_local = index.insert_symbol(
+            SideTableSymbolKind::Local,
+            Some(module),
+            shadow_name,
+            SourceId(1),
+            true,
+            None,
+        );
+        assert_eq!(
+            index.find_direct_child_in_namespace(module, shadow_name, NS_VALUE),
+            Some(older_local)
+        );
+        assert_eq!(
+            index.find_public_direct_child_in_namespace(module, shadow_name, NS_VALUE),
+            Some(newer_local)
+        );
+        assert_eq!(
+            index.find_lexical_child(module, shadow_name, NS_VALUE, true),
+            Some(newer_local)
+        );
+        assert_eq!(
+            index.find_visible_runtime_binding(module, shadow_name),
+            Some(newer_local)
+        );
+        assert_eq!(
+            index.find_lexical_child(module, shadow_name, NS_VALUE, false),
+            None
+        );
+
+        // Overload selection by arity must resolve unique match and reject ties.
+        let fn_name = index.names.intern("overloaded");
+        let m1 = index.insert_symbol(
+            SideTableSymbolKind::Machine,
+            Some(module),
+            fn_name,
+            SourceId(1),
+            true,
+            None,
+        );
+        index.record_mut(m1).unwrap().parameter_count = 1;
+        let m2 = index.insert_symbol(
+            SideTableSymbolKind::Machine,
+            Some(module),
+            fn_name,
+            SourceId(1),
+            true,
+            None,
+        );
+        let mut side_table = ResolvedSideTable::default();
+        index.record_overload_pair(&mut side_table, m1, m2, 2, 0);
+        assert_eq!(index.select_overload_by_arity(m1, 1), Some(m1));
+        assert_eq!(index.select_overload_by_arity(m1, 2), Some(m2));
+        assert_eq!(index.select_overload_by_arity(m1, 3), None);
+    }
 }
