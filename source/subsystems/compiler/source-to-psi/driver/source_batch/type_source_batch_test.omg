@@ -1369,10 +1369,10 @@ public machine test_constant_widths_reach_unread_nested_case_fields()
     let choices: u32 = |side|::find_child_by_decl_and_kind(@resolved, |side|::ROOT_SYMBOL, 0, |side|::KIND_DATA);
     let binding: u32 = |side|::find_child_by_decl_and_kind(@resolved, |side|::ROOT_SYMBOL, 1, |side|::KIND_DATA);
     let locator: u32 = |side|::find_child_by_decl_and_kind(@resolved, |side|::ROOT_SYMBOL, 2, |side|::KIND_DATA);
-    let named: u32 = |side|::find_child_by_decl_and_kind(@resolved, binding, 1, |side|::KIND_VARIANT);
-    let imported: u32 = |side|::find_child_by_decl_and_kind(@resolved, locator, 0, |side|::KIND_VARIANT);
-    let payload: u32 = |side|::find_child_by_decl_and_kind(@resolved, named, 0, |side|::KIND_FIELD);
-    let symbol: u32 = |side|::find_child_by_decl_and_kind(@resolved, imported, 0, |side|::KIND_FIELD);
+    let named: u32 = |side|::find_child_by_name_and_kind(@resolved, binding, |side|::lookup_name_id(@resolved.names, "Named"), |side|::KIND_VARIANT);
+    let imported: u32 = |side|::find_child_by_name_and_kind(@resolved, locator, |side|::lookup_name_id(@resolved.names, "Import"), |side|::KIND_VARIANT);
+    let payload: u32 = |side|::find_child_by_name_and_kind(@resolved, named, |side|::lookup_name_id(@resolved.names, "locator"), |side|::KIND_FIELD);
+    let symbol: u32 = |side|::find_child_by_name_and_kind(@resolved, imported, |side|::lookup_name_id(@resolved.names, "symbol"), |side|::KIND_FIELD);
     check_width(@resolved, @typed, choices, 0, payload, symbol, 9);
     check_width(@resolved, @typed, choices, 1, payload, symbol, 0);
 
