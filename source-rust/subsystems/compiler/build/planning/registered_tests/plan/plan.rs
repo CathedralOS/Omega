@@ -6,30 +6,37 @@ use super::{
     RegisteredTests, StageTimingStats, TargetProfile, TestExecution, run_test,
 };
 use provider_admission::IsolatedExecutionGrant;
-use source_compiler::registered_tests::{
-    TestEnginePolicy, TestRoot, publish_discovered_test_via_side_tables,
+use source_compiler::registered_tests::{TestEnginePolicy, TestRoot};
+use source_declarations::declaration_selection::{
+    BuildOperation, ProductEntryBinding, RootBindingSelection,
 };
-use source_declarations::declaration_selection::BuildOperation;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod bindings;
 
-pub(super) fn side_table_test_psi_is_self_contained(
-    artifact: &source_compiler::PublishedPsi,
+pub(super) fn side_table_test_product_ready(
+    compiled: &source_compiler::compile_product::SideTableCompiledProduct,
     target: TargetProfile,
 ) -> bool {
-    let module = artifact.view().module();
+    let module = compiled.psi.view().module();
+    let target_name = target.target_name();
+    let provider_work_ready = !compiled.provider_work.iter().any(|(name, work)| {
+        name == target_name
+            && matches!(
+                work,
+                source_compiler::compile_product::SideTableProviderWork::PrepareLayouts(_)
+            )
+    });
     module.entry.is_some()
-        && module.program_entry_contract(target.target_name()).is_ok()
-        && module.interfaces.boundary_machines.is_empty()
-        && module.interfaces.provider_selections.is_empty()
+        && module.program_entry_contract(target_name).is_ok()
         && module.interfaces.external_providers.is_empty()
-        && module.interfaces.boundary_application_demands.is_empty()
+        && provider_work_ready
 }
 
 fn can_publish_single_test_via_side_tables(
     stage: &ProductStage<'_>,
+    source: &compiler::StageSource<'_>,
     root: &TestRoot,
     assumptions: &[InstallationEnvironmentAssumption],
 ) -> bool {
@@ -40,10 +47,13 @@ fn can_publish_single_test_via_side_tables(
             .iter()
             .any(|event| match event.request.operation {
                 BuildOperation::TestGroupRegistration => event.request.operands.len() != 1,
-                BuildOperation::LogWriteLine => false,
+                BuildOperation::LogWriteLine
+                | BuildOperation::ProviderSelection
+                | BuildOperation::ServiceExclusion => false,
                 _ => true,
             });
-    assumptions.is_empty()
+    source_compiler::SideTablePipelineRequest::is_product_stage_source_eligible(source)
+        && assumptions.is_empty()
         && root.providers.is_empty()
         && !root.inputs.private_filesystem
         && !root.name.contains("::")
@@ -52,7 +62,6 @@ fn can_publish_single_test_via_side_tables(
         && configuration.enabled_unsafe_atoms.is_empty()
         && configuration.native_binding_requests.is_empty()
         && configuration.native_export_requests.is_empty()
-        && configuration.behavior_exclusion_requests.is_empty()
         && !has_incompatible_policy_request
 }
 
@@ -60,6 +69,7 @@ fn authorize_side_table_test_program<'a>(
     stage: &'a ProductStage<'a>,
     profile: TargetProfile,
     artifact: source_compiler::PublishedPsi,
+    behavior_exclusions: &'a [build_model::behavior_exclusions::PublishedBehaviorExclusion],
 ) -> Option<Program<'a>> {
     let target = stage.native_target(profile, Vec::new()).ok()?;
     let artifact_identity = artifact.manifest().identity();
@@ -78,41 +88,45 @@ fn authorize_side_table_test_program<'a>(
             ),
             application: target.settings.application,
             optimizations: target.settings.optimizations,
-            behavior_exclusions: &[],
+            behavior_exclusions,
             x86_features: target.settings.x86_features,
             x86_scalar_fma_provider: target.settings.x86_scalar_fma_provider,
         },
     })
 }
 
-fn try_prepare_side_table_single_program<'a>(
-    stage: &'a ProductStage<'a>,
+fn try_prepare_side_table_single_compiled(
+    stage: &ProductStage<'_>,
     target: TargetProfile,
     root: &TestRoot,
     assumptions: &[InstallationEnvironmentAssumption],
-) -> Option<Program<'a>> {
-    if !can_publish_single_test_via_side_tables(stage, root, assumptions) {
+) -> Option<source_compiler::compile_product::SideTableCompiledProduct> {
+    let mut source = stage.source();
+    if !can_publish_single_test_via_side_tables(stage, &source, root, assumptions) {
         return None;
     }
-    let source = stage.source();
+    let target_name = target.target_name();
+    let target_slice = [target_name];
+    let test_binding = [ProductEntryBinding {
+        source_span: source_text::SourceSpan::default(),
+        slot: format!("{target_name}::ProgramEntry"),
+        implementation: RootBindingSelection::AuthoredPath(root.name.clone()),
+    }];
+    source.product.calling_targets = &target_slice;
+    source.product.realization_targets = &target_slice;
+    source.product.root_binding_requests = &test_binding;
     let mut side_table_timings = source_compiler::CompileTimings::default();
-    let request = source_compiler::SideTablePipelineRequest::from_stage_source(
+    let compiled = source_compiler::SideTablePipelineRequest::compile_stage_product(
         &source,
+        None,
         None,
         &mut side_table_timings,
     )
     .ok()?;
-    let artifact = publish_discovered_test_via_side_tables(
-        request.resolution.syntax,
-        request.resolution.sources,
-        &root.name,
-        &mut side_table_timings,
-    )
-    .ok()?;
-    if !side_table_test_psi_is_self_contained(&artifact, target) {
+    if !side_table_test_product_ready(&compiled, target) {
         return None;
     }
-    authorize_side_table_test_program(stage, target, artifact)
+    Some(compiled)
 }
 
 pub(super) struct PlannedTest {
@@ -622,9 +636,15 @@ impl PlannedTest {
                 ]);
             }
             let t_src = Instant::now();
-            let program = if let Some(side_table_program) =
-                try_prepare_side_table_single_program(stage, target, &root, assumptions)
-            {
+            let side_table_compiled =
+                try_prepare_side_table_single_compiled(stage, target, &root, assumptions);
+            let program = if let Some(compiled) = side_table_compiled.as_ref()
+                && let Some(side_table_program) = authorize_side_table_test_program(
+                    stage,
+                    target,
+                    Arc::clone(&compiled.psi),
+                    &compiled.behavior_exclusions,
+                ) {
                 stats.single_source_to_psi += t_src.elapsed();
                 side_table_program
             } else {
