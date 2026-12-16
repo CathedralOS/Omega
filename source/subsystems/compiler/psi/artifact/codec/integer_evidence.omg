@@ -1979,3 +1979,353 @@ public machine write_guarantee(
         false -> |bytes|::WriteResult { ok: false, next_pos: offset }
     }
 }
+
+public const SCALAR_PROP_EQUAL: u8 = 4u8;
+public const SCALAR_PROP_LESS_THAN: u8 = 5u8;
+public const SCALAR_PROP_LESS_OR_EQUAL: u8 = 6u8;
+public const MAX_MACHINE_CONTRACT_PROPS: u64 = 32u64;
+
+public data ScalarContractProp [copy] {
+    relation_tag: u8;
+    left_value_id: u64;
+    right_value_id: u64;
+    left_literal: i128;
+    right_literal: i128;
+    carrier: |scalar|::ScalarType;
+}
+
+public data CarrierRange [copy] {
+    valid: bool;
+    minimum: i128;
+    maximum: i128;
+}
+
+public machine scalar_carrier_range(
+    ty: |scalar|::ScalarType
+) -> CarrierRange {
+    let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(fixed_type(ty));
+    CarrierRange {
+        valid: ty.tag == |places|::SCALAR_INTEGER && bounds.valid,
+        minimum: bounds.minimum,
+        maximum: bounds.maximum
+    }
+}
+
+public machine scalar_carrier_bounds(
+    ty: |scalar|::ScalarType
+) -> |goal|::FixedBounds {
+    |goal|::fixed_bounds(fixed_type(ty))
+}
+
+machine u64_le_less_at(
+    first: u64,
+    second: u64,
+    shift: u64
+) -> bool
+    requires shift <= 64u64
+    terminates by 64u64 - shift
+{
+    transition shift >= 64u64 {
+        true -> false,
+        false -> {
+            let first_byte: u64 = (first >>(shift & 63u64)) & 255u64;
+            let second_byte: u64 = (second >>(shift & 63u64)) & 255u64;
+            transition {
+                first_byte < second_byte -> true,
+                first_byte > second_byte -> false,
+                shift <= 56u64 -> u64_le_less_at(first, second, shift + 8u64),
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine encode_scalar_contract_prop(
+    w: @mutable Payload,
+    prop: ScalarContractProp
+) -> bool {
+    let bounds: |goal|::FixedBounds = scalar_carrier_bounds(prop.carrier);
+    let left_ok: bool = prop.left_value_id != 0u64 || (prop.left_literal >= bounds.minimum && prop.left_literal <= bounds.maximum);
+    let right_ok: bool = prop.right_value_id != 0u64 || (prop.right_literal >= bounds.minimum && prop.right_literal <= bounds.maximum);
+    transition {
+        prop.relation_tag < SCALAR_PROP_EQUAL || prop.relation_tag > SCALAR_PROP_LESS_OR_EQUAL -> false,
+        prop.carrier.tag != |places|::SCALAR_INTEGER || !bounds.valid -> false,
+        prop.left_value_id == 0u64 && prop.right_value_id == 0u64 -> false,
+        !left_ok || !right_ok -> false,
+        _ -> {
+            // Canonical Equality puts the lexicographically smaller encoded ScalarTerm first:
+            // Value (tag 1) precedes Integer (tag 3), and two Values order by little-endian u64 ID.
+            let swap_eq: bool = prop.relation_tag == SCALAR_PROP_EQUAL && ((prop.left_value_id == 0u64 && prop.right_value_id != 0u64) || (prop.left_value_id != 0u64
+                && prop.right_value_id != 0u64 && u64_le_less_at(prop.right_value_id, prop.left_value_id, 0u64)));
+            let lhs_id: u64 = match swap_eq {
+                true -> prop.right_value_id,
+                false -> prop.left_value_id
+            };
+            let rhs_id: u64 = match swap_eq {
+                true -> prop.left_value_id,
+                false -> prop.right_value_id
+            };
+            let lhs_lit: i128 = match swap_eq {
+                true -> prop.right_literal,
+                false -> prop.left_literal
+            };
+            let rhs_lit: i128 = match swap_eq {
+                true -> prop.left_literal,
+                false -> prop.right_literal
+            };
+            w.carrier = prop.carrier;
+            count(w, 1);
+            tag(w, prop.relation_tag);
+            term(w, lhs_id, lhs_lit);
+            term(w, rhs_id, rhs_lit);
+            w.cursor.ok
+        }
+    }
+}
+
+machine lex_compare_slices_at(
+    first: @[u8],
+    second: @[u8],
+    index: u64
+) -> i8
+    requires index <= first.length, index <= second.length
+    terminates by first.length - index
+{
+    transition {
+        index == first.length && index == second.length -> 0i8,
+        index == first.length -> -1i8,
+        index == second.length -> 1i8,
+        first[index] < second[index] -> -1i8,
+        first[index] > second[index] -> 1i8,
+        _ -> lex_compare_slices_at(first, second, index + 1u64)
+    }
+}
+
+machine insert_sorted_prop_index(
+    pool: @[u8],
+    starts: @[u64; 32],
+    lens: @[u64; 32],
+    order: @mutable [u64; 32],
+    filled: u64,
+    candidate: u64,
+    pos: u64
+) -> bool
+    requires filled < 32u64, candidate < 32u64, pos <= filled
+    terminates by filled - pos
+{
+    let cand_start: u64 = starts[candidate];
+    let cand_len: u64 = lens[candidate];
+    let cand_end: u64 = cand_start +| cand_len;
+    transition {
+        cand_end < cand_start || cand_end > pool.length -> false,
+        pos == filled -> {
+            order[filled] = candidate;
+            true
+        },
+        _ -> {
+            let cur: u64 = order[pos];
+            transition cur < 32u64 {
+                false -> false,
+                true -> {
+                    let cur_start: u64 = starts[cur];
+                    let cur_len: u64 = lens[cur];
+                    let cur_end: u64 = cur_start +| cur_len;
+                    transition cur_end >= cur_start && cur_end <= pool.length {
+                        false -> false,
+                        true -> {
+                            let cmp: i8 = lex_compare_slices_at(@pool[cand_start..cand_end], @pool[cur_start..cur_end], 0u64);
+                            transition {
+                                cmp == 0i8 -> false,
+                                cmp > 0i8 -> insert_sorted_prop_index(pool, starts, lens, order, filled, candidate, pos + 1u64),
+                                _ -> {
+                                    shift_order_right(order, filled, pos);
+                                    order[pos] = candidate;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine shift_order_right(
+        order: @mutable [u64; 32],
+        slot: u64,
+        stop: u64
+    )
+        requires stop <= slot, slot < 32u64
+        terminates by slot - stop
+    {
+        transition slot == stop {
+            true -> {},
+            false -> {
+                order[slot] = order[slot - 1u64];
+                shift_order_right(order, slot - 1u64, stop)
+            }
+        }
+    }
+}
+
+machine encode_and_sort_props(
+    props: @[ScalarContractProp],
+    pool: @mutable [u8; 2048],
+    pool_pos: u64,
+    starts: @mutable [u64; 32],
+    lens: @mutable [u64; 32],
+    order: @mutable [u64; 32],
+    index: u64
+) -> bool
+    requires index <= props.length, props.length <= 32u64, pool_pos <= 2048u64
+    terminates by props.length - index
+{
+    transition index == props.length {
+        true -> true,
+        false -> {
+            mutable scratch: Payload;
+            scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
+            let encoded: bool = encode_scalar_contract_prop(@mutable scratch, props[index]);
+            let size: u64 = scratch.cursor.next_pos;
+            transition encoded && size > 0u64 && size <= scratch.bytes.length && size <= 2048u64 - pool_pos {
+                false -> false,
+                true -> {
+                    let copied: |bytes|::WriteResult = |bytes|::write_bytes(@mutable pool[..], pool_pos, @scratch.bytes[..size]);
+                    transition copied.ok && copied.next_pos == pool_pos + size {
+                        false -> false,
+                        true -> {
+                            starts[index] = pool_pos;
+                            lens[index] = size;
+                            let inserted: bool = insert_sorted_prop_index(@pool[..], starts, lens, order, index, index, 0u64);
+                            transition inserted {
+                                true -> encode_and_sort_props(props, pool, pool_pos + size, starts, lens, order, index + 1u64),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_sorted_props_loop(
+    out: @mutable [u8],
+    offset: u64,
+    pool: @[u8],
+    starts: @[u64; 32],
+    lens: @[u64; 32],
+    order: @[u64; 32],
+    count: u64,
+    index: u64
+) -> |bytes|::WriteResult
+    requires index <= count, count <= 32u64
+    terminates by count - index
+{
+    transition index < count {
+        false -> |bytes|::WriteResult { ok: true, next_pos: offset },
+        true -> {
+            let slot: u64 = order[index];
+            transition slot < 32u64 {
+                false -> |bytes|::WriteResult { ok: false, next_pos: offset },
+                true -> {
+                    let start: u64 = starts[slot];
+                    let length: u64 = lens[slot];
+                    let end: u64 = start +| length;
+                    transition end >= start && end <= pool.length {
+                        false -> |bytes|::WriteResult { ok: false, next_pos: offset },
+                        true -> {
+                            let step: |bytes|::WriteResult = |bytes|::write_bytes(out, offset, @pool[start..end]);
+                            transition step.ok {
+                                true -> write_sorted_props_loop(out, step.next_pos, pool, starts, lens, order, count, index + 1u64),
+                                false -> step
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine write_contract_requires_list(
+    out: @mutable [u8],
+    offset: u64,
+    props: @[ScalarContractProp]
+) -> |bytes|::WriteResult {
+    transition {
+        props.length == 0u64 -> |bytes|::write_u32(out, offset, 0u32),
+        props.length > MAX_MACHINE_CONTRACT_PROPS -> |bytes|::WriteResult { ok: false, next_pos: offset },
+        _ -> {
+            mutable pool: [u8; 2048];
+            mutable starts: [u64; 32];
+            mutable lens: [u64; 32];
+            mutable order: [u64; 32];
+            let sorted_ok: bool = encode_and_sort_props(props, @mutable pool, 0u64, @mutable starts, @mutable lens, @mutable order, 0u64);
+            transition sorted_ok {
+                false -> |bytes|::WriteResult { ok: false, next_pos: offset },
+                true -> {
+                    let hdr: |bytes|::WriteResult = |bytes|::write_u32(out, offset, props.length as u32);
+                    transition hdr.ok {
+                        true -> write_sorted_props_loop(out, hdr.next_pos, @pool[..], @starts, @lens, @order, props.length, 0u64),
+                        false -> hdr
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_contract_ensures_loop(
+    out: @mutable [u8],
+    offset: u64,
+    props: @[ScalarContractProp],
+    index: u64
+) -> |bytes|::WriteResult
+    requires index <= props.length
+    terminates by props.length - index
+{
+    transition index == props.length {
+        true -> |bytes|::WriteResult { ok: true, next_pos: offset },
+        false -> {
+            mutable scratch: Payload;
+            scratch.cursor = |bytes|::WriteResult { ok: true, next_pos: 0u64 };
+            let encoded: bool = encode_scalar_contract_prop(@mutable scratch, props[index]);
+            let size: u64 = scratch.cursor.next_pos;
+            transition encoded && size > 0u64 && size <= scratch.bytes.length {
+                false -> |bytes|::WriteResult { ok: false, next_pos: offset },
+                true -> {
+                    let ob_id: |bytes|::WriteResult = |bytes|::write_u64(out, offset, index + 1u64);
+                    transition ob_id.ok {
+                        false -> ob_id,
+                        true -> {
+                            let body: |bytes|::WriteResult = |bytes|::write_bytes(out, ob_id.next_pos, @scratch.bytes[..size]);
+                            transition body.ok {
+                                true -> write_contract_ensures_loop(out, body.next_pos, props, index + 1u64),
+                                false -> body
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine write_contract_ensures_list(
+    out: @mutable [u8],
+    offset: u64,
+    props: @[ScalarContractProp]
+) -> |bytes|::WriteResult {
+    transition {
+        props.length == 0u64 -> |bytes|::write_u32(out, offset, 0u32),
+        props.length > MAX_MACHINE_CONTRACT_PROPS -> |bytes|::WriteResult { ok: false, next_pos: offset },
+        _ -> {
+            let hdr: |bytes|::WriteResult = |bytes|::write_u32(out, offset, props.length as u32);
+            transition hdr.ok {
+                true -> write_contract_ensures_loop(out, hdr.next_pos, props, 0u64),
+                false -> hdr
+            }
+        }
+    }
+}
