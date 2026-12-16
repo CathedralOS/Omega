@@ -11,6 +11,7 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as field_wire;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use production/stored_views.omg as views;
 use applied_storage.omg as applications;
+use constant_storage.omg as constants;
 
 // A record result is independent of input lifetimes only when each
 // field is a scalar and the layout has no erased lifetimes.
@@ -219,10 +220,12 @@ machine application_name(
     typed: @|typed_table|::TypedSyntaxSideTable,
     owner: u32,
     argument: u32,
+    receiver: u32,
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Name {
     let start: u64 = input.name_len;
-    let prefix: @[u8] = match argument == 0 {
+    let integers: bool = |constants|::closed(resolved, typed, receiver);
+    let prefix: @[u8] = match argument == 0 && !integers {
         true -> "named(name(",
         false -> "generic(name("
     };
@@ -231,7 +234,9 @@ machine application_name(
         argument != 0 && !|applications|::known_owner(resolved, symbol) -> Name { .. },
         !append(input, prefix) || !nominal(resolved, owner, input) -> Name { full: true, .. },
         argument != 0 && (!append(input, "),named(name(") || !nominal(resolved, symbol, input) || !append(input, ")")) -> Name { full: true, .. },
-        !append(input, "))") -> Name { full: true, .. },
+        !append(input, ")") -> Name { full: true, .. },
+        integers && !|constants|::append_arguments(@typed.pool, receiver, input) -> Name { full: true, .. },
+        !append(input, ")") -> Name { full: true, .. },
         _ -> Name { start: start, len: input.name_len -| start, .. }
     }
 
@@ -578,9 +583,9 @@ machine aggregate(
             };
             let linear: bool = multiplicity == |declaration|::MULTIPLICITY_LINEAR;
             let argument: u32 = |applications|::nominal_argument(resolved, typed, receiver);
-            let coordinate: bool = argument != 0 || resolved.build_prelude_data[index] || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL;
+            let coordinate: bool = resolved.type_parameters[index].count != 0 || resolved.build_prelude_data[index] || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL;
             let name: Name = match coordinate {
-                true -> application_name(resolved, typed, owner, argument, input),
+                true -> application_name(resolved, typed, owner, argument, receiver, input),
                 false -> push_name(resolved, owner, "root::", input)
             };
             mutable spec: |canonical_publish|::PublishedStructuralTypeSpec = |canonical_publish|::PublishedStructuralTypeSpec {
