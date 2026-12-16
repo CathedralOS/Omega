@@ -829,21 +829,7 @@ fn resolve_machine_body(
         .type_reference_handles(machine.service_reaches)
         .to_vec();
     for reach in reaches {
-        if let syntax_trees::types::TypeReferenceNode::Named(identifier) =
-            program.ast.type_references.type_reference(reach).clone()
-        {
-            let text = identifier.as_str(&program.ast);
-            if !text.contains("::")
-                && symbols
-                    .lexical_candidate(machine_scope, text, NS_TYPE)
-                    .is_none()
-                && let Some(core_service) = symbols.lookup_core_service_in_reaches(text)
-            {
-                program.bind_type_symbol(reach, core_service);
-                continue;
-            }
-        }
-        resolve_type_reference(program, symbols, machine_scope, source_id, reach);
+        resolve_service_reach_reference(program, symbols, machine_scope, source_id, reach);
     }
 
     let state_handles = program.ast.items.state_handles(machine.states).to_vec();
@@ -1529,6 +1515,79 @@ fn resolve_generic_argument_type_reference(
         }
         _ => resolve_type_reference(program, symbols, scope, source_id, handle),
     }
+}
+
+fn resolve_service_reach_reference(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    source_id: SourceId,
+    handle: TypeReferenceHandle,
+) -> Option<SymbolId> {
+    if !handle.is_valid() {
+        return None;
+    }
+    if let Some(existing) = program.type_symbol(handle) {
+        return Some(existing);
+    }
+    if let TypeReferenceNode::Named(identifier) =
+        program.ast.type_references.type_reference(handle).clone()
+    {
+        let text = identifier.as_str(&program.ast).to_owned();
+        if text == "_" || text.starts_with('\'') {
+            return None;
+        }
+        let segments: Vec<&str> = text.split("::").collect();
+        return match symbols.resolve_qualified_path(
+            &program.side_table,
+            scope,
+            source_id,
+            &segments,
+            NS_TYPE,
+        ) {
+            QualifiedNameLookup::Resolved { symbol, .. } => {
+                program.bind_type_symbol(handle, symbol);
+                validate_package_type_application(
+                    program,
+                    symbols,
+                    symbol,
+                    identifier.source_span(),
+                    &[],
+                );
+                Some(symbol)
+            }
+            QualifiedNameLookup::UnknownMember { parent } => {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::UndeclaredType,
+                    identifier.source_span(),
+                    None,
+                    Some(parent),
+                );
+                None
+            }
+            QualifiedNameLookup::NotFound => {
+                if segments.len() == 1
+                    && !text.contains('|')
+                    && let Some(symbol) = symbols
+                        .lookup_core_service_in_reaches(&text)
+                        .or_else(|| symbols.find_unique_public_top_level_trait(&text))
+                {
+                    program.bind_type_symbol(handle, symbol);
+                    return Some(symbol);
+                }
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::UndeclaredType,
+                    identifier.source_span(),
+                    None,
+                    None,
+                );
+                None
+            }
+        };
+    }
+    resolve_type_reference(program, symbols, scope, source_id, handle)
 }
 
 pub(crate) fn resolve_type_reference(
