@@ -1564,6 +1564,37 @@ public machine test_defaulted_array_application()
     require_ok(!invalid.ok && invalid.written == 0);
 }
 
+public machine test_direct_application_reads_record_array()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Row [copy] { value: u64; } machine main() crashes? Trap { let rows: [Row; 2] = [Row { value: 7 }, Row { value: 13 }]; let first: Row = rows[0]; transition rows[1].value == 13 && first.value == 7 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    require_ok(publication.publication.input.structural_type_count == 2);
+    let outside: @[u8] = "data Row [copy] { value: u64; } machine main() crashes? Trap { let rows: [Row; 2] = [Row { value: 7 }, Row { value: 13 }]; transition rows[2].value == 7 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(!(|envelope|::parse_through_check_text(outside, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+    let mixed: @[u8] = "data Row [copy] { value: u64; } machine main() crashes? Trap { let rows: [Row; 2] = [Row { value: 7 }, 13u64]; transition rows[1].value == 13 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(!(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
+public machine test_direct_application_reads_tagged_array()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Row [copy] { case Empty; case Count(n: u64); } machine main() crashes? Trap { let rows: [Row; 2] = [Row::Empty, Row::Count { n: 7 }]; let row: Row = rows[1]; transition row { Row::Count { n } -> { transition n == 7 { true -> {}, false -> { crash Trap; } } }, _ -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+}
+
 public machine test_record_bounds_at_construction_and_publication()
     satisfies ResolvePipelineTests::run
     crashes? Trap

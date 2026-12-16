@@ -597,15 +597,12 @@ machine direct_field(
 ) -> bool {
     let id: u64 = member.receiver.arena_index as u64;
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
-            && (scalar_value(ty) || |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA) && id > 0 && id <= roots.tables.expressions.count
-            && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
+            && direct_value(typed, ty) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
         false -> false,
         true ->
             (roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Name || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Member
-                || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::SavedSubject) && |tside|::type_kind(
-                @typed.pool,
-                typed.expr_types[id - 1]
-            ) == |tside|::TY_KIND_DATA
+                || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Indexed || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::SavedSubject)
+                && |tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) == |tside|::TY_KIND_DATA
     }
 }
 
@@ -929,6 +926,13 @@ machine scalar_value(
     type_id == |tside|::TYPE_BOOL || integer_scalar(type_id)
 }
 
+machine direct_value(
+    typed: @|tside|::TypedSyntaxSideTable,
+    type_id: u32
+) -> bool {
+    scalar_value(type_id) || |tside|::type_kind(@typed.pool, type_id) == |tside|::TY_KIND_DATA
+}
+
 machine supported_capture(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -976,12 +980,13 @@ machine supported_expressions(
                 // record fields. The declaration gate admits only plain storage.
                 |values|::ExpressionNode::StructLiteral { .. } ->
                     index < typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_DATA,
-                // Only primitive fixed arrays have an array producer here.
-                // Stage 07 also requires a constant projection and an immutable place.
+                // Stage 07 checks each owned array element against its declared
+                // storage and binds the selector to a fixed path or a checked index.
                 |values|::ExpressionNode::ArrayLiteral { elements } -> {
                     let array: u32 = typed.expr_types[index];
                     match |tside|::array_length(@typed.pool, array) {
-                        |tside|::FixedArrayLength::Literal { value } -> value == elements.count as u64 && scalar_value(|tside|::type_data_a(@typed.pool, array)),
+                        |tside|::FixedArrayLength::Literal { value } ->
+                            value == elements.count as u64 && direct_value(typed, |tside|::type_data_a(@typed.pool, array)),
                         _ -> false
                     }
                 },
@@ -991,18 +996,15 @@ machine supported_expressions(
                         false -> false,
                         true -> {
                             let array: u32 = typed.expr_types[source - 1];
-                            scalar_value(typed.expr_types[index]) && typed.expr_types[index] == |tside|::type_data_a(@typed.pool, array) && |tside|::array_length(
-                                @typed.pool,
-                                array
-                            ) in |tside|::FixedArrayLength::Literal
+                            direct_value(typed, typed.expr_types[index]) && typed.expr_types[index] == |tside|::type_data_a(@typed.pool, array)
+                                && |tside|::array_length(@typed.pool, array) in |tside|::FixedArrayLength::Literal
                         }
                     }
                 },
                 // Stage 07 checks every incoming place and requires
                 // unrestricted storage for a nominal match result.
                 |values|::ExpressionNode::Match { .. } ->
-                    index < typed.expr_types.length && (typed.expr_types[index] == |tside|::TYPE_UNIT || scalar_value(typed.expr_types[index])
-                        || |tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_DATA),
+                    index < typed.expr_types.length && (typed.expr_types[index] == |tside|::TYPE_UNIT || direct_value(typed, typed.expr_types[index])),
                 // The parser keeps a binding template as well as its typed
                 // uses. Check the operand they all read, including unused bindings.
                 |values|::ExpressionNode::SavedSubject { value } -> supported_capture(roots, resolved, typed, value),

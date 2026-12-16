@@ -1638,7 +1638,7 @@ machine emit_place(
                                 producer == |lowered_ir|::OP_COLLECTION_WINDOW -> false,
                                 record ->
                                     b == slot && (from_local || establishes_storage(producer) || calls_machine(producer) || producer == |lowered_ir|::OP_FIELD_READ
-                                        || producer == |lowered_ir|::OP_BLOCK_PARAM),
+                                        || producer == |lowered_ir|::OP_INDEX_READ || producer == |lowered_ir|::OP_BLOCK_PARAM),
                                 local.defaulted -> b == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
                                 _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
                             };
