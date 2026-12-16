@@ -119,6 +119,8 @@ machine reset_body_scratch(
     resolved.symbol_count = checkpoint.symbol_count;
     resolved.names.count = checkpoint.name_count;
     resolved.names.byte_len = checkpoint.name_byte_len;
+    |rside|::sync_symbol_index(resolved);
+    |rside|::sync_name_index(@mutable resolved.names);
     prepared.closed_count = checkpoint.closed_call_count;
     prepared.open_count = checkpoint.open_call_count;
     prepared.open_argument_count = checkpoint.open_argument_count;
