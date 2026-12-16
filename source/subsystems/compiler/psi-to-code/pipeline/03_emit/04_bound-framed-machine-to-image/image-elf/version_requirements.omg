@@ -47,7 +47,7 @@ public machine plan_version_needs(
     }
 }
 
-machine valid_name(
+public machine valid_name(
     strings: @[u8],
     span: |tables|::NameSpan
 ) -> bool {

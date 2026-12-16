@@ -1,0 +1,413 @@
+// Link direct calls after import admission. The immutable requests are in
+// dynamic symbol order. Their names are interned in the canonical .dynstr.
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {backend_target}/target_profile.omg as tp;
+use {wire}/codec_bytes.omg as cb;
+use imports.omg as imp;
+use dynamic_tables.omg as dt;
+use dynamic_relocation.omg as rel;
+use dynamic_layout.omg as layout;
+use dynamic_executable.omg as exe;
+use version_requirements.omg as versions;
+
+public data Call [copy] {
+    relocation_offset: u64;
+    request: u64;
+}
+
+// Match the typed hash workspace. Larger inputs are refused before writing
+// the image, never truncated to a smaller list of imported functions.
+const IMPORT_CAPACITY: u64 = |dt|::MAX_HASH_SYMBOLS;
+public data Workspace {
+    plan: |layout|::DynamicLayoutPlan;
+    fragments: [|dt|::FileFragment; |dt|::MAX_FRAGMENTS];
+    pairs: [|versions|::VersionPair; IMPORT_CAPACITY];
+    versions: [u16; IMPORT_CAPACITY + 1];
+    needs: [|dt|::ElfVersionNeed; IMPORT_CAPACITY];
+    aux: [|dt|::ElfVersionNeedAuxiliary; IMPORT_CAPACITY];
+    providers: [u32; IMPORT_CAPACITY];
+    names: [|dt|::NameSpan; IMPORT_CAPACITY];
+    symbols: [|dt|::ElfDynamicSymbol; IMPORT_CAPACITY + 1];
+    sysv: |dt|::ElfSysvHash;
+    gnu: |dt|::ElfGnuHash;
+    relocs: [|rel|::ElfRelaEntry; IMPORT_CAPACITY];
+    offsets: [u64; IMPORT_CAPACITY];
+    references: [u64; IMPORT_CAPACITY];
+    symbol_bytes: [u8; (IMPORT_CAPACITY + 1) * 24];
+    sysv_bytes: [u8; 12 + IMPORT_CAPACITY * 8];
+    gnu_bytes: [u8; 28 + IMPORT_CAPACITY * 4];
+    version_bytes: [u8; (IMPORT_CAPACITY + 1) * 2];
+    need_bytes: [u8; IMPORT_CAPACITY * 32];
+    dynamic_bytes: [u8; (IMPORT_CAPACITY + 18) * 16];
+    rela_bytes: [u8; IMPORT_CAPACITY * 24];
+    plt: [u8; 32 + IMPORT_CAPACITY * 16];
+    got_slots: [u8; 24 + IMPORT_CAPACITY * 8];
+}
+
+machine prepare_symbols(
+    arch: u8,
+    strings: @[u8],
+    requests: @[|imp|::ElfImportRequest],
+    workspace: @mutable Workspace,
+    row_index: u64
+) -> bool
+    requires row_index <= requests.length && requests.length <= IMPORT_CAPACITY
+    terminates by requests.length - row_index
+{
+    transition row_index < requests.length {
+        false -> true,
+        true -> {
+            let request: |imp|::ElfImportRequest = requests[row_index];
+            transition {
+                request.plan_kind != |imp|::IMPORT_PLAN_ELF_VERSIONED || request.target_arch != arch || request.version.len == 0 || request.reloc_count == 0 || !|versions|::valid_name(strings, request.symbol) || request.symbol.start > 4294967295u64 ->
+                    false,
+                _ -> {
+                    workspace.names[row_index] = request.symbol;
+                    workspace.symbols[row_index + 1] = |dt|::ElfDynamicSymbol { name: request.symbol.start as u32, info: 18, .. };
+                    workspace.references[row_index] = request.reloc_count;
+                    prepare_symbols(arch, strings, requests, workspace, row_index + 1)
+                }
+            }
+        }
+    }
+}
+
+// Resolve direct calls against the same ordinal used by dynsym and JUMP_SLOT.
+// Sites are ordered by instruction address. Refuse stale or overlapping sites
+// and require all references in the admitted request to be accounted for.
+machine patch_calls(
+    text: @mutable [u8],
+    calls: @[Call],
+    workspace: @mutable Workspace,
+    count: u64,
+    row_index: u64,
+    end: u64
+) -> bool
+    requires count <= IMPORT_CAPACITY && row_index <= calls.length
+    terminates by calls.length - row_index
+{
+    transition row_index < calls.length {
+        false -> consumed(@workspace.references[..count], 0),
+        true -> {
+            let call: Call = calls[row_index];
+            let site: |rel|::CallSiteResult = |rel|::validate_call_site(workspace.plan.arch, text, call.relocation_offset, 4);
+            let index: u64 = call.request;
+            let base: u64 = workspace.plan.text_address;
+            let plt: u64 = workspace.plan.sections[8].virtual_address;
+            transition {
+                site.status != |rel|::RELOC_OK || index >= count || site.instruction_offset < end -> false,
+                workspace.references[index] == 0 || site.relocation_offset > 0xfffffffffffffffb || site.relocation_offset > 0xffffffffffffffff - base -> false,
+                _ -> {
+                    let kind: u8 = match workspace.plan.arch == |tp|::ARCH_X86_64 {
+                        true -> |rel|::FIXUP_X86_PC_REL32,
+                        false -> |rel|::FIXUP_AARCH64_BRANCH26
+                    };
+                    let offset: u64 = workspace.offsets[index];
+                    let result: u8 = match offset <= 0xffffffffffffffff - plt {
+                        false -> |rel|::RELOC_ERR_RANGE,
+                        true -> |rel|::apply_elf_fixup(text, site.relocation_offset, kind, base + site.relocation_offset, plt + offset)
+                    };
+                    transition result == |rel|::RELOC_OK {
+                        false -> false,
+                        true -> {
+                            workspace.references[index] = workspace.references[index] - 1;
+                            patch_calls(text, calls, workspace, count, row_index + 1, site.relocation_offset + 4)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    machine consumed(
+        remaining: @[u64],
+        index: u64
+    ) -> bool
+        requires index <= remaining.length
+        terminates by remaining.length - index
+    {
+        match {
+            index >= remaining.length -> true,
+            remaining[index] != 0 -> false,
+            _ -> consumed(remaining, index + 1)
+        }
+    }
+}
+
+// DT_FLAGS requires eager binding. Use the ABI resolver header and the
+// regular per-symbol entry, with all addresses supplied by the layout.
+machine x64_header(
+    plt: @mutable [u8],
+    plt_address: u64,
+    got_slots: u64
+) -> bool
+    requires plt_address <= 0xfffffffffffffff0 && got_slots <= 0xffffffffffffffef
+{
+    let header: [u8; 16] = [255, 53, 0, 0, 0, 0, 255, 37, 0, 0, 0, 0, 15, 31, 64, 0];
+    |cb|::write_bytes(plt, 0, @header[..]).ok && |rel|::apply_elf_fixup(plt, 2, |rel|::FIXUP_X86_PC_REL32, plt_address + 2, got_slots + 8) == |rel|::RELOC_OK
+        && |rel|::apply_elf_fixup(plt, 8, |rel|::FIXUP_X86_PC_REL32, plt_address + 8, got_slots + 16) == |rel|::RELOC_OK
+}
+
+machine x64_entry(
+    plt: @mutable [u8],
+    start: u64,
+    plt_address: u64,
+    slot: u64,
+    ordinal: u32
+) -> bool
+    requires start <= 1024 && plt_address <= 0xfffffffffffff000
+{
+    let entry: [u8; 16] = [255, 37, 0, 0, 0, 0, 104, 0, 0, 0, 0, 233, 0, 0, 0, 0];
+    |cb|::write_bytes(plt, start, @entry[..]).ok && |cb|::write_u32(plt, start + 7, ordinal).ok && |rel|::apply_elf_fixup(
+        plt,
+        start + 2,
+        |rel|::FIXUP_X86_PC_REL32,
+        plt_address + start + 2,
+        slot
+    ) == |rel|::RELOC_OK && |rel|::apply_elf_fixup(plt, start + 12, |rel|::FIXUP_X86_PC_REL32, plt_address + start + 12, plt_address) == |rel|::RELOC_OK
+}
+
+machine arm_entry(
+    plt: @mutable [u8],
+    start: u64,
+    plt_address: u64,
+    slot: u64
+) -> bool
+    requires start <= 1024 && plt_address <= 0xfffffffffffff000
+{
+    // ADRP x16, page / LDR x17, [x16, lo12] / ADD x16, x16, lo12 / BR x17.
+    |cb|::write_u32(plt, start, 0x90000010u32).ok && |cb|::write_u32(plt, start + 4, 0xf9400211u32).ok && |cb|::write_u32(plt, start + 8, 0x91000210u32).ok
+        && |cb|::write_u32(plt, start + 12, 0xd61f0220u32).ok && |rel|::apply_elf_fixup(plt, start, |rel|::FIXUP_AARCH64_PAGE21, plt_address + start, slot) == |rel|::RELOC_OK
+        && |rel|::apply_elf_fixup(plt, start + 4, |rel|::FIXUP_AARCH64_LOAD64_LOW12, plt_address + start + 4, slot) == |rel|::RELOC_OK && |rel|::apply_elf_fixup(
+        plt,
+        start + 8,
+        |rel|::FIXUP_AARCH64_ADD_LOW12,
+        plt_address + start + 8,
+        slot
+    ) == |rel|::RELOC_OK
+}
+
+machine linkage(
+    workspace: @mutable Workspace,
+    import_count: u64,
+    start: u64,
+    row_index: u64
+) -> bool
+    requires import_count <= IMPORT_CAPACITY && row_index <= import_count && start <= 32
+    terminates by import_count - row_index
+{
+    let plt_address: u64 = workspace.plan.sections[8].virtual_address;
+    let got_slots: u64 = workspace.plan.sections[9].virtual_address;
+    let x64: bool = workspace.plan.arch == |tp|::ARCH_X86_64;
+    transition {
+        plt_address > 0xfffffffffffff000 || got_slots > 0xfffffffffffff000 -> false,
+        row_index == import_count -> {
+            let addresses: |rel|::DynamicTargetAddresses = |rel|::DynamicTargetAddresses {
+                plt_address: plt_address,
+                got_address: got_slots,
+                dynamic_address: workspace.plan.sections[12].virtual_address,
+                ..
+            };
+            let header_ok: bool = match x64 {
+                true -> x64_header(@mutable workspace.plt[..], plt_address, got_slots),
+                false ->
+                    |cb|::write_u32(@mutable workspace.plt[..], 0, 0xa9bf7bf0u32).ok && arm_entry(@mutable workspace.plt[..], 4, plt_address, got_slots + 16)
+                        && |cb|::write_u32(@mutable workspace.plt[..], 20, 0xd503201fu32).ok && |cb|::write_u32(@mutable workspace.plt[..], 24, 0xd503201fu32).ok
+                        && |cb|::write_u32(@mutable workspace.plt[..], 28, 0xd503201fu32).ok
+            };
+            header_ok && |rel|::encode_got_plt_initial_words(
+                workspace.plan.arch,
+                @mutable workspace.got_slots[..],
+                addresses,
+                @workspace.offsets[..import_count]
+            ) == |rel|::RELOC_OK && |rel|::encode_rela_table(@mutable workspace.rela_bytes[..], 0, @workspace.relocs[..import_count]).ok
+        },
+        _ -> {
+            let offset: u64 = start + row_index * 16;
+            let slot: u64 = got_slots + 24 + row_index * 8;
+            workspace.offsets[row_index] = offset;
+            workspace.relocs[row_index] = |rel|::ElfRelaEntry {
+                offset: slot,
+                symbol_index: (row_index + 1) as u32,
+                reloc_type: match x64 {
+                    true -> |rel|::R_X86_64_JUMP_SLOT,
+                    false -> |rel|::R_AARCH64_JUMP_SLOT
+                },
+                addend: 0
+            };
+            let ok: bool = match x64 {
+                true -> x64_entry(@mutable workspace.plt[..], offset, plt_address, slot, row_index as u32),
+                false -> arm_entry(@mutable workspace.plt[..], offset, plt_address, slot)
+            };
+            transition ok {
+                false -> false,
+                true -> linkage(workspace, import_count, start, row_index + 1)
+            }
+        }
+    }
+}
+
+machine prepare_tables(
+    workspace: @mutable Workspace,
+    strings: @[u8],
+    import_count: u64,
+    needs: u64,
+    aux: u64,
+    row_index: u64
+) -> bool
+    requires import_count <= IMPORT_CAPACITY && needs <= IMPORT_CAPACITY && aux <= IMPORT_CAPACITY && row_index <= needs
+    terminates by needs - row_index
+{
+    transition row_index < needs {
+        true -> {
+            workspace.providers[row_index] = workspace.needs[row_index].file;
+            prepare_tables(workspace, strings, import_count, needs, aux, row_index + 1)
+        },
+        false -> {
+            workspace.symbols[0] = |dt|::ElfDynamicSymbol { .. };
+            |dt|::build_sysv_hash(@mutable workspace.sysv, strings, @workspace.names[..import_count]) && |dt|::build_gnu_hash(
+                @mutable workspace.gnu,
+                strings,
+                @workspace.names[..import_count]
+            ) && |dt|::encode_dynsym(@mutable workspace.symbol_bytes[..], 0, @workspace.symbols[..import_count + 1]).ok && |dt|::encode_sysv_hash(
+                @mutable workspace.sysv_bytes[..],
+                0,
+                @workspace.sysv
+            ).ok && |dt|::encode_gnu_hash(@mutable workspace.gnu_bytes[..], 0, @workspace.gnu).ok && |dt|::encode_versym(
+                @mutable workspace.version_bytes[..],
+                0,
+                @workspace.versions[..import_count + 1]
+            ).ok && |dt|::encode_verneed(@mutable workspace.need_bytes[..], 0, @workspace.needs[..needs], @workspace.aux[..aux]).ok
+        }
+    }
+}
+
+machine dynamic(
+    workspace: @mutable Workspace,
+    providers: u64,
+    string_size: u64,
+    relocation_size: u64,
+    size: u64
+) -> bool
+    requires providers <= IMPORT_CAPACITY
+{
+    let addresses: |dt|::DynamicTableAddresses = |dt|::DynamicTableAddresses {
+        got_plt: workspace.plan.sections[9].virtual_address,
+        sysv_hash: workspace.plan.sections[4].virtual_address,
+        gnu_hash: workspace.plan.sections[7].virtual_address,
+        dynstr: workspace.plan.sections[2].virtual_address,
+        dynsym: workspace.plan.sections[3].virtual_address,
+        rela_plt: workspace.plan.sections[10].virtual_address,
+        rela_dyn: workspace.plan.sections[11].virtual_address,
+        versym: workspace.plan.sections[5].virtual_address,
+        verneed: workspace.plan.sections[6].virtual_address
+    };
+    let result: |cb|::WriteResult = |dt|::encode_dynamic_table(
+        @mutable workspace.dynamic_bytes[..],
+        0,
+        @workspace.providers[..providers],
+        string_size,
+        relocation_size,
+        0,
+        providers,
+        @addresses
+    );
+    result.ok && result.next_pos == size
+}
+
+public machine emit_versioned_calls(
+    arch: u8,
+    entry: u64,
+    text: @[u8],
+    data: @[u8],
+    interpreter: @[u8],
+    strings: @[u8],
+    requests: @[|imp|::ElfImportRequest],
+    calls: @[Call],
+    text_scratch: @mutable [u8],
+    workspace: @mutable Workspace,
+    output: @mutable [u8]
+) -> |exe|::DynamicEmitResult
+    ensures result.total_bytes <= output.length
+{
+    let bad: |exe|::DynamicEmitResult = |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_INVALID_PLAN, .. };
+    let import_count: u64 = requests.length;
+    workspace.plan.ok = false;
+    transition {
+        import_count == 0 || import_count > IMPORT_CAPACITY || strings.length == 0 || strings[0] != 0 || interpreter.length < 2 || interpreter[0] != 47 || interpreter[interpreter.length - 1] != 0 || !|bytes|::no_nul(@interpreter[..interpreter.length - 1]) ->
+            bad,
+        !prepare_symbols(arch, strings, requests, workspace, 0) -> bad,
+        _ -> {
+            let plan: |versions|::VersionPlan = |versions|::plan_version_needs(
+                strings,
+                requests,
+                @mutable workspace.pairs[..],
+                @mutable workspace.versions[..],
+                @mutable workspace.needs[..],
+                @mutable workspace.aux[..]
+            );
+            let provider_count: u64 = plan.need_count;
+            let auxiliary_count: u64 = plan.auxiliary_count;
+            let dynamic_size: |cb|::OptU64 = |dt|::dynamic_table_byte_size(provider_count, true);
+            transition {
+                !plan.ok || provider_count == 0 || provider_count > IMPORT_CAPACITY || auxiliary_count > IMPORT_CAPACITY || !dynamic_size.some || dynamic_size.value > workspace.dynamic_bytes.length ->
+                    bad,
+                !prepare_tables(workspace, strings, import_count, provider_count, auxiliary_count, 0) -> bad,
+                _ -> {
+                    let header: u64 = match arch == |tp|::ARCH_X86_64 {
+                        true -> 16,
+                        false -> 32
+                    };
+                    let inputs: |layout|::DynamicLayoutInputs = |layout|::DynamicLayoutInputs {
+                        arch: arch,
+                        text_len: text.length,
+                        data_len: data.length,
+                        bss_size: 0,
+                        bss_alignment: 16,
+                        pointer_alignment: 8,
+                        entry_offset: entry,
+                        interp_len: interpreter.length,
+                        dynstr_len: strings.length,
+                        dynsym_len: (import_count + 1) * 24,
+                        sysv_hash_len: 12 + 8 * import_count,
+                        versym_len: (import_count + 1) * 2,
+                        verneed_len: (provider_count + auxiliary_count) * 16,
+                        verneed_count: provider_count as u32,
+                        gnu_hash_len: 28 + 4 * import_count,
+                        plt_len: header + 16 * import_count,
+                        got_plt_len: 24 + 8 * import_count,
+                        rela_plt_len: import_count * 24,
+                        rela_dyn_len: 0,
+                        dynamic_len: dynamic_size.value
+                    };
+                    transition {
+                        !|layout|::plan_dynamic_layout(inputs, @mutable workspace.plan) -> bad,
+                        text.length > text_scratch.length || workspace.plan.total_file_size > output.length ->
+                            |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_BUFFER_TOO_SMALL, .. },
+                        !dynamic(workspace, provider_count, strings.length, inputs.rela_plt_len, dynamic_size.value) || !linkage(workspace, import_count, header, 0) || !|cb|::write_bytes(text_scratch, 0, text).ok || !patch_calls(@mutable text_scratch[..text.length], calls, workspace, import_count, 0, 0) ->
+                            bad,
+                        _ ->
+                            |exe|::emit_dynamic_elf_executable(
+                                @workspace.plan,
+                                @text_scratch[..text.length],
+                                data,
+                                interpreter,
+                                strings,
+                                @workspace.symbol_bytes[..(import_count + 1) * 24],
+                                @workspace.sysv_bytes[..12 + 8 * import_count],
+                                @workspace.version_bytes[..(import_count + 1) * 2],
+                                @workspace.need_bytes[..(provider_count + auxiliary_count) * 16],
+                                @workspace.gnu_bytes[..28 + 4 * import_count],
+                                @workspace.plt[..header + 16 * import_count],
+                                @workspace.got_slots[..24 + 8 * import_count],
+                                @workspace.rela_bytes[..import_count * 24],
+                                "",
+                                @workspace.dynamic_bytes[..dynamic_size.value],
+                                output,
+                                @mutable workspace.fragments[..]
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
