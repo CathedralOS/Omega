@@ -33,7 +33,7 @@ const TEMP7: Register = Fixed(15);
 
 struct Selector {
     machine: MachineId,
-    locals: Vec<PlaceId>,
+    locals: Vec<(PlaceId, usize)>,
     value_types: Vec<(ValueId, ClosedScalarType)>,
     code: Vec<Instruction>,
     next_label: usize,
@@ -64,7 +64,7 @@ impl SelectedFunction {
     }
 
     pub(crate) fn optimize(&mut self) {
-        let mut jumps = std::collections::BTreeMap::new();
+        let mut jumps: Vec<(BlockId, BlockId)> = Vec::new();
         for block in &self.blocks {
             if block.id != self.entry
                 && block.parameters.is_empty()
@@ -74,21 +74,34 @@ impl SelectedFunction {
                 ] = block.code.as_slice()
                 && *next != block.id
             {
-                jumps.insert(block.id, *next);
+                jumps.push((block.id, *next));
             }
         }
         if jumps.is_empty() {
             return;
         }
-        let mut visited = std::collections::BTreeSet::new();
+        jumps.sort_unstable_by_key(|&(id, _)| id);
+        let mut visited: Vec<BlockId> = Vec::new();
         for block in &mut self.blocks {
             for instruction in &mut block.code {
                 if let Instruction::Jump(Label::Block(_, target)) = instruction {
                     visited.clear();
                     *target = selected_rewrites::follow_trivial_jumps(
                         *target,
-                        |id| jumps.get(&id).copied(),
-                        |id| visited.insert(id),
+                        |id| {
+                            jumps
+                                .binary_search_by_key(&id, |&(src, _)| src)
+                                .ok()
+                                .map(|index| jumps[index].1)
+                        },
+                        |id| {
+                            if visited.contains(&id) {
+                                false
+                            } else {
+                                visited.push(id);
+                                true
+                            }
+                        },
                     );
                 }
             }
@@ -176,15 +189,19 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
     }
     value_types.sort_unstable_by_key(|&(id, _)| id);
     value_types.dedup_by_key(|(id, _)| *id);
+    let mut locals: Vec<(PlaceId, usize)> = function
+        .instructions()
+        .filter_map(|instruction| match &instruction.kind {
+            Operation::EstablishPrimitiveLocal { result, .. } => Some(result.place),
+            _ => None,
+        })
+        .enumerate()
+        .map(|(index, place)| (place, index))
+        .collect();
+    locals.sort_unstable_by_key(|&(place, _)| place);
     let mut selector = Selector {
         machine: function.machine,
-        locals: function
-            .instructions()
-            .filter_map(|instruction| match &instruction.kind {
-                Operation::EstablishPrimitiveLocal { result, .. } => Some(result.place),
-                _ => None,
-            })
-            .collect(),
+        locals,
         value_types,
         code: vec![
             Instruction::Label(Label::Function(function.machine)),
@@ -366,6 +383,17 @@ impl Selector {
                 self.code
                     .push(Instruction::Mov(Value(result()?), Value(*operand)));
             }
+            Operation::ScalarRepresentationView {
+                operand,
+                source_type,
+            } => {
+                self.scalar_representation_view(
+                    *source_type,
+                    definition()?.scalar_type,
+                    result()?,
+                    *operand,
+                )?;
+            }
             Operation::Compare {
                 predicate,
                 operand_type,
@@ -473,6 +501,31 @@ impl Selector {
         Ok(())
     }
 
+    fn scalar_representation_view(
+        &mut self,
+        source_type: ClosedScalarType,
+        target_type: ClosedScalarType,
+        result: ValueId,
+        operand: ValueId,
+    ) -> Result<(), String> {
+        match terminal_semantics::ScalarRepresentationViewPair::classify(
+            source_type.as_checking(),
+            target_type.as_checking(),
+        ) {
+            Some(
+                terminal_semantics::ScalarRepresentationViewPair::BooleanByte { .. }
+                | terminal_semantics::ScalarRepresentationViewPair::ByteBoolean { .. },
+            ) => {
+                self.code
+                    .push(Instruction::Mov(Value(result), Value(operand)));
+                Ok(())
+            }
+            _ => Err(format!(
+                "unsupported Alpha scalar representation view {source_type:?} -> {target_type:?}"
+            )),
+        }
+    }
+
     fn terminator(&mut self, terminator: &Terminator) -> Result<(), String> {
         match terminator {
             Terminator::Jump { successor, .. } => self.successor(successor)?,
@@ -490,13 +543,13 @@ impl Selector {
                 self.successor(when_false)?;
             }
             Terminator::Return(returned) => {
-                let result = match returned.value {
-                    Returned::Value { value, .. } => Instruction::Mov(RESULT, Value(value)),
-                    Returned::Unit => Instruction::Imm(RESULT, 0),
-                    _ => return Err("Alpha cannot return a structural value".into()),
-                };
-                self.code
-                    .extend([result, Instruction::LeaveFrame, Instruction::Return]);
+                self.emit_return(&returned.value)?;
+            }
+            Terminator::ReturnCleanup { returned, calls } => {
+                self.return_cleanup(&returned.value, calls)?;
+            }
+            Terminator::InvokeNoNormal { call, .. } => {
+                self.invoke_no_normal(call)?;
             }
             Terminator::Crash {
                 cause: CrashCause::Trap,
@@ -512,12 +565,40 @@ impl Selector {
         Ok(())
     }
 
+    fn return_cleanup(
+        &mut self,
+        value: &Returned,
+        calls: &[(target_vocabulary::CallSiteOwner, LegalizedScalarCall)],
+    ) -> Result<(), String> {
+        for (_, cleanup) in calls {
+            self.call(cleanup, None, None)?;
+        }
+        self.emit_return(value)
+    }
+
+    fn invoke_no_normal(&mut self, call: &LegalizedScalarCall) -> Result<(), String> {
+        self.call(call, None, None)?;
+        self.code.push(Instruction::Trap);
+        Ok(())
+    }
+
+    fn emit_return(&mut self, value: &Returned) -> Result<(), String> {
+        let result = match *value {
+            Returned::Value { value, .. } => Instruction::Mov(RESULT, Value(value)),
+            Returned::Unit => Instruction::Imm(RESULT, 0),
+            _ => return Err("Alpha cannot return a structural value".into()),
+        };
+        self.code
+            .extend([result, Instruction::LeaveFrame, Instruction::Return]);
+        Ok(())
+    }
+
     fn local_address(&mut self, place: PlaceId) -> Result<(), String> {
         let index = self
             .locals
-            .iter()
-            .position(|&slot| slot == place)
-            .ok_or_else(|| format!("unknown Alpha primitive local {place:?}"))?;
+            .binary_search_by_key(&place, |&(slot, _)| slot)
+            .map(|pos| self.locals[pos].1)
+            .map_err(|_| format!("unknown Alpha primitive local {place:?}"))?;
         self.code.push(Instruction::LocalAddress(index));
         Ok(())
     }

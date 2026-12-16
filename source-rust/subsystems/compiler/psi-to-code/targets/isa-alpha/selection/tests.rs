@@ -842,3 +842,131 @@ fn allocation_sees_rewritten_successors_and_preserves_parallel_copies() {
     assert_eq!(accesses[4].parameters, [param]);
     assert_eq!(accesses[4].successors, [id(1)]);
 }
+
+#[test]
+fn scalar_representation_view_handles_boolean_byte_and_rejects_invalid_pairs() {
+    use semantic_vocabulary::{ClosedIntegerType, IeeeFloatFormat};
+
+    let src = ValueId::new(1).unwrap();
+    let dst = ValueId::new(2).unwrap();
+    let u8_ty =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let i8_ty = ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Signed, 8).unwrap());
+    let u16_ty =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 16).unwrap());
+    let f32_ty = ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32);
+    let u32_ty =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+
+    // Positive twins: bool -> u8, bool -> i8, u8 -> bool, i8 -> bool.
+    for (from, to) in [
+        (ClosedScalarType::Boolean, u8_ty),
+        (ClosedScalarType::Boolean, i8_ty),
+        (u8_ty, ClosedScalarType::Boolean),
+        (i8_ty, ClosedScalarType::Boolean),
+    ] {
+        for bit in [0u64, 1u64] {
+            let mut sel = selector();
+            sel.scalar_representation_view(from, to, dst, src).unwrap();
+            assert_eq!(eval_selected(&sel.code, &[(src, bit)], dst).unwrap(), bit);
+        }
+    }
+
+    // Negative twins: mismatched width (bool -> u16) and unsupported float bits (f32 -> u32).
+    assert!(
+        selector()
+            .scalar_representation_view(ClosedScalarType::Boolean, u16_ty, dst, src)
+            .is_err()
+    );
+    assert!(
+        selector()
+            .scalar_representation_view(f32_ty, u32_ty, dst, src)
+            .is_err()
+    );
+}
+
+#[test]
+fn sorted_local_address_and_return_cleanup_and_invoke_no_normal_select_cleanly() {
+    use calling_conventions::{CallSignature, evaluate_call_plan};
+    use legalized_operations::{LegalizedScalarCall, LegalizedScalarReturnValue};
+    use semantic_vocabulary::{ClosedIntegerType, OperationId};
+    use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
+
+    // Sorted locals resolve sparse PlaceIds to their original slot indices.
+    let mut sel = selector();
+    let p10 = PlaceId::new(10).unwrap();
+    let p2 = PlaceId::new(2).unwrap();
+    let p7 = PlaceId::new(7).unwrap();
+    sel.locals = vec![(p2, 1), (p7, 2), (p10, 0)];
+    sel.local_address(p10).unwrap();
+    sel.local_address(p2).unwrap();
+    sel.local_address(p7).unwrap();
+    assert_eq!(
+        sel.code,
+        [
+            Instruction::LocalAddress(0),
+            Instruction::LocalAddress(1),
+            Instruction::LocalAddress(2),
+        ]
+    );
+    assert!(sel.local_address(PlaceId::new(99).unwrap()).is_err());
+
+    let callee = MachineId::new(2).unwrap();
+    let empty_sig = CallSignature {
+        parameters: vec![],
+        result: None,
+    };
+    let call_plan = evaluate_call_plan(CallingPolicy::Alpha, &empty_sig).unwrap();
+    let mk_call = || LegalizedScalarCall {
+        suspension_crossing: None,
+        descriptor_origins: vec![],
+        access_bindings: vec![],
+        source: NativeCallOrigin::Authored,
+        target: NativeCallTarget::Machine(callee),
+        call_plan: call_plan.clone(),
+        arguments: vec![],
+        result_placement: None,
+        structural_result: None,
+        claim_transfers: vec![],
+        requirement_obligations: vec![],
+        crash_continuations: vec![],
+    };
+
+    // InvokeNoNormal emits direct Call followed by Trap.
+    let mut sel_no_normal = selector();
+    sel_no_normal.invoke_no_normal(&mk_call()).unwrap();
+    assert_eq!(
+        sel_no_normal.code,
+        [
+            Instruction::Call(Label::Function(callee)),
+            Instruction::Trap
+        ]
+    );
+
+    // ReturnCleanup runs cleanup calls before moving the return value, leaving frame, and returning.
+    let ret_val = ValueId::new(5).unwrap();
+    let u64_ty =
+        ClosedScalarType::Integer(ClosedIntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let mut sel_cleanup = selector();
+    sel_cleanup
+        .return_cleanup(
+            &LegalizedScalarReturnValue::Value {
+                value: ret_val,
+                scalar_type: u64_ty,
+            },
+            &[(
+                CallSiteOwner::Operation(OperationId::new(2).unwrap()),
+                mk_call(),
+            )],
+        )
+        .unwrap();
+    assert_eq!(
+        sel_cleanup.code,
+        [
+            Instruction::Call(Label::Function(callee)),
+            Instruction::Mov(RESULT, Value(ret_val)),
+            Instruction::LeaveFrame,
+            Instruction::Return,
+        ]
+    );
+}
