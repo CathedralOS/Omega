@@ -1082,14 +1082,12 @@ fn index_machine_item(
         SideTableSymbolKind::Machine
     };
 
-    let (parameter_count, first_parameter_slot, has_constrained_return) =
+    let (parameter_count, first_parameter_slot, _has_constrained_return) =
         entry_state_overload_metadata(&program.ast, &machine);
     let is_toolchain_namespace_machine =
         machine.attached_data.is_some() && symbols.is_toolchain_source(source_id);
-    let is_free_machine = !is_nested
-        && (machine.attached_data.is_none() || is_toolchain_namespace_machine)
-        && machine.type_parameters.is_empty()
-        && (!has_constrained_return || is_toolchain_namespace_machine);
+    let is_free_machine =
+        !is_nested && (machine.attached_data.is_none() || is_toolchain_namespace_machine);
 
     let prior = symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_VALUE);
     let is_overload_peer = prior.is_some_and(|prior_symbol| {
@@ -1147,6 +1145,13 @@ fn index_machine_item(
         machine.type_parameters,
     );
 
+    // Index nested machines before synthetic states so an explicit nested
+    // `machine entry(...)` is not falsely refused against the outer machine's
+    // implicit entry state, and transitions to `entry(...)` bind to the nested machine.
+    for nested_handle in machine.nested_machines.handles() {
+        index_item(program, symbols, machine_symbol, nested_handle, true);
+    }
+
     // Index states under the machine so transitions can resolve sibling states.
     for &state_handle in program.ast.items.state_handles(machine.states) {
         let state = program.ast.items.state(state_handle);
@@ -1168,11 +1173,6 @@ fn index_machine_item(
                 None,
             );
         }
-    }
-
-    // Index nested machines recursively.
-    for nested_handle in machine.nested_machines.handles() {
-        index_item(program, symbols, machine_symbol, nested_handle, true);
     }
 }
 

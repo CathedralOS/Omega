@@ -772,3 +772,50 @@ fn side_table_resolves_inherited_trait_defaults_nested_data_dependent_fields_and
         program.side_table.refusals()
     );
 }
+
+#[test]
+fn side_table_resolves_qualified_fields_nested_entry_overloads_and_address_bound() {
+    let source = "
+        data DirectoryCursor { handle: u64; }
+        data Progress [copy] { outer: u64; inner: u64; }
+        measure Progress::Steps lexicographic { outer, inner }
+
+        data Indexed<Limit: u32> { value: u32; }
+        machine produce(payload: u32, bound: u32) -> Indexed<bound> {
+            Indexed { value: payload }
+        }
+
+        trait Forward<Value> {
+            machine forward<const Count: u64>(value: Value) -> Value { value }
+        }
+        Selected<const Count: u64> satisfies Forward<u64> {}
+
+        domain f64::TravelTime requires true;
+        machine flight(offset: f64) -> f64 { offset }
+        machine flight(offset: f64) -> f64 in TravelTime { offset as +TravelTime }
+
+        machine quiet_nan<T>(value: T) -> T { value }
+        machine quiet_nan<T>(value: T, payload: u32) -> u32 { payload }
+
+        machine release_stack(remaining: u64) {
+            transition remaining > 0 { true -> entry(remaining), _ -> done() }
+            machine entry(remaining: u64) { transition { _ -> done() } }
+            machine done() {}
+        }
+
+        machine probe(base: address, length: u64) -> u64
+            requires embed(base) + embed(length) <= address::Bound
+        {
+            let _f: u64 = DirectoryCursor::handle;
+            let _v: u64 = Selected::<3u64>::forward::<17u64>(42u64);
+            _v
+        }
+    ";
+
+    let program = resolve_to_side_table(source_request(source));
+    assert!(
+        program.is_ok(),
+        "qualified fields, lexicographic measures, dependent state returns, generic conformance calls, generic/constrained free overloads, nested entry states, and address::Bound should resolve cleanly: {:?}",
+        program.side_table.refusals()
+    );
+}
