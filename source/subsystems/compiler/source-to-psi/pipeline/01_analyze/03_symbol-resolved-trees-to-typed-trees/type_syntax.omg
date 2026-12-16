@@ -869,7 +869,7 @@ machine check_binding_domain(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u32,
     value: |rel|::PageHandle,
-    inferred: bool,
+    destination: |tside|::TypeEvidence,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let carrier: u32 = |type_declarations|::get_sym_type(typed, symbol);
@@ -882,10 +882,10 @@ machine check_binding_domain(
             let wanted: u32 = typed.binding_domains[slot];
             let supplied: u32 = get_expr_type(typed, value);
             match {
-                inferred -> {
+                destination in |tside|::TypeEvidence::None -> {
                     typed.binding_domains[slot] = actual;
                 },
-                actual != wanted ->
+                actual != wanted -> {
                     |tside|::record_refusal(
                         typed,
                         |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
@@ -893,7 +893,13 @@ machine check_binding_domain(
                         expr_span_end(tables, value),
                         carrier,
                         supplied
-                    ),
+                    );
+                    typed.refusal.evidence = |tside|::TypeEvidence::BindingDomain {
+                        expected: wanted,
+                        supplied: actual,
+                        assigned: destination in |tside|::TypeEvidence::Assigned
+                    };
+                },
                 _ -> {}
             };
         },
@@ -4729,7 +4735,11 @@ machine drain_expr_worklist(
                             };
                             let local_sym: u32 = |rside|::local_symbol(resolved, work.index as u64);
                             |type_declarations|::set_sym_type(typed, local_sym, final_ty);
-                            check_binding_domain(tables, resolved, local_sym, work.handle, ann_ty == |tside|::TYPE_NONE, typed);
+                            let destination: |tside|::TypeEvidence = match ann_ty == |tside|::TYPE_NONE {
+                                true -> |tside|::TypeEvidence::None,
+                                false -> |tside|::TypeEvidence::Local
+                            };
+                            check_binding_domain(tables, resolved, local_sym, work.handle, destination, typed);
                             record_local_binding(local_ctx, local_sym, final_ty, typed);
                         },
                         work.kind == WORK_CHECK_ASSIGN -> {
@@ -4754,7 +4764,7 @@ machine drain_expr_worklist(
                                                                         resolved,
                                                                         resolved.expr_syms[at - 1],
                                                                         value.value,
-                                                                        false,
+                                                                        |tside|::TypeEvidence::Assigned,
                                                                         typed
                                                                     ),
                                                                 false -> {}

@@ -305,6 +305,19 @@ machine carrier(
     }
 }
 
+machine describe_domain(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    output: @mutable [u8]
+) -> u64 {
+    let name: @[u8] = symbol_text(table, symbol);
+    transition {
+        symbol == 0 -> join_message(output, "no domain", "", "", "", ""),
+        name.length == 0 -> 0,
+        _ -> join_message(output, "`", name, "`", "", "")
+    }
+}
+
 public machine report_type(
     table: @|symbols|::ResolvedSyntaxSideTable,
     refusal: |types|::TypeRefusal,
@@ -315,6 +328,34 @@ public machine report_type(
     reaches |process|::StandardError
 {
     transition refusal.evidence {
+        |types|::TypeEvidence::BindingDomain { expected, supplied, assigned } -> {
+            mutable given: [u8; 4096];
+            mutable wanted: [u8; 4096];
+            let a: u64 = describe_domain(table, supplied, @mutable given[..]);
+            let b: u64 = describe_domain(table, expected, @mutable wanted[..]);
+            let receiving: @[u8] = match assigned {
+                true -> " and the place it is assigned to declares ",
+                false -> " and the local it initializes declares "
+            };
+            transition a > 0 && a <= given.length && b > 0 && b <= wanted.length {
+                false -> false,
+                true -> {
+                    mutable reason: [u8; 8704];
+                    let end: u64 = join_message(
+                        @mutable reason[..],
+                        "this value's type carries ",
+                        @given[..a],
+                        receiving,
+                        @wanted[..b],
+                        ": a type gains or loses a domain only through a cast that names the domain (`as +D`, `as -D`), never by where the value is supplied"
+                    );
+                    transition end > 0 && end <= reason.length {
+                        true -> report_body(table, refusal, @reason[..end], path, package_name, position),
+                        false -> false
+                    }
+                }
+            }
+        },
         |types|::TypeEvidence::ArrayExtent { expected, supplied } -> {
             mutable reason: [u8; 192];
             let a: u64 = |src|::append_bytes(@mutable reason[..], 0, "the destination of this array literal expects an array with ");
