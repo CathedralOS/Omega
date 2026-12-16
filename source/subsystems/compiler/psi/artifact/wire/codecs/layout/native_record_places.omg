@@ -550,6 +550,25 @@ public machine establish(
     }
 }
 
+// A whole-record copy reads a live unrestricted place and establishes
+// a distinct place of the same declared type. Arrays, alternatives and
+// projections need their own layout and lifetime proofs.
+public machine can_copy_record(
+    locals: @Locals,
+    source: u64,
+    destination: u64,
+    home: Place
+) -> bool {
+    transition {
+        !home.live || home.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || home.count == 0 || home.case_count != 0 || home.extent != 0 -> false,
+        source == 0 || source == destination || source > locals.count || source > locals.slots.length -> false,
+        _ -> {
+            let value: Place = locals.slots[source - 1];
+            value.live && value.storage == home.storage && value.multiplicity == home.multiplicity && value.count == home.count
+        }
+    }
+}
+
 public machine array_index(
     locals: @Locals,
     place: u64,

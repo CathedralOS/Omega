@@ -189,18 +189,14 @@ machine store_field(
     }
 }
 
-machine load_field(
+machine reaching_value(
     locals: @LocalFields,
-    field: LocalField,
-    result_id: u64,
-    result_type: u8,
-    dest: u64,
-    out_input: @mutable |ir|::AdmittedNativeInputProgram
-) -> FieldStep {
+    field: LocalField
+) -> |forwarding|::ForwardLookupResult {
     // Keep the original SSA result. Boolean stores carry the one-byte
     // zero-extension fact used by the shared forwarding analysis.
     let flags: [bool; 1] = [false];
-    let hit: |forwarding|::ForwardLookupResult = |forwarding|::lookup_forwardable_local_value(
+    |forwarding|::lookup_forwardable_local_value(
         @locals.tracked[..],
         locals.tracked_count,
         @locals.known_zero_ext[..],
@@ -210,7 +206,53 @@ machine load_field(
         field.byte_offset,
         field.byte_size,
         false
-    );
+    )
+}
+
+// Copy the reaching scalar values now. A later store to either place
+// invalidates only that place's slot. An unwritten field stays zero.
+machine copy_record(
+    locals: @mutable LocalFields,
+    destination: u64,
+    source: u64,
+    count: u64,
+    position: u64
+) -> bool
+    requires position <= count
+    terminates by count - position
+{
+    transition position == count {
+        true -> true,
+        false -> {
+            let from: u64 = field_index(locals, source, position, 0);
+            let to: u64 = field_index(locals, destination, position, 0);
+            transition {
+                from >= 64 || to >= 64 || from == to -> false,
+                !|body|::same_type(|body|::local_field_type(@locals.layout, source, position), |body|::local_field_type(@locals.layout, destination, position)) ->
+                    false,
+                _ -> {
+                    let field: LocalField = locals.fields[from];
+                    let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
+                    transition {
+                        field.written != hit.found -> false,
+                        hit.found && !store_field(locals, to, hit.value_register as u64) -> false,
+                        _ -> copy_record(locals, destination, source, count, position + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine load_field(
+    locals: @LocalFields,
+    field: LocalField,
+    result_id: u64,
+    result_type: u8,
+    dest: u64,
+    out_input: @mutable |ir|::AdmittedNativeInputProgram
+) -> FieldStep {
+    let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
     transition field.written != hit.found || (hit.found && (hit.value_register == 0u32 || (hit.value_register as u64) == result_id)) {
         true -> FieldStep { ok: false, next_dest: dest },
         false -> emit_read(result_id, result_type, dest, hit.found, hit.value_register as u64, out_input)
@@ -337,6 +379,17 @@ public machine lower(
         |body|::case_constructor(op.kind) ->
             FieldStep {
                 ok: unit && op.right != 0 && op.argument_start <= arguments.length && op.argument_count <= arguments.length - op.argument_start,
+                next_dest: dest
+            },
+        op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY ->
+            FieldStep {
+                ok: unit && op.right != 0 && op.left != op.right && establish(locals, op.left, op.constant) && copy_record(
+                    locals,
+                    op.left,
+                    op.right,
+                    op.constant,
+                    0
+                ),
                 next_dest: dest
             },
         op.kind == |structural|::OP_ESTABLISH_RECORD -> {
