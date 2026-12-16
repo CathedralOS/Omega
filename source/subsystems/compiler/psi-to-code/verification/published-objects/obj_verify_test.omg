@@ -87,6 +87,7 @@ public machine test_verify_elf64_positive_and_tamper_twins()
     img[4u64] = 2u8;
     img[5u64] = 1u8;
     img[6u64] = 1u8;
+    write_u16_le(@mutable img[..], 16u64, 2u16); // ET_EXEC
     write_u16_le(@mutable img[..], 18u64, |ov|::ELF_MACHINE_X86_64);
     write_u64_le(@mutable img[..], 24u64, 4198400u64); // 0x401000
     write_u64_le(@mutable img[..], 32u64, 64u64);
@@ -126,7 +127,13 @@ public machine test_verify_elf64_positive_and_tamper_twins()
     write_u64_le(@mutable img[..], 128u64, 4352u64);
     write_u64_le(@mutable img[..], 136u64, 4202752u64);
 
-    // Negative twin 3: Entry address outside executable segment
+    // Negative twin 3: Entry address in uninitialized zero-fill tail (p_filesz < offset < p_memsz)
+    write_u64_le(@mutable img[..], 96u64, 64u64); // p_filesz = 64, p_memsz = 256
+    write_u64_le(@mutable img[..], 24u64, 4198528u64); // 0x401080
+    assert_true(|ov|::verify_elf64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
+    write_u64_le(@mutable img[..], 96u64, 256u64);
+
+    // Negative twin 4: Entry address outside executable segment
     write_u64_le(@mutable img[..], 24u64, 4202752u64);
     assert_true(|ov|::verify_elf64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
 }
@@ -150,6 +157,7 @@ public machine test_verify_pe64_positive_and_tamper_twins()
     write_u32_le(@mutable img[..], 104u64, 4096u32); // AddressOfEntryPoint = 0x1000
     write_u32_le(@mutable img[..], 120u64, 4096u32); // SectionAlignment
     write_u32_le(@mutable img[..], 124u32 as u64, 512u32); // FileAlignment
+    write_u32_le(@mutable img[..], 144u64, 12288u32); // SizeOfImage = 0x3000
     write_u32_le(@mutable img[..], 148u64, 512u32); // SizeOfHeaders
 
     // Section 0 (.text, RX) at offset 200
@@ -179,7 +187,20 @@ public machine test_verify_pe64_positive_and_tamper_twins()
     assert_true(|ov|::verify_pe64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_ALIGNMENT);
     write_u32_le(@mutable img[..], 260u64, 1024u32);
 
-    // Negative twin 3: Entry RVA outside executable section
+    // Negative twin 3: Non-DLL with zero entry RVA rejected; DLL with zero entry RVA accepted
+    write_u32_le(@mutable img[..], 104u64, 0u32);
+    assert_true(|ov|::verify_pe64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
+    write_u16_le(@mutable img[..], 86u64, 8192u16); // IMAGE_FILE_DLL
+    assert_true(|ov|::verify_pe64_image(@img[..], img.length).ok);
+    write_u16_le(@mutable img[..], 86u64, 0u16);
+    write_u32_le(@mutable img[..], 104u64, 4096u32);
+
+    // Negative twin 4: Section virtual address overlapping headers (RVA 0 < SizeOfHeaders)
+    write_u32_le(@mutable img[..], 212u64, 0u32);
+    assert_true(|ov|::verify_pe64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_SECTION_BOUNDS);
+    write_u32_le(@mutable img[..], 212u64, 4096u32);
+
+    // Negative twin 5: Entry RVA outside executable section
     write_u32_le(@mutable img[..], 104u64, 8192u32);
     assert_true(|ov|::verify_pe64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
 }
@@ -194,6 +215,7 @@ public machine test_verify_macho64_positive_and_tamper_twins()
     mutable img: [u8; 2048];
     write_u32_le(@mutable img[..], 0u64, 4277009103u32); // MH_MAGIC_64
     write_u32_le(@mutable img[..], 4u64, |ov|::MACHO_CPU_ARM64);
+    write_u32_le(@mutable img[..], 12u64, 2u32); // MH_EXECUTE
     write_u32_le(@mutable img[..], 16u64, 4u32); // ncmds
     write_u32_le(@mutable img[..], 20u64, 184u32); // sizeofcmds
 
@@ -228,21 +250,30 @@ public machine test_verify_macho64_positive_and_tamper_twins()
     write_u32_le(@mutable img[..], 208u64, 1536u32); // dataoff
     write_u32_le(@mutable img[..], 212u64, 64u32); // datasize
     write_u32_be(@mutable img[..], 1536u64, 4208856256u32); // CSMAGIC_EMBEDDED_SIGNATURE
+    write_u32_be(@mutable img[..], 1540u64, 64u32); // SuperBlob length
 
     let ok_res: |ov|::ObjVerifyResult = |ov|::verify_binary_image(@img[..], img.length);
     assert_true(ok_res.ok && ok_res.format == |ov|::OBJ_FORMAT_MACHO64 && ok_res.section_count == 2u32 && ok_res.entry_addr == 512u64);
 
-    // Negative twin 1: Tampered code signature magic
+    // Negative twin 1: Tampered code signature magic and oversize SuperBlob length
     write_u32_be(@mutable img[..], 1536u64, 0u32);
     assert_true(|ov|::verify_macho64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_CODE_SIGNATURE);
     write_u32_be(@mutable img[..], 1536u64, 4208856256u32);
+    write_u32_be(@mutable img[..], 1540u64, 128u32);
+    assert_true(|ov|::verify_macho64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_CODE_SIGNATURE);
+    write_u32_be(@mutable img[..], 1540u64, 64u32);
 
     // Negative twin 2: W^X segment
     write_u32_le(@mutable img[..], 92u64, 7u32);
     assert_true(|ov|::verify_macho64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_WX_VIOLATION);
     write_u32_le(@mutable img[..], 92u64, 5u32);
 
-    // Negative twin 3: Entry offset outside executable segment
+    // Negative twin 3: Trailing unread bytes inside sizeofcmds
+    write_u32_le(@mutable img[..], 20u64, 192u32);
+    assert_true(|ov|::verify_macho64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_HEADER);
+    write_u32_le(@mutable img[..], 20u64, 184u32);
+
+    // Negative twin 4: Entry offset outside executable segment
     write_u64_le(@mutable img[..], 184u64, 1200u64);
     assert_true(|ov|::verify_macho64_image(@img[..], img.length).err_code == |ov|::OBJ_ERR_ENTRY_INVALID);
 }
