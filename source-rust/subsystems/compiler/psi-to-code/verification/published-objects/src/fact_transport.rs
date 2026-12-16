@@ -219,12 +219,12 @@ impl FactTransportAuditReport {
         self.provenance_obligations_retained + self.exact_tokens_as_provenance
     }
 
-    /// Facts legitimately invalidated at a verified barrier.
+    /// Reported invalidations. This summary carries no barrier witness.
     pub fn invalidated_count(&self) -> usize {
         self.invalidated_facts
     }
 
-    /// Facts discharged with an independent witness.
+    /// Reported discharges. This summary carries no discharge witness.
     pub fn discharged_count(&self) -> usize {
         self.discharged_facts
     }
@@ -241,7 +241,7 @@ impl FactTransportAuditReport {
 
     /// Facts that failed transport or remain unresolved (absent exact tokens or
     /// provenance obligations awaiting post-M5 disposition witnesses, plus any
-    /// lost, widened, or substituted facts).
+    /// lost, widened, substituted, or unwitnessed facts).
     pub fn unresolved_count(&self) -> usize {
         self.entry_ranges_lost
             + self.entry_ranges_widened
@@ -255,16 +255,13 @@ impl FactTransportAuditReport {
             + self.exact_tokens_substituted
             + self.provenance_obligations_absent
             + self.provenance_obligations_substituted
-    }
-
-    /// Facts with verified independent support (preserved, validly translated,
-    /// retained provenance, legitimately invalidated, or discharged with witness).
-    pub fn supported_count(&self) -> usize {
-        self.preserved_count()
-            + self.translated_count()
-            + self.provenance_count()
             + self.invalidated_count()
             + self.discharged_count()
+    }
+
+    /// Only named outcomes have independent evidence in this audit.
+    pub fn supported_count(&self) -> usize {
+        self.preserved_count() + self.translated_count() + self.provenance_count()
     }
 
     /// Returns `true` iff every tracked fact lands in exactly one reporting bucket:
@@ -5162,8 +5159,16 @@ mod tests {
         report.exact_tokens_as_provenance = 1;
         assert!(report.is_clean(true));
         report.exact_tokens_as_provenance = 0;
-        report.discharged_facts = 1;
-        assert!(report.is_clean(true));
+        // A balanced total alone identifies neither the proof nor its barrier.
+        for (discharged, invalidated) in [(1, 0), (0, 1)] {
+            report.discharged_facts = discharged;
+            report.invalidated_facts = invalidated;
+            assert!(report.denominators_conserved());
+            assert!(!report.is_clean(true), "unwitnessed disposition");
+            assert!(report.is_clean(false));
+            assert_eq!(report.supported_count(), 1);
+            assert_eq!(report.unresolved_count(), 1);
+        }
         report.inapplicable_facts = usize::MAX;
         assert!(!report.is_clean(false));
     }

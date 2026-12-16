@@ -272,16 +272,16 @@ public machine report_unresolved_count(
     let s8: u64 = sat_add_u64(s7, report.exact_tokens_absent);
     let s9: u64 = sat_add_u64(s8, report.exact_tokens_substituted);
     let s10: u64 = sat_add_u64(s9, report.provenance_obligations_absent);
-    sat_add_u64(s10, report.provenance_obligations_substituted)
+    // Neither aggregate claim identifies the fact, the barrier or a discharge witness.
+    let unwitnessed: u64 = sat_add_u64(report.invalidated_facts, report.discharged_facts);
+    sat_add_u64(sat_add_u64(s10, report.provenance_obligations_substituted), unwitnessed)
 }
 
 public machine report_supported_count(
     report: @FactTransportAuditReport
 ) -> u64 {
     let s1: u64 = sat_add_u64(report_preserved_count(report), report.exact_tokens_commuted);
-    let s2: u64 = sat_add_u64(s1, report.provenance_obligations_retained);
-    let s3: u64 = sat_add_u64(s2, report.invalidated_facts);
-    sat_add_u64(s3, report.discharged_facts)
+    sat_add_u64(s1, report.provenance_obligations_retained)
 }
 
 public machine report_denominators_conserved(
