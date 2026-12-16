@@ -1575,7 +1575,7 @@ machine check_overload(
         transition {
             identity == |tside|::TYPE_NONE -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, span.start, span.end, 0, 0),
             i == slot -> {},
-            resolved.machine_overloads[i].group != item.group -> scan(resolved, parameters, slot, identity, typed, i + 1),
+            !|rside|::resolved_overload_member(resolved, i, item.group) -> scan(resolved, parameters, slot, identity, typed, i + 1),
             _ -> {
                 let prior: u32 = get_sym_type(typed, (i + 1) as u32);
                 let prior_id: u32 = parameter_identity(prior, typed);
