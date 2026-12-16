@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 pub(super) struct RunProduct {
     product: CompletedProduct,
+    pub(super) receiver_lock: Option<[u8; 32]>,
     pub(super) target: target::TargetProfile,
 }
 
@@ -85,6 +86,7 @@ pub(super) fn compile(
         })?;
         return Ok(CompiledRun::Program(RunProduct {
             product,
+            receiver_lock: host.as_ref().map(|packages| packages.approved_digest()),
             target: profile,
         }));
     }
@@ -172,6 +174,7 @@ pub(super) fn compile(
         };
         CompiledRun::Program(RunProduct {
             product,
+            receiver_lock: None,
             target: profile,
         })
     };

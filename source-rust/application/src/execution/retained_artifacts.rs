@@ -23,6 +23,16 @@ pub(super) fn retain(product: &RunProduct, directory: &Path) -> Result<(), RunEr
     identity[2..34].copy_from_slice(semantic.program_fingerprint.as_bytes());
     identity[34..].copy_from_slice(program.artifact.manifest().identity().as_bytes());
     std::fs::write(directory.join("psi.identity"), identity).map_err(RunError::ReferenceOutput)?;
+    // A saved launch can use a separately reviewed receiver installation.
+    // Record the consumed pin with this exact image for offline comparison.
+    // Nothing in the compiler accepts this record as installation authority.
+    if let Some(pin) = product.receiver_lock {
+        let mut receiver = [0u8; 98];
+        receiver[..66].copy_from_slice(&identity);
+        receiver[66..].copy_from_slice(&pin);
+        std::fs::write(directory.join("psi.receiver"), receiver)
+            .map_err(RunError::ReferenceOutput)?;
+    }
     std::fs::write(directory.join("psi.vm"), control).map_err(RunError::ReferenceOutput)?;
     std::fs::write(directory.join("program.oterm"), program.artifact.to_bytes())
         .map_err(RunError::ReferenceOutput)?;

@@ -645,12 +645,9 @@ impl<'artifact> TerminalProgram<'artifact> {
         }
     }
 
-    // Scope and selected entry affect progress analysis, never the set of
-    // rows to screen. A package policy and a component must account for the
-    // same immutable module as an ordinary entry. Compile-time policy
-    // evaluation (such as native calling policies) shares the module with
-    // target-checked assembly bodies, so it uses publication screening while
-    // ordinary Psi execution still refuses checked assembly.
+    // All paths account for the full immutable module. A package can
+    // additionally certify its closed calling-policy graph at review time.
+    // No callback or other dormant code receives this decision.
     pub(in crate::embedding) fn check_synchronization_rows(
         &self,
         entry: MachineId,
@@ -669,7 +666,14 @@ impl<'artifact> TerminalProgram<'artifact> {
         let root = Some(terminal_psi::TargetMachineCallable::Machine(entry));
         let unreviewed = match float_evaluation {
             crate::float_result_policy::FloatEvaluation::CompileTime => {
-                terminal_codec::first_unreviewed_publication_row(self.module(), root)
+                if self
+                    .closed_module()
+                    .is_ok_and(|closed| closed.admits_package_policy(entry))
+                {
+                    None
+                } else {
+                    terminal_codec::first_unreviewed_publication_row(self.module(), root)
+                }
             }
             crate::float_result_policy::FloatEvaluation::Runtime => {
                 terminal_codec::first_unreviewed_row(self.module(), root)

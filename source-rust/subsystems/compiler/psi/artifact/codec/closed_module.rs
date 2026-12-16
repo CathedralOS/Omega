@@ -24,6 +24,9 @@ pub struct ClosedTerminalModule {
     bytes: Arc<[u8]>,
     identity: TerminalPsiIdentity,
     synchronization: crate::SynchronizationReport,
+    // A local package review can authorize only its closed, effect-free
+    // policy entries. This evidence is never encoded or loaded from bytes.
+    package_policies: Option<Arc<[semantic_vocabulary::MachineId]>>,
     /// The load account of a module decoded from bytes; `None` for a module
     /// this process produced.
     received: Option<terminal_wire::LoadAccount>,
@@ -96,6 +99,7 @@ impl ClosedTerminalModule {
         };
         Self {
             synchronization: crate::SynchronizationReport::inspect(&module),
+            package_policies: None,
             module: Arc::new(module),
             types,
             bytes: bytes.into(),
@@ -148,6 +152,24 @@ impl ClosedTerminalModule {
             contained,
             ..self.clone()
         })
+    }
+
+    /// Inspect all pending obligations before preparing the package's
+    /// calling policies. This grants no program or callback entry.
+    pub fn review_package_inventory(&mut self) -> Result<(), String> {
+        if self.requires_host_trust() {
+            return Err("package review requires a locally checked module".into());
+        }
+        let policies = crate::synchronization::package_policies(self.module())?;
+        self.package_policies = Some(policies.into());
+        Ok(())
+    }
+
+    /// Only the compile-time evaluator may use this entry-specific decision.
+    pub fn admits_package_policy(&self, entry: semantic_vocabulary::MachineId) -> bool {
+        self.package_policies
+            .as_ref()
+            .is_some_and(|roots| roots.binary_search(&entry).is_ok())
     }
 
     /// Compatibility data only. This cannot authorize interpretation or lowering.
