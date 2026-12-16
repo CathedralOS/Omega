@@ -44,7 +44,7 @@ public machine allocate(
 {
     let stride: u64 = size_of::<|prefix|::IdentitySlot>();
     transition {
-        stride == 0 || needed > 9223372036854775807u64 / stride -> Allocation::Failed,
+        stride == 0 || stride > 16 || needed > 576460752303423487u64 -> Allocation::Failed,
         _ -> {
             let size: u64 = match needed == 0 {
                 true -> 4096,
