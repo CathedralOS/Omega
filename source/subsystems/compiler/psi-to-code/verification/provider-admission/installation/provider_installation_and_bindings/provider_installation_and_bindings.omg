@@ -152,11 +152,11 @@ machine is_valid_binding_kind(
 // =========================================================================
 
 machine cands_is_sorted(
-    arr: @[CandidateRow; 16],
+    arr: @[CandidateRow],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -170,11 +170,11 @@ machine cands_is_sorted(
 }
 
 machine insert_cand_step(
-    arr: @mutable [CandidateRow; 16],
+    arr: @mutable [CandidateRow],
     j: u64,
     key: CandidateRow
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
@@ -189,11 +189,11 @@ machine insert_cand_step(
 }
 
 machine sort_cands_loop(
-    arr: @mutable [CandidateRow; 16],
+    arr: @mutable [CandidateRow],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -207,11 +207,11 @@ machine sort_cands_loop(
 }
 
 machine sel_is_sorted(
-    arr: @[SelectedAdapterRow; 16],
+    arr: @[SelectedAdapterRow],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -225,11 +225,11 @@ machine sel_is_sorted(
 }
 
 machine insert_sel_step(
-    arr: @mutable [SelectedAdapterRow; 16],
+    arr: @mutable [SelectedAdapterRow],
     j: u64,
     key: SelectedAdapterRow
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && key.requirement_id < arr[j - 1].requirement_id {
@@ -244,11 +244,11 @@ machine insert_sel_step(
 }
 
 machine sort_sel_loop(
-    arr: @mutable [SelectedAdapterRow; 16],
+    arr: @mutable [SelectedAdapterRow],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -262,13 +262,13 @@ machine sort_sel_loop(
 }
 
 machine pp_sel_lt(
-    arr: @[SelectedAdapterRow; 16],
+    arr: @[SelectedAdapterRow],
     lo: u64,
     hi: u64,
     req: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= hi
     terminates by hi - lo
 {
     transition lo < hi {
@@ -288,13 +288,13 @@ machine pp_sel_lt(
 }
 
 machine pp_sel_eq(
-    arr: @[SelectedAdapterRow; 16],
+    arr: @[SelectedAdapterRow],
     lo: u64,
     hi: u64,
     req: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= hi
     terminates by hi - lo
 {
     transition lo < hi {
@@ -314,12 +314,12 @@ machine pp_sel_eq(
 }
 
 machine chunk_end_boundary(
-    arr: @[CandidateRow; 16],
+    arr: @[CandidateRow],
     i: u64,
     n: u64,
     bid: u64
 ) -> u64
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     ensures result <= n && result >= i
     terminates by n - i
 {
@@ -330,12 +330,12 @@ machine chunk_end_boundary(
 }
 
 machine chunk_req_uniform(
-    arr: @[CandidateRow; 16],
+    arr: @[CandidateRow],
     i: u64,
     end: u64,
     req: u64
 ) -> bool
-    requires i <= end && end <= 16
+    requires i <= end && end <= arr.length
     terminates by end - i
 {
     transition i < end {
@@ -349,12 +349,12 @@ machine chunk_req_uniform(
 }
 
 machine selected_range_matches_cand(
-    sel: @[SelectedAdapterRow; 16],
+    sel: @[SelectedAdapterRow],
     j: u64,
     end: u64,
     cand: CandidateRow
 ) -> bool
-    requires j <= end && end <= 16
+    requires j <= end && end <= sel.length
     terminates by end - j
 {
     transition j < end {
@@ -373,15 +373,15 @@ data ExactMatchAcc [copy] {
 }
 
 machine find_exact_candidates_in_chunk(
-    cands: @[CandidateRow; 16],
+    cands: @[CandidateRow],
     i: u64,
     end: u64,
-    sel: @[SelectedAdapterRow; 16],
+    sel: @[SelectedAdapterRow],
     s_start: u64,
     s_end: u64,
     acc: ExactMatchAcc
 ) -> ExactMatchAcc
-    requires i <= end && end <= 16 && s_start <= s_end && s_end <= 16 && acc.count <= i
+    requires i <= end && end <= cands.length && s_start <= s_end && s_end <= sel.length && acc.count <= i
     terminates by end - i
 {
     transition i < end {
@@ -401,14 +401,14 @@ machine find_exact_candidates_in_chunk(
 }
 
 machine select_chunks_loop(
-    cands: @[CandidateRow; 16],
+    cands: @[CandidateRow],
     i: u64,
     cands_n: u64,
-    sel: @[SelectedAdapterRow; 16],
+    sel: @[SelectedAdapterRow],
     sel_n: u64,
     out: @mutable InstallResult
 ) -> u64
-    requires i <= cands_n && cands_n <= 16 && sel_n <= 16
+    requires i <= cands_n && cands_n <= cands.length && sel_n <= sel.length
     terminates by cands_n - i
 {
     transition i < cands_n {
@@ -416,18 +416,18 @@ machine select_chunks_loop(
             let bid: u64 = cands[i].boundary_id;
             let c_end: u64 = chunk_end_boundary(cands, i + 1, cands_n, bid);
             let req: u64 = cands[i].requirement_id;
-            match req == 0 || !chunk_req_uniform(cands, i, c_end, req) {
+            match req == 0 || c_end > cands.length || !chunk_req_uniform(cands, i, c_end, req) {
                 true -> PI_ERR_INVALID_CATALOG,
                 _ -> {
                     let s_start: u64 = pp_sel_lt(sel, 0, sel_n, req);
-                    match s_start >= sel_n || sel[s_start].requirement_id != req {
+                    match s_start >= sel_n || s_start >= sel.length || sel[s_start].requirement_id != req {
                         true -> {
                             out.error_boundary = bid;
                             PI_ERR_MISSING_SELECTED
                         },
                         _ -> {
                             let s_end: u64 = pp_sel_eq(sel, s_start, sel_n, req);
-                            match s_start <= s_end && s_end <= sel_n {
+                            match s_start <= s_end && s_end <= sel_n && s_end <= sel.length {
                                 true -> {
                                     let found: ExactMatchAcc = find_exact_candidates_in_chunk(
                                         cands,
@@ -436,7 +436,7 @@ machine select_chunks_loop(
                                         sel,
                                         s_start,
                                         s_end,
-                                        ExactMatchAcc { count: 0, first_idx: 16 }
+                                        ExactMatchAcc { count: 0, first_idx: cands.length }
                                     );
                                     match found.count == 0 {
                                         true -> {
@@ -444,7 +444,7 @@ machine select_chunks_loop(
                                             PI_ERR_SELECTED_MISMATCH
                                         },
                                         _ ->
-                                            match found.count > 1 || found.first_idx >= cands_n {
+                                            match found.count > 1 || found.first_idx >= cands_n || found.first_idx >= cands.length {
                                                 true -> {
                                                     out.error_boundary = bid;
                                                     PI_ERR_AMBIGUOUS_SELECTED
@@ -513,16 +513,16 @@ public machine select_provider_candidates(
                         _ -> {
                             let sel_n: u64 = input.selected_count;
                             mutable cands: [CandidateRow; 16] = input.candidates;
-                            match cands_n > 1 && !cands_is_sorted(@cands, 1, cands_n) {
-                                true -> sort_cands_loop(@mutable cands, 1, cands_n),
+                            match cands_n > 1 && !cands_is_sorted(@cands[..], 1, cands_n) {
+                                true -> sort_cands_loop(@mutable cands[..], 1, cands_n),
                                 _ -> {}
                             };
                             mutable sel: [SelectedAdapterRow; 16] = input.selected;
-                            match sel_n > 1 && !sel_is_sorted(@sel, 1, sel_n) {
-                                true -> sort_sel_loop(@mutable sel, 1, sel_n),
+                            match sel_n > 1 && !sel_is_sorted(@sel[..], 1, sel_n) {
+                                true -> sort_sel_loop(@mutable sel[..], 1, sel_n),
                                 _ -> {}
                             };
-                            let st: u64 = select_chunks_loop(@cands, 0, cands_n, @sel, sel_n, @mutable out);
+                            let st: u64 = select_chunks_loop(@cands[..], 0, cands_n, @sel[..], sel_n, @mutable out);
                             out.status = st;
                             match st != PI_OK {
                                 true -> {
@@ -543,12 +543,12 @@ public machine select_provider_candidates(
 // =========================================================================
 
 machine rows_has_dup_inner(
-    rows: @[RetainedNativeBindingRow; 16],
+    rows: @[RetainedNativeBindingRow],
     target_bid: u64,
     j: u64,
     n: u64
 ) -> bool
-    requires j <= n && n <= 16
+    requires j <= n && n <= rows.length
     terminates by n - j
 {
     transition j < n {
@@ -562,11 +562,11 @@ machine rows_has_dup_inner(
 }
 
 machine rows_has_dup_boundary(
-    rows: @[RetainedNativeBindingRow; 16],
+    rows: @[RetainedNativeBindingRow],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= rows.length
     terminates by n - i
 {
     transition i < n {
@@ -580,13 +580,13 @@ machine rows_has_dup_boundary(
 }
 
 machine find_calling_by_abi(
-    apps: @[InstalledCallingApp; 16],
+    apps: @[InstalledCallingApp],
     i: u64,
     n: u64,
     abi_id: u64,
     acc: ExactMatchAcc
 ) -> ExactMatchAcc
-    requires i <= n && n <= 16 && acc.count <= i
+    requires i <= n && n <= apps.length && acc.count <= i
     terminates by n - i
 {
     transition i < n {
@@ -634,7 +634,7 @@ machine settle_nb_rows_loop(
                                                 true -> settle_nb_rows_loop(input, i + 1, rows_n, calling_n, out),
                                                 _ -> {
                                                     let found: ExactMatchAcc = find_calling_by_abi(
-                                                        @input.calling,
+                                                        @input.calling[..],
                                                         0,
                                                         calling_n,
                                                         row.abi_id,
@@ -728,7 +728,7 @@ public machine settle_native_bindings(
                     out
                 },
                 _ ->
-                    match rows_n > 1 && rows_has_dup_boundary(@input.rows, 0, rows_n) {
+                    match rows_n > 1 && rows_has_dup_boundary(@input.rows[..], 0, rows_n) {
                         true -> {
                             out.status = NB_ERR_DUPLICATE_BOUNDARY;
                             out

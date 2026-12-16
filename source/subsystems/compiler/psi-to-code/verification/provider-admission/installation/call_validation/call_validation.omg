@@ -195,12 +195,12 @@ machine proj_eq(
 }
 
 machine u64_arr4_eq(
-    a: @[u64; 4],
-    b: @[u64; 4],
+    a: @[u64],
+    b: @[u64],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 4
+    requires i <= n && n <= a.length && n <= b.length
     terminates by n - i
 {
     transition i < n {
@@ -214,12 +214,12 @@ machine u64_arr4_eq(
 }
 
 machine u64_arr4_contains(
-    arr: @[u64; 4],
+    arr: @[u64],
     i: u64,
     n: u64,
     val: u64
 ) -> bool
-    requires i <= n && n <= 4
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -233,13 +233,13 @@ machine u64_arr4_contains(
 }
 
 machine u64_arr4_subset(
-    sub: @[u64; 4],
+    sub: @[u64],
     sub_i: u64,
     sub_n: u64,
-    sup: @[u64; 4],
+    sup: @[u64],
     sup_n: u64
 ) -> bool
-    requires sub_i <= sub_n && sub_n <= 4 && sup_n <= 4
+    requires sub_i <= sub_n && sub_n <= sub.length && sup_n <= sup.length
     terminates by sub_n - sub_i
 {
     transition sub_i < sub_n {
@@ -260,7 +260,7 @@ machine res_eq(
         true -> false,
         _ ->
             a.kind == b.kind && a.value_id == b.value_id && a.type_id == b.type_id && a.multiplicity == b.multiplicity && a.qual_hash == b.qual_hash
-                && a.proj_qual_count == b.proj_qual_count && u64_arr4_eq(@a.proj_quals, @b.proj_quals, 0, a.proj_qual_count)
+                && a.proj_qual_count == b.proj_qual_count && u64_arr4_eq(@a.proj_quals[..], @b.proj_quals[..], 0, a.proj_qual_count)
     }
 }
 
@@ -324,11 +324,12 @@ public machine matches_provider_result(
                                             res_eq(cand_abs, cand_term) && occ.type_id == decl.result.type_id && cand_abs.type_id == decl.result.type_id
                                                 && occ.multiplicity == decl.result.multiplicity && cand_abs.multiplicity == decl.result.multiplicity
                                                 && occ.qual_hash == decl.result.qual_hash && occ.proj_qual_count == decl.result.proj_qual_count
-                                                && u64_arr4_eq(@occ.proj_quals, @decl.result.proj_quals, 0, decl.result.proj_qual_count) && u64_arr4_subset(
-                                                @decl.result.proj_quals,
+                                                && u64_arr4_eq(@occ.proj_quals[..], @decl.result.proj_quals[..], 0, decl.result.proj_qual_count)
+                                                && u64_arr4_subset(
+                                                @decl.result.proj_quals[..],
                                                 0,
                                                 decl.result.proj_qual_count,
-                                                @cand_abs.proj_quals,
+                                                @cand_abs.proj_quals[..],
                                                 cand_abs.proj_qual_count
                                             )
                                     },
@@ -344,11 +345,11 @@ public machine matches_provider_result(
 // =========================================================================
 
 machine inst_is_sorted(
-    arr: @[InstalledConformance; 16],
+    arr: @[InstalledConformance],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -362,11 +363,11 @@ machine inst_is_sorted(
 }
 
 machine insert_inst_step(
-    arr: @mutable [InstalledConformance; 16],
+    arr: @mutable [InstalledConformance],
     j: u64,
     key: InstalledConformance
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
@@ -381,11 +382,11 @@ machine insert_inst_step(
 }
 
 machine sort_inst_loop(
-    arr: @mutable [InstalledConformance; 16],
+    arr: @mutable [InstalledConformance],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -399,12 +400,12 @@ machine sort_inst_loop(
 }
 
 machine dedup_inst_loop(
-    arr: @mutable [InstalledConformance; 16],
+    arr: @mutable [InstalledConformance],
     read: u64,
     write: u64,
     n: u64
 ) -> u64
-    requires read <= n && write <= read && n <= 16
+    requires read <= n && write <= read && n <= arr.length
     ensures result <= n
     terminates by n - read
 {
@@ -422,13 +423,13 @@ machine dedup_inst_loop(
 }
 
 machine bsearch_inst(
-    arr: @[InstalledConformance; 16],
+    arr: @[InstalledConformance],
     lo: u64,
     hi: u64,
     bid: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -444,19 +445,19 @@ machine bsearch_inst(
                                 _ -> bsearch_inst(arr, lo, mid, bid)
                             }
                     },
-                _ -> 16
+                _ -> arr.length
             }
         },
-        _ -> 16
+        _ -> arr.length
     }
 }
 
 machine bdecl_is_sorted(
-    arr: @[BoundaryDecl; 16],
+    arr: @[BoundaryDecl],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -470,11 +471,11 @@ machine bdecl_is_sorted(
 }
 
 machine insert_bdecl_step(
-    arr: @mutable [BoundaryDecl; 16],
+    arr: @mutable [BoundaryDecl],
     j: u64,
     key: BoundaryDecl
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
@@ -489,11 +490,11 @@ machine insert_bdecl_step(
 }
 
 machine sort_bdecl_loop(
-    arr: @mutable [BoundaryDecl; 16],
+    arr: @mutable [BoundaryDecl],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -507,12 +508,12 @@ machine sort_bdecl_loop(
 }
 
 machine dedup_bdecl_loop(
-    arr: @mutable [BoundaryDecl; 16],
+    arr: @mutable [BoundaryDecl],
     read: u64,
     write: u64,
     n: u64
 ) -> u64
-    requires read <= n && write <= read && n <= 16
+    requires read <= n && write <= read && n <= arr.length
     ensures result <= n
     terminates by n - read
 {
@@ -530,13 +531,13 @@ machine dedup_bdecl_loop(
 }
 
 machine bsearch_bdecl(
-    arr: @[BoundaryDecl; 16],
+    arr: @[BoundaryDecl],
     lo: u64,
     hi: u64,
     bid: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -552,19 +553,19 @@ machine bsearch_bdecl(
                                 _ -> bsearch_bdecl(arr, lo, mid, bid)
                             }
                     },
-                _ -> 16
+                _ -> arr.length
             }
         },
-        _ -> 16
+        _ -> arr.length
     }
 }
 
 machine mach_is_sorted(
-    arr: @[TerminalMachineInfo; 16],
+    arr: @[TerminalMachineInfo],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -578,11 +579,11 @@ machine mach_is_sorted(
 }
 
 machine insert_mach_step(
-    arr: @mutable [TerminalMachineInfo; 16],
+    arr: @mutable [TerminalMachineInfo],
     j: u64,
     key: TerminalMachineInfo
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && key.machine_id < arr[j - 1].machine_id {
@@ -597,11 +598,11 @@ machine insert_mach_step(
 }
 
 machine sort_mach_loop(
-    arr: @mutable [TerminalMachineInfo; 16],
+    arr: @mutable [TerminalMachineInfo],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -615,12 +616,12 @@ machine sort_mach_loop(
 }
 
 machine dedup_mach_loop(
-    arr: @mutable [TerminalMachineInfo; 16],
+    arr: @mutable [TerminalMachineInfo],
     read: u64,
     write: u64,
     n: u64
 ) -> u64
-    requires read <= n && write <= read && n <= 16
+    requires read <= n && write <= read && n <= arr.length
     ensures result <= n
     terminates by n - read
 {
@@ -638,13 +639,13 @@ machine dedup_mach_loop(
 }
 
 machine bsearch_mach(
-    arr: @[TerminalMachineInfo; 16],
+    arr: @[TerminalMachineInfo],
     lo: u64,
     hi: u64,
     mid_id: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -660,10 +661,10 @@ machine bsearch_mach(
                                 _ -> bsearch_mach(arr, lo, mid, mid_id)
                             }
                     },
-                _ -> 16
+                _ -> arr.length
             }
         },
-        _ -> 16
+        _ -> arr.length
     }
 }
 
@@ -672,11 +673,11 @@ machine bsearch_mach(
 // =========================================================================
 
 machine projs_is_sorted(
-    arr: @[ContentProjection; 8],
+    arr: @[ContentProjection],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 8
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -690,11 +691,11 @@ machine projs_is_sorted(
 }
 
 machine insert_proj_step(
-    arr: @mutable [ContentProjection; 8],
+    arr: @mutable [ContentProjection],
     j: u64,
     key: ContentProjection
 )
-    requires j < 8
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && proj_lt(key, arr[j - 1]) {
@@ -709,11 +710,11 @@ machine insert_proj_step(
 }
 
 machine sort_projs_loop(
-    arr: @mutable [ContentProjection; 8],
+    arr: @mutable [ContentProjection],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 8
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -727,12 +728,12 @@ machine sort_projs_loop(
 }
 
 machine dedup_projs_loop(
-    arr: @mutable [ContentProjection; 8],
+    arr: @mutable [ContentProjection],
     read: u64,
     write: u64,
     n: u64
 ) -> u64
-    requires read <= n && write <= read && n <= 8
+    requires read <= n && write <= read && n <= arr.length
     ensures result <= n
     terminates by n - read
 {
@@ -750,13 +751,13 @@ machine dedup_projs_loop(
 }
 
 machine find_domain_linear(
-    domains: @[DomainDecl; 16],
+    domains: @[DomainDecl],
     i: u64,
     n: u64,
     did: u64
 ) -> u64
-    requires i <= n && n <= 16
-    ensures result <= 16
+    requires i <= n && n <= domains.length
+    ensures result <= n
     terminates by n - i
 {
     transition i < n {
@@ -765,7 +766,7 @@ machine find_domain_linear(
                 true -> i,
                 _ -> find_domain_linear(domains, i + 1, n, did)
             },
-        _ -> 16
+        _ -> n
     }
 }
 
@@ -775,12 +776,12 @@ machine collect_param_projections(
     path_hash: u64,
     slot_i: u64,
     slot_n: u64,
-    domains: @[DomainDecl; 16],
+    domains: @[DomainDecl],
     domains_n: u64,
-    out: @mutable [ContentProjection; 8],
+    out: @mutable [ContentProjection],
     out_len: @mutable u64
 ) -> u64
-    requires param_idx < 4 && slot_i <= slot_n && slot_n <= 4 && domains_n <= 16
+    requires param_idx < 4 && slot_i <= slot_n && slot_n <= 4 && domains_n <= domains.length
     terminates by slot_n - slot_i
 {
     transition slot_i < slot_n {
@@ -790,12 +791,12 @@ machine collect_param_projections(
                 true -> {
                     let did: u64 = decl.param_qual_domains[flat];
                     let d_idx: u64 = find_domain_linear(domains, 0, domains_n, did);
-                    match d_idx >= domains_n {
+                    match d_idx >= domains_n || d_idx >= domains.length {
                         true -> VALIDATION_ERR_CONTENT_DOMAIN_ABSENT,
                         _ -> {
                             match domains[d_idx].has_projection {
                                 true ->
-                                    match $out_len >= MAX_PROJECTIONS {
+                                    match $out_len >= out.length {
                                         true -> VALIDATION_ERR_CALL_MISMATCH,
                                         _ -> {
                                             let cur: u64 = $out_len;
@@ -820,10 +821,10 @@ public machine claim_content_projections(
     decl: @BoundaryDecl,
     param_idx: u64,
     path_hash: u64,
-    domains: @[DomainDecl; 16],
+    domains: @[DomainDecl],
     domains_n: u64
 ) -> ProjectionsResult
-    requires param_idx < 4 && domains_n <= 16
+    requires param_idx < 4 && domains_n <= domains.length
 {
     mutable out: ProjectionsResult;
     let slot_n: u64 = decl.param_qual_domain_count[param_idx];
@@ -841,7 +842,7 @@ public machine claim_content_projections(
                 _ -> {
                     mutable projs: [ContentProjection; 8];
                     mutable projs_len: u64 = 0;
-                    let st: u64 = collect_param_projections(decl, param_idx, path_hash, 0, slot_n, domains, domains_n, @mutable projs, @mutable projs_len);
+                    let st: u64 = collect_param_projections(decl, param_idx, path_hash, 0, slot_n, domains, domains_n, @mutable projs[..], @mutable projs_len);
                     match st != VALIDATION_OK {
                         true -> {
                             out.status = st;
@@ -858,11 +859,11 @@ public machine claim_content_projections(
                                     mutable final_n: u64 = n;
                                     match n > 1 {
                                         true -> {
-                                            match projs_is_sorted(@projs, 1, n) {
+                                            match projs_is_sorted(@projs[..], 1, n) {
                                                 true -> {},
-                                                _ -> sort_projs_loop(@mutable projs, 1, n)
+                                                _ -> sort_projs_loop(@mutable projs[..], 1, n)
                                             };
-                                            final_n = dedup_projs_loop(@mutable projs, 0, 0, n);
+                                            final_n = dedup_projs_loop(@mutable projs[..], 0, 0, n);
                                         },
                                         _ -> {}
                                     };
@@ -883,12 +884,12 @@ public machine claim_content_projections(
 // =========================================================================
 
 machine projs_arrays_eq(
-    a: @[ContentProjection; 8],
-    b: @[ContentProjection; 8],
+    a: @[ContentProjection],
+    b: @[ContentProjection],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 8
+    requires i <= n && n <= a.length && n <= b.length
     terminates by n - i
 {
     transition i < n {
@@ -902,11 +903,11 @@ machine projs_arrays_eq(
 }
 
 machine all_entry_claims_valid(
-    claims: @[EntryClaimRow; 8],
+    claims: @[EntryClaimRow],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 8
+    requires i <= n && n <= claims.length
     terminates by n - i
 {
     transition i < n {
@@ -925,14 +926,14 @@ data ClaimMatch [copy] {
 }
 
 machine find_matching_entry_claims(
-    claims: @[EntryClaimRow; 8],
+    claims: @[EntryClaimRow],
     i: u64,
     n: u64,
     arg_idx: u64,
     path_hash: u64,
     acc: ClaimMatch
 ) -> ClaimMatch
-    requires i <= n && n <= 8 && acc.count <= i
+    requires i <= n && n <= claims.length && acc.count <= i
     terminates by n - i
 {
     transition i < n {
@@ -952,13 +953,13 @@ machine find_matching_entry_claims(
 }
 
 machine find_content_claim_by_id(
-    cclaims: @[ContentEntryClaimRow; 8],
+    cclaims: @[ContentEntryClaimRow],
     i: u64,
     n: u64,
     cid: u64
 ) -> u64
-    requires i <= n && n <= 8
-    ensures result <= 8
+    requires i <= n && n <= cclaims.length
+    ensures result <= n
     terminates by n - i
 {
     transition i < n {
@@ -967,7 +968,7 @@ machine find_content_claim_by_id(
                 true -> i,
                 _ -> find_content_claim_by_id(cclaims, i + 1, n, cid)
             },
-        _ -> 8
+        _ -> n
     }
 }
 
@@ -979,17 +980,17 @@ machine check_receipts_loop(
     cand: @TerminalMachineInfo,
     claims_n: u64,
     cclaims_n: u64,
-    domains: @[DomainDecl; 16],
+    domains: @[DomainDecl],
     domains_n: u64
 ) -> u64
-    requires i <= receipts_n && receipts_n <= 8 && claims_n <= 8 && cclaims_n <= 8 && domains_n <= 16
+    requires i <= receipts_n && receipts_n <= 8 && claims_n <= 8 && cclaims_n <= 8 && domains_n <= domains.length
     terminates by receipts_n - i
 {
     transition i < receipts_n {
         true -> {
             let rec: CompletionReceipt = op.receipts[i];
             let found: ClaimMatch = find_matching_entry_claims(
-                @cand.entry_claims,
+                @cand.entry_claims[..],
                 0,
                 claims_n,
                 rec.argument_index,
@@ -1003,15 +1004,15 @@ machine check_receipts_loop(
                     match req_p.status != VALIDATION_OK {
                         true -> req_p.status,
                         _ -> {
-                            let cc_idx: u64 = find_content_claim_by_id(@cand.content_claims, 0, cclaims_n, found.claim_id);
+                            let cc_idx: u64 = find_content_claim_by_id(@cand.content_claims[..], 0, cclaims_n, found.claim_id);
                             match cc_idx < cclaims_n {
                                 true ->
                                     match req_p.count > MAX_PROJECTIONS || cand.content_claims[cc_idx].projection_count > MAX_PROJECTIONS {
                                         true -> VALIDATION_ERR_CONTENT_PROJECTION_MISMATCH,
                                         _ ->
                                             match req_p.count != cand.content_claims[cc_idx].projection_count || !projs_arrays_eq(
-                                                    @req_p.projections,
-                                                    @cand.content_claims[cc_idx].projections,
+                                                    @req_p.projections[..],
+                                                    @cand.content_claims[cc_idx].projections[..],
                                                     0,
                                                     req_p.count
                                                 ) {
@@ -1035,14 +1036,14 @@ machine check_receipts_loop(
 }
 
 machine count_receipts_for_claim(
-    receipts: @[CompletionReceipt; 8],
+    receipts: @[CompletionReceipt],
     i: u64,
     n: u64,
     arg_idx: u64,
     path_hash: u64,
     acc: u64
 ) -> u64
-    requires i <= n && n <= 8 && acc <= i
+    requires i <= n && n <= receipts.length && acc <= i
     terminates by n - i
 {
     transition i < n {
@@ -1056,13 +1057,13 @@ machine count_receipts_for_claim(
 }
 
 machine check_claims_covered_once(
-    claims: @[EntryClaimRow; 8],
+    claims: @[EntryClaimRow],
     i: u64,
     claims_n: u64,
-    receipts: @[CompletionReceipt; 8],
+    receipts: @[CompletionReceipt],
     receipts_n: u64
 ) -> bool
-    requires i <= claims_n && claims_n <= 8 && receipts_n <= 8
+    requires i <= claims_n && claims_n <= claims.length && receipts_n <= receipts.length
     terminates by claims_n - i
 {
     transition i < claims_n {
@@ -1076,12 +1077,12 @@ machine check_claims_covered_once(
 }
 
 machine has_entry_claim_id(
-    claims: @[EntryClaimRow; 8],
+    claims: @[EntryClaimRow],
     i: u64,
     n: u64,
     cid: u64
 ) -> bool
-    requires i <= n && n <= 8
+    requires i <= n && n <= claims.length
     terminates by n - i
 {
     transition i < n {
@@ -1095,13 +1096,13 @@ machine has_entry_claim_id(
 }
 
 machine all_content_claims_linked(
-    cclaims: @[ContentEntryClaimRow; 8],
+    cclaims: @[ContentEntryClaimRow],
     i: u64,
     cclaims_n: u64,
-    claims: @[EntryClaimRow; 8],
+    claims: @[EntryClaimRow],
     claims_n: u64
 ) -> bool
-    requires i <= cclaims_n && cclaims_n <= 8 && claims_n <= 8
+    requires i <= cclaims_n && cclaims_n <= cclaims.length && claims_n <= claims.length
     terminates by cclaims_n - i
 {
     transition i < cclaims_n {
@@ -1122,16 +1123,16 @@ machine validate_operations(
     input: @CallValidationInput,
     i: u64,
     ops_n: u64,
-    inst: @[InstalledConformance; 16],
+    inst: @[InstalledConformance],
     inst_n: u64,
-    bdecl: @[BoundaryDecl; 16],
+    bdecl: @[BoundaryDecl],
     bdecl_n: u64,
-    mach: @[TerminalMachineInfo; 16],
+    mach: @[TerminalMachineInfo],
     mach_n: u64,
     domains_n: u64,
     out: @mutable CallValidationResult
 ) -> u64
-    requires i <= ops_n && ops_n <= 32 && inst_n <= 16 && bdecl_n <= 16 && mach_n <= 16 && domains_n <= 16
+    requires i <= ops_n && ops_n <= 32 && inst_n <= inst.length && bdecl_n <= bdecl.length && mach_n <= mach.length && domains_n <= 16
     terminates by ops_n - i
 {
     transition i < ops_n {
@@ -1140,14 +1141,14 @@ machine validate_operations(
             match op.op_kind == OP_EXTERNAL_COMPLETION {
                 true -> {
                     let p_idx: u64 = bsearch_inst(inst, 0, inst_n, op.boundary_id);
-                    match p_idx >= inst_n {
+                    match p_idx >= inst_n || p_idx >= inst.length {
                         true -> validate_operations(input, i + 1, ops_n, inst, inst_n, bdecl, bdecl_n, mach, mach_n, domains_n, out),
                         _ -> {
                             let prov: InstalledConformance = inst[p_idx];
                             let b_idx: u64 = bsearch_bdecl(bdecl, 0, bdecl_n, op.boundary_id);
                             let c_idx: u64 = bsearch_mach(mach, 0, mach_n, prov.candidate_machine);
                             let s_idx: u64 = bsearch_mach(mach, 0, mach_n, op.caller_machine);
-                            match b_idx >= bdecl_n || c_idx >= mach_n || s_idx >= mach_n {
+                            match b_idx >= bdecl_n || b_idx >= bdecl.length || c_idx >= mach_n || c_idx >= mach.length || s_idx >= mach_n {
                                 true -> VALIDATION_ERR_CALL_MISMATCH,
                                 _ -> {
                                     let ext_st: u64 = external_completion_provider_result(@bdecl[b_idx]);
@@ -1189,14 +1190,15 @@ machine validate_operations(
                     match op.op_kind == OP_BOUNDARY_CALL {
                         true -> {
                             let p_idx: u64 = bsearch_inst(inst, 0, inst_n, op.boundary_id);
-                            match p_idx >= inst_n {
+                            match p_idx >= inst_n || p_idx >= inst.length {
                                 true -> validate_operations(input, i + 1, ops_n, inst, inst_n, bdecl, bdecl_n, mach, mach_n, domains_n, out),
                                 _ -> {
                                     let prov: InstalledConformance = inst[p_idx];
                                     let b_idx: u64 = bsearch_bdecl(bdecl, 0, bdecl_n, op.boundary_id);
                                     let c_idx: u64 = bsearch_mach(mach, 0, mach_n, prov.candidate_machine);
                                     let s_idx: u64 = bsearch_mach(mach, 0, mach_n, op.caller_machine);
-                                    match b_idx >= bdecl_n || c_idx >= mach_n || s_idx >= mach_n || op.terminal_matches_count != 1 {
+                                    match b_idx >= bdecl_n || b_idx >= bdecl.length || c_idx >= mach_n || c_idx >= mach.length || s_idx >= mach_n
+                                            || op.terminal_matches_count != 1 {
                                         true -> VALIDATION_ERR_CALL_MISMATCH,
                                         _ -> {
                                             let decl: BoundaryDecl = bdecl[b_idx];
@@ -1229,7 +1231,7 @@ machine validate_operations(
                                                                                 _ -> VALIDATION_OK
                                                                             },
                                                                         _ ->
-                                                                            match !all_entry_claims_valid(@cand.entry_claims, 0, claims_n) {
+                                                                            match !all_entry_claims_valid(@cand.entry_claims[..], 0, claims_n) {
                                                                                 true -> VALIDATION_ERR_CALL_MISMATCH,
                                                                                 _ -> {
                                                                                     let rec_st: u64 = check_receipts_loop(
@@ -1240,23 +1242,23 @@ machine validate_operations(
                                                                                         @cand,
                                                                                         claims_n,
                                                                                         cclaims_n,
-                                                                                        @input.domains,
+                                                                                        @input.domains[..],
                                                                                         domains_n
                                                                                     );
                                                                                     match rec_st != VALIDATION_OK {
                                                                                         true -> rec_st,
                                                                                         _ ->
                                                                                             match !check_claims_covered_once(
-                                                                                                    @cand.entry_claims,
+                                                                                                    @cand.entry_claims[..],
                                                                                                     0,
                                                                                                     claims_n,
-                                                                                                    @op.receipts,
+                                                                                                    @op.receipts[..],
                                                                                                     receipts_n
                                                                                                 ) || !all_content_claims_linked(
-                                                                                                    @cand.content_claims,
+                                                                                                    @cand.content_claims[..],
                                                                                                     0,
                                                                                                     cclaims_n,
-                                                                                                    @cand.entry_claims,
+                                                                                                    @cand.entry_claims[..],
                                                                                                     claims_n
                                                                                                 ) {
                                                                                                 true -> VALIDATION_ERR_CALL_MISMATCH,
@@ -1347,11 +1349,11 @@ public machine validate_installed_provider_calls(
                     mutable inst_n: u64 = inst_raw;
                     match inst_raw > 1 {
                         true -> {
-                            match inst_is_sorted(@inst, 1, inst_raw) {
+                            match inst_is_sorted(@inst[..], 1, inst_raw) {
                                 true -> {},
-                                _ -> sort_inst_loop(@mutable inst, 1, inst_raw)
+                                _ -> sort_inst_loop(@mutable inst[..], 1, inst_raw)
                             };
-                            inst_n = dedup_inst_loop(@mutable inst, 0, 0, inst_raw);
+                            inst_n = dedup_inst_loop(@mutable inst[..], 0, 0, inst_raw);
                         },
                         _ -> {}
                     };
@@ -1359,11 +1361,11 @@ public machine validate_installed_provider_calls(
                     mutable bdecl_n: u64 = bdecl_raw;
                     match bdecl_raw > 1 {
                         true -> {
-                            match bdecl_is_sorted(@bdecl, 1, bdecl_raw) {
+                            match bdecl_is_sorted(@bdecl[..], 1, bdecl_raw) {
                                 true -> {},
-                                _ -> sort_bdecl_loop(@mutable bdecl, 1, bdecl_raw)
+                                _ -> sort_bdecl_loop(@mutable bdecl[..], 1, bdecl_raw)
                             };
-                            bdecl_n = dedup_bdecl_loop(@mutable bdecl, 0, 0, bdecl_raw);
+                            bdecl_n = dedup_bdecl_loop(@mutable bdecl[..], 0, 0, bdecl_raw);
                         },
                         _ -> {}
                     };
@@ -1371,11 +1373,11 @@ public machine validate_installed_provider_calls(
                     mutable mach_n: u64 = mach_raw;
                     match mach_raw > 1 {
                         true -> {
-                            match mach_is_sorted(@mach, 1, mach_raw) {
+                            match mach_is_sorted(@mach[..], 1, mach_raw) {
                                 true -> {},
-                                _ -> sort_mach_loop(@mutable mach, 1, mach_raw)
+                                _ -> sort_mach_loop(@mutable mach[..], 1, mach_raw)
                             };
-                            mach_n = dedup_mach_loop(@mutable mach, 0, 0, mach_raw);
+                            mach_n = dedup_mach_loop(@mutable mach[..], 0, 0, mach_raw);
                         },
                         _ -> {}
                     };
@@ -1385,7 +1387,19 @@ public machine validate_installed_provider_calls(
                             out
                         },
                         _ -> {
-                            let st: u64 = validate_operations(input, 0, ops_n, @inst, inst_n, @bdecl, bdecl_n, @mach, mach_n, domains_n, @mutable out);
+                            let st: u64 = validate_operations(
+                                input,
+                                0,
+                                ops_n,
+                                @inst[..],
+                                inst_n,
+                                @bdecl[..],
+                                bdecl_n,
+                                @mach[..],
+                                mach_n,
+                                domains_n,
+                                @mutable out
+                            );
                             out.status = st;
                             match st != VALIDATION_OK {
                                 true -> {
