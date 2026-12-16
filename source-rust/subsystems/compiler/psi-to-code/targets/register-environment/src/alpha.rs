@@ -3,7 +3,10 @@
 
 use std::sync::LazyLock;
 
-use calling_conventions::{ALPHA_ARGUMENT_REGISTERS, MachineRegister};
+use calling_conventions::{
+    ALPHA_ALLOCATABLE_REGISTERS, ALPHA_ARGUMENT_REGISTERS, ALPHA_CALLEE_SAVED_REGISTERS,
+    MachineRegister,
+};
 use register_model::{
     PhysicalModelBuilder, PreservationConvention, RegisterClassId, RegisterUnitId,
     RegisterUnitKind, RegisterViewId, RegisterWriteSemantics, ValidatedPhysicalRegisterModel,
@@ -28,23 +31,22 @@ pub fn validated_alpha_physical_register_model() -> &'static ValidatedPhysicalRe
                 vec![unit],
                 64,
                 RegisterWriteSemantics::ExactView,
-                ALPHA_ARGUMENT_REGISTERS.contains(&number),
+                ALPHA_ALLOCATABLE_REGISTERS.contains(&number),
             );
         }
         // R1 and R2 carry spill addressing state across calls.
         let fixed = vec![RegisterUnitId(1), RegisterUnitId(2)];
+        let callee_saved: Vec<_> = ALPHA_CALLEE_SAVED_REGISTERS
+            .map(|n| RegisterUnitId(n.into()))
+            .collect();
         let convention = PreservationConvention {
             name: "alpha".into(),
             argument_views: ALPHA_ARGUMENT_REGISTERS
                 .map(|n| RegisterViewId(n.into()))
                 .collect(),
             result_views: vec![RegisterViewId(0)],
-            caller_saved: builder
-                .unit_ids()
-                .into_iter()
-                .filter(|unit| !fixed.contains(unit))
-                .collect(),
-            callee_saved: Vec::new(),
+            caller_saved: register_model::complement(&builder.unit_ids(), &fixed, &callee_saved),
+            callee_saved,
             fixed,
             stack_alignment: 16,
             red_zone_bytes: 0,
@@ -64,6 +66,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn alpha_call_policy_and_physical_preservation_agree_for_every_register() {
+        let model = validated_alpha_physical_register_model().model();
+        let abi = model.convention_named("alpha").unwrap();
+        assert_eq!(
+            abi.argument_views,
+            (16..24).map(RegisterViewId).collect::<Vec<_>>()
+        );
+        assert_eq!(abi.result_views, [RegisterViewId(0)]);
+        assert_eq!(abi.fixed, [RegisterUnitId(1), RegisterUnitId(2)]);
+        assert_eq!(
+            abi.callee_saved,
+            (24..32).map(RegisterUnitId).collect::<Vec<_>>()
+        );
+        let clobbers = calling_conventions::CallingPolicy::Alpha.ordinary_clobbers();
+        for number in 0..=u8::MAX {
+            assert_eq!(
+                abi.caller_saved.contains(&RegisterUnitId(number.into())),
+                clobbers.contains(MachineRegister::Alpha(number)),
+            );
+        }
+    }
+
+    #[test]
     fn allocation_window_excludes_fixed_scratch_and_staging_registers() {
         let model = validated_alpha_physical_register_model();
         assert_eq!(model.model().views.len(), 256);
@@ -72,7 +97,7 @@ mod tests {
                 alpha_register(view.id),
                 Some(MachineRegister::Alpha(u8::try_from(index).unwrap()))
             );
-            assert_eq!(view.allocatable, (16..128).contains(&index));
+            assert_eq!(view.allocatable, (16..32).contains(&index));
         }
         assert_eq!(alpha_register(RegisterViewId(256)), None);
     }

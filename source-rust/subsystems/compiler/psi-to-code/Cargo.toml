@@ -56,6 +56,7 @@ register-environment = { path = "targets/register-environment" }
 runtime-abi = { path = "targets/runtime-abi" }
 target = { path = "targets/target" }
 target-bound-program = { path = "representations/target-bound-program" }
+legalized-operations = { path = "representations/target-operations/legalized-operations" }
 native-body-plan = { path = "representations/target-operations/body-plan" }
 abstract-operations = { path = "representations/abstract-operations" }
 numerics = { path = "../foundation/numerics" }
@@ -81,7 +82,6 @@ provider-realization = { package = "admitted-native-inputs-to-abstract-operation
 target-lowering = { package = "abstract-operations-to-target-operations", path = "pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering", features = ["test-support"] }
 native-object = { path = "representations/object-file" }
 verified-optimization-input = { path = "representations/abstract-operations/verified-optimization-input" }
-legalized-operations = { path = "representations/target-operations/legalized-operations" }
 program-entry-contracts = { path = "representations/program-entry-contracts" }
 target-operations = { path = "representations/target-operations" }
 physical-program = { path = "representations/post-allocation-machine/body-facts" }

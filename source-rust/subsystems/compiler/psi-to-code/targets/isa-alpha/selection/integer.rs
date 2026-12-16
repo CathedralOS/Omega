@@ -1,11 +1,10 @@
-use abstract_operations::{
-    IntegerArithmetic, IntegerArithmeticOperator as Operator, IntegerOverflowPolicy,
+use legalized_operations::{
+    LegalizedExactIntegerOperator as Operator, LegalizedScalarComparison as Comparison,
 };
-use semantic_vocabulary::IntegerSign;
+use semantic_vocabulary::{ClosedScalarType, IntegerSign};
 
 use super::{
-    AUXILIARY, Instruction, IntegerType, Operation, RIGHT_SCRATCH, SCRATCH, ScalarType, Selector,
-    Value, ValueId,
+    AUXILIARY, Instruction, IntegerType, RIGHT_SCRATCH, SCRATCH, Selector, Value, ValueId,
 };
 
 pub(super) fn width(integer: IntegerType) -> Result<u16, String> {
@@ -16,34 +15,26 @@ pub(super) fn width(integer: IntegerType) -> Result<u16, String> {
 }
 
 impl Selector {
-    fn signed(&self, id: ValueId) -> Result<bool, String> {
-        match self
-            .types
-            .binary_search_by_key(&id, |(value, _)| *value)
-            .map(|index| self.types[index].1)
-        {
-            Ok(ScalarType::Integer(integer)) => Ok(integer.sign() == IntegerSign::Signed),
-            _ => Err(format!("missing Alpha integer type for {id:?}")),
-        }
-    }
-
     pub(super) fn compare(
         &mut self,
-        operation: &Operation,
+        predicate: Comparison,
+        types: [ClosedScalarType; 2],
         result: ValueId,
         left: ValueId,
         right: ValueId,
     ) -> Result<(), String> {
-        let equal = matches!(
-            operation,
-            Operation::BooleanEqual { .. } | Operation::IntegerEqual { .. }
-        );
-        let invert = matches!(operation, Operation::IntegerLessOrEqual { .. });
+        let equal = predicate == Comparison::Equal;
+        let invert = predicate == Comparison::LessOrEqual;
         let done = self.label();
         let (mut left_register, mut right_register) = (Value(left), Value(right));
 
-        if !matches!(operation, Operation::BooleanEqual { .. }) {
-            let (left_signed, right_signed) = (self.signed(left)?, self.signed(right)?);
+        if let [
+            ClosedScalarType::Integer(left_type),
+            ClosedScalarType::Integer(right_type),
+        ] = types
+        {
+            let left_signed = left_type.as_checking().sign() == IntegerSign::Signed;
+            let right_signed = right_type.as_checking().sign() == IntegerSign::Signed;
             if left_signed != right_signed {
                 // A negative signed operand orders before every unsigned value.
                 // Otherwise compare the original bits as unsigned.
@@ -91,7 +82,8 @@ impl Selector {
 
     pub(super) fn arithmetic(
         &mut self,
-        arithmetic: IntegerArithmetic,
+        operator: Operator,
+        wrapping: bool,
         integer: IntegerType,
         result: ValueId,
         left: ValueId,
@@ -99,18 +91,15 @@ impl Selector {
     ) -> Result<(), String> {
         let bits = width(integer)?;
         let signed = integer.sign() == IntegerSign::Signed;
-        if arithmetic.policy() == IntegerOverflowPolicy::Saturating {
-            return Err("Alpha does not support saturating arithmetic".into());
-        }
         self.code.push(Instruction::Mov(SCRATCH, Value(left)));
-        let instruction = match arithmetic.operator() {
+        let instruction = match operator {
             Operator::Add => Instruction::Add(SCRATCH, Value(right)),
             Operator::Subtract => Instruction::Sub(SCRATCH, Value(right)),
             Operator::Multiply => Instruction::Mul(SCRATCH, Value(right)),
             Operator::Divide => Instruction::Div(SCRATCH, Value(right)),
             Operator::Remainder => Instruction::Mod(SCRATCH, Value(right)),
         };
-        if bits == 64 && arithmetic.operator().is_division() {
+        if bits == 64 && matches!(operator, Operator::Divide | Operator::Remainder) {
             if !signed {
                 return Err("Alpha does not support unsigned 64-bit division".into());
             }
@@ -124,7 +113,7 @@ impl Selector {
                 instruction,
                 Instruction::Jump(done),
                 Instruction::Label(minus_one),
-                if arithmetic.operator() == Operator::Divide {
+                if operator == Operator::Divide {
                     Instruction::Mul(SCRATCH, AUXILIARY)
                 } else {
                     Instruction::Imm(SCRATCH, 0)
@@ -134,7 +123,7 @@ impl Selector {
         } else {
             self.code.push(instruction);
         }
-        if bits < 64 && arithmetic.policy() == IntegerOverflowPolicy::Wrapping {
+        if bits < 64 && wrapping {
             self.wrap(bits, signed);
         }
         self.code.push(Instruction::Mov(Value(result), SCRATCH));

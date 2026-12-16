@@ -4,6 +4,7 @@ mod project;
 mod support;
 
 mod alpha_bootstrap;
+mod alpha_execution;
 mod hosted_source_checks;
 mod spec_required_refusals;
 mod target_check;

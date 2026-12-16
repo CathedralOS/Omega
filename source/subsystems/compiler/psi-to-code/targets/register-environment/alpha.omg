@@ -1,23 +1,19 @@
 // 1:1 Omega port of `targets/register-environment/src/alpha.rs`.
 // Alpha's 256 non-aliasing 64-bit registers have one view per unit;
 // unit and view IDs are the tape's register number (`0..=255`).
-// Allocatable argument/register bank is `R16..R128`; `R0` carries results;
-// `R1` (frame base) and `R2` (word stride) are fixed across calls.
+// The same ABI supplies argument homes and call clobbers to the plan evaluator.
 
+use {backend_target}/alpha_abi.omg as abi;
 use {backend_register_model}/register_vocabulary.omg as rv;
 use {backend_register_model}/register_model.omg as rm;
 
-public const ALPHA_REGISTER_COUNT: u64 = 256u64;
-public const ALPHA_ARGUMENT_FIRST: u8 = 16u8;
-public const ALPHA_ARGUMENT_END: u8 = 128u8;
-public const ALPHA_ARGUMENT_COUNT: u64 = 112u64;
-public const ALPHA_RESULT_REG: u16 = 0u16;
-public const ALPHA_FRAME_REG: u16 = 1u16;
-public const ALPHA_STRIDE_REG: u16 = 2u16;
-public const ALPHA_CALLER_SAVED_COUNT: u64 = 254u64;
-public const ALPHA_FIXED_COUNT: u64 = 2u64;
-public const ALPHA_STACK_ALIGNMENT: u16 = 16u16;
-public const ALPHA_RED_ZONE_BYTES: u16 = 0u16;
+public const ALPHA_REGISTER_COUNT: u64 = |abi|::REGISTER_COUNT;
+public const ALPHA_ARGUMENT_FIRST: u8 = |abi|::ARGUMENT_FIRST;
+public const ALPHA_ARGUMENT_END: u8 = |abi|::ARGUMENT_END;
+public const ALPHA_ARGUMENT_COUNT: u64 = |abi|::ARGUMENT_COUNT;
+public const ALPHA_CALLER_SAVED_COUNT: u64 = |abi|::CALLER_SAVED_COUNT;
+public const ALPHA_CALLEE_SAVED_COUNT: u64 = 8;
+public const ALPHA_STACK_ALIGNMENT: u16 = |abi|::STACK_ALIGNMENT;
 
 public data AlphaRegisterLookup [copy] {
     found: bool;
@@ -31,12 +27,10 @@ public data AlphaPhysicalModel {
     convention: |rm|::PreservationConvention;
     name_pool: [u8; 1280];
     name_len: u64;
-    view_unit_pool: [u16; 256];
+    // The validator and identity encoder resolve all unit ranges in one
+    // pool. The first 256 entries are identity-mapped, followed by clobbers.
+    view_unit_pool: [u16; 502];
     class_view_pool: [u16; 256];
-    arg_views: [u16; 112];
-    result_views: [u16; 1];
-    caller_saved: [u16; 254];
-    fixed: [u16; 2];
 }
 
 // Mirrors `alpha.rs::alpha_register`: valid for view IDs `0..=255`.
@@ -56,7 +50,7 @@ public machine alpha_view_is_allocatable(
 ) -> bool
     reaches none
 {
-    reg >= ALPHA_ARGUMENT_FIRST && reg < ALPHA_ARGUMENT_END
+    reg >= ALPHA_ARGUMENT_FIRST && reg < |abi|::CALLEE_SAVED_END
 }
 
 public machine alpha_unit_is_fixed(
@@ -64,7 +58,7 @@ public machine alpha_unit_is_fixed(
 ) -> bool
     reaches none
 {
-    reg == ALPHA_FRAME_REG || reg == ALPHA_STRIDE_REG
+    reg == (|abi|::FRAME as u16) || reg == (|abi|::STRIDE as u16)
 }
 
 machine append_literal(
@@ -141,7 +135,7 @@ public machine build_alpha_physical_register_model(
 {
     let class_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 0u64, "gpr64");
     let conv_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 5u64, "alpha");
-    let end_name_len: u64 = fill_regs(out, 0u64, 10u64, 0u64, 0u64);
+    let end_name_len: u64 = fill_regs(out, 0u64, 10u64);
     out.name_len = end_name_len;
 
     out.classes[0u64] = |rv|::RegisterClass {
@@ -149,31 +143,33 @@ public machine build_alpha_physical_register_model(
         name: class_name,
         views: |rv|::SliceRange { start: 0u64, end: ALPHA_REGISTER_COUNT }
     };
-    out.result_views[0u64] = ALPHA_RESULT_REG;
-    out.fixed[0u64] = ALPHA_FRAME_REG;
-    out.fixed[1u64] = ALPHA_STRIDE_REG;
     out.convention = |rm|::PreservationConvention {
         name: conv_name,
-        argument_views: |rv|::SliceRange { start: 0u64, end: ALPHA_ARGUMENT_COUNT },
-        result_views: |rv|::SliceRange { start: 0u64, end: 1u64 },
-        caller_saved: |rv|::SliceRange { start: 0u64, end: ALPHA_CALLER_SAVED_COUNT },
-        callee_saved: |rv|::SliceRange { start: 0u64, end: 0u64 },
-        fixed: |rv|::SliceRange { start: 0u64, end: ALPHA_FIXED_COUNT },
+        argument_views: |rv|::SliceRange {
+            start: ALPHA_ARGUMENT_FIRST as u64,
+            end: ALPHA_ARGUMENT_END as u64
+        },
+        result_views: |rv|::SliceRange { start: 0, end: 1 },
+        caller_saved: |rv|::SliceRange {
+            start: ALPHA_REGISTER_COUNT,
+            end: ALPHA_REGISTER_COUNT + ALPHA_CALLER_SAVED_COUNT
+        },
+        callee_saved: |rv|::SliceRange {
+            start: |abi|::CALLEE_SAVED_FIRST as u64,
+            end: |abi|::CALLEE_SAVED_END as u64
+        },
+        fixed: |rv|::SliceRange { start: 1, end: 3 },
         stack_alignment: ALPHA_STACK_ALIGNMENT,
-        red_zone_bytes: ALPHA_RED_ZONE_BYTES
+        red_zone_bytes: 0
     };
 
     machine fill_regs(
         model: @mutable AlphaPhysicalModel,
         idx: u64,
-        name_cursor: u64,
-        arg_idx: u64,
-        cs_idx: u64
+        name_cursor: u64
     ) -> u64
         requires idx <= ALPHA_REGISTER_COUNT
         requires name_cursor <= 10u64 + idx * 4u64
-        requires arg_idx <= idx && arg_idx <= ALPHA_ARGUMENT_COUNT
-        requires cs_idx <= idx && cs_idx <= ALPHA_CALLER_SAVED_COUNT
         terminates by ALPHA_REGISTER_COUNT - idx
         reaches none
     {
@@ -208,21 +204,13 @@ public machine build_alpha_physical_register_model(
                     write_semantics: |rv|::WRITE_SEM_EXACT_VIEW,
                     allocatable: alloc
                 };
-                let next_arg_idx: u64 = match alloc && arg_idx < ALPHA_ARGUMENT_COUNT {
+                match idx < ALPHA_CALLER_SAVED_COUNT {
                     true -> {
-                        model.arg_views[arg_idx] = reg_u16;
-                        arg_idx + 1u64
+                        model.view_unit_pool[ALPHA_REGISTER_COUNT + idx] = |abi|::caller_saved(idx) as u16;
                     },
-                    false -> arg_idx
+                    false -> {}
                 };
-                let next_cs_idx: u64 = match !alpha_unit_is_fixed(reg_u16) && cs_idx < ALPHA_CALLER_SAVED_COUNT {
-                    true -> {
-                        model.caller_saved[cs_idx] = reg_u16;
-                        cs_idx + 1u64
-                    },
-                    false -> cs_idx
-                };
-                fill_regs(model, idx + 1u64, next_name_cursor, next_arg_idx, next_cs_idx)
+                fill_regs(model, idx + 1u64, next_name_cursor)
             }
         }
     }

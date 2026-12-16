@@ -167,118 +167,123 @@ impl PreparedPhysicalBody {
     }
 }
 
+/// The register pipeline owns target custody and all three stage transitions.
+/// Each ISA supplies its selected forms, rewrites and physical binding.
+pub(super) fn prepare_register_body<S, O, F, E>(
+    target: TargetLoweringOutput,
+    observation: &NativePipelineObservation,
+    invalid: impl FnOnce(&'static str) -> E,
+    select: impl FnOnce(native_body_plan::NativeBodyPlan) -> Result<(S, u64), E>,
+    optimize: impl FnOnce(S) -> Result<(O, u64), E>,
+    allocate: impl FnOnce(O) -> Result<(F, u64), E>,
+) -> Result<(F, Option<RetainedTargetOperations>), E> {
+    let TargetLoweringOutput {
+        plan,
+        replay: target_operations,
+    } = target;
+    if plan.semantic_facts().retains_stage_inputs() != target_operations.is_some()
+        || target_operations
+            .as_ref()
+            .is_some_and(|original| !original.belongs_to(plan.semantic_facts()))
+    {
+        return Err(invalid(
+            "target replay belongs to another publication or disagrees with stage retention",
+        ));
+    }
+
+    fn counts<T, E>(
+        input: u64,
+        unit: &'static str,
+        result: &Result<(T, u64), E>,
+    ) -> BoundaryCounts {
+        match result {
+            Ok((_, count)) => BoundaryCounts::new(input, unit, *count, "machine_instructions"),
+            Err(_) => BoundaryCounts::input(input, unit),
+        }
+    }
+    observation.enter(NativePipelineStage::InstructionSelection);
+    let operations = instruction_count(observation, || {
+        plan.execution_plan().target_operation_count()
+    });
+    let (selected, selected_count) = observation.timings.measure_counted(
+        StageMeta::new("Native 05", "TargetOperations", "SelectedInstructions"),
+        || select(plan),
+        |result| counts(operations, "target_ops", result),
+    )?;
+    observation.enter(NativePipelineStage::SelectedOptimization);
+    let (optimized, optimized_count) = observation.timings.measure_counted(
+        StageMeta::new("Native 06", "SelectedInstructions", "OptimizedInstructions"),
+        || optimize(selected),
+        |result| counts(selected_count, "machine_instructions", result),
+    )?;
+    observation.enter(NativePipelineStage::RegisterAllocation);
+    let (allocated, _) = observation.timings.measure_counted(
+        StageMeta::new("Native 07", "OptimizedInstructions", "FramedBody"),
+        || allocate(optimized),
+        |result| counts(optimized_count, "machine_instructions", result),
+    )?;
+    Ok((allocated, target_operations))
+}
+
+fn instruction_count(observation: &NativePipelineObservation, count: impl FnOnce() -> u64) -> u64 {
+    if observation.timings.is_enabled() {
+        count()
+    } else {
+        0
+    }
+}
+
 pub(crate) fn prepare_physical_body(
     target: TargetLoweringOutput,
     entry_execution: Option<provider_admission::AdmittedInstalledEntryExecution>,
     requirements: Vec<installation_conditions::InstalledInterruptStackRequirement>,
     observation: &NativePipelineObservation,
 ) -> Result<PreparedPhysicalBody, BodyEmissionError> {
-    let TargetLoweringOutput {
-        plan,
-        replay: target_operations,
-    } = target;
     let body_error = |reason| {
         BodyEmissionError::Object(vec![
             diagnostics::Diagnostic::error(reason)
                 .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
         ])
     };
-    if plan.semantic_facts().retains_stage_inputs() != target_operations.is_some()
-        || target_operations
-            .as_ref()
-            .is_some_and(|original| !original.belongs_to(plan.semantic_facts()))
-    {
-        return Err(body_error(
-            "target replay belongs to another publication or disagrees with stage retention",
-        ));
-    }
-    observation.enter(NativePipelineStage::InstructionSelection);
-    let target_ops = observation
-        .timings
-        .is_enabled()
-        .then(|| plan.execution_plan().target_operation_count());
-    let selected = observation
-        .timings
-        .measure_counted(
-            StageMeta::new("Native 05", "TargetOperations", "SelectedInstructions"),
-            || {
-                instruction_selection::select_instructions(instruction_selection::SelectionInput {
-                    body: plan,
-                    entry_execution,
-                    stack: requirements,
-                })
+
+    let ((allocation, selection_replay), target_operations) =
+        prepare_register_body(
+            target,
+            observation,
+            body_error,
+            |plan| {
+                let selected = instruction_selection::select_instructions(
+                    instruction_selection::SelectionInput {
+                        body: plan,
+                        entry_execution,
+                        stack: requirements,
+                    },
+                )
+                .map_err(|error| match error {
+                    OptimizedSelectionPipelineError::RegisterEnvironment(reason) => {
+                        OptimizedVerifiedPhysicalPipelineError::RegisterEnvironment(reason).into()
+                    }
+                    OptimizedSelectionPipelineError::BodyBindings(reason) => body_error(reason),
+                    OptimizedSelectionPipelineError::Installation(reason) => {
+                        BodyEmissionError::Installation(reason)
+                    }
+                    other => OptimizedVerifiedPhysicalPipelineError::Selection(other).into(),
+                })?;
+
+                let count = instruction_count(observation, || selected.instruction_count());
+                Ok((selected, count))
             },
-            |result| {
-                let input = target_ops.unwrap_or(0);
-                match result {
-                    Ok(selected) => BoundaryCounts::new(
-                        input,
-                        "target_ops",
-                        selected.instruction_count(),
-                        "machine_instructions",
-                    ),
-                    Err(_) => BoundaryCounts::input(input, "target_ops"),
-                }
+            |selected| {
+                let optimized = selected_rewrites::optimize_selected_instructions(selected)
+                    .map_err(OptimizedVerifiedPhysicalPipelineError::SelectedOptimization)?;
+                let count =
+                    instruction_count(observation, || optimized.program.instruction_count());
+                Ok((optimized, count))
             },
-        )
-        .map_err(|error| match error {
-            OptimizedSelectionPipelineError::RegisterEnvironment(reason) => {
-                OptimizedVerifiedPhysicalPipelineError::RegisterEnvironment(reason).into()
-            }
-            OptimizedSelectionPipelineError::BodyBindings(reason) => body_error(reason),
-            OptimizedSelectionPipelineError::Installation(reason) => {
-                BodyEmissionError::Installation(reason)
-            }
-            other => OptimizedVerifiedPhysicalPipelineError::Selection(other).into(),
-        })?;
-    observation.enter(NativePipelineStage::SelectedOptimization);
-    let selected_instructions = observation
-        .timings
-        .is_enabled()
-        .then(|| selected.instruction_count());
-    let optimized = observation
-        .timings
-        .measure_counted(
-            StageMeta::new("Native 06", "SelectedInstructions", "OptimizedInstructions"),
-            || selected_rewrites::optimize_selected_instructions(selected),
-            |result| {
-                let input = selected_instructions.unwrap_or(0);
-                match result {
-                    Ok(optimized) => BoundaryCounts::new(
-                        input,
-                        "machine_instructions",
-                        optimized.program.instruction_count(),
-                        "machine_instructions",
-                    ),
-                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
-                }
-            },
-        )
-        .map_err(OptimizedVerifiedPhysicalPipelineError::SelectedOptimization)?;
-    observation.enter(NativePipelineStage::RegisterAllocation);
-    let optimized_instructions = observation
-        .timings
-        .is_enabled()
-        .then(|| optimized.program.instruction_count());
-    let allocation = observation
-        .timings
-        .measure_counted(
-            StageMeta::new("Native 07", "OptimizedInstructions", "FramedBody"),
-            || allocation::stage_register_allocation(optimized.program),
-            |result| {
-                let input = optimized_instructions.unwrap_or(0);
-                match result {
-                    Ok(allocation) => BoundaryCounts::new(
-                        input,
-                        "machine_instructions",
-                        allocation.program.instruction_count(),
-                        "machine_instructions",
-                    ),
-                    Err(_) => BoundaryCounts::input(input, "machine_instructions"),
-                }
-            },
-        )
-        .map_err(|error| match error {
+            |optimized| {
+                let allocation =
+                    allocation::stage_register_allocation(optimized.program).map_err(|error| {
+                        match error {
             allocation::RegisterAllocationError::Frame(frame_error) => match frame_error {
                 allocation::PhysicalFrameError::CalleeSaveStorage(error) => {
                     BodyEmissionError::from(
@@ -293,10 +298,17 @@ pub(crate) fn prepare_physical_body(
                 ),
             },
             other => OptimizedVerifiedPhysicalPipelineError::RegisterAllocation(other).into(),
-        })?;
+        }
+                    })?;
+
+                let count =
+                    instruction_count(observation, || allocation.program.instruction_count());
+                Ok(((allocation, optimized.replay), count))
+            },
+        )?;
     let originals = match (
         target_operations,
-        optimized.replay,
+        selection_replay,
         allocation.machine_replay,
         allocation.replay,
     ) {

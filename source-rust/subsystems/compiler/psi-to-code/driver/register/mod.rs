@@ -1,5 +1,4 @@
 //! Register machines select instructions and assign homes before emission.
-mod allocation;
 mod alpha;
 pub(crate) mod compile_body;
 
@@ -45,12 +44,7 @@ pub(super) fn produce(
                 "Alpha requires a single executable without linked components",
             )]);
         }
-        let result = alpha::produce(
-            artifact,
-            realization,
-            planning.admission.providers.selected_provider_plans,
-            &observation,
-        )?;
+        let result = alpha::produce(artifact, realization, planning, &observation)?;
         observation.complete();
         return Ok(result);
     }

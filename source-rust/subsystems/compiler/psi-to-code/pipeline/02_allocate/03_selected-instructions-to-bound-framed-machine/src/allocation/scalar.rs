@@ -1,6 +1,6 @@
-//! A target with one allocatable scalar class and explicit call preservation
-//! has the same legal candidates throughout each live range. Feed those spans
-//! to the ordinary home solver, including register-unit conflicts and recoloring.
+//! Assign scalar homes using the target's physical register bank. Values that
+//! survive calls need a preserved register for their entire range or a spill
+//! slot. The frame planner assigns byte offsets to those slots.
 
 use std::sync::Arc;
 
@@ -9,22 +9,31 @@ use register_homes::{
 };
 use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 use selected_instruction_analyses::live_ranges::compute::scalar::{
-    ScalarBlock, compute_scalar_ranges,
+    ScalarBlock, ScalarRanges, compute_scalar_ranges,
 };
+use selected_instructions::VirtualInterferences;
 use semantic_vocabulary::{MachineId, ValueId};
 
 use super::home_assignment::{RegisterHomeError, compute};
 
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScalarHome {
+    Register(RegisterViewId),
+    /// A zero-based word slot, reusable by noninterfering values.
+    Spill(usize),
+}
+
+/// Return one home per definition, sorted by value identity.
 pub fn assign_scalar_homes(
     machine: MachineId,
     blocks: &[ScalarBlock],
     physical: &ValidatedPhysicalRegisterModel,
-) -> Result<Vec<(ValueId, RegisterViewId)>, String> {
-    let allocatable = physical
-        .model()
-        .views
-        .iter()
-        .filter(|view| view.allocatable);
+) -> Result<Vec<(ValueId, ScalarHome)>, String> {
+    let model = physical.model();
+    let allocatable = model.views.iter().filter(|view| view.allocatable);
     let class = allocatable
         .clone()
         .next()
@@ -33,44 +42,129 @@ pub fn assign_scalar_homes(
     if allocatable.clone().any(|view| view.class != class) {
         return Err("scalar allocation requires a single register class".into());
     }
-    let candidates: Arc<[RegisterViewId]> = allocatable.map(|view| view.id).collect();
-    let (values, ranges) = compute_scalar_ranges(machine, blocks, class)?;
-    let legality = FunctionAllocationLegality {
+    let [convention] = model.conventions.as_slice() else {
+        return Err("scalar allocation requires a single calling convention".into());
+    };
+    let preserved: Arc<[RegisterViewId]> = allocatable
+        .clone()
+        .filter(|view| {
+            view.units
+                .iter()
+                .all(|unit| convention.callee_saved.contains(unit))
+        })
+        .map(|view| view.id)
+        .collect();
+    let available: Arc<[RegisterViewId]> = allocatable.map(|view| view.id).collect();
+
+    let ScalarRanges {
+        values,
+        crosses_call,
+        mut ranges,
+    } = compute_scalar_ranges(machine, blocks, class)?;
+    let mut spilled = vec![false; values.len()];
+    let mut legality = FunctionAllocationLegality {
         machine,
         virtual_registers: ranges
             .virtual_registers
             .iter()
-            .map(|range| VirtualRegisterAllocationLegality {
-                virtual_register: range.virtual_register,
-                class,
-                spans: range
-                    .fragments
-                    .iter()
-                    .map(|fragment| VirtualLegalitySpan {
-                        block: fragment.block,
-                        start: fragment.start,
-                        end: fragment.end,
-                        candidates: Arc::clone(&candidates),
-                    })
-                    .collect(),
-                early_clobber_points: Vec::new(),
-                entry_transitions: Vec::new(),
+            .map(|range| {
+                let index = range.virtual_register.0 as usize;
+                let candidates = if crosses_call[index] {
+                    &preserved
+                } else {
+                    &available
+                };
+                spilled[index] = candidates.is_empty();
+                VirtualRegisterAllocationLegality {
+                    virtual_register: range.virtual_register,
+                    class,
+                    spans: range
+                        .fragments
+                        .iter()
+                        .map(|fragment| VirtualLegalitySpan {
+                            block: fragment.block,
+                            start: fragment.start,
+                            end: fragment.end,
+                            candidates: Arc::clone(candidates),
+                        })
+                        .collect(),
+                    early_clobber_points: Vec::new(),
+                    entry_transitions: Vec::new(),
+                }
             })
             .collect(),
     };
-    let homes = compute::compute_function(0, &legality, &ranges, None, physical, None).map_err(
-        |error| match error {
-            RegisterHomeError::NoCompatibleHome { register, .. } => format!(
-                "{machine:?} exceeds {} scalar registers while placing {:?}",
-                candidates.len(),
-                values[register as usize],
-            ),
-            other => format!("cannot assign scalar register homes for {machine:?}: {other:?}"),
-        },
-    )?;
-    Ok(homes
-        .assignments
+
+    // Spill the whole batch still under pressure after the solver's repair
+    // pass. Keep dense IDs and the original interference graph: the solver
+    // projects it onto the remaining domains, and slots use the omitted ones.
+    let mut pressure = Vec::new();
+    let homes = loop {
+        ranges
+            .virtual_registers
+            .retain(|range| !spilled[range.virtual_register.0 as usize]);
+        legality
+            .virtual_registers
+            .retain(|row| !spilled[row.virtual_register.0 as usize]);
+        match compute::compute_function(0, &legality, &ranges, None, physical, Some(&mut pressure))
+        {
+            Ok(homes) => break homes,
+            Err(RegisterHomeError::NoCompatibleHome { .. }) if !pressure.is_empty() => {
+                for failure in pressure.drain(..) {
+                    let RegisterHomeError::NoCompatibleHome { register, .. } = failure else {
+                        return Err(format!(
+                            "unexpected register pressure for {machine:?}: {failure:?}"
+                        ));
+                    };
+                    spilled[register as usize] = true;
+                }
+            }
+            Err(error) => {
+                return Err(format!(
+                    "cannot assign scalar register homes for {machine:?}: {error:?}"
+                ));
+            }
+        }
+    };
+    let mut result: Vec<_> = values
         .into_iter()
-        .map(|home| (values[home.virtual_register.0 as usize], home.view))
-        .collect())
+        .map(|value| (value, ScalarHome::Spill(0)))
+        .collect();
+    for assignment in homes.assignments {
+        result[assignment.virtual_register.0 as usize].1 = ScalarHome::Register(assignment.view);
+    }
+    if spilled.contains(&true) {
+        assign_spill_slots(&mut result, &spilled, &ranges.interference);
+    }
+    Ok(result)
+}
+
+fn assign_spill_slots(
+    homes: &mut [(ValueId, ScalarHome)],
+    spilled: &[bool],
+    interference: &VirtualInterferences,
+) {
+    // Edges are sorted by lower register. Walking backwards makes every higher
+    // neighbor's slot known, and each conflict is inspected once.
+    let mut conflicts: Vec<_> = interference
+        .iter()
+        .filter(|edge| spilled[edge.lower.0 as usize] && spilled[edge.higher.0 as usize])
+        .collect();
+    let mut blocked = Vec::new();
+    for index in (0..homes.len()).rev().filter(|&index| spilled[index]) {
+        while let Some(edge) = conflicts.pop_if(|edge| edge.lower.0 as usize == index) {
+            let ScalarHome::Spill(slot) = homes[edge.higher.0 as usize].1 else {
+                unreachable!("both endpoints were spilled");
+            };
+            blocked[slot] = index;
+        }
+        let slot = blocked
+            .iter()
+            .position(|&owner| owner != index)
+            .unwrap_or(blocked.len());
+        if slot == blocked.len() {
+            blocked.push(usize::MAX);
+        }
+        homes[index].1 = ScalarHome::Spill(slot);
+    }
 }

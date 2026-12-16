@@ -12,7 +12,12 @@ use std::sync::Arc;
 use target::NativeTarget;
 
 mod callee_save_storage;
+mod scalar;
+mod storage;
+
 pub(crate) use callee_save_storage::stage_non_authoritative_callee_save_storage;
+pub use scalar::{ScalarFrame, plan_scalar_frame};
+use storage::{FrameArea, place_storage};
 
 /// Derive the frame layout. `function_layout` enforces the slot, alignment,
 /// overflow and frame-size rules while it places each function, so only a body
@@ -254,91 +259,25 @@ fn function_layout(
         }
         _ => None,
     };
-    let low_preservation = match unwind.preservation {
-        FramePreservationPlacement::AboveLocals => None,
-        FramePreservationPlacement::BelowLocals => Some(low_preservation_area(
-            outgoing_extent,
-            preservation_alignment,
-            callee_save_slots.is_empty(),
-            callee_save_area_bytes,
-            saved_link_bytes,
-        )?),
-    };
-    let mut local_extent = low_preservation.map_or(outgoing_extent, |area| area.locals_offset);
-    let mut padding = LocalFramePadding::default();
-    let mut local_storage_slots: Vec<machine_code::LocalStorageFrameSlot> =
-        Vec::with_capacity(local_storage.len());
-    for (index, slot) in local_storage.iter().enumerate() {
-        if slot.byte_size == 0
-            || !slot.alignment.is_power_of_two()
-            || local_storage[..index]
-                .iter()
-                .any(|earlier| earlier.id == slot.id)
-        {
-            return Err(TargetFrameLayoutError::NonCanonicalLayout);
-        }
-        let mut placed = machine_code::LocalStorageFrameSlot {
-            id: slot.id,
-            // Overlay owners may occur later in the logical roster.
-            frame_offset_bytes: 0,
-            size_bytes: slot.byte_size,
-            alignment_bytes: slot.alignment,
-        };
-        if local_overlays.get(index).copied().flatten().is_none() {
-            if let Some(offset) = padding.take(&placed, call_site.stack_alignment_bytes) {
-                placed.frame_offset_bytes = offset;
-            } else {
-                let offset = align_up_frame(
-                    local_extent,
-                    u64::from(slot.alignment.min(call_site.stack_alignment_bytes)),
-                )?;
-                padding.record(local_extent, offset);
-                placed.frame_offset_bytes = offset;
-                local_extent = offset
-                    .checked_add(placed.reserved_size_bytes(call_site.stack_alignment_bytes))
-                    .ok_or(TargetFrameLayoutError::GeometryOverflow)?;
-            }
-        }
-        local_storage_slots.push(placed);
-    }
-    for (i, owner) in local_overlays.iter().enumerate() {
-        let Some(owner) = *owner else {
-            continue;
-        };
-        let home = local_storage_slots
-            .get(owner)
-            .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
-        let member = local_storage
-            .get(i)
-            .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
-        if local_overlays.get(owner).copied().flatten().is_some()
-            || home.size_bytes < member.byte_size
-            || home.alignment_bytes < member.alignment
-        {
-            return Err(TargetFrameLayoutError::NonCanonicalLayout);
-        }
-        local_storage_slots[i].frame_offset_bytes = home.frame_offset_bytes;
-    }
-    if stable_address_loans
-        .iter()
-        .any(|loan| !local_storage_slots.iter().any(|slot| slot.id == *loan))
-    {
-        return Err(TargetFrameLayoutError::NonCanonicalLayout);
-    }
-    let base_preservation_offset = if let Some(area) = low_preservation {
-        area.preservation_offset
-    } else if local_storage_slots.is_empty() && callee_save_slots.is_empty() {
-        outgoing_extent
-    } else {
-        align_up_frame(local_extent, preservation_alignment)?
-    };
-    let used_area_bytes = if low_preservation.is_some() {
-        local_extent
-    } else {
-        callee_save_area_bytes
-            .checked_add(base_preservation_offset)
-            .ok_or(TargetFrameLayoutError::GeometryOverflow)?
-    };
+    let (storage, local_storage_slots) = place_storage(
+        outgoing_extent,
+        unwind.preservation,
+        FrameArea {
+            bytes: callee_save_area_bytes,
+            alignment: preservation_alignment,
+        },
+        saved_link_bytes,
+        |area| {
+            place_local_slots(
+                area,
+                call_site.stack_alignment_bytes,
+                local_storage,
+                local_overlays,
+                &stable_address_loans,
+            )
+        },
+    )?;
+    let used_area_bytes = storage.used_bytes;
     let locals_need_aligned_activation = local_storage.iter().any(|slot| {
         !call_site
             .entry_residue_bytes
@@ -407,41 +346,19 @@ fn function_layout(
                 .view_named(view)
                 .ok_or(TargetFrameLayoutError::MissingLinkRegisterView)?
                 .id;
-            let saved_size = u64::from(saved_size_bytes);
-            if saved_link_bytes.is_some() {
-                let (link_offset, used) = match low_preservation {
-                    // The link slot already sits below the locals.
-                    Some(area) => (
-                        area.link_offset
-                            .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?,
-                        used_area_bytes,
-                    ),
-                    None => {
-                        let link_offset = align_up_frame(used_area_bytes, saved_size)?;
-                        (
-                            link_offset,
-                            link_offset
-                                .checked_add(saved_size)
-                                .ok_or(TargetFrameLayoutError::GeometryOverflow)?,
-                        )
-                    }
-                };
-                (
-                    align_up_frame(used, u64::from(call_site.stack_alignment_bytes))?,
-                    0,
-                    ReturnAddressFrameCustody::SavedLinkRegister {
-                        view: link,
-                        frame_offset_bytes: link_offset,
-                        size_bytes: saved_size_bytes,
-                    },
-                )
-            } else {
-                (
-                    align_up_frame(used_area_bytes, u64::from(call_site.stack_alignment_bytes))?,
-                    0,
-                    ReturnAddressFrameCustody::LiveLinkRegister { view: link },
-                )
-            }
+            let return_address = match storage.link_offset {
+                Some(offset) => ReturnAddressFrameCustody::SavedLinkRegister {
+                    view: link,
+                    frame_offset_bytes: offset,
+                    size_bytes: saved_size_bytes,
+                },
+                None => ReturnAddressFrameCustody::LiveLinkRegister { view: link },
+            };
+            (
+                align_up_frame(used_area_bytes, u64::from(call_site.stack_alignment_bytes))?,
+                0,
+                return_address,
+            )
         }
     };
 
@@ -455,9 +372,11 @@ fn function_layout(
     }
 
     let preservation_offset = match unwind.continuation {
-        FrameContinuationCustody::CallerActivationStack { .. } if low_preservation.is_none() => {
+        FrameContinuationCustody::CallerActivationStack { .. }
+            if unwind.preservation == FramePreservationPlacement::AboveLocals =>
+        {
             top_aligned_preservation_offset(
-                base_preservation_offset,
+                storage.preservation_offset,
                 used_area_bytes,
                 frame_size_bytes,
                 preservation_alignment,
@@ -465,7 +384,7 @@ fn function_layout(
             )
         }
         FrameContinuationCustody::CallerActivationStack { .. }
-        | FrameContinuationCustody::LinkRegister { .. } => base_preservation_offset,
+        | FrameContinuationCustody::LinkRegister { .. } => storage.preservation_offset,
     };
     for slot in &mut callee_save_slots {
         slot.frame_offset_bytes = slot
@@ -516,46 +435,72 @@ fn function_layout(
     })
 }
 
-#[derive(Debug, Clone, Copy)]
-struct LowPreservationArea {
-    preservation_offset: u64,
-    link_offset: Option<u64>,
-    locals_offset: u64,
-}
-
-/// Place preserved registers, then the saved link register, directly above
-/// the outgoing-argument area; local storage starts after them.
-fn low_preservation_area(
-    outgoing_extent: u64,
-    preservation_alignment: u64,
-    no_preserved_registers: bool,
-    callee_save_area_bytes: u64,
-    saved_link_bytes: Option<u64>,
-) -> Result<LowPreservationArea, TargetFrameLayoutError> {
-    let preservation_offset = if no_preserved_registers {
-        outgoing_extent
-    } else {
-        align_up_frame(outgoing_extent, preservation_alignment)?
-    };
-    let preservation_end = preservation_offset
-        .checked_add(callee_save_area_bytes)
-        .ok_or(TargetFrameLayoutError::GeometryOverflow)?;
-    let (link_offset, locals_offset) = match saved_link_bytes {
-        Some(size) => {
-            let link = align_up_frame(preservation_end, size)?;
-            (
-                Some(link),
-                link.checked_add(size)
-                    .ok_or(TargetFrameLayoutError::GeometryOverflow)?,
-            )
+fn place_local_slots(
+    area: &mut FrameArea,
+    stack_alignment: u16,
+    local_storage: &[selected_instructions::SelectedLocalStorageSlot],
+    local_overlays: &[Option<usize>],
+    stable_address_loans: &[selected_instructions::LocalStorageSlotId],
+) -> Result<Vec<machine_code::LocalStorageFrameSlot>, TargetFrameLayoutError> {
+    let mut padding = LocalFramePadding::default();
+    let mut local_storage_slots: Vec<machine_code::LocalStorageFrameSlot> =
+        Vec::with_capacity(local_storage.len());
+    for (index, slot) in local_storage.iter().enumerate() {
+        if slot.byte_size == 0
+            || !slot.alignment.is_power_of_two()
+            || local_storage[..index]
+                .iter()
+                .any(|earlier| earlier.id == slot.id)
+        {
+            return Err(TargetFrameLayoutError::NonCanonicalLayout);
         }
-        None => (None, preservation_end),
-    };
-    Ok(LowPreservationArea {
-        preservation_offset,
-        link_offset,
-        locals_offset,
-    })
+        let mut placed = machine_code::LocalStorageFrameSlot {
+            id: slot.id,
+            // Overlay owners may occur later in the logical roster.
+            frame_offset_bytes: 0,
+            size_bytes: slot.byte_size,
+            alignment_bytes: slot.alignment,
+        };
+        if local_overlays.get(index).copied().flatten().is_none() {
+            if let Some(offset) = padding.take(&placed, stack_alignment) {
+                placed.frame_offset_bytes = offset;
+            } else {
+                let extent = area.bytes;
+                let offset = area.reserve(
+                    placed.reserved_size_bytes(stack_alignment),
+                    u64::from(slot.alignment.min(stack_alignment)),
+                )?;
+                padding.record(extent, offset);
+                placed.frame_offset_bytes = offset;
+            }
+        }
+        local_storage_slots.push(placed);
+    }
+    for (i, owner) in local_overlays.iter().enumerate() {
+        let Some(owner) = *owner else {
+            continue;
+        };
+        let home = local_storage_slots
+            .get(owner)
+            .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
+        let member = local_storage
+            .get(i)
+            .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
+        if local_overlays.get(owner).copied().flatten().is_some()
+            || home.size_bytes < member.byte_size
+            || home.alignment_bytes < member.alignment
+        {
+            return Err(TargetFrameLayoutError::NonCanonicalLayout);
+        }
+        local_storage_slots[i].frame_offset_bytes = home.frame_offset_bytes;
+    }
+    if stable_address_loans
+        .iter()
+        .any(|loan| !local_storage_slots.iter().any(|slot| slot.id == *loan))
+    {
+        return Err(TargetFrameLayoutError::NonCanonicalLayout);
+    }
+    Ok(local_storage_slots)
 }
 
 fn probe_plan(

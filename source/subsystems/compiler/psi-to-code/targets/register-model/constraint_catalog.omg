@@ -596,7 +596,7 @@ public machine compute_register_constraint_catalog_identity(
     operand_pool: @[RegisterOperandConstraint],
     unit_pool: @[u16]
 ) -> ConstraintCatalogResult {
-    transition architecture > |tp|::ARCH_WASM64 {
+    transition architecture > |tp|::ARCH_ALPHA {
         true -> fail_cc(CCAT_ERR_ARCH_MISMATCH, 0u16, 0u16, zero_key()),
         _ -> {
             let w0: |cb|::WriteResult = |cb|::write_bytes(scratch, 0u64, @physical_identity[..]);
@@ -796,7 +796,7 @@ public machine validate_register_constraint_catalog(
     operand_pool: @[RegisterOperandConstraint],
     unit_pool: @[u16]
 ) -> ConstraintCatalogResult {
-    transition catalog_arch > |tp|::ARCH_WASM64 || catalog_arch != model_arch {
+    transition catalog_arch > |tp|::ARCH_ALPHA || catalog_arch != model_arch {
         true -> fail_cc(CCAT_ERR_ARCH_MISMATCH, 0u16, 0u16, zero_key()),
         _ -> {
             transition !constraint_ids_sequential(constraints, 0u64) {

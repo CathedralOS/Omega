@@ -324,6 +324,44 @@ pub(crate) fn validate_call_plan_structure(
             "call-plan stack alignment must be a nonzero power of two".into(),
         ));
     }
+    if plan.policy == CallingPolicy::Alpha {
+        // Source-authored tape entry plans may carry storage extents on the
+        // stack. Zero-sized values occupy no argument slots.
+        let mut arguments = crate::ALPHA_ARGUMENT_REGISTERS;
+        for placement in plan
+            .parameters
+            .iter()
+            .filter(|value| !value.locations.is_empty())
+        {
+            let Some(number) = arguments.next() else {
+                return Err(PlanDiagnostic(
+                    "Alpha call exceeds the argument register bank".into(),
+                ));
+            };
+            for location in &placement.locations {
+                if let ValueLocation::Register { register, .. } = location
+                    && *register != MachineRegister::Alpha(number)
+                {
+                    return Err(PlanDiagnostic(
+                        "Alpha argument uses the wrong register".into(),
+                    ));
+                }
+            }
+        }
+        if let Some(result) = &plan.result
+            && result.locations.iter().any(|location| {
+                !matches!(
+                    location,
+                    ValueLocation::Register {
+                        register: MachineRegister::Alpha(0),
+                        ..
+                    }
+                )
+            })
+        {
+            return Err(PlanDiagnostic("Alpha result must use R0".into()));
+        }
+    }
     let architecture = plan.policy.architecture();
     let mut occupied_registers = OccupiedRegisters::new();
     let mut occupied_stack = OccupiedStack::default();
@@ -406,6 +444,13 @@ pub(crate) fn validate_call_plan_structure(
         validate_value_placement(result, architecture, signature.parameters.len())?;
     }
     for register in plan.ordinary_clobbers.as_slice() {
+        if let MachineRegister::Alpha(number) = register
+            && !crate::alpha_caller_saved(*number)
+        {
+            return Err(PlanDiagnostic(
+                "Alpha call clobbers a fixed or callee-saved register".into(),
+            ));
+        }
         if register.architecture() != architecture {
             return Err(PlanDiagnostic(
                 "ordinary clobber set contains a register from the wrong architecture".into(),

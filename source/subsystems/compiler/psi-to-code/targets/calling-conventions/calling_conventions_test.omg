@@ -4,6 +4,7 @@
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use {compiler_psi}/layouts/geometry/geometry.omg as geom;
 use {backend_target}/target_profile.omg as tp;
+use {backend_target}/alpha_abi.omg as alpha;
 use {backend_target}/image/entry_contract.omg as ec;
 use vocabulary.omg as voc;
 use plans/plan_identity.omg as pi;
@@ -22,7 +23,7 @@ use layout/structural_shapes.omg as ss;
 
 public data CallingConvBufs {
     hasher: |pi|::PlanHasher;
-    clobbers: [|na|::MachineRegister; 48];
+    clobbers: [|na|::MachineRegister; 246];
     scratch_common_geom: [|geom|::StorageGeometry; 8];
     scratch_case_geom: [|geom|::StorageGeometry; 16];
     scratch_common_offs: [u64; 8];
@@ -1031,7 +1032,7 @@ machine test_boundary_values_classification_and_validation(
     let r_sf: |bv|::BoundaryClassifyResult = |bv|::classify_boundary_value(@single_f_shapes[..], @uncovered_fields[..], 1u16, |voc|::POLICY_SYSTEM_V_AMD64);
     assert_true(r_sf.error == |bv|::BV_OK && |voc|::shape_eq(r_sf.shape, |voc|::shape_float(8u16)));
     // Keep `bufs` live via a trivial read so there is no unused-parameter warning if checked.
-    assert_true(bufs.clobbers.length == 48u64);
+    assert_true(bufs.clobbers.length == |alpha|::CALLER_SAVED_COUNT);
 }
 
 machine test_direct_only_system_v_and_aapcs64_plans(
@@ -1378,7 +1379,7 @@ machine test_terminal_layout_and_borrowed_storage(
         @mutable out_r[..]
     );
     assert_true(!zs_res.ok);
-    assert_true(bufs.clobbers.length == 48u64);
+    assert_true(bufs.clobbers.length == |alpha|::CALLER_SAVED_COUNT);
 }
 
 machine test_boundary_application_telescopes_projection_and_callbacks(
@@ -1583,7 +1584,7 @@ machine test_boundary_application_telescopes_projection_and_callbacks(
     assert_true(|voc|::shape_eq(call_params[0u64], |voc|::shape_integer(4u32, 4u16)));
     assert_true(|voc|::shape_eq(call_params[1u64], |voc|::shape_integer(8u32, 8u16)));
     assert_true(|voc|::shape_eq(call_params[2u64], |voc|::shape_float(8u16)));
-    assert_true(bufs.clobbers.length == 48u64);
+    assert_true(bufs.clobbers.length == |alpha|::CALLER_SAVED_COUNT);
 }
 
 machine test_structural_shapes_leaf_classifier(
@@ -1783,4 +1784,94 @@ machine test_calling_conventions_fail_closed(
     };
     assert_true(|cm|::validate_native_place(bad_place, 4u64) != |cm|::CB_OK);
     assert_true(|cm|::validate_native_place(|cm|::place_parameter(0u64), 4u64) == |cm|::CB_OK);
+}
+
+machine test_alpha_call_registers_and_preservation(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+{
+    let policy: u8 = |voc|::policy_native_for_target(|tp|::target_alpha_bootstrap());
+    assert_true(policy == |voc|::POLICY_ALPHA && |voc|::policy_architecture(policy) == |tp|::ARCH_ALPHA);
+    let regime: |voc|::MachineRegime = |voc|::MachineRegime { kind: |voc|::REGIME_ALPHA, exception_level: 0 };
+    let state: |voc|::StatePlan = |pe|::process_entry_state_plan(regime);
+    mutable wire: [u8; 32];
+    assert_true(|voc|::encode_state_plan_identity(@mutable wire[..], 0, state).ok && wire[0] == 5);
+    assert_true(|voc|::regime_architecture(regime) == |tp|::ARCH_ALPHA);
+    let arrival: |pe|::PhysicalArrival = |pe|::physical_arrival(|ec|::ENTRY_PKG_ALPHA_BOOTSTRAP);
+    assert_true(arrival.valid && !arrival.has_result && arrival.parameter_count == 0 && arrival.replay_kind == |pe|::REPLAY_ALPHA);
+    assert_true(|voc|::policy_matches_program_entry_convention(policy, arrival.calling_convention));
+    assert_true(|voc|::policy_for_program_entry_convention(arrival.calling_convention) == policy);
+    let word: |voc|::ValueShape = |voc|::shape_integer(8, 8);
+    let narrow: |voc|::ValueShape = |voc|::shape_integer(1, 1);
+    let args: [|voc|::ValueShape; 9] = [narrow, word, word, word, word, word, word, word, word];
+    let ok: |cpe|::CallPlanSummary = evaluate(bufs, @args[..8], word, 246);
+    assert_true(ok.error == |cpe|::PLAN_OK && ok.param_count == 8 && ok.loc_count == 9 && ok.stack_alignment == 16 && ok.shadow_bytes == 0);
+    assert_true(ok.has_result && |voc|::reg_eq(bufs.locs_out[8].register, |na|::reg_alpha(0)));
+    assert_true(bufs.locs_out[0].byte_size == 1 && |voc|::reg_eq(bufs.locs_out[0].register, |na|::reg_alpha(16)));
+    assert_true(bufs.locs_out[7].byte_size == 8 && |voc|::reg_eq(bufs.locs_out[7].register, |na|::reg_alpha(23)));
+    assert_true(ok.clobber_count == 246 && |voc|::reg_eq(bufs.clobbers[0], |na|::reg_alpha(0)));
+    assert_true(|voc|::reg_eq(bufs.clobbers[1], |na|::reg_alpha(3)) && |voc|::reg_eq(bufs.clobbers[21], |na|::reg_alpha(23)));
+    assert_true(|voc|::reg_eq(bufs.clobbers[22], |na|::reg_alpha(32)) && |voc|::reg_eq(bufs.clobbers[245], |na|::reg_alpha(255)));
+    assert_true(|cpe|::bank_int_count(policy) == 8 && |voc|::reg_eq(|cpe|::bank_int_reg(policy, 7), |na|::reg_alpha(23)));
+    assert_true(|cpe|::bank_int_reg(policy, 8).wire_class == 0 && |cpe|::bank_int_reg(policy, 256).wire_class == 0);
+    bufs.locs_out[0].register = |na|::reg_alpha(24);
+    assert_true(validate(bufs, ok, @args[..8]) == |cpe|::PLAN_ERR_ALPHA_REGISTER);
+    bufs.locs_out[0].register = |na|::reg_alpha(16);
+    bufs.locs_out[8].register = |na|::reg_alpha(16);
+    assert_true(validate(bufs, ok, @args[..8]) == |cpe|::PLAN_ERR_ALPHA_REGISTER);
+    bufs.locs_out[8].register = |na|::reg_alpha(0);
+    bufs.clobbers[1] = |na|::reg_alpha(1);
+    assert_true(validate(bufs, ok, @args[..8]) == |cpe|::PLAN_ERR_ALPHA_CLOBBER);
+    bufs.clobbers[1] = |na|::reg_alpha(31);
+    assert_true(validate(bufs, ok, @args[..8]) == |cpe|::PLAN_ERR_ALPHA_CLOBBER);
+    assert_true(evaluate(bufs, @args[..], word, 246).error == |cpe|::PLAN_ERR_ALPHA_ARGUMENT_COUNT);
+    assert_true(evaluate(bufs, @args[..8], word, 245).error == |cpe|::PLAN_ERR_BUFFER_OVERFLOW);
+    assert_true(evaluate(bufs, @args[..1], |voc|::shape_integer(16, 8), 246).error == |cpe|::PLAN_ERR_ALPHA_WORD);
+    let floats: [|voc|::ValueShape; 1] = [|voc|::shape_float(8)];
+    assert_true(evaluate(bufs, @floats[..], word, 246).error == |cpe|::PLAN_ERR_ALPHA_WORD);
+
+    machine validate(
+        output: @mutable CallingConvBufs,
+        plan: |cpe|::CallPlanSummary,
+        params: @[|voc|::ValueShape]
+    ) -> u8 {
+        |cpe|::validate_call_plan_structure(
+            plan.policy,
+            plan.stack_alignment,
+            plan.entry_control,
+            @output.params_out[..8],
+            plan.has_result,
+            plan.result,
+            @output.locs_out[..9],
+            @output.clobbers[..],
+            params,
+            true,
+            plan.result.shape,
+            @mutable output.scratch_ranges[..],
+            @mutable output.scratch_stack[..]
+        )
+    }
+
+    machine evaluate(
+        output: @mutable CallingConvBufs,
+        params: @[|voc|::ValueShape],
+        result_shape: |voc|::ValueShape,
+        capacity: u64
+    ) -> |cpe|::CallPlanSummary
+        requires capacity >= 42 && capacity <= 246
+    {
+        |cpe|::evaluate_call_plan(
+            |voc|::POLICY_ALPHA,
+            params,
+            true,
+            result_shape,
+            @mutable output.params_out[..],
+            @mutable output.locs_out[..],
+            @mutable output.clobbers[..capacity],
+            @mutable output.scratch_ranges[..],
+            @mutable output.scratch_stack[..]
+        )
+    }
 }

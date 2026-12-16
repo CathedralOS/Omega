@@ -1,0 +1,36 @@
+// Alpha's direct-call convention. Only R16..31 are allocator homes.
+// R0 carries the result. R1 addresses the frame and R2 holds the word stride.
+// R3..15 and R32..255 are volatile scratch, including argument staging.
+public const REGISTER_COUNT: u64 = 256;
+public const RESULT: u8 = 0;
+public const FRAME: u8 = 1;
+public const STRIDE: u8 = 2;
+public const ARGUMENT_FIRST: u8 = 16;
+public const ARGUMENT_END: u8 = 24;
+public const ARGUMENT_COUNT: u64 = 8;
+public const CALLEE_SAVED_FIRST: u8 = 24;
+public const CALLEE_SAVED_END: u8 = 32;
+public const CALLER_SAVED_COUNT: u64 = 246;
+public const STACK_ALIGNMENT: u16 = 16;
+
+// Enumerate the sorted clobber set, skipping fixed registers and saved homes.
+public machine caller_saved(
+    slot: u64
+) -> u8
+    requires slot < CALLER_SAVED_COUNT
+    reaches none
+{
+    match {
+        slot == 0 -> RESULT,
+        slot < 22 -> (slot + 2) as u8,
+        _ -> (slot + 10) as u8
+    }
+}
+
+public machine is_caller_saved(
+    register: u8
+) -> bool
+    reaches none
+{
+    register != FRAME && register != STRIDE && (register < CALLEE_SAVED_FIRST || register >= CALLEE_SAVED_END)
+}

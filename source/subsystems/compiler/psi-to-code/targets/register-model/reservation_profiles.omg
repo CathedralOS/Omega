@@ -168,7 +168,7 @@ public machine validate_register_reservation_profile(
     transition profile_name.length == 0u64 {
         true -> fail_res(RES_PROF_ERR_EMPTY_NAME, 0u64),
         _ -> {
-            transition target.architecture > |tp|::ARCH_WASM64 || target.object_format > |tp|::FMT_WASM_COMPONENT || target.architecture != model_architecture {
+            transition target.architecture > |tp|::ARCH_ALPHA || target.object_format > |tp|::FMT_ALPHA_TAPE || target.architecture != model_architecture {
                 true -> fail_res(RES_PROF_ERR_TARGET_ARCH_MISMATCH, 0u64),
                 _ -> {
                     transition !active_overlays_strictly_sorted(active_overlays, active_name_pool) {

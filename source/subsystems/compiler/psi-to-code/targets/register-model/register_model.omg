@@ -928,7 +928,7 @@ public machine compute_physical_register_model_identity(
     unit_pool: @[u16],
     view_pool: @[u16]
 ) -> PhysicalModelValidationResult {
-    transition architecture > |tp|::ARCH_WASM64 {
+    transition architecture > |tp|::ARCH_ALPHA {
         true -> fail_model(REG_MODEL_ERR_INVALID_TAG, architecture as u16),
         _ -> {
             let w0: |cb|::WriteResult = |cb|::write_byte(scratch, 0u64, architecture);
@@ -1293,7 +1293,7 @@ public machine validate_physical_register_model(
     unit_pool: @[u16],
     view_pool: @[u16]
 ) -> PhysicalModelValidationResult {
-    transition architecture > |tp|::ARCH_WASM64 {
+    transition architecture > |tp|::ARCH_ALPHA {
         true -> fail_model(REG_MODEL_ERR_INVALID_TAG, architecture as u16),
         _ -> {
             transition units.length > flags_scratch.length {

@@ -1,127 +1,220 @@
-//! Select scalar, direct-call and CFG operations into symbolic Alpha instructions.
-//! A scalar always denotes its full sign- or zero-extended 64-bit value, even
-//! immediately after a narrow wrapping operation.
+//! Select legalized scalar graphs into symbolic Alpha instructions. Values
+//! remain sign- or zero-extended to 64 bits, including after narrow wrapping.
 
 mod integer;
 mod operands;
 
-use abstract_operations::{
-    AbstractCallTarget, AbstractFunction, AbstractFunctionResult, AbstractOperation as Operation,
-    AbstractStructuralCallResult, AbstractSuccessor, ValueBinding,
+use calling_conventions::{CallingPolicy, MachineRegister, ValuePlacement};
+use legalized_operations::{
+    LegalizedExactIntegerOperator as Operator, LegalizedScalarArgument as Argument,
+    LegalizedScalarCall, LegalizedScalarFunction, LegalizedScalarInstruction,
+    LegalizedScalarInstructionKind as Operation, LegalizedScalarReturnValue as Returned,
+    LegalizedScalarSuccessor, LegalizedScalarTerminator as Terminator,
 };
-use semantic_vocabulary::{IntegerType, IntegerValue, PlaceId, ScalarType};
-use terminal_psi::{CrashCause, TerminalAffineCleanupAction};
+use semantic_vocabulary::{BlockId, ClosedScalarType, IntegerType, IntegerValue, PlaceId};
+use target_vocabulary::NativeCallTarget;
+use terminal_psi::CrashCause;
 
 use super::{
-    FIRST_ARGUMENT, FIRST_STAGING, FRAME, Instruction, Label, MachineId, REGISTER_COUNT, RESULT,
-    Register, Register::Fixed, Register::Value, ValueId, WORD_BYTES,
+    ALPHA_ARGUMENT_REGISTERS, FIRST_STAGING, Instruction, Label, MachineId, RESULT, Register,
+    Register::Fixed, Register::Value, ValueId,
 };
 
-// Scratch registers are disjoint from both allocator homes and staging slots.
-const SCRATCH: Register = Fixed(3);
+pub(super) const SCRATCH: Register = Fixed(3);
 const RIGHT_SCRATCH: Register = Fixed(4);
 const AUXILIARY: Register = Fixed(5);
 
 struct Selector {
     machine: MachineId,
-    types: Vec<(ValueId, ScalarType)>,
     locals: Vec<PlaceId>,
     code: Vec<Instruction>,
     next_label: usize,
 }
 
-pub(crate) struct SelectedFunction {
-    pub(super) code: Vec<Instruction>,
-    pub(crate) blocks: Vec<allocation::ScalarBlock>,
+struct Block {
+    id: BlockId,
+    parameters: Vec<ValueId>,
+    code: Vec<Instruction>,
 }
 
-pub(crate) fn select(function: &AbstractFunction) -> Result<SelectedFunction, String> {
-    if !function.structural_parameters.is_empty()
-        || function.block_structural_parameters().next().is_some()
-        || matches!(function.result, AbstractFunctionResult::Structural(_))
+pub(crate) struct SelectedFunction {
+    pub(crate) machine: MachineId,
+    pub(crate) locals: usize,
+    entry: BlockId,
+    prologue: Vec<Instruction>,
+    blocks: Vec<Block>,
+}
+
+impl SelectedFunction {
+    pub(crate) fn instruction_count(&self) -> usize {
+        self.prologue.len()
+            + self
+                .blocks
+                .iter()
+                .map(|block| block.code.len())
+                .sum::<usize>()
+    }
+
+    pub(crate) fn optimize(&mut self) {
+        let mut jumps = std::collections::BTreeMap::new();
+        for block in &self.blocks {
+            if block.id != self.entry
+                && block.parameters.is_empty()
+                && let [
+                    Instruction::Label(_),
+                    Instruction::Jump(Label::Block(_, next)),
+                ] = block.code.as_slice()
+                && *next != block.id
+            {
+                jumps.insert(block.id, *next);
+            }
+        }
+        if jumps.is_empty() {
+            return;
+        }
+        let mut visited = std::collections::BTreeSet::new();
+        for block in &mut self.blocks {
+            for instruction in &mut block.code {
+                if let Instruction::Jump(Label::Block(_, target)) = instruction {
+                    visited.clear();
+                    *target = selected_rewrites::follow_trivial_jumps(
+                        *target,
+                        |id| jumps.get(&id).copied(),
+                        |id| visited.insert(id),
+                    );
+                }
+            }
+        }
+    }
+
+    pub(crate) fn into_allocation_input(self) -> (Vec<Instruction>, Vec<allocation::ScalarBlock>) {
+        let mut code = self.prologue;
+        let blocks = self
+            .blocks
+            .into_iter()
+            .map(|block| {
+                let access = operands::block(block.id, block.parameters, &block.code);
+                code.extend(block.code);
+                access
+            })
+            .collect();
+        (code, blocks)
+    }
+}
+
+fn placement_register(placement: &ValuePlacement) -> Result<Register, String> {
+    if let [location] = placement.locations.as_slice()
+        && let Some(MachineRegister::Alpha(number)) = location.direct_register()
+    {
+        return Ok(Fixed(number));
+    }
+    Err("Alpha requires a single direct register placement".into())
+}
+
+fn argument(placement: &ValuePlacement) -> Result<Register, String> {
+    let register = placement_register(placement)?;
+    if matches!(register, Fixed(number) if ALPHA_ARGUMENT_REGISTERS.contains(&number)) {
+        return Ok(register);
+    }
+    Err("Alpha argument outside the ABI register bank".into())
+}
+
+pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunction, String> {
+    if function.block_structural_parameters().next().is_some()
+        || function
+            .structural
+            .as_ref()
+            .is_some_and(|contract| !contract.parameters.is_empty() || contract.result.is_some())
     {
         return Err("Alpha does not support structural parameters or results".into());
     }
-
+    if function.call_plan.policy != CallingPolicy::Alpha
+        || function
+            .call_plan
+            .result
+            .as_ref()
+            .map(placement_register)
+            .transpose()?
+            .is_some_and(|reg| reg != RESULT)
+    {
+        return Err("invalid Alpha function calling convention".into());
+    }
+    let mut valid = Ok(());
+    function.visit_closed_types(|kind| {
+        if valid.is_ok() {
+            valid = match kind {
+                ClosedScalarType::Boolean => Ok(()),
+                ClosedScalarType::Integer(integer) => {
+                    integer::width(integer.as_checking()).map(|_| ())
+                }
+                _ => Err(format!("unsupported Alpha scalar type {kind:?}")),
+            };
+        }
+    });
+    valid?;
     let mut selector = Selector {
         machine: function.machine,
-        types: function
-            .parameters
-            .iter()
-            .chain(function.blocks.iter().flat_map(|block| &block.parameters))
-            .map(|parameter| (parameter.value, parameter.scalar_type))
-            .chain(
-                function
-                    .operations()
-                    .filter_map(optimization_unit::operation_definition),
-            )
-            .collect(),
         locals: function
-            .operations()
-            .filter_map(|operation| match operation {
+            .instructions()
+            .filter_map(|instruction| match &instruction.kind {
                 Operation::EstablishPrimitiveLocal { result, .. } => Some(result.place),
                 _ => None,
             })
             .collect(),
-        code: vec![Instruction::Label(Label::Function(function.machine))],
+        code: vec![
+            Instruction::Label(Label::Function(function.machine)),
+            Instruction::EnterFrame,
+        ],
         next_label: 0,
     };
-    selector.types.sort_unstable_by_key(|(id, _)| *id);
-    for &(_, kind) in &selector.types {
-        match kind {
-            ScalarType::Boolean => {}
-            ScalarType::Integer(integer) => {
-                integer::width(integer)?;
-            }
-            _ => return Err(format!("unsupported Alpha scalar type {kind:?}")),
-        }
-    }
     selector.parallel_copy(
         function
             .parameters
             .iter()
-            .enumerate()
-            .map(|(index, parameter)| {
-                (Value(parameter.value), Fixed(FIRST_ARGUMENT + index as u8))
-            }),
+            .map(|parameter| Ok((Value(parameter.value), argument(&parameter.placement)?))),
     )?;
     if function
         .blocks
         .first()
-        .is_none_or(|block| block.block != function.entry)
+        .is_none_or(|block| block.id != function.entry_block)
     {
         selector.code.push(Instruction::Jump(Label::Block(
             function.machine,
-            function.entry,
+            function.entry_block,
         )));
     }
+    let prologue = std::mem::take(&mut selector.code);
     let mut blocks = Vec::with_capacity(function.blocks.len());
     for block in &function.blocks {
-        let start = selector.code.len();
-        selector.code.push(Instruction::Label(Label::Block(
-            function.machine,
-            block.block,
-        )));
-        let mut operations = block.operations.iter().peekable();
-        while let Some(operation) = operations.next() {
-            if operation.cleanup_rosters().any(|(_, actions)| actions.iter().any(|action| {
-                !matches!(action, TerminalAffineCleanupAction::RetireHome(place) if selector.locals.contains(place))
-            })) {
-                return Err("Alpha cannot perform this edge cleanup".into());
-            }
-            selector.operation(operation, operations.peek().copied())?;
-            // A tail jump subsumes the forwarding return and defines no local result.
-            if matches!(
-                selector.code.last(),
-                Some(Instruction::Jump(Label::Function(_)))
-            ) {
-                break;
-            }
+        let mut parameters = Vec::new();
+        if block.id == function.entry_block {
+            parameters.extend(function.parameters.iter().map(|parameter| parameter.value));
         }
-        blocks.push(operands::block(function, block, &selector.code[start..]));
+        parameters.extend(block.parameters.iter().map(|parameter| parameter.value));
+        selector
+            .code
+            .push(Instruction::Label(Label::Block(function.machine, block.id)));
+        for (index, instruction) in block.instructions.iter().enumerate() {
+            let next = (index + 1 == block.instructions.len()).then_some(&block.terminator);
+            selector.operation(instruction, next)?;
+        }
+        if !matches!(
+            selector.code.last(),
+            Some(Instruction::Jump(Label::Function(_)))
+        ) {
+            selector.terminator(&block.terminator)?;
+        }
+        blocks.push(Block {
+            id: block.id,
+            parameters,
+            code: std::mem::take(&mut selector.code),
+        });
     }
     Ok(SelectedFunction {
-        code: selector.code,
+        machine: function.machine,
+        locals: selector.locals.len(),
+        entry: function.entry_block,
+        prologue,
         blocks,
     })
 }
@@ -133,152 +226,131 @@ impl Selector {
         label
     }
 
-    fn operation(&mut self, operation: &Operation, next: Option<&Operation>) -> Result<(), String> {
-        match operation {
-            Operation::BooleanConstant { result, value, .. } => {
-                self.code
-                    .push(Instruction::Imm(Value(*result), u64::from(*value)));
-            }
-            Operation::IntegerConstant {
-                result,
-                value,
-                observed: None,
-                ..
-            } => {
+    fn operation(
+        &mut self,
+        instruction: &LegalizedScalarInstruction,
+        next: Option<&Terminator>,
+    ) -> Result<(), String> {
+        let definition = || {
+            instruction
+                .result
+                .as_ref()
+                .ok_or("missing Alpha scalar result")
+        };
+        let result = || definition().map(|result| result.value);
+        match &instruction.kind {
+            Operation::Constant(value) => {
                 let bits = match *value {
                     IntegerValue::Signed(value) => i64::try_from(value).map(|signed| signed as u64),
                     IntegerValue::Unsigned(value) => u64::try_from(value),
                 }
                 .map_err(|_| "integer constant exceeds an Alpha register")?;
-                self.code.push(Instruction::Imm(Value(*result), bits));
+                self.code.push(Instruction::Imm(Value(result()?), bits));
             }
-            Operation::BooleanNot {
-                result, operand, ..
-            } => {
+            Operation::BooleanNot { operand } => {
                 self.code.extend([
                     Instruction::Imm(SCRATCH, 1),
                     Instruction::Sub(SCRATCH, Value(*operand)),
-                    Instruction::Mov(Value(*result), SCRATCH),
+                    Instruction::Mov(Value(result()?), SCRATCH),
                 ]);
             }
-            Operation::IntegerWiden {
-                result, operand, ..
-            }
-            | Operation::IntegerExactCast {
-                result, operand, ..
-            } => {
-                // Psi proves the mathematical value is preserved, including on narrowing.
+            Operation::IntegerWiden { operand, .. }
+            | Operation::IntegerExactCast { operand, .. } => {
                 self.code
-                    .push(Instruction::Mov(Value(*result), Value(*operand)));
+                    .push(Instruction::Mov(Value(result()?), Value(*operand)));
             }
-            Operation::BooleanEqual {
-                result,
+            Operation::Compare {
+                predicate,
+                operand_type,
+                right_operand_type,
                 left,
                 right,
-                ..
-            }
-            | Operation::IntegerEqual {
-                result,
-                left,
-                right,
-                ..
-            }
-            | Operation::IntegerLessThan {
-                result,
-                left,
-                right,
-                ..
-            }
-            | Operation::IntegerLessOrEqual {
-                result,
-                left,
-                right,
-                ..
             } => {
-                self.compare(operation, *result, *left, *right)?;
+                self.compare(
+                    *predicate,
+                    [*operand_type, *right_operand_type],
+                    result()?,
+                    *left,
+                    *right,
+                )?;
             }
-            Operation::IntegerArithmetic {
-                result,
-                scalar_type,
-                arithmetic,
-                left,
-                right,
-                ..
-            } => {
-                self.arithmetic(*arithmetic, *scalar_type, *result, *left, *right)?;
+            Operation::SaturatingBinary { .. } => {
+                return Err("Alpha does not support saturating arithmetic".into());
             }
             Operation::EstablishPrimitiveLocal { result, value, .. } => {
                 self.local_address(result.place)?;
                 self.code
                     .push(Instruction::Store(SCRATCH, Value(value.value)));
             }
-            Operation::PrimitiveLocalStore {
-                destination, value, ..
-            } => {
+            Operation::PrimitiveLocalStore { destination, value } => {
                 self.local_address(*destination)?;
                 self.code
                     .push(Instruction::Store(SCRATCH, Value(value.value)));
             }
             Operation::PrimitiveScalarRead {
-                result,
                 source,
                 path,
+                indices,
                 ..
-            } if path.is_empty() => {
+            } if path.is_empty() && indices.is_empty() => {
                 self.local_address(*source)?;
-                self.code
-                    .push(Instruction::Load(Value(result.value), SCRATCH));
+                self.code.push(Instruction::Load(Value(result()?), SCRATCH));
             }
-            Operation::Call {
-                arguments,
-                callee,
-                result,
-                suspension_crossing: None,
-                crash_continuations,
-                ..
-            } if crash_continuations
-                .iter()
-                .all(|route| route.cause == CrashCause::Trap) =>
-            {
-                self.call(*callee, arguments, Some(*result), next)?;
+            Operation::Call(call) => {
+                self.call(call, instruction.result.as_ref().map(|r| r.value), next)?
             }
-            Operation::CallStructural {
-                callee: AbstractCallTarget::Machine(callee),
-                result,
-                arguments,
-                opening: None,
-                suspension_crossing: None,
-                crash_continuations,
-                claim_transfers,
-                structural_arguments,
-                ..
-            } if structural_arguments.is_empty()
-                && claim_transfers.is_empty()
-                && crash_continuations
-                    .iter()
-                    .all(|route| route.cause == CrashCause::Trap) =>
-            {
-                let result = match result {
-                    AbstractStructuralCallResult::Scalar(result) => Some(result.value),
-                    AbstractStructuralCallResult::Unit => None,
-                    AbstractStructuralCallResult::Structural { .. } => {
-                        return Err("Alpha cannot return a structural call result".into());
+            op => {
+                let (operator, wrapping, left, right) = match op {
+                    Operation::ExactBinary {
+                        operator,
+                        left,
+                        right,
+                        ..
+                    } => (*operator, false, left, right),
+                    Operation::WrappingAdd { left, right } => (Operator::Add, true, left, right),
+                    Operation::WrappingSubtract { left, right } => {
+                        (Operator::Subtract, true, left, right)
+                    }
+                    Operation::WrappingMultiply { left, right } => {
+                        (Operator::Multiply, true, left, right)
+                    }
+                    Operation::WrappingDivide { left, right, .. } => {
+                        (Operator::Divide, true, left, right)
+                    }
+                    Operation::WrappingRemainder { left, right, .. } => {
+                        (Operator::Remainder, true, left, right)
+                    }
+                    _ => {
+                        return Err(format!(
+                            "unsupported Alpha operation in {:?}: {op:?}",
+                            self.machine
+                        ));
                     }
                 };
-                self.call(*callee, arguments, result, next)?;
+                let ClosedScalarType::Integer(integer) = definition()?.scalar_type else {
+                    return Err("Alpha arithmetic requires an integer result".into());
+                };
+                self.arithmetic(
+                    operator,
+                    wrapping,
+                    integer.as_checking(),
+                    result()?,
+                    *left,
+                    *right,
+                )?;
             }
-            Operation::Jump {
-                target,
-                bindings,
-                structural_bindings,
-                ..
-            } if structural_bindings.is_empty() => {
-                self.transfer(bindings, Label::Block(self.machine, *target))?;
-            }
-            Operation::Conditional {
+        }
+        Ok(())
+    }
+
+    fn terminator(&mut self, terminator: &Terminator) -> Result<(), String> {
+        match terminator {
+            Terminator::Jump { successor, .. } => self.successor(successor)?,
+            Terminator::Conditional {
                 condition,
                 when_true,
                 when_false,
+                ..
             } => {
                 let otherwise = self.label();
                 self.code
@@ -287,20 +359,22 @@ impl Selector {
                 self.code.push(Instruction::Label(otherwise));
                 self.successor(when_false)?;
             }
-            Operation::Return { value, .. } => {
+            Terminator::Return(returned) => {
+                let result = match returned.value {
+                    Returned::Value { value, .. } => Instruction::Mov(RESULT, Value(value)),
+                    Returned::Unit => Instruction::Imm(RESULT, 0),
+                    _ => return Err("Alpha cannot return a structural value".into()),
+                };
                 self.code
-                    .extend([Instruction::Mov(RESULT, Value(*value)), Instruction::Return]);
+                    .extend([result, Instruction::LeaveFrame, Instruction::Return]);
             }
-            Operation::ReturnUnit { .. } => self
-                .code
-                .extend([Instruction::Imm(RESULT, 0), Instruction::Return]),
-            Operation::Crash {
+            Terminator::Crash {
                 cause: CrashCause::Trap,
                 ..
             } => self.code.push(Instruction::Trap),
             _ => {
                 return Err(format!(
-                    "unsupported Alpha operation in {:?}: {operation:?}",
+                    "unsupported Alpha terminator in {:?}: {terminator:?}",
                     self.machine
                 ));
             }
@@ -308,114 +382,104 @@ impl Selector {
         Ok(())
     }
 
-    // Locals are individual machine words in the current activation. Only the
-    // caller advances FRAME, so every return edge leaves the same frame base.
     fn local_address(&mut self, place: PlaceId) -> Result<(), String> {
         let index = self
             .locals
             .iter()
             .position(|&slot| slot == place)
             .ok_or_else(|| format!("unknown Alpha primitive local {place:?}"))?;
-        self.code.extend([
-            Instruction::Imm(SCRATCH, index as u64 * WORD_BYTES),
-            Instruction::Add(SCRATCH, FRAME),
-        ]);
+        self.code.push(Instruction::LocalAddress(index));
         Ok(())
     }
 
-    fn successor(&mut self, successor: &AbstractSuccessor) -> Result<(), String> {
-        if !successor.structural_bindings.is_empty() {
-            return Err("Alpha cannot transfer structural block arguments".into());
+    fn successor(&mut self, successor: &LegalizedScalarSuccessor) -> Result<(), String> {
+        if !successor.structural_bindings.is_empty() || !successor.cleanup_calls.is_empty() {
+            return Err(
+                "Alpha cannot transfer structural block arguments or run edge calls".into(),
+            );
         }
-        self.transfer(
-            &successor.bindings,
-            Label::Block(self.machine, successor.target),
-        )
-    }
-
-    fn transfer(&mut self, bindings: &[ValueBinding], target: Label) -> Result<(), String> {
         self.parallel_copy(
-            bindings
+            successor
+                .bindings
                 .iter()
-                .map(|binding| (Value(binding.parameter), Value(binding.argument))),
+                .map(|binding| Ok((Value(binding.parameter), Value(binding.argument)))),
         )?;
-        self.code.push(Instruction::Jump(target));
+        self.code.push(Instruction::Jump(Label::Block(
+            self.machine,
+            successor.target,
+        )));
         Ok(())
     }
 
-    // Any permutation, including cycles, must read all sources before writing
-    // any destinations. The staging bank is never handed to register placement.
+    // Read all sources before writing any destinations, including for cycles.
     fn parallel_copy(
         &mut self,
-        copies: impl ExactSizeIterator<Item = (Register, Register)> + Clone,
+        copies: impl ExactSizeIterator<Item = Result<(Register, Register), String>>,
     ) -> Result<(), String> {
-        if copies.len() > REGISTER_COUNT {
-            return Err("Alpha register argument bank exhausted".into());
+        if copies.len() > 256 - usize::from(FIRST_STAGING) {
+            return Err("Alpha staging register bank exhausted".into());
         }
-        for (index, (_, source)) in copies.clone().enumerate() {
-            self.code
-                .push(Instruction::Mov(Fixed(FIRST_STAGING + index as u8), source));
+        let mut writes = Vec::with_capacity(copies.len());
+        for (index, copy) in copies.enumerate() {
+            let (destination, source) = copy?;
+            let scratch = Fixed(FIRST_STAGING + index as u8);
+            self.code.push(Instruction::Mov(scratch, source));
+            writes.push(Instruction::Mov(destination, scratch));
         }
-        for (index, (destination, _)) in copies.enumerate() {
-            self.code.push(Instruction::Mov(
-                destination,
-                Fixed(FIRST_STAGING + index as u8),
-            ));
-        }
+        self.code.extend(writes);
         Ok(())
     }
 
     fn call(
         &mut self,
-        callee: MachineId,
-        arguments: &[ValueId],
+        call: &LegalizedScalarCall,
         result: Option<ValueId>,
-        next: Option<&Operation>,
+        next: Option<&Terminator>,
     ) -> Result<(), String> {
+        let NativeCallTarget::Machine(callee) = call.target else {
+            return Err("Alpha requires a direct machine call".into());
+        };
+        if call.suspension_crossing.is_some()
+            || call.structural_result.is_some()
+            || !call.claim_transfers.is_empty()
+            || !call.access_bindings.is_empty()
+            || call
+                .crash_continuations
+                .iter()
+                .any(|route| route.cause != CrashCause::Trap)
+            || call.stored_plan_placements(CallingPolicy::Alpha).is_none()
+        {
+            return Err("unsupported Alpha call contract".into());
+        }
+        self.parallel_copy(call.arguments.iter().map(|operand| match operand {
+            Argument::Scalar { source, placement } => {
+                Ok((argument(placement)?, Value(source.value)))
+            }
+            _ => Err("Alpha cannot pass structural arguments".into()),
+        }))?;
         let tail = match next {
-            Some(Operation::Return {
-                value,
-                cleanup_actions,
-                ..
-            }) => cleanup_actions.is_empty() && result == Some(*value),
-            Some(Operation::ReturnUnit {
-                cleanup_actions, ..
-            }) => cleanup_actions.is_empty() && result.is_none(),
+            Some(Terminator::Return(returned)) => match returned.value {
+                Returned::Value { value, .. } => result == Some(value),
+                Returned::Unit => result.is_none(),
+                _ => false,
+            },
             _ => false,
         };
-        let frame_size = self.locals.len() as u64 * WORD_BYTES;
-        if !tail {
-            if frame_size != 0 {
-                self.code.extend([
-                    Instruction::Imm(SCRATCH, frame_size),
-                    Instruction::Add(FRAME, SCRATCH),
-                ]);
-            }
-            self.code.push(Instruction::SaveCaller);
-        }
-        self.parallel_copy(
-            arguments
-                .iter()
-                .enumerate()
-                .map(|(index, &value)| (Fixed(FIRST_ARGUMENT + index as u8), Value(value))),
-        )?;
         if tail {
-            self.code.push(Instruction::Jump(Label::Function(callee)));
-            return Ok(());
-        }
-        self.code.extend([
-            Instruction::Call(Label::Function(callee)),
-            Instruction::RestoreCaller,
-        ]);
-        if frame_size != 0 {
             self.code.extend([
-                Instruction::Imm(SCRATCH, frame_size),
-                Instruction::Sub(FRAME, SCRATCH),
+                Instruction::LeaveFrame,
+                Instruction::Jump(Label::Function(callee)),
             ]);
-        }
-        if let Some(value) = result {
-            self.code.push(Instruction::Mov(Value(value), RESULT));
+        } else {
+            self.code.push(Instruction::Call(Label::Function(callee)));
+            if let Some(value) = result {
+                self.code.push(Instruction::Mov(Value(value), RESULT));
+            }
         }
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "selection/tests.rs"]
+mod tests;
