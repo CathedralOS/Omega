@@ -123,15 +123,6 @@ machine wasi32_read_command_line_slice(
 }
 
 public Wasm32WasiCommandLine satisfies |arguments|::CommandLine {
-    machine read_command_line(
-        out_line: @mutable [u8; 4096]
-    ) -> u64
-        ensures result <= 4096u64
-        reaches |process|::ProcessArguments
-    {
-        wasi32_read_command_line_slice(@mutable out_line[0..4096])
-    }
-
     machine read_command_line_slice(
         out_line: @mutable [u8]
     ) -> u64

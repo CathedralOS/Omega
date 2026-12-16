@@ -7,51 +7,92 @@ use {omega}/language/core/authority/process_authority.omg as process;
 // Linux x86-64 command-line provider over `/proc/self/cmdline` via direct
 // syscalls (`openat` = 257, `read` = 0, `close` = 3).
 boundary trait LinuxX64CommandLineIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
-    machine openat(dirfd: i32, path: @[u8; 20], flags: i32, mode: i32) -> i32
-    reaches |process|::ProcessArguments;
+    machine openat(
+        dirfd: i32,
+        path: @[u8; 20],
+        flags: i32,
+        mode: i32
+    ) -> i32
+        reaches |process|::ProcessArguments;
 
-    machine read(fd: i32, buffer: @mutable [u8]) -> i64
-    reaches |process|::ProcessArguments;
+    machine read(
+        fd: i32,
+        buffer: @mutable [u8]
+    ) -> i64
+        reaches |process|::ProcessArguments;
 
-    machine close(fd: i32) -> i32
-    reaches none;
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none;
 }
 
 LinuxX64ArgumentFile satisfies |reader|::ArgumentFile {
-    machine open() -> i32 reaches |process|::ProcessArguments {
+    machine open(
+    ) -> i32
+        reaches |process|::ProcessArguments
+    {
         // NUL-terminated "/proc/self/cmdline".
         let path: [u8; 20] = [
-            47, 112, 114, 111, 99, 47, 115, 101, 108, 102,
-            47, 99, 109, 100, 108, 105, 110, 101, 0, 0
+            47,
+            112,
+            114,
+            111,
+            99,
+            47,
+            115,
+            101,
+            108,
+            102,
+            47,
+            99,
+            109,
+            100,
+            108,
+            105,
+            110,
+            101,
+            0,
+            0
         ];
         // AT_FDCWD (-100), O_RDONLY (0)
         LinuxX64CommandLineIo::openat(-100, @path, 0, 0)
     }
-    machine read(fd: i32, bytes: @mutable [u8]) -> i64 reaches |process|::ProcessArguments {
+    machine read(
+        fd: i32,
+        bytes: @mutable [u8]
+    ) -> i64
+        reaches |process|::ProcessArguments
+    {
         LinuxX64CommandLineIo::read(fd, bytes)
     }
-    machine close(fd: i32) -> i32 reaches none {
+    machine close(
+        fd: i32
+    ) -> i32
+        reaches none
+    {
         LinuxX64CommandLineIo::close(fd)
     }
 }
 
 public LinuxX64CommandLine satisfies |arguments|::CommandLine {
-    machine read_command_line(out_line: @mutable [u8; 4096]) -> u64
-    ensures result <= 4096
-    reaches |process|::ProcessArguments {
-        |reader|::read_command_line::<LinuxX64ArgumentFile>(@mutable out_line[0..4096])
-    }
-
-    machine read_command_line_slice(out_line: @mutable [u8]) -> u64
-    ensures result <= out_line.length
-    reaches |process|::ProcessArguments {
+    machine read_command_line_slice(
+        out_line: @mutable [u8]
+    ) -> u64
+        ensures result <= out_line.length
+        reaches |process|::ProcessArguments
+    {
         |reader|::read_command_line::<LinuxX64ArgumentFile>(out_line)
     }
 }
 
 public LinuxX64ArgumentReader satisfies |arguments|::ProcessArgumentReader {
-    machine read_argument(index: u64, output: @mutable [u8]) -> |arguments|::ArgumentRead
-    reaches |process|::ProcessArguments {
+    machine read_argument(
+        index: u64,
+        output: @mutable [u8]
+    ) -> |arguments|::ArgumentRead
+        reaches |process|::ProcessArguments
+    {
         |reader|::read_argument::<LinuxX64ArgumentFile>(index, output)
     }
 }

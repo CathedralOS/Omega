@@ -569,7 +569,7 @@ use {system}/console.omg as console;
 machine main()
 reaches |proc_auth|::ProcessArguments, |proc_auth|::StandardOutput {
     mutable raw: [u8; 4096];
-    let len: u64 = |args_svc|::CommandLine::read_command_line(@mutable raw);
+    let len: u64 = |args_svc|::CommandLine::read_command_line_slice(@mutable raw[..]);
     _ = |console|::Console::write(@raw[0..len]);
 }
 "#,
