@@ -430,7 +430,8 @@ machine retain(
 ) -> Invocation {
     let outcome: Invocation = match result {
         Invocation::Query { variant, length,.. } -> {
-            transition {
+            // A refusal still has to revoke the pending call below.
+            match {
                 session.query_length != 0 && !same_product(session, variant, length, text) -> Invocation::ChangedQueryProduct { returned: false },
                 session.query_length != 0 -> result,
                 length == 0 || length > text.length || length > session.query_name.length -> Invocation::Capacity,
