@@ -24,7 +24,7 @@ pub(super) fn width(integer: IntegerType) -> Result<u16, String> {
         .ok_or_else(|| format!("Alpha requires a fixed 1..64 bit integer, got {integer:?}"))
 }
 
-impl Selector {
+impl Selector<'_> {
     pub(super) fn compare(
         &mut self,
         predicate: Comparison,
