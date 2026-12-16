@@ -493,6 +493,7 @@ impl<'a> ProductStage<'a> {
                 .all(|(_, atom)| atom.is_none());
         let entry_contracts_ready = !requires_entry
             || (module.entry.is_some()
+                && !module.interfaces.calling_policy_requests.is_empty()
                 && targets
                     .iter()
                     .all(|target| module.program_entry_contract(target).is_ok()));

@@ -1587,6 +1587,20 @@ fn real_named_build_omg_publishes_via_side_table_checked_source() {
         compiled.psi.view().module().entry.is_some(),
         "named build.omg sample should lower its resolved root binding entry machine"
     );
+    let module = compiled.psi.view().module();
+    let contract = module
+        .program_entry_contract(target.target_name())
+        .expect("named build.omg side-table Psi should carry TerminalProgramEntryContract");
+    let schema = module
+        .service_schema(contract.schema_declaration, contract.schema_application)
+        .expect("named build.omg side-table Psi should carry matching TerminalServiceSchema");
+    assert!(
+        schema
+            .surface
+            .entry_requirement("ProgramStorageEntry::enter")
+            .is_ok(),
+        "emitted entry schema should declare ProgramStorageEntry::enter"
+    );
     let mut check_timings = source_compiler::CompileTimings::default();
     let checked = pstage
         .check_targets(&[target], None, &mut check_timings)
