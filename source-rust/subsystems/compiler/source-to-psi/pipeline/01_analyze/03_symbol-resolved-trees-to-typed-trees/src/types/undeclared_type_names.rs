@@ -13,9 +13,9 @@
     `UndeclaredValueName`), the missing type is recorded on the declaration
     that writes it, and the reader that demands that declaration rejects the
     program at the name. The rows cover the types a declaration writes:
-    parameter and result types, local declarations, data fields and case
-    payloads, through references, arrays, slices and constraints to the type
-    each one holds.
+    parameter and result types, local declarations, data fields, case
+    payloads, alias expansions and domain targets. The walk follows
+    references, arrays, slices and constraints to their inner type.
 
     Only a name that certainly selects nothing is recorded: a written plain
     path (`Nope`, `Outer::Nope`) for which the same scoped lookup that
@@ -87,6 +87,11 @@ pub(crate) fn defer_undeclared_type_names_in_cohort(
         .data_payload_fields
         .iter_from(cohort.resolved_data_payload_fields)
         .map(|(_, field)| (field.symbol, &field.type_reference));
+    let aliases = source
+        .type_aliases
+        .iter()
+        .skip(cohort.type_aliases)
+        .map(|alias| (alias.symbol, &alias.expansion));
     let domains = source
         .domain_definitions
         .iter()
@@ -98,6 +103,7 @@ pub(crate) fn defer_undeclared_type_names_in_cohort(
         .chain(locals)
         .chain(fields)
         .chain(payloads)
+        .chain(aliases)
         .chain(domains)
     {
         let Some(name) = undeclared_type_name(source, reference) else {
@@ -240,9 +246,7 @@ pub(super) fn undeclared_type_name<'p>(
     unresolved_name(source, reference, false).filter(|name| names_nothing(source, name))
 }
 
-/// The declaration a reader demands for a parameter, local, state, field,
-/// payload field, or domain: the nearest enclosing state, machine, data, or
-/// domain declaration.
+/// The nearest declaration a reader can demand independently.
 fn declaration_of(
     source: &resolved::SymbolResolvedTrees,
     mut symbol: SymbolHandle,
@@ -251,7 +255,11 @@ fn declaration_of(
         let row = source.symbols.get(symbol);
         if matches!(
             row.kind,
-            SymbolKind::State | SymbolKind::Machine | SymbolKind::Data | SymbolKind::Domain
+            SymbolKind::State
+                | SymbolKind::Machine
+                | SymbolKind::Data
+                | SymbolKind::TypeAlias
+                | SymbolKind::Domain
         ) {
             return symbol;
         }
