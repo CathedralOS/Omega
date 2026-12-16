@@ -710,7 +710,24 @@ machine captured_entry(
     let limits: |member|::Limits = |member|::Limits { entries: 4, bytes: 0, depth: 2 };
     let acquired: |member|::Result = |member|::acquire(@bufs.key, bytes, @rows[..], "tool", limits, @mutable catalog_rows[..], @mutable output[..]);
     match acquired {
-        |member|::Result::Acquired { entry,.. } -> entry,
+        |member|::Result::Acquired { directory, entry,.. } -> {
+            // The caller may now reuse the whole member buffer.
+            output[0] = |member|::Entry { .. };
+            output[1] = |member|::Entry { .. };
+            let retained: |member|::EntryPath = |member|::entry_in(bytes, @rows[..], directory);
+            match (entry, retained) {
+                (|member|::EntryPath::Build { file as a }, |member|::EntryPath::Build { file as b }) ->
+                    require_true(a.start == b.start && a.end == b.end && a.body == b.body && a.limit == b.limit),
+                (|member|::EntryPath::Main { file as a }, |member|::EntryPath::Main { file as b }) ->
+                    require_true(a.start == b.start && a.end == b.end && a.body == b.body && a.limit == b.limit),
+                (|member|::EntryPath::Missing, |member|::EntryPath::Missing) -> {},
+                _ -> {
+                    crash Trap;
+                }
+            };
+            require_true(|member|::entry_in(bytes, @rows[..], rows.length) in |member|::EntryPath::Missing);
+            retained
+        },
         _ -> {
             crash Trap;
         }
