@@ -479,10 +479,10 @@ public machine parse_vex_prefix(
 
 machine emit_vex_prefix_into(
     vex: VexPrefix,
-    out: @mutable [u8; 16],
+    out: @mutable [u8],
     pos: u64
 ) -> u64
-    requires pos <= 12u64
+    requires pos <= 12u64 && out.length >= 16u64
     ensures result <= 16u64
 {
     let r_bit: u8 = match (vex.r & 1u8) == 0u8 {
@@ -655,10 +655,10 @@ public machine parse_mem_addr(
 machine emit_mem_addr_into(
     addr: MemAddr,
     reg_low: u8,
-    out: @mutable [u8; 16],
+    out: @mutable [u8],
     pos: u64
 ) -> u64
-    requires pos <= 10u64
+    requires pos <= 10u64 && out.length >= 16u64
     ensures result <= 16u64
 {
     let mod_hi: u8 = (addr.mod_bits & 3u8) * 64u8;
@@ -842,7 +842,7 @@ public machine encode_vinsertf128_reg(
                 opcode: 0x18u8,
                 modrm_idx: 4u64
             };
-            let p1: u64 = emit_vex_prefix_into(vex, @mutable out, 0u64);
+            let p1: u64 = emit_vex_prefix_into(vex, @mutable out[..], 0u64);
             match p1 <= 14u64 {
                 true -> {
                     out[p1] = 0xc0u8 | ((dst & 7u8) << 3u8) | (high & 7u8);
@@ -891,11 +891,11 @@ public machine encode_split_lane_reload(
                                 opcode: vp.vex.opcode,
                                 modrm_idx: vp.vex.modrm_idx
                             };
-                            let p1: u64 = emit_vex_prefix_into(low_vex, @mutable out, 0u64);
+                            let p1: u64 = emit_vex_prefix_into(low_vex, @mutable out[..], 0u64);
                             match p1 > 10u64 {
                                 true -> EncodedInsn16 { len: 0u8, bytes: out },
                                 false -> {
-                                    let p2: u64 = emit_mem_addr_into(parsed.addr, parsed.reg_low, @mutable out, p1);
+                                    let p2: u64 = emit_mem_addr_into(parsed.addr, parsed.reg_low, @mutable out[..], p1);
                                     match p2 > 9u64 {
                                         true -> EncodedInsn16 { len: 0u8, bytes: out },
                                         false -> {
@@ -911,7 +911,7 @@ public machine encode_split_lane_reload(
                                                 opcode: 0x18u8,
                                                 modrm_idx: 4u64
                                             };
-                                            let p3: u64 = emit_vex_prefix_into(high_vex, @mutable out, p2);
+                                            let p3: u64 = emit_vex_prefix_into(high_vex, @mutable out[..], p2);
                                             match p3 > 10u64 {
                                                 true -> EncodedInsn16 { len: 0u8, bytes: out },
                                                 false -> {
@@ -928,7 +928,7 @@ public machine encode_split_lane_reload(
                                                         disp2: 0u8,
                                                         disp3: 0u8
                                                     };
-                                                    let p4: u64 = emit_mem_addr_into(upper_addr, parsed.reg_low, @mutable out, p3);
+                                                    let p4: u64 = emit_mem_addr_into(upper_addr, parsed.reg_low, @mutable out[..], p3);
                                                     match p4 < 16u64 {
                                                         true -> {
                                                             out[p4] = 1u8;
@@ -959,7 +959,7 @@ machine scan_forward_lanes_loop(
     has_output: bool,
     output_reg: u8,
     output_offset: i64,
-    lanes: @mutable [u8; 16],
+    lanes: @mutable [u8],
     count: u64,
     overwritten: u16,
     may_alias: bool,
@@ -968,6 +968,7 @@ machine scan_forward_lanes_loop(
     requires lea_idx < rows.length
     requires pos <= rows.length
     requires pos > lea_idx
+    requires lanes.length >= 16u64
     requires count <= 16u64
     requires start >= 0i64 && start <= 4611686018427387903i64
     terminates by rows.length - pos
@@ -1198,7 +1199,7 @@ machine forward_stack_lanes_rev_loop(
                 false -> false,
                 true -> {
                     mutable lanes: [u8; 16];
-                    scan_forward_lanes_loop(rows, idx, idx + 1u64, lea.dst, lea.offset, false, 0u8, 0i64, @mutable lanes, 0u64, 0u16, false, false)
+                    scan_forward_lanes_loop(rows, idx, idx + 1u64, lea.dst, lea.offset, false, 0u8, 0i64, @mutable lanes[..], 0u64, 0u16, false, false)
                 }
             };
             forward_stack_lanes_rev_loop(rows, idx, any_changed || step_changed)
@@ -1419,7 +1420,7 @@ public machine try_fold_mov_into_alu_or_cmp(
                                                                 false -> 0u64
                                                             };
                                                             out[p1] = 0x83u8;
-                                                            let p2: u64 = emit_mem_addr_into(load.addr, 7u8, @mutable out, p1 + 1u64);
+                                                            let p2: u64 = emit_mem_addr_into(load.addr, 7u8, @mutable out[..], p1 + 1u64);
                                                             match p2 < 16u64 {
                                                                 true -> {
                                                                     out[p2] = 0x00u8;
@@ -1467,7 +1468,7 @@ public machine try_fold_mov_into_alu_or_cmp(
                                                                         },
                                                                         false -> p1 + 1u64
                                                                     };
-                                                                    let p3: u64 = emit_mem_addr_into(load.addr, sel.new_reg & 7u8, @mutable out, p2);
+                                                                    let p3: u64 = emit_mem_addr_into(load.addr, sel.new_reg & 7u8, @mutable out[..], p2);
                                                                     let imm_start: u64 = modrm_idx + 1u64;
                                                                     match imm_len == 0u64 {
                                                                         true -> EncodedInsn16 { len: p3 as u8, bytes: out },
