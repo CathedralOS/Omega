@@ -1223,6 +1223,9 @@ fn lower_scalar_term(
                 BinaryOperator::Multiply => ScalarTerm::exact_integer_multiply(int_ty, left, right),
                 BinaryOperator::Divide => ScalarTerm::exact_integer_divide(int_ty, left, right),
                 BinaryOperator::Modulo => ScalarTerm::exact_integer_remainder(int_ty, left, right),
+                BinaryOperator::BitwiseAnd => ScalarTerm::integer_bitwise_and(int_ty, left, right),
+                BinaryOperator::BitwiseOr => ScalarTerm::integer_bitwise_or(int_ty, left, right),
+                BinaryOperator::BitwiseXor => ScalarTerm::integer_bitwise_xor(int_ty, left, right),
                 _ => {
                     return Err(refuse(
                         scope.machine_id,
@@ -1611,7 +1614,7 @@ fn try_eval_compile_time_contract_call(
 ) -> Option<Proposition> {
     let target_name = call.target.as_str(context.syntax);
     let callee_name = if !target_name.is_empty() {
-        target_name
+        target_name.rsplit("::").next().unwrap_or(target_name)
     } else if call.callee.is_valid()
         && let ExpressionNode::Name { members, .. } =
             context.syntax.expressions.expression(call.callee)
