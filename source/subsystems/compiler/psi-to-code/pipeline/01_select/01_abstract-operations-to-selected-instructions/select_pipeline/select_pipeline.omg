@@ -379,7 +379,19 @@ machine valid_integer_operands(
         true -> operation.psi_operation != 0 && |abstract_ir|::is_integer(operation.result_scalar_type) && |abstract_ir|::is_integer(site.count_type),
         false -> |abstract_ir|::empty_shift_site(site) && shift.kind == |integer|::SHIFT_POLICY_WRAPPING
     };
-    arithmetic_valid && |integer|::shift_policy_valid(shift) && site_valid
+    let conversion: |abstract_ir|::IntegerConversion = operation.conversion;
+    let conversion_valid: bool = match |abstract_ir|::integer_conversion(kind) {
+        true ->
+            operation.register_class == |selected_ir|::SEL_REG_CLASS_GPR64 && !operation.has_immediate && operation.right_value_id == 0 && |abstract_ir|::valid_integer_conversion(
+                kind,
+                operation.psi_operation,
+                conversion.source_type,
+                operation.result_scalar_type,
+                conversion.obligation
+            ),
+        false -> conversion.source_type == |abstract_ir|::SCALAR_TYPE_UNIT && conversion.obligation == 0
+    };
+    arithmetic_valid && |integer|::shift_policy_valid(shift) && site_valid && conversion_valid
 }
 
 machine project_integer(
@@ -413,11 +425,16 @@ machine project_integer(
                 _ -> |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP
             }
         },
-        operation.shift.kind == |integer|::SHIFT_POLICY_EXACT ->
-            match |legal|::project_operation_obligation(@facts.rows[..count], machine_id, operation.psi_operation, operation.shift.obligation).ok {
+        operation.shift.kind == |integer|::SHIFT_POLICY_EXACT || operation.operation_kind == |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST -> {
+            let obligation: u64 = match operation.operation_kind == |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST {
+                true -> operation.conversion.obligation,
+                false -> operation.shift.obligation
+            };
+            match |legal|::project_operation_obligation(@facts.rows[..count], machine_id, operation.psi_operation, obligation).ok {
                 true -> |selected_ir|::SELECT_OK,
                 false -> |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION
-            },
+            }
+        },
         _ -> |selected_ir|::SELECT_OK
     }
 }
@@ -654,10 +671,19 @@ machine select_single_operation(
                     }
                 },
                 false ->
-                    match op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT {
+                    match |abstract_ir|::integer_conversion(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || op_kind == |abstract_ir|::ADMIT_OP_ZEXT
+                            || op_kind == |abstract_ir|::ADMIT_OP_SEXT {
                         true -> {
-                            let is_copy: bool = op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE;
-                            let ext_w: u64 = operation.immediate_magnitude;
+                            // Both conversions preserve the mathematical value. Normalize
+                            // the input when its ABI carrier is narrower than a register.
+                            let conversion: bool = |abstract_ir|::integer_conversion(op_kind);
+                            let source: u8 = operation.conversion.source_type;
+                            let ext_w: u64 = match conversion {
+                                true -> |abstract_ir|::integer_bits(source) as u64,
+                                false -> operation.immediate_magnitude
+                            };
+                            let is_copy: bool = op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || (conversion && ext_w == 64);
+                            let unsigned: bool = op_kind == |abstract_ir|::ADMIT_OP_ZEXT || (conversion && !|abstract_ir|::signed_integer(source));
                             let ext_width_ok: bool = is_copy || ext_w == 8u64 || ext_w == 16u64 || ext_w == 32u64;
                             match ext_width_ok {
                                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
@@ -667,9 +693,9 @@ machine select_single_operation(
                                         true -> {
                                             let unary_opc: u8 = match {
                                                 is_copy -> |selected_ir|::SEL_OP_COPY_I64,
-                                                op_kind == |abstract_ir|::ADMIT_OP_ZEXT && ext_w == 8u64 -> |selected_ir|::SEL_OP_ZEXT_U8,
-                                                op_kind == |abstract_ir|::ADMIT_OP_ZEXT && ext_w == 16u64 -> |selected_ir|::SEL_OP_ZEXT_U16,
-                                                op_kind == |abstract_ir|::ADMIT_OP_ZEXT -> |selected_ir|::SEL_OP_ZEXT_U32,
+                                                unsigned && ext_w == 8u64 -> |selected_ir|::SEL_OP_ZEXT_U8,
+                                                unsigned && ext_w == 16u64 -> |selected_ir|::SEL_OP_ZEXT_U16,
+                                                unsigned -> |selected_ir|::SEL_OP_ZEXT_U32,
                                                 ext_w == 8u64 -> |selected_ir|::SEL_OP_SEXT_I8,
                                                 ext_w == 16u64 -> |selected_ir|::SEL_OP_SEXT_I16,
                                                 _ -> |selected_ir|::SEL_OP_SEXT_I32
