@@ -75,6 +75,19 @@ public machine bytes_already_valid_for_x86_tbl(
     }
 }
 
+// Mirrors `split_x86_tbl_u8x16` zero-interleaving widening mask recognition (`7d4ae8d54`):
+// true iff in the 16-byte little-endian selector `(lo_bits, hi_bits)`, each even lane
+// `2*k` equals `k` (`0..7`) and each odd lane `2*k + 1` has bit 7 set (`>= 128`).
+public machine bytes_are_zero_interleaving_widen_u8x8(
+    lo_bits: u64,
+    hi_bits: u64
+) -> bool {
+    let even_mask: u64 = 0x00ff00ff00ff00ffu64;
+    let odd_high_bit: u64 = 0x8000800080008000u64;
+    (lo_bits & even_mask) == 0x0003000200010000u64 && (lo_bits & odd_high_bit) == odd_high_bit && (hi_bits & even_mask) == 0x0007000600050004u64
+        && (hi_bits & odd_high_bit) == odd_high_bit
+}
+
 // Mirrors `forward_split_store32_to_load64::ranges_overlap`.
 public machine ranges_overlap_u32(
     a: u32,
