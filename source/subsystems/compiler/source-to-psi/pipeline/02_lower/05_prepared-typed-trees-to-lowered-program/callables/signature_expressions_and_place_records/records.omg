@@ -91,16 +91,16 @@ public machine merge_constant_owner(
 }
 
 public machine merge_children_owners_loop(
-    children: @[ChildOwnerEntry; 8],
+    children: @[ChildOwnerEntry],
     count: u64,
     index: u64,
     has_owner: bool,
     owner: u64
 ) -> OwnerMergeResult
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= children.length
+    terminates by children.length - index
 {
-    match index >= count || index >= 8u64 {
+    match index >= count || index >= children.length {
         true -> OwnerMergeResult { status: rec_ok(), has_owner: has_owner, owner: owner },
         false -> {
             let child: ChildOwnerEntry = children[index];
@@ -119,39 +119,39 @@ public machine merge_children_owners_loop(
 }
 
 public machine mint_fields_in_authored_order_loop(
-    declared_symbols: @[u64; 8],
+    declared_symbols: @[u64],
     declared_total: u64,
     decl_cursor: u64,
-    erased: @[ErasedFieldInput; 8],
+    erased: @[ErasedFieldInput],
     erased_total: u64,
     erased_cursor: u64,
     case_valid: bool,
     case_idx: u64,
     position: u64,
     next_id: @mutable u64,
-    out_rows: @mutable [MintedFieldRow; 16],
+    out_rows: @mutable [MintedFieldRow],
     out_count: @mutable u64,
     minted_declared: @mutable u64,
     minted_erased: @mutable u64
 ) -> u64
-    requires position <= 16u64
-    terminates by 16u64 - position
+    requires position <= out_rows.length
+    terminates by out_rows.length - position
 {
-    match position >= 16u64 {
+    match position >= out_rows.length {
         true -> rec_foreign(),
         false -> {
-            let take_erased: bool = match (erased_cursor < erased_total) && (erased_cursor < 8u64) {
+            let take_erased: bool = match (erased_cursor < erased_total) && (erased_cursor < erased.length) {
                 true -> {
                     let e: ErasedFieldInput = erased[erased_cursor];
                     (e.case_valid == case_valid) && (!case_valid || (e.case_idx == case_idx)) && (e.position == position)
                 },
                 false -> false
             };
-            match take_erased && (erased_cursor < 8u64) {
+            match take_erased && (erased_cursor < erased.length) {
                 true -> {
                     let id: u64 = $next_id;
                     let cur_out: u64 = $out_count;
-                    match (id < 1000000u64) && (cur_out < 16u64) {
+                    match (id < 1000000u64) && (cur_out < out_rows.length) {
                         true -> {
                             $next_id = id + 1u64;
                             out_rows[cur_out] = MintedFieldRow {
@@ -161,7 +161,7 @@ public machine mint_fields_in_authored_order_loop(
                             };
                             $out_count = cur_out + 1u64;
                             let cur_e: u64 = $minted_erased;
-                            match cur_e < 16u64 {
+                            match cur_e < out_rows.length {
                                 true -> {
                                     $minted_erased = cur_e + 1u64;
                                 },
@@ -188,11 +188,11 @@ public machine mint_fields_in_authored_order_loop(
                     }
                 },
                 false ->
-                    match (decl_cursor < declared_total) && (decl_cursor < 8u64) {
+                    match (decl_cursor < declared_total) && (decl_cursor < declared_symbols.length) {
                         true -> {
                             let id: u64 = $next_id;
                             let cur_out: u64 = $out_count;
-                            match (id < 1000000u64) && (cur_out < 16u64) {
+                            match (id < 1000000u64) && (cur_out < out_rows.length) {
                                 true -> {
                                     $next_id = id + 1u64;
                                     out_rows[cur_out] = MintedFieldRow {
@@ -202,7 +202,7 @@ public machine mint_fields_in_authored_order_loop(
                                     };
                                     $out_count = cur_out + 1u64;
                                     let cur_d: u64 = $minted_declared;
-                                    match cur_d < 16u64 {
+                                    match cur_d < out_rows.length {
                                         true -> {
                                             $minted_declared = cur_d + 1u64;
                                         },
@@ -241,12 +241,12 @@ public machine mint_fields_in_authored_order_loop(
 }
 
 public machine mint_record_fields(
-    declared_symbols: @[u64; 8],
+    declared_symbols: @[u64],
     declared_total: u64,
-    erased: @[ErasedFieldInput; 8],
+    erased: @[ErasedFieldInput],
     erased_total: u64,
     start_field_id: u64,
-    out_rows: @mutable [MintedFieldRow; 16]
+    out_rows: @mutable [MintedFieldRow]
 ) -> MintResult {
     mutable next_id: u64 = start_field_id;
     mutable out_count: u64 = 0u64;
@@ -277,15 +277,15 @@ public machine mint_record_fields(
 }
 
 public machine slice_contains_u64_loop(
-    items: @[u64; 8],
+    items: @[u64],
     count: u64,
     index: u64,
     needle: u64
 ) -> bool
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= items.length
+    terminates by items.length - index
 {
-    match index >= count || index >= 8u64 {
+    match index >= count || index >= items.length {
         true -> false,
         false ->
             match items[index] == needle {
@@ -296,16 +296,16 @@ public machine slice_contains_u64_loop(
 }
 
 public machine has_erased_lifetimes_loop(
-    own_regions: @[u64; 8],
+    own_regions: @[u64],
     own_count: u64,
     index: u64,
-    used_regions: @[u64; 8],
+    used_regions: @[u64],
     used_count: u64
 ) -> bool
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= own_regions.length
+    terminates by own_regions.length - index
 {
-    match index >= own_count || index >= 8u64 {
+    match index >= own_count || index >= own_regions.length {
         true -> false,
         false ->
             match !slice_contains_u64_loop(used_regions, used_count, 0u64, own_regions[index]) {
@@ -316,9 +316,9 @@ public machine has_erased_lifetimes_loop(
 }
 
 public machine detect_erased_lifetimes(
-    own_regions: @[u64; 8],
+    own_regions: @[u64],
     own_count: u64,
-    used_regions: @[u64; 8],
+    used_regions: @[u64],
     used_count: u64
 ) -> bool {
     match own_count == 0u64 {

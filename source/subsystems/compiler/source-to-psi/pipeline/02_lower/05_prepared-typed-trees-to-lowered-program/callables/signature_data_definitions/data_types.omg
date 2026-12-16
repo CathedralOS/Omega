@@ -119,15 +119,15 @@ public machine tmpl_closed(
 }
 
 machine in_list_u64_loop(
-    arr: @[u64; 8],
+    arr: @[u64],
     count: u64,
     idx: u64,
     target: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= arr.length
+    terminates by arr.length - idx
 {
-    match idx < count && idx < 8u64 {
+    match idx < count && idx < arr.length {
         true ->
             match arr[idx] == target {
                 true -> true,
@@ -138,15 +138,15 @@ machine in_list_u64_loop(
 }
 
 machine find_pos_u64_loop(
-    arr: @[u64; 8],
+    arr: @[u64],
     count: u64,
     idx: u64,
     target: u64
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= arr.length
+    terminates by arr.length - idx
 {
-    match idx < count && idx < 8u64 {
+    match idx < count && idx < arr.length {
         true ->
             match arr[idx] == target {
                 true -> idx + 1u64,
@@ -157,27 +157,27 @@ machine find_pos_u64_loop(
 }
 
 machine push_edges_loop(
-    graph: @[RecordGraphNode; 8],
-    edges: @[u64; 4],
+    graph: @[RecordGraphNode],
+    edges: @[u64],
     edge_count: u64,
     idx: u64,
-    reached: @mutable [u64; 8],
+    reached: @mutable [u64],
     reached_count: @mutable u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= edges.length
+    terminates by edges.length - idx
 {
-    match idx < edge_count && idx < 4u64 {
+    match idx < edge_count && idx < edges.length {
         true -> {
             let dst: u64 = edges[idx];
             let cur: u64 = $reached_count;
-            let self_cont: bool = match dst < 8u64 {
+            let self_cont: bool = match dst < graph.length {
                 true -> graph[dst].self_containing,
                 false -> false
             };
-            match self_cont && !in_list_u64_loop(@$reached, cur, 0u64, dst) {
+            match self_cont && !in_list_u64_loop(@reached[..], cur, 0u64, dst) {
                 true -> {
-                    match cur < 8u64 {
+                    match cur < reached.length {
                         true -> {
                             reached[cur] = dst;
                             $reached_count = cur + 1u64;
@@ -194,23 +194,23 @@ machine push_edges_loop(
 }
 
 machine bfs_reached_loop(
-    graph: @[RecordGraphNode; 8],
+    graph: @[RecordGraphNode],
     at: u64,
-    reached: @mutable [u64; 8],
+    reached: @mutable [u64],
     reached_count: @mutable u64
 ) -> bool
-    requires at <= 8u64
-    terminates by 8u64 - at
+    requires at <= reached.length
+    terminates by reached.length - at
 {
     let cur_cnt: u64 = $reached_count;
-    match at >= cur_cnt || at >= 8u64 {
+    match at >= cur_cnt || at >= reached.length {
         true -> true,
         false -> {
             let node_id: u64 = reached[at];
-            match node_id < 8u64 {
+            match node_id < graph.length {
                 true -> {
                     let node: RecordGraphNode = graph[node_id];
-                    _ = push_edges_loop(graph, @node.edges, node.edge_count, 0u64, reached, reached_count);
+                    _ = push_edges_loop(graph, @node.edges[..], node.edge_count, 0u64, reached, reached_count);
                 },
                 false -> {}
             };
@@ -220,18 +220,18 @@ machine bfs_reached_loop(
 }
 
 public machine reached_records(
-    graph: @[RecordGraphNode; 8],
+    graph: @[RecordGraphNode],
     start: u64
 ) -> BlockResult {
     mutable reached: [u64; 8];
     reached[0u64] = start;
     mutable cnt: u64 = 1u64;
-    _ = bfs_reached_loop(graph, 0u64, @mutable reached, @mutable cnt);
+    _ = bfs_reached_loop(graph, 0u64, @mutable reached[..], @mutable cnt);
     BlockResult { count: cnt, members: reached }
 }
 
 machine insert_u64_sorted_loop(
-    arr: @mutable [u64; 8],
+    arr: @mutable [u64],
     pos: u64,
     val: u64
 ) -> bool
@@ -239,12 +239,17 @@ machine insert_u64_sorted_loop(
 {
     match pos == 0u64 {
         true -> {
-            arr[0u64] = val;
+            match 0u64 < arr.length {
+                true -> {
+                    arr[0u64] = val;
+                },
+                false -> {}
+            };
             true
         },
         false -> {
             let prev: u64 = pos - 1u64;
-            match prev < 8u64 && pos < 8u64 {
+            match prev < arr.length && pos < arr.length {
                 true ->
                     match val < arr[prev] {
                         true -> {
@@ -263,31 +268,31 @@ machine insert_u64_sorted_loop(
 }
 
 machine filter_mutual_block_loop(
-    graph: @[RecordGraphNode; 8],
+    graph: @[RecordGraphNode],
     record: u64,
-    reached: @[u64; 8],
+    reached: @[u64],
     reached_count: u64,
     idx: u64,
-    block: @mutable [u64; 8],
+    block: @mutable [u64],
     block_count: @mutable u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= reached.length
+    terminates by reached.length - idx
 {
-    match idx < reached_count && idx < 8u64 {
+    match idx < reached_count && idx < reached.length {
         true -> {
             let other: u64 = reached[idx];
             let mutual: bool = match other == record {
                 true -> true,
                 false -> {
                     let back: BlockResult = reached_records(graph, other);
-                    in_list_u64_loop(@back.members, back.count, 0u64, record)
+                    in_list_u64_loop(@back.members[..], back.count, 0u64, record)
                 }
             };
             match mutual {
                 true -> {
                     let cur: u64 = $block_count;
-                    match cur < 8u64 {
+                    match cur < block.length {
                         true -> {
                             _ = insert_u64_sorted_loop(block, cur, other);
                             $block_count = cur + 1u64;
@@ -304,7 +309,7 @@ machine filter_mutual_block_loop(
 }
 
 public machine record_block(
-    graph: @[RecordGraphNode; 8],
+    graph: @[RecordGraphNode],
     record: u64
 ) -> BlockResult {
     let reached: BlockResult = reached_records(graph, record);
@@ -314,7 +319,7 @@ public machine record_block(
         false -> {
             mutable block: [u64; 8];
             mutable bcnt: u64 = 0u64;
-            _ = filter_mutual_block_loop(graph, record, @reached.members, reached.count, 0u64, @mutable block, @mutable bcnt);
+            _ = filter_mutual_block_loop(graph, record, @reached.members[..], reached.count, 0u64, @mutable block[..], @mutable bcnt);
             BlockResult { count: bcnt, members: block }
         }
     }
@@ -322,7 +327,7 @@ public machine record_block(
 
 public machine classify_data_field(
     input: @DataFieldInput,
-    records: @[u64; 8],
+    records: @[u64],
     record_count: u64,
     own: u64
 ) -> DataFieldResult {
@@ -394,8 +399,8 @@ public machine classify_data_field(
 machine check_generic_fields_loop(
     input: @GenericAppInput,
     idx: u64,
-    bound_present: @mutable [bool; 4],
-    bound_type: @mutable [u64; 4]
+    bound_present: @mutable [bool],
+    bound_type: @mutable [u64]
 ) -> u64
     requires idx <= 8u64
     terminates by 8u64 - idx
@@ -413,7 +418,7 @@ machine check_generic_fields_loop(
                     match f.template_kind == tmpl_param() {
                         true -> {
                             let p: u64 = f.template_param_pos;
-                            match p < 4u64 {
+                            match p < bound_present.length && p < bound_type.length {
                                 true ->
                                     match bound_present[p] && bound_type[p] != f.actual_type_id {
                                         true -> err_param_conflict(),
@@ -435,14 +440,14 @@ machine check_generic_fields_loop(
 }
 
 machine all_params_bound_loop(
-    bound_present: @[bool; 4],
+    bound_present: @[bool],
     param_count: u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= bound_present.length
+    terminates by bound_present.length - idx
 {
-    match idx < param_count && idx < 4u64 {
+    match idx < param_count && idx < bound_present.length {
         true ->
             match !bound_present[idx] {
                 true -> false,
@@ -460,11 +465,11 @@ public machine check_generic_application(
         false -> {
             mutable bound_present: [bool; 4];
             mutable bound_type: [u64; 4];
-            let st: u64 = check_generic_fields_loop(input, 0u64, @mutable bound_present, @mutable bound_type);
+            let st: u64 = check_generic_fields_loop(input, 0u64, @mutable bound_present[..], @mutable bound_type[..]);
             match st != dt_ok() {
                 true -> st,
                 false ->
-                    match all_params_bound_loop(@bound_present, input.param_count, 0u64) {
+                    match all_params_bound_loop(@bound_present[..], input.param_count, 0u64) {
                         true -> dt_ok(),
                         false -> err_unbound_param()
                     }

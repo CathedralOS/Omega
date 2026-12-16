@@ -200,22 +200,22 @@ public machine check_named_constructor(
 }
 
 machine check_match_arms_loop(
-    arms: @[MatchArmDesc; 8],
+    arms: @[MatchArmDesc],
     arm_count: u64,
     case_count: u64,
     idx: u64,
-    covered: @mutable [bool; 8]
+    covered: @mutable [bool]
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= arms.length
+    terminates by arms.length - idx
 {
-    match idx < arm_count && idx < 8u64 {
+    match idx < arm_count && idx < arms.length {
         true -> {
             let a: MatchArmDesc = arms[idx];
             match !a.single_pattern || a.has_guard || !a.unconditional_or_value {
                 true -> nm_err_bad_arm_pattern(),
                 false ->
-                    match a.case_index >= case_count || a.case_index >= 8u64 {
+                    match a.case_index >= case_count || a.case_index >= covered.length {
                         true -> nm_err_bad_arm_pattern(),
                         false ->
                             match covered[a.case_index] {
@@ -241,14 +241,14 @@ machine check_match_arms_loop(
 }
 
 machine all_cases_covered_loop(
-    covered: @[bool; 8],
+    covered: @[bool],
     case_count: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= covered.length
+    terminates by covered.length - idx
 {
-    match idx < case_count && idx < 8u64 {
+    match idx < case_count && idx < covered.length {
         true ->
             match !covered[idx] {
                 true -> false,
@@ -268,11 +268,11 @@ public machine check_named_match(
                 true -> NamedMatchResult { status: nm_err_bad_capture(), boxed_strict_motive: false },
                 false -> {
                     mutable covered: [bool; 8];
-                    let st: u64 = check_match_arms_loop(@input.arms, input.arm_count, input.case_count, 0u64, @mutable covered);
+                    let st: u64 = check_match_arms_loop(@input.arms[..], input.arm_count, input.case_count, 0u64, @mutable covered[..]);
                     match st != nm_ok() {
                         true -> NamedMatchResult { status: st, boxed_strict_motive: false },
                         false ->
-                            match all_cases_covered_loop(@covered, input.case_count, 0u64) {
+                            match all_cases_covered_loop(@covered[..], input.case_count, 0u64) {
                                 true -> NamedMatchResult {
                                         status: nm_ok(),
                                         boxed_strict_motive: input.result_is_strict_sort
