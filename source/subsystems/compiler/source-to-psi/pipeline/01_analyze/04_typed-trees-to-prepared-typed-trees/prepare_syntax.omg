@@ -559,7 +559,7 @@ machine enqueue_nested_specs(
         stack: @mutable MachinePrepStack,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires offset <= nested_count && base_slot <= 128u64 && nested_count <= 128u64 - base_slot
+        requires offset <= nested_count && base_slot <= |machines|::MACHINE_PAGE_CAPACITY && nested_count <= |machines|::MACHINE_PAGE_CAPACITY - base_slot
         terminates by nested_count - offset
     {
         transition offset < nested_count && |pside|::is_ok(prepared) {
