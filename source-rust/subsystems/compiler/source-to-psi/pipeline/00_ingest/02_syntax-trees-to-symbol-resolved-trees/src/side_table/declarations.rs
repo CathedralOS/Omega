@@ -22,6 +22,22 @@ use syntax_trees::item::{
 };
 use syntax_trees::types::TypeReferenceNode;
 
+const BUILD_DESIGNATED_OPERATIONS: &[&str] = &[
+    "bind",
+    "bind_native",
+    "export_native",
+    "select_provider",
+    "export_provider",
+    "select_representation",
+    "service",
+    "enable_unsafe",
+    "accept_boundary",
+    "exclude_service",
+    "audit_service",
+    "await_provider",
+    "require_wire_compatibility",
+];
+
 pub(crate) fn index_file_aliases(
     program: &mut ResolvedSyntaxProgram,
     symbols: &mut SideTableSymbolIndex,
@@ -47,22 +63,56 @@ pub(crate) fn index_file_aliases(
     }
 
     // Seed compiler-supplied proof-kernel declarations (`Level`, `Type`, `Strict`, `Squash`,
-    // `Box`, `Identity`) into any toolchain `proof/foundation.omg` module scope so qualified
-    // imports such as `|proof|::Identity::<T>(...)` resolve cleanly.
+    // `Box`, `Identity`) into any toolchain `proof/foundation.omg` module scope, and mark
+    // `<build-prelude>` + `DependencyScope::Build` sources + designated `Build::*` operations.
     if let Some(source_map) = sources {
         const PROOF_FOUNDATION_DECLARATIONS: &[&str] =
             &["Level", "Type", "Strict", "Squash", "Box", "Identity"];
         for file in source_map.files() {
+            if file.dependency_scope == source_provenance::DependencyScope::Build {
+                symbols.mark_build_scope_source(file.source_id);
+            }
             if file.origin != source_admission::SourceOrigin::Toolchain {
                 continue;
             }
             symbols.mark_toolchain_source(file.source_id);
+            let normalized_path = file.path.to_string_lossy().replace('\\', "/");
+            if normalized_path == source_admission::source_identity::BUILD_PRELUDE_ROOT {
+                let prelude_scope = symbols.ensure_source_module(file.source_id);
+                symbols.set_build_prelude_module(prelude_scope);
+            } else if normalized_path == "<build-prelude>/Build/mod.omg" {
+                let build_module_scope = symbols.ensure_source_module(file.source_id);
+                for &operation_name in BUILD_DESIGNATED_OPERATIONS {
+                    let name_id = symbols.names.intern(operation_name);
+                    if symbols
+                        .find_direct_child_by_name_and_kind(
+                            build_module_scope,
+                            name_id,
+                            SideTableSymbolKind::FixedCore,
+                        )
+                        .is_none()
+                    {
+                        symbols.insert_symbol(
+                            SideTableSymbolKind::FixedCore,
+                            Some(build_module_scope),
+                            name_id,
+                            file.source_id,
+                            true,
+                            None,
+                        );
+                    }
+                }
+            }
             let relative = file
                 .path
                 .strip_prefix(&file.package_root)
                 .unwrap_or(file.path.as_path())
                 .to_string_lossy()
                 .replace('\\', "/");
+            if relative == "math/nat.omg" || relative.ends_with("/math/nat.omg") {
+                let nat_scope = symbols.ensure_source_module(file.source_id);
+                symbols.set_core_nat_module(nat_scope);
+            }
             if relative == "proof/foundation.omg"
                 || relative.ends_with("/proof/foundation.omg")
                 || relative == "foundation.omg"
@@ -208,6 +258,92 @@ fn register_explicit_top_level_file_aliases(
                 });
             }
         }
+
+        // Recover `<build-prelude>` namespace module bindings (`Build`, `TestGroup`,
+        // `Optimizations`, `BuildLog`, `BuildDeclarations`, `RequiredOutput`, etc.).
+        let prelude_namespaces: Vec<String> = probe_table
+            .prelude_module_paths(importer_source)
+            .map(ToOwned::to_owned)
+            .collect();
+        if !prelude_namespaces.is_empty() {
+            for namespace in prelude_namespaces {
+                let expected_path = format!(
+                    "{}/{namespace}/mod.omg",
+                    source_admission::source_identity::BUILD_PRELUDE_ROOT
+                );
+                let target_source = sources
+                    .and_then(|source_map| {
+                        source_map.files().find_map(|file| {
+                            let normalized = file.path.to_string_lossy().replace('\\', "/");
+                            (file.origin == source_admission::SourceOrigin::Toolchain
+                                && normalized == expected_path)
+                                .then_some(file.source_id)
+                        })
+                    })
+                    .or_else(|| {
+                        // Fallback for non-standard/unit-test prelude module paths: probe
+                        // `prelude_module_target` by registering each source under `namespace`.
+                        let mut module_probe =
+                            SymbolTableBuilder::with_sources_and_top_level_bindings(
+                                None,
+                                top_level_bindings.to_vec(),
+                            )
+                            .finish();
+                        for &candidate_source in all_source_ids {
+                            let _ = module_probe.register_source_module(
+                                candidate_source,
+                                [(
+                                    namespace.as_str(),
+                                    SourceSpan::new(candidate_source, Span::new(0, 1)),
+                                )],
+                            );
+                        }
+                        module_probe
+                            .prelude_module_target(importer_source, &namespace)
+                            .and_then(|handle| module_probe.symbol_provenance_source_span(handle))
+                            .map(|span| span.source_id)
+                    });
+                if let Some(target_source) = target_source {
+                    // If the Build prelude module was supplied under a non-standard test path,
+                    // still seed compiler-owned designated `Build::*` operations into it.
+                    if namespace == "Build" {
+                        let build_module_scope = symbols.ensure_source_module(target_source);
+                        for &operation_name in BUILD_DESIGNATED_OPERATIONS {
+                            let name_id = symbols.names.intern(operation_name);
+                            if symbols
+                                .find_direct_child_by_name_and_kind(
+                                    build_module_scope,
+                                    name_id,
+                                    SideTableSymbolKind::FixedCore,
+                                )
+                                .is_none()
+                            {
+                                symbols.insert_symbol(
+                                    SideTableSymbolKind::FixedCore,
+                                    Some(build_module_scope),
+                                    name_id,
+                                    target_source,
+                                    true,
+                                    None,
+                                );
+                            }
+                        }
+                    }
+                    let alias_name = symbols.names.intern(&namespace);
+                    let target_scope = symbols.ensure_source_module(target_source);
+                    let same_instance = importer_source == target_source
+                        || sources.is_some_and(|source_map| {
+                            sources_share_instance(source_map, importer_source, target_source)
+                        });
+                    program.side_table.record_file_alias(FileAliasEntry {
+                        importer_source,
+                        alias_name,
+                        target_scope,
+                        same_instance,
+                    });
+                }
+            }
+        }
     }
 }
 
@@ -254,6 +390,7 @@ fn resolve_use_target_source(
             None,
             joined_path
                 .strip_prefix("language/core/")
+                .or_else(|| joined_path.strip_prefix("build/"))
                 .unwrap_or(&joined_path),
             true,
         ),
@@ -490,7 +627,7 @@ fn index_item(
             for &signature_handle in program.ast.items.state_signatures(trait_def.machines) {
                 let signature = program.ast.items.state_signature(signature_handle);
                 let member_name_id = symbols.intern_identifier(&program.ast, &signature.name);
-                symbols.insert_symbol(
+                let member_symbol = symbols.insert_symbol(
                     SideTableSymbolKind::State,
                     Some(trait_symbol),
                     member_name_id,
@@ -498,6 +635,18 @@ fn index_item(
                     true,
                     None,
                 );
+                for &param_handle in program.ast.items.state_parameters(signature.parameters) {
+                    let param = program.ast.items.state_parameter(param_handle);
+                    let param_name_id = symbols.intern_identifier(&program.ast, &param.name);
+                    symbols.insert_symbol(
+                        SideTableSymbolKind::Parameter,
+                        Some(member_symbol),
+                        param_name_id,
+                        source_id,
+                        true,
+                        None,
+                    );
+                }
             }
             for field in program.ast.items.trait_fields(trait_def.fields) {
                 let field_name_id = symbols.intern_identifier(&program.ast, &field.name);
