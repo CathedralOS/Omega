@@ -422,6 +422,7 @@ machine divisibility_input(
         operands_are_free: true,
         effects_match: true,
         flags_dead_after_consumer: true,
+        block_has_settlement: false,
         condition: |rs|::COND_EQ,
         compare_limit_first: false
     }
@@ -1660,4 +1661,129 @@ machine test_strength_reduce_soundness_and_commuted_fallback(
     let folded: |rs|::FuseInst = comm_insts[3u64];
     require_true(folded.kind == |rs|::IK_SHIFTED_WORD && folded.alu_op == |rs|::ALU_ADD);
     require_true(folded.op0 == 6u32 && folded.op1 == 1u32 && folded.op2 == 8u32 && folded.shift == 2u8);
+}
+
+// Mirrors Rust `#19205` & `#19232`: settlement guards across strength_reduce / div_rem_magic,
+// ISA-agnostic `implicit_defs` (AArch64 nzcv + x86 condition_flags), pinned `cmp2`, and
+// cross-block `compute_flags_live_on_entry_into` propagation for `shared1`/`other2`.
+machine test_strength_reduce_settlements_and_cross_block_flag_guards(
+    bufs: @mutable TestBufs
+)
+    satisfies StrengthReduceTests::run
+    crashes? Trap
+{
+    bufs.dead_blocks[0u64] = 0u8;
+
+    // 1. Divisibility / block-level settlement guards (positive + negative twins).
+    mutable div_in: |div|::DivisibilityInput = divisibility_input(3u64, 1u32, true);
+    require_true(|div|::plan_divisibility(div_in).folded);
+    div_in.block_has_settlement = true;
+    require_true(!|div|::plan_divisibility(div_in).folded);
+
+    require_true(|rs|::can_strength_reduce_in_block(false));
+    require_true(!|rs|::can_strength_reduce_in_block(true));
+
+    // 2. Branch range-check fold guards (positive twin + 7 single-factor negative twins).
+    let base: |rs|::BranchRangeFoldGuardInput = |rs|::BranchRangeFoldGuardInput {
+        cmp_has_implicit_flag_defs: true,
+        b1_has_settlement: false,
+        b2_has_settlement: false,
+        cmp2_has_fixed_or_tied_operand: false,
+        cmp2_has_obligation_or_mem_or_origin_dep: false,
+        shared1_flags_live_on_entry: false,
+        other2_flags_live_on_entry: false
+    };
+    require_true(|rs|::can_fold_branch_range_check(base));
+
+    mutable neg: |rs|::BranchRangeFoldGuardInput = base;
+    neg.cmp_has_implicit_flag_defs = false;
+    require_true(!|rs|::can_fold_branch_range_check(neg));
+
+    neg = base;
+    neg.b1_has_settlement = true;
+    require_true(!|rs|::can_fold_branch_range_check(neg));
+
+    neg = base;
+    neg.b2_has_settlement = true;
+    require_true(!|rs|::can_fold_branch_range_check(neg));
+
+    neg = base;
+    neg.cmp2_has_fixed_or_tied_operand = true;
+    require_true(!|rs|::can_fold_branch_range_check(neg));
+
+    neg = base;
+    neg.cmp2_has_obligation_or_mem_or_origin_dep = true;
+    require_true(!|rs|::can_fold_branch_range_check(neg));
+
+    neg = base;
+    neg.shared1_flags_live_on_entry = true;
+    require_true(!|rs|::can_fold_branch_range_check(neg));
+
+    neg = base;
+    neg.other2_flags_live_on_entry = true;
+    require_true(!|rs|::can_fold_branch_range_check(neg));
+
+    // 3. Cross-block flag liveness:
+    // B0 passes through to B1 (killed) and B2 (pass-through -> B3 reader).
+    // Expect live_on_entry = [true, false, true, true].
+    let cfg: [|rs|::FlagsLiveBlock; 4] = [
+        |rs|::FlagsLiveBlock {
+            block_id: 0u32,
+            reads_flags_before_write: false,
+            passes_through: true,
+            successor_count: 2u8,
+            successor_0: 1u32,
+            successor_1: 2u32
+        },
+        |rs|::FlagsLiveBlock {
+            block_id: 1u32,
+            reads_flags_before_write: false,
+            passes_through: false,
+            successor_count: 1u8,
+            successor_0: 3u32,
+            successor_1: 0u32
+        },
+        |rs|::FlagsLiveBlock {
+            block_id: 2u32,
+            reads_flags_before_write: false,
+            passes_through: true,
+            successor_count: 1u8,
+            successor_0: 3u32,
+            successor_1: 0u32
+        },
+        |rs|::FlagsLiveBlock {
+            block_id: 3u32,
+            reads_flags_before_write: true,
+            passes_through: false,
+            successor_count: 0u8,
+            successor_0: 0u32,
+            successor_1: 0u32
+        }
+    ];
+    mutable live: [bool; 4];
+    |rs|::compute_flags_live_on_entry_into(@cfg[..], @mutable live[..]);
+    require_true(live[0u64] && !live[1u64] && live[2u64] && live[3u64]);
+
+    // Negative twin: non-dense block IDs fail closed (`true`).
+    let sparse_cfg: [|rs|::FlagsLiveBlock; 2] = [
+        |rs|::FlagsLiveBlock {
+            block_id: 0u32,
+            reads_flags_before_write: false,
+            passes_through: false,
+            successor_count: 0u8,
+            successor_0: 0u32,
+            successor_1: 0u32
+        },
+        |rs|::FlagsLiveBlock {
+            block_id: 7u32,
+            reads_flags_before_write: false,
+            passes_through: false,
+            successor_count: 0u8,
+            successor_0: 0u32,
+            successor_1: 0u32
+        }
+    ];
+    mutable sparse_live: [bool; 2];
+    |rs|::compute_flags_live_on_entry_into(@sparse_cfg[..], @mutable sparse_live[..]);
+    require_true(sparse_live[0u64] && sparse_live[1u64]);
 }
