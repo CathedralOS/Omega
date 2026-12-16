@@ -1482,3 +1482,38 @@ public machine test_local_trait_arguments_check_operation_refinements()
         }
     }
 }
+
+public machine test_trait_argument_cannot_borrow_a_provider_at_the_same_index()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    // Neighbor and Selected occupy root 2 on different pages of one module.
+    let bytes: @[u8] = "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Neighbor satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}data A = u32; data B = u32; Selected satisfies Logger { machine flush() reaches none blocks? {} }";
+    let files: [|custody|::SourceFile; 2] = [file(0, 0, 288), file(1, 288, 97)];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable pages: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable output: [|type_batch|::TypedPage; 2];
+    check(|batch|::parse_selected(@files[..], bytes, @all, 1u32, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|resolve_batch|::resolve_module_pages(bytes, @pages[..], @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    match |type_batch|::type_with_entry(
+            @bytes[..288],
+            @pages[0].parsed.roots,
+            @bindings[0],
+            bytes,
+            @pages[1..],
+            @bindings[1..],
+            @mutable symbols,
+            @mutable typed,
+            @mutable output[..]
+        ) {
+        |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
+            check(source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

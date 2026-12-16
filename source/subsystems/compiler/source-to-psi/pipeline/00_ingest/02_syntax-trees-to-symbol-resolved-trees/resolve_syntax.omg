@@ -4354,7 +4354,7 @@ machine bind_trait_reference(
             };
             // Parameter handles are local to the declaring page.
             match is_ok(resolved) && index > 0 && index <= MAX_SYMBOLS && resolved.symbol_parent[index - 1] == module_scope && owner > 0 && (owner as u64) <= MAX_SYMBOLS
-                    && resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_CONFORMANCE {
+                    && resolved.type_parameters[index - 1].start.generation == tables.text.sources[0].generation && resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_CONFORMANCE {
                 true -> {
                     let formals: |rel|::PageHandleSpan = resolved.type_parameters[index - 1];
                     enqueue_trait_arguments(source, tables, formals, args, owner, args.count, stack, resolved)

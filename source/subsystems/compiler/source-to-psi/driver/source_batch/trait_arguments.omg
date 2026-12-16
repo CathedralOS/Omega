@@ -24,6 +24,7 @@ machine symbol(
 
 machine local_root(
     table: @|symbols|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
     selected: u32,
     kind: u8
 ) -> u64 {
@@ -31,7 +32,15 @@ machine local_root(
     transition {
         id == 0 || id > table.symbol_count as u64 || id > |symbols|::MAX_SYMBOLS -> |parser|::ROOT_ITEM_CAPACITY,
         table.symbol_parent[id - 1] != table.active_module || table.symbol_kind[id - 1] != kind -> |parser|::ROOT_ITEM_CAPACITY,
-        _ -> table.symbol_decl_index[id - 1] as u64
+        _ -> {
+            // A shared namespace can include multiple syntax pages. Only a
+            // single-file check omits the binding from root index to symbol.
+            let index: u64 = table.symbol_decl_index[id - 1] as u64;
+            match root_syms.length == 0 || (index < root_syms.length && root_syms[index] == selected) {
+                true -> index,
+                false -> |parser|::ROOT_ITEM_CAPACITY
+            }
+        }
     }
 }
 
@@ -46,12 +55,13 @@ public machine check(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     table: @|symbols|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
     application: |machines|::ConformanceItem,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) {
     let handle: |rel|::PageHandle = application.trait_reference;
     let id: u64 = handle.arena_index as u64;
-    let owner: u64 = local_root(table, symbol(table, handle), |symbols|::KIND_TRAIT);
+    let owner: u64 = local_root(table, root_syms, symbol(table, handle), |symbols|::KIND_TRAIT);
     transition {
         owner >= roots.count || owner >= roots.items.length || id == 0 || id > roots.tables.type_references.nodes.length -> {},
         _ -> {
@@ -61,7 +71,7 @@ public machine check(
                     let trait_root: |parser|::Root = roots.items[owner];
                     match trait_root {
                         |parser|::Root::Trait { declaration } ->
-                            arguments_match(source, roots, table, declaration.generics.type_parameters, arguments, arguments.count, typed),
+                            arguments_match(source, roots, table, root_syms, declaration.generics.type_parameters, arguments, arguments.count, typed),
                         _ -> mismatch(typed, application.alias)
                     }
                 },
@@ -87,6 +97,7 @@ machine arguments_match(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     table: @|symbols|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
     formals: |rel|::PageHandleSpan,
     arguments: |rel|::PageHandleSpan,
     remaining: u32,
@@ -103,19 +114,33 @@ machine arguments_match(
             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
             let actual: u32 = symbol(table, roots.tables.type_references.arguments[a -| 1]);
-            let implementation: u64 = local_root(table, actual, |symbols|::KIND_CONFORMANCE);
-            match implementation < roots.count && implementation < roots.items.length {
+            let id: u64 = actual as u64;
+            match id > 0 && id <= table.symbol_kind.length && table.symbol_kind[id - 1] == |symbols|::KIND_CONFORMANCE {
                 true -> {
                     let formal: |decl|::TypeParameter = roots.tables.generics.types[p -| 1];
-                    match formal.kind {
-                        |decl|::TypeParameterKind::Const { type_reference } ->
-                            select_provider(source, roots, table, formal.name, symbol(table, type_reference), roots.items[implementation], typed),
-                        _ -> mismatch(typed, formal.name)
+                    let implementation: u64 = local_root(table, root_syms, actual, |symbols|::KIND_CONFORMANCE);
+                    transition {
+                        implementation >= roots.count || implementation >= roots.items.length -> mismatch(typed, formal.name),
+                        _ ->
+                            match formal.kind {
+                                |decl|::TypeParameterKind::Const { type_reference } ->
+                                    select_provider(
+                                        source,
+                                        roots,
+                                        table,
+                                        root_syms,
+                                        formal.name,
+                                        symbol(table, type_reference),
+                                        roots.items[implementation],
+                                        typed
+                                    ),
+                                _ -> mismatch(typed, formal.name)
+                            }
                     }
                 },
                 false -> {}
             };
-            arguments_match(source, roots, table, formals, arguments, remaining - 1, typed)
+            arguments_match(source, roots, table, root_syms, formals, arguments, remaining - 1, typed)
         }
     }
 }
@@ -124,12 +149,13 @@ machine select_provider(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     table: @|symbols|::ResolvedSyntaxSideTable,
+    root_syms: @[u32],
     name: |ids|::Identifier,
     schema: u32,
     selected: |parser|::Root,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) {
-    let required: u64 = local_root(table, schema, |symbols|::KIND_TRAIT);
+    let required: u64 = local_root(table, root_syms, schema, |symbols|::KIND_TRAIT);
     transition {
         required >= roots.count || required >= roots.items.length -> mismatch(typed, name),
         _ -> {
@@ -142,7 +168,7 @@ machine select_provider(
                                 true -> symbol(table, bound.refines),
                                 false -> schema
                             };
-                            let root: u64 = local_root(table, base, |symbols|::KIND_TRAIT);
+                            let root: u64 = local_root(table, root_syms, base, |symbols|::KIND_TRAIT);
                             transition {
                                 root >= roots.count || root >= roots.items.length || symbol(table, provider.trait_reference) != base || provider.generics.type_parameters.count != 0 ->
                                     mismatch(typed, provider.alias),
