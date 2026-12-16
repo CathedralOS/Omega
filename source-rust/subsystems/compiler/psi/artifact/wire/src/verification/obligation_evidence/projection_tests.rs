@@ -12,6 +12,20 @@ fn machine_id(value: u64) -> MachineId {
 }
 
 fn module_and_seals() -> (TerminalModule, EvidenceSeals) {
+    module_and_seals_for(
+        ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap()),
+        |left, right, obligation| OperationKind::ExactIntegerAdd {
+            left,
+            right,
+            obligation,
+        },
+    )
+}
+
+fn module_and_seals_for(
+    right_type: ScalarType,
+    kind: impl Fn(ValueId, ValueId, ObligationId) -> OperationKind,
+) -> (TerminalModule, EvidenceSeals) {
     let mut module = TerminalModule::for_entry(machine_id(1));
     let scalar_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
     let mut seals = Vec::new();
@@ -36,7 +50,10 @@ fn module_and_seals() -> (TerminalModule, EvidenceSeals) {
             ),
             Operation::unsuspended(
                 operation(2),
-                OperationResult::Scalar(value(2)),
+                OperationResult::Scalar(ValueDeclaration {
+                    scalar_type: right_type,
+                    ..value(2)
+                }),
                 OperationKind::IntegerConstant {
                     value: IntegerValue::Unsigned(2),
                 },
@@ -44,11 +61,7 @@ fn module_and_seals() -> (TerminalModule, EvidenceSeals) {
             Operation::unsuspended(
                 operation(3),
                 OperationResult::Scalar(value(3)),
-                OperationKind::ExactIntegerAdd {
-                    left: value(1).id,
-                    right: value(2).id,
-                    obligation: ObligationId::new(number).unwrap(),
-                },
+                kind(value(1).id, value(2).id, ObligationId::new(number).unwrap()),
             ),
         ];
         let goals = MachineEvidenceGoals::new(&body, &module, &std::sync::OnceLock::new());
@@ -83,6 +96,81 @@ fn module_and_seals() -> (TerminalModule, EvidenceSeals) {
     }
     let evidence = EvidenceSeals::for_module(&module, seals).unwrap();
     (module, evidence)
+}
+
+#[test]
+fn exact_shift_seals_require_the_shift_site_and_original_count() {
+    let count_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    for shift_left in [true, false] {
+        let (mut module, evidence) =
+            module_and_seals_for(count_type, |value, count, obligation| {
+                if shift_left {
+                    OperationKind::ExactIntegerShiftLeft {
+                        value,
+                        count,
+                        obligation,
+                    }
+                } else {
+                    OperationKind::ExactIntegerShiftRight {
+                        value,
+                        count,
+                        obligation,
+                    }
+                }
+            });
+        let decoded =
+            decode_operation_evidence(&encode_operation_evidence(&evidence).unwrap()).unwrap();
+        let machine = machine_id(1);
+        let obligation = ObligationId::new(1).unwrap();
+        let shift = OperationId::new(13).unwrap();
+        let producer = OperationId::new(12).unwrap();
+        let validator = EvidenceSealValidator::new(&module, &decoded.seals);
+        validator.validate_all().unwrap();
+        assert_eq!(
+            validator.fingerprint(machine, shift, obligation).unwrap(),
+            Some((0, evidence.seals[0].fingerprint))
+        );
+        assert!(matches!(
+            validator.fingerprint(machine, producer, obligation),
+            Err(EvidenceSealValidationError::SealMismatch { .. })
+        ));
+
+        // Keep the operation, obligation, and intact seal. A different u8
+        // count has its own bound even when both literals fit the u32 width.
+        let operations = &mut module.machines[0].blocks[0].operations;
+        let replacement = ValueId::new(14).unwrap();
+        operations.insert(
+            2,
+            Operation::unsuspended(
+                OperationId::new(14).unwrap(),
+                OperationResult::Scalar(ValueDeclaration {
+                    id: replacement,
+                    scalar_type: count_type,
+                    qualifications: Default::default(),
+                }),
+                OperationKind::IntegerConstant {
+                    value: IntegerValue::Unsigned(3),
+                },
+            ),
+        );
+        EvidenceSealValidator::new(&module, &decoded.seals)
+            .validate_all()
+            .unwrap();
+        match &mut module.machines[0].blocks[0].operations[3].kind {
+            OperationKind::ExactIntegerShiftLeft { count, .. }
+            | OperationKind::ExactIntegerShiftRight { count, .. } => *count = replacement,
+            _ => unreachable!(),
+        }
+        let changed = EvidenceSealValidator::new(&module, &decoded.seals);
+        assert!(matches!(
+            changed.fingerprint(machine, shift, obligation),
+            Err(EvidenceSealValidationError::SealMismatch { .. })
+        ));
+        assert!(matches!(
+            changed.validate_all(),
+            Err(EvidenceSealValidationError::SealMismatch { .. })
+        ));
+    }
 }
 
 #[test]
