@@ -1,6 +1,7 @@
 use {omega}/build/dependency.omg;
 use product/imported_member_test.omg as imported;
 use product/product_imports_test.omg as deferred;
+use product/query_identities_test.omg as identities;
 use build_entry_test.omg as test;
 use host/group_requests_test.omg as groups;
 use host/installed_requests_test.omg as installed;
@@ -96,6 +97,7 @@ machine build(
     );
     _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|deferred|::ProductImportTests::run>();
+    _ = builder.tests.group::<|identities|::QueryIdentityTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|installed|::InstalledRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|test|::BuildEntryTests::run>();
     _ = builder.tests.group::<|providers|::ProviderRequestTests::run, |receiver|::with_buffers>();
