@@ -97,6 +97,7 @@ pub(crate) fn lower_side_table_program(
     records: &IdTable<StructuralTypeId, RecordType>,
     callables: &callables::CallableNamespace,
     boundaries: &declare::boundaries::BoundaryNamespace,
+    publication: terminal_codec::TerminalPublication,
 ) -> Checked<Elaboration> {
     let mut machine_signatures = signatures.clone();
     let components = prepare_call_components(
@@ -104,7 +105,7 @@ pub(crate) fn lower_side_table_program(
         &mut machine_signatures,
         &[],
         std::iter::empty(),
-        terminal_codec::TerminalPublication::Portable,
+        publication,
         Some(entry),
         &|_| None,
     )?;
@@ -128,7 +129,7 @@ pub(crate) fn lower_side_table_program(
         &publication::reach::ServiceMap::default(),
         &declare::external_providers::ExternalProviderNamespace::default(),
         &callables::static_contracts::StaticContracts::default(),
-        terminal_codec::TerminalPublication::Portable,
+        publication,
         None,
         None,
     )
