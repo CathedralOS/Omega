@@ -204,129 +204,111 @@ public machine is_any_scc_irreducible(
     }
 }
 
-// Computes the maximum RPO position reachable by reverse predecessors of
-// `tail_pos` staying within `[header_pos .. node_count)` (natural loop extent).
+// Walk the same predecessor index for every backedge. Use a fresh nonzero
+// stamp per traversal, starting with a zeroed table. The header is marked
+// but never expanded. Reaching an earlier position without passing through
+// it exposes a second entry, even inside an otherwise single-entry SCC.
 public machine compute_natural_loop_max_pos(
-    node_count: u64,
-    edges: @[CfgEdgePair],
-    header_pos: u64,
-    tail_pos: u64,
-    in_loop_scratch: @mutable [bool],
-    stack_scratch: @mutable [u64]
+    offsets: @[u64],
+    predecessors: @[u64],
+    header: u64,
+    tail: u64,
+    stamp: u64,
+    seen: @mutable [u64],
+    stack: @mutable [u64]
 ) -> u64 {
-    match (node_count > in_loop_scratch.length) || (node_count > stack_scratch.length) || (header_pos >= node_count) || (tail_pos >= node_count) {
-        true -> tail_pos,
-        _ ->
-            match tail_pos <= header_pos {
-                true -> header_pos,
-                _ -> {
-                    clear_flags(in_loop_scratch, node_count, 0u64);
-                    in_loop_scratch[header_pos] = true;
-                    in_loop_scratch[tail_pos] = true;
-                    stack_scratch[0u64] = tail_pos;
-                    dfs(node_count, edges, header_pos, in_loop_scratch, stack_scratch, 1u64, tail_pos, node_count)
-                }
-            }
+    let n: u64 = offsets.length -| 1;
+    transition {
+        header > tail || tail >= n || stamp == 0 || header >= seen.length || tail >= seen.length || stack.length == 0 -> NO_ENTRY_NODE,
+        header == tail -> header,
+        _ -> {
+            seen[header] = stamp;
+            seen[tail] = stamp;
+            stack[0] = tail;
+            walk(offsets, predecessors, header, stamp, seen, stack, 1, tail, n)
+        }
     }
 
-    machine clear_flags(
-        flags: @mutable [bool],
+    machine walk(
+        starts: @[u64],
+        rows: @[u64],
+        head: u64,
+        mark: u64,
+        visited: @mutable [u64],
+        pending: @mutable [u64],
         count: u64,
-        node_index: u64
-    )
-        requires count <= flags.length
-        requires node_index <= count
-        terminates by count - node_index
+        last: u64,
+        remaining: u64
+    ) -> u64
+        requires count <= pending.length
+        terminates by remaining
     {
-        transition node_index >= count {
-            true -> {},
+        transition {
+            count == 0 -> last,
+            remaining == 0 -> NO_ENTRY_NODE,
             _ -> {
-                flags[node_index] = false;
-                clear_flags(flags, count, node_index + 1u64)
-            }
-        }
-    }
-
-    machine push_preds(
-        n_nodes: u64,
-        edge_list: @[CfgEdgePair],
-        hdr_pos: u64,
-        cur_node: u64,
-        flags: @mutable [bool],
-        stack: @mutable [u64],
-        stack_len: u64,
-        max_pos: u64,
-        edge_index: u64
-    ) -> PushPredsResult
-        requires n_nodes <= flags.length
-        requires n_nodes <= stack.length
-        requires stack_len <= n_nodes
-        requires edge_index <= edge_list.length
-        ensures result.stack_len <= n_nodes
-        terminates by edge_list.length - edge_index
-    {
-        transition edge_index >= edge_list.length {
-            true -> PushPredsResult { stack_len: stack_len, max_pos: max_pos },
-            _ -> {
-                let edge: CfgEdgePair = edge_list[edge_index];
-                match (edge.dst_node == cur_node) && (edge.src_node >= hdr_pos) && (edge.src_node < n_nodes) {
-                    false -> push_preds(n_nodes, edge_list, hdr_pos, cur_node, flags, stack, stack_len, max_pos, edge_index + 1u64),
-                    _ ->
-                        match flags[edge.src_node] {
-                            true -> push_preds(n_nodes, edge_list, hdr_pos, cur_node, flags, stack, stack_len, max_pos, edge_index + 1u64),
-                            _ ->
-                                match stack_len < n_nodes {
-                                    false -> push_preds(n_nodes, edge_list, hdr_pos, cur_node, flags, stack, stack_len, max_pos, edge_index + 1u64),
-                                    _ -> {
-                                        flags[edge.src_node] = true;
-                                        stack[stack_len] = edge.src_node;
-                                        let next_max: u64 = match edge.src_node > max_pos {
-                                            true -> edge.src_node,
-                                            _ -> max_pos
-                                        };
-                                        push_preds(n_nodes, edge_list, hdr_pos, cur_node, flags, stack, stack_len + 1u64, next_max, edge_index + 1u64)
-                                    }
+                let node: u64 = pending[count - 1];
+                transition node >= starts.length || node +| 1 >= starts.length {
+                    true -> NO_ENTRY_NODE,
+                    false -> {
+                        let start: u64 = starts[node];
+                        let end: u64 = starts[node +| 1];
+                        transition start > end || end > rows.length {
+                            true -> NO_ENTRY_NODE,
+                            false -> {
+                                let next: Frontier = push(@rows[start..end], head, mark, visited, pending, count - 1, last);
+                                transition next.last == NO_ENTRY_NODE || next.count > pending.length {
+                                    true -> NO_ENTRY_NODE,
+                                    false -> walk(starts, rows, head, mark, visited, pending, next.count, next.last, remaining - 1)
                                 }
+                            }
                         }
+                    }
                 }
             }
         }
     }
 
-    machine dfs(
-        n_nodes: u64,
-        edge_list: @[CfgEdgePair],
-        hdr_pos: u64,
-        flags: @mutable [bool],
-        stack: @mutable [u64],
-        stack_len: u64,
-        max_pos: u64,
-        remaining_pops: u64
-    ) -> u64
-        requires n_nodes <= flags.length
-        requires n_nodes <= stack.length
-        requires stack_len <= n_nodes
-        terminates by remaining_pops
+    machine push(
+        rows: @[u64],
+        head: u64,
+        mark: u64,
+        visited: @mutable [u64],
+        pending: @mutable [u64],
+        count: u64,
+        last: u64
+    ) -> Frontier
+        terminates by rows.length
     {
-        transition (stack_len == 0u64) || (remaining_pops == 0u64) {
-            true -> max_pos,
-            _ -> {
-                let top_index: u64 = stack_len - 1u64;
-                let cur_node: u64 = stack[top_index];
-                let push_res: PushPredsResult = push_preds(n_nodes, edge_list, hdr_pos, cur_node, flags, stack, top_index, max_pos, 0u64);
-                dfs(n_nodes, edge_list, hdr_pos, flags, stack, push_res.stack_len, push_res.max_pos, remaining_pops - 1u64)
+        transition rows.length == 0 {
+            true -> Frontier { count: count, last: last },
+            false -> {
+                let pred: u64 = rows[0];
+                transition {
+                    pred < head || pred >= visited.length -> Frontier { last: NO_ENTRY_NODE, .. },
+                    visited[pred] == mark -> push(@rows[1..], head, mark, visited, pending, count, last),
+                    count >= pending.length -> Frontier { last: NO_ENTRY_NODE, .. },
+                    _ -> {
+                        visited[pred] = mark;
+                        pending[count] = pred;
+                        let extent: u64 = match pred > last {
+                            true -> pred,
+                            false -> last
+                        };
+                        push(@rows[1..], head, mark, visited, pending, count + 1, extent)
+                    }
+                }
             }
         }
     }
 }
 
-data PushPredsResult [copy] {
-    stack_len: u64;
-    max_pos: u64;
+data Frontier [copy] {
+    count: u64;
+    last: u64;
 }
 
-// Mirrors flat sorted `scope_opens` in `stackifier.rs`: ascending `open_pos`,
-// descending `close_pos` (outer first), and Forward (`is_loop = false`) before Loop on tie.
+// Opens at a single RPO position are ordered outside-in.
 public data ScopeOpenEntry [copy] {
     open_pos: u64;
     close_pos: u64;
