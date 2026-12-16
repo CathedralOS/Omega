@@ -4,19 +4,25 @@ const NOP: u8 = 0xe3;
 const END: u8 = 0xe4;
 const MAX_SCALED_OFFSET: u32 = (1 << 18) - 1;
 
-struct Arm64CodeBuffer {
+pub(super) struct Arm64CodeBuffer {
     bytes: [u8; 1024],
     len: usize,
 }
 
 impl Arm64CodeBuffer {
-    const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         Self {
             bytes: [NOP; 1024],
             len: 0,
         }
     }
 
+    #[inline]
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    #[inline]
     fn push(&mut self, byte: u8) {
         if self.len < self.bytes.len() {
             self.bytes[self.len] = byte;
@@ -24,6 +30,7 @@ impl Arm64CodeBuffer {
         self.len += 1;
     }
 
+    #[inline]
     fn extend_from_slice(&mut self, slice: &[u8]) {
         if self.len < self.bytes.len() {
             let copy = slice.len().min(self.bytes.len() - self.len);
@@ -31,11 +38,26 @@ impl Arm64CodeBuffer {
         }
         self.len += slice.len();
     }
+
+    #[inline]
+    fn pad_to_word(&mut self, padded_len: usize) {
+        let end = padded_len.min(self.bytes.len());
+        if self.len < end {
+            self.bytes[self.len..end].fill(NOP);
+        }
+        self.len = padded_len;
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
 }
 
 pub(super) fn append_xdata(
     function: &FunctionRange<'_>,
     xdata: &mut Vec<u8>,
+    codes: &mut Arm64CodeBuffer,
 ) -> Result<(), Diagnostic> {
     let frame = function.frame;
     let length = function.end.saturating_sub(function.begin);
@@ -63,15 +85,15 @@ pub(super) fn append_xdata(
         }
         previous_offset = Some(offset);
     }
-    let mut codes = Arm64CodeBuffer::new();
+    codes.clear();
     for step in frame.prologue.iter().rev() {
-        append_code(step.effect, &mut codes)?;
+        append_code(step.effect, codes)?;
     }
     codes.push(END);
     let epilogue_index = codes.len;
     if !frame.epilogue_offsets.is_empty() {
         for step in &frame.epilogue {
-            append_code(step.effect, &mut codes)?;
+            append_code(step.effect, codes)?;
         }
         codes.push(END);
     }
@@ -102,6 +124,7 @@ pub(super) fn append_xdata(
     } else {
         None
     };
+    codes.pad_to_word(padded_len);
     xdata.reserve(4 + usize::from(extended) * 4 + epilogue_count * 4 + padded_len);
     write_u32(xdata, header);
     if let (Some(epilogues), Some(words)) = (epilogues, words) {
@@ -110,7 +133,7 @@ pub(super) fn append_xdata(
     for &offset in &frame.epilogue_offsets {
         write_u32(xdata, (offset / 4) | ((epilogue_index as u32) << 22));
     }
-    xdata.extend_from_slice(&codes.bytes[..padded_len]);
+    xdata.extend_from_slice(codes.as_slice());
     Ok(())
 }
 

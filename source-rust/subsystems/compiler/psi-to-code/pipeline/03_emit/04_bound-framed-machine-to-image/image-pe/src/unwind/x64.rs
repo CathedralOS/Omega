@@ -10,11 +10,47 @@ const UWOP_SAVE_XMM128_FAR: u8 = 9;
 const UNW_FLAG_CHAININFO: u8 = 4;
 const MAX_PROLOG_BYTES: u32 = 255;
 
+pub(super) struct X64SlotScratch {
+    slots: [u16; 255],
+    len: usize,
+}
+
+impl X64SlotScratch {
+    pub(super) const fn new() -> Self {
+        Self {
+            slots: [0; 255],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    #[inline]
+    fn push_slots(&mut self, words: &[u16]) -> Result<(), Diagnostic> {
+        let end = self.len + words.len();
+        if end > self.slots.len() {
+            return Err(unrepresentable("more than 255 x64 unwind code slots"));
+        }
+        self.slots[self.len..end].copy_from_slice(words);
+        self.len = end;
+        Ok(())
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[u16] {
+        &self.slots[..self.len]
+    }
+}
+
 pub(super) fn append_rows(
     function: &FunctionRange<'_>,
     base_rva: u32,
     xdata: &mut Vec<u8>,
     rows: &mut Vec<PdataRow>,
+    scratch: &mut X64SlotScratch,
 ) -> Result<(), Diagnostic> {
     let mut region_start = 0_u32;
     let mut remaining = function.frame.prologue.as_slice();
@@ -47,7 +83,7 @@ pub(super) fn append_rows(
             return Err(unrepresentable("an empty x64 unwind region"));
         }
         let info = rva(base_rva, xdata.len())?;
-        append_unwind_info(region, region_start, region_end, parent, xdata)?;
+        append_unwind_info(region, region_start, region_end, parent, xdata, scratch)?;
         rows.push(PdataRow {
             begin,
             end,
@@ -68,20 +104,11 @@ fn append_unwind_info(
     region_end: u32,
     parent: Option<(u32, u32, u32)>,
     xdata: &mut Vec<u8>,
+    scratch: &mut X64SlotScratch,
 ) -> Result<(), Diagnostic> {
     // Codes run in reverse prologue order: the unwinder undoes the last
     // instruction first and skips codes whose offset it has not reached.
-    let mut slots = [0u16; 255];
-    let mut slot_len = 0usize;
-    let mut push_slots = |words: &[u16]| -> Result<(), Diagnostic> {
-        let end = slot_len + words.len();
-        if end > slots.len() {
-            return Err(unrepresentable("more than 255 x64 unwind code slots"));
-        }
-        slots[slot_len..end].copy_from_slice(words);
-        slot_len = end;
-        Ok(())
-    };
+    scratch.clear();
     for step in steps.iter().rev() {
         let offset = u16::from((step.end_offset - region_start) as u8);
         match step.effect {
@@ -91,11 +118,11 @@ fn append_unwind_info(
                     return Err(unrepresentable("a zero-byte x64 stack adjustment"));
                 }
                 if bytes.is_multiple_of(8) && bytes <= 128 {
-                    push_slots(&[code(offset, UWOP_ALLOC_SMALL, (bytes / 8 - 1) as u8)])?;
+                    scratch.push_slots(&[code(offset, UWOP_ALLOC_SMALL, (bytes / 8 - 1) as u8)])?;
                 } else if bytes.is_multiple_of(8) && bytes / 8 <= u32::from(u16::MAX) {
-                    push_slots(&[code(offset, UWOP_ALLOC_LARGE, 0), (bytes / 8) as u16])?;
+                    scratch.push_slots(&[code(offset, UWOP_ALLOC_LARGE, 0), (bytes / 8) as u16])?;
                 } else {
-                    push_slots(&[
+                    scratch.push_slots(&[
                         code(offset, UWOP_ALLOC_LARGE, 1),
                         bytes as u16,
                         (bytes >> 16) as u16,
@@ -110,12 +137,12 @@ fn append_unwind_info(
                     if frame_offset_bytes.is_multiple_of(16)
                         && frame_offset_bytes / 16 <= u32::from(u16::MAX)
                     {
-                        push_slots(&[
+                        scratch.push_slots(&[
                             code(offset, UWOP_SAVE_XMM128, number),
                             (frame_offset_bytes / 16) as u16,
                         ])?;
                     } else {
-                        push_slots(&[
+                        scratch.push_slots(&[
                             code(offset, UWOP_SAVE_XMM128_FAR, number),
                             frame_offset_bytes as u16,
                             (frame_offset_bytes >> 16) as u16,
@@ -126,12 +153,12 @@ fn append_unwind_info(
                     if frame_offset_bytes.is_multiple_of(8)
                         && frame_offset_bytes / 8 <= u32::from(u16::MAX)
                     {
-                        push_slots(&[
+                        scratch.push_slots(&[
                             code(offset, UWOP_SAVE_NONVOL, number),
                             (frame_offset_bytes / 8) as u16,
                         ])?;
                     } else {
-                        push_slots(&[
+                        scratch.push_slots(&[
                             code(offset, UWOP_SAVE_NONVOL_FAR, number),
                             frame_offset_bytes as u16,
                             (frame_offset_bytes >> 16) as u16,
@@ -141,13 +168,15 @@ fn append_unwind_info(
             }
             FrameProtocolEffect::PushPopRegister { register } => {
                 let number = general_register(register)?;
-                push_slots(&[code(offset, UWOP_PUSH_NONVOL, number)])?;
+                scratch.push_slots(&[code(offset, UWOP_PUSH_NONVOL, number)])?;
             }
             FrameProtocolEffect::RegisterPair { .. } => {
                 return Err(unrepresentable("a paired register save on x64"));
             }
         }
     }
+    let slots = scratch.as_slice();
+    let slot_len = slots.len();
     let count = slot_len as u8;
     let flags = if parent.is_some() {
         UNW_FLAG_CHAININFO
@@ -161,7 +190,7 @@ fn append_unwind_info(
     xdata.push((region_end - region_start) as u8);
     xdata.push(count);
     xdata.push(0);
-    for &slot in &slots[..slot_len] {
+    for &slot in slots {
         xdata.extend_from_slice(&slot.to_le_bytes());
     }
     if slot_len & 1 == 1 {

@@ -374,19 +374,24 @@ fn derive_function_unwinds(
                 "placed function has no single frame protocol row",
             ));
         };
-        let steps = |span: machine_code::FrameProtocolStepSpan| {
-            span.steps(protocol_steps)
-                .map(<[_]>::to_vec)
-                .ok_or(Error::Mismatch("frame protocol step span is out of range"))
-        };
-        let mut frame = calling_conventions::frame_unwind::FunctionFrameUnwind {
-            prologue: steps(row.prologue_steps)?,
-            epilogue: steps(row.epilogue_steps)?,
-            epilogue_offsets: Vec::new(),
-        };
-        if frame.is_frameless() {
+        let prologue = row
+            .prologue_steps
+            .steps(protocol_steps)
+            .ok_or(Error::Mismatch("frame protocol step span is out of range"))?;
+        let epilogue = row
+            .epilogue_steps
+            .steps(protocol_steps)
+            .ok_or(Error::Mismatch("frame protocol step span is out of range"))?;
+        if prologue.iter().all(|step| {
+            step.effect == calling_conventions::frame_unwind::FrameProtocolEffect::Unchanged
+        }) {
             continue;
         }
+        let mut frame = calling_conventions::frame_unwind::FunctionFrameUnwind {
+            prologue: prologue.to_vec(),
+            epilogue: epilogue.to_vec(),
+            epilogue_offsets: Vec::new(),
+        };
         let applied = application_lookup
             .get_or_insert_with(|| {
                 ApplicationRowLookup::build(application_functions, functions.len())
@@ -564,6 +569,37 @@ mod function_unwind_tests {
         assert!(
             derive_function_unwinds(&dup_protocol, &steps, &unsorted_application, &functions)
                 .is_err()
+        );
+
+        // 4. Frameless function with Unchanged steps skips unwind row while still validating epilogue span.
+        let unchanged_steps = vec![FrameProtocolStep {
+            end_offset: 4,
+            effect: FrameProtocolEffect::Unchanged,
+        }];
+        let unchanged_functions = make_function_locations(&[1]);
+        let unchanged_protocol = vec![make_protocol_row(1, true)];
+        let unchanged_unwinds = derive_function_unwinds(
+            &unchanged_protocol,
+            &unchanged_steps,
+            &[],
+            &unchanged_functions,
+        )
+        .unwrap();
+        assert!(unchanged_unwinds.is_empty());
+
+        let mut bad_epilogue_protocol = unchanged_protocol;
+        bad_epilogue_protocol[0].epilogue_steps = FrameProtocolStepSpan {
+            offset: 4,
+            length: 1,
+        };
+        assert!(
+            derive_function_unwinds(
+                &bad_epilogue_protocol,
+                &unchanged_steps,
+                &[],
+                &unchanged_functions,
+            )
+            .is_err()
         );
     }
 }
