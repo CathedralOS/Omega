@@ -268,3 +268,163 @@ fn resolve_refusals_transition_side_table_out_of_ok_state() {
     assert!(!table.is_ok());
     assert_eq!(table.refusals(), &[refusal]);
 }
+
+#[test]
+fn sparse_flat_indices_handle_rehashes_updates_decode_and_external_mutation() {
+    let mut forest = SyntaxTrees::new_with_generation(SourceId(10), 1);
+    let mut exprs = Vec::new();
+    for i in 0..96i64 {
+        exprs.push(
+            forest
+                .expressions
+                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(i))),
+        );
+    }
+    let mut program = ResolvedSyntaxProgram::from_syntax_trees(forest);
+
+    // Out-of-order inserts across multiple power-of-two rehashes for all three sparse tables.
+    for step in (0..96usize).rev() {
+        let route = CallRoute {
+            kind: if step % 2 == 0 {
+                CallRouteKind::PublicOnly
+            } else {
+                CallRouteKind::Product
+            },
+            operation: (step % 251) as u8,
+        };
+        assert!(program.record_call_route(exprs[step], route));
+
+        let alias = FileAliasEntry {
+            importer_source: SourceId((step % 5) + 1),
+            alias_name: (step as u32) * 3 + 1,
+            target_scope: SymbolId::from_zero_based(step + 10),
+            same_instance: step % 2 == 0,
+        };
+        program.side_table.record_file_alias(alias);
+
+        let machine_sym = SymbolId::from_zero_based(step * 4 + 2);
+        program
+            .side_table
+            .record_machine_overload(MachineOverloadEntry {
+                machine_symbol: machine_sym,
+                free: step % 3 == 0,
+                group: SymbolId::from_zero_based((step % 7) + 1),
+                first_parameter_slot: step as u32,
+            });
+    }
+
+    assert_eq!(program.side_table.call_routes.len(), 96);
+    assert_eq!(program.side_table.file_aliases.len(), 96);
+    assert_eq!(program.side_table.machine_overloads.len(), 96);
+
+    // In-place updates preserve table lengths and overwrite values.
+    let updated_route = CallRoute {
+        kind: CallRouteKind::RootPath,
+        operation: 255,
+    };
+    let updated_alias = FileAliasEntry {
+        importer_source: SourceId((42 % 5) + 1),
+        alias_name: 42 * 3 + 1,
+        target_scope: SymbolId::from_zero_based(999),
+        same_instance: false,
+    };
+    let updated_overload = MachineOverloadEntry {
+        machine_symbol: SymbolId::from_zero_based(42 * 4 + 2),
+        free: false,
+        group: SymbolId::from_zero_based(500),
+        first_parameter_slot: 777,
+    };
+    assert!(program.record_call_route(exprs[42], updated_route));
+    program.side_table.record_file_alias(updated_alias);
+    program.side_table.record_machine_overload(updated_overload);
+    assert_eq!(program.side_table.call_routes.len(), 96);
+    assert_eq!(program.side_table.file_aliases.len(), 96);
+    assert_eq!(program.side_table.machine_overloads.len(), 96);
+
+    for (step, &expr) in exprs.iter().enumerate() {
+        if step == 42 {
+            assert_eq!(program.call_route_for_expression(expr), Some(updated_route));
+            assert_eq!(
+                program
+                    .side_table
+                    .file_alias(SourceId((step % 5) + 1), (step as u32) * 3 + 1),
+                Some(updated_alias)
+            );
+            assert_eq!(
+                program
+                    .side_table
+                    .machine_overload(SymbolId::from_zero_based(step * 4 + 2)),
+                Some(updated_overload)
+            );
+        } else {
+            assert_eq!(
+                program.call_route_for_expression(expr).map(|r| r.operation),
+                Some((step % 251) as u8)
+            );
+            assert_eq!(
+                program
+                    .side_table
+                    .file_alias(SourceId((step % 5) + 1), (step as u32) * 3 + 1)
+                    .map(|a| a.target_scope),
+                Some(SymbolId::from_zero_based(step + 10))
+            );
+            assert_eq!(
+                program
+                    .side_table
+                    .machine_overload(SymbolId::from_zero_based(step * 4 + 2))
+                    .map(|m| m.first_parameter_slot),
+                Some(step as u32)
+            );
+        }
+    }
+    assert_eq!(program.side_table.file_alias(SourceId(99), 1), None);
+    assert_eq!(
+        program
+            .side_table
+            .machine_overload(SymbolId::from_zero_based(999_999)),
+        None
+    );
+
+    // Record-storage roundtrip leaves skipped indices empty; reads fall back and writes heal.
+    let limits = record_storage::RecordLimits::default();
+    let encoded =
+        record_storage::encode(&program.side_table, limits).expect("side table should encode");
+    let mut decoded: ResolvedSideTable =
+        record_storage::decode(&encoded, limits).expect("side table should decode");
+    assert_eq!(decoded, program.side_table);
+    assert_eq!(
+        decoded.call_route_for_expression(&program.dense_index, exprs[42]),
+        Some(updated_route)
+    );
+    assert_eq!(
+        decoded.file_alias(updated_alias.importer_source, updated_alias.alias_name),
+        Some(updated_alias)
+    );
+    assert_eq!(
+        decoded.machine_overload(updated_overload.machine_symbol),
+        Some(updated_overload)
+    );
+
+    // Direct external push falls back cleanly and self-heals on next record_*.
+    let manual_alias = FileAliasEntry {
+        importer_source: SourceId(77),
+        alias_name: 88,
+        target_scope: SymbolId::from_zero_based(1234),
+        same_instance: true,
+    };
+    decoded.file_aliases.push(manual_alias);
+    assert_eq!(decoded.file_alias(SourceId(77), 88), Some(manual_alias));
+    let healed_alias = FileAliasEntry {
+        importer_source: SourceId(77),
+        alias_name: 89,
+        target_scope: SymbolId::from_zero_based(1235),
+        same_instance: false,
+    };
+    decoded.record_file_alias(healed_alias);
+    assert_eq!(decoded.file_alias(SourceId(77), 88), Some(manual_alias));
+    assert_eq!(decoded.file_alias(SourceId(77), 89), Some(healed_alias));
+    assert_eq!(
+        decoded.file_alias(updated_alias.importer_source, updated_alias.alias_name),
+        Some(updated_alias)
+    );
+}
