@@ -1,0 +1,355 @@
+// declarations.rs::admit_test_groups. A Build and a Product have separate
+// symbol tables. Only registrations from this returned activation may use
+// the author symbol from Build and the requirement symbol from Product.
+use {build_entry}/activation/returned_groups.omg as returned;
+use {build_entry}/host/installed_requests.omg as installed;
+use {build_entry}/product/group_declarations.omg as declarations;
+use {build_evaluation_result}/executed_bindings.omg as executed;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {compiler_driver_product_declarations}/product_declarations.omg as policy;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+machine same_operand(
+    original: |types|::ProductOperand,
+    names: @|symbols|::NamePool,
+    saved: |types|::ProductOperand,
+    retained: @|symbols|::NamePool
+) -> bool {
+    transition {
+        original.applied || saved.applied || original.written.start != saved.written.start || original.written.end != saved.written.end -> false,
+        original.name == 0 -> saved.name == 0,
+        _ -> |symbols|::name_equals(retained, saved.name, |executed|::path(names, original.name))
+    }
+}
+
+// The returned names were copied before the publication could be reused.
+// Compare both original spellings before using a selection as its signature.
+machine formation(
+    typed: @|types|::TypedSyntaxSideTable,
+    generation: u32,
+    saved: |types|::ProductOperands,
+    names: @|symbols|::NamePool,
+    end: u64,
+    found: u64
+) -> u64
+    terminates by end
+{
+    transition {
+        end == 0 -> found,
+        end > typed.selections.length -> 0,
+        _ -> {
+            let row: |types|::BuildSelection = typed.selections[end - 1];
+            let span: |syntax|::SyntaxSourceSpan = row.operands.source_span;
+            transition {
+                row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_TEST_GROUP_REGISTRATION ->
+                    formation(typed, generation, saved, names, end - 1, found),
+                span.source_id != saved.source_span.source_id || span.span.start != saved.source_span.span.start || span.span.end != saved.source_span.span.end ->
+                    formation(typed, generation, saved, names, end - 1, found),
+                found != 0 || row.protocol != |ops|::SEL_PROTO_REGISTER_TEST_GROUP || row.builder.generation != generation || !|types|::valid_test_group(typed, row) ->
+                    0,
+                !same_operand(row.operands.subject, @typed.selection_names, saved.subject, names) || !same_operand(row.operands.provider, @typed.selection_names, saved.provider, names) ->
+                    0,
+                _ -> formation(typed, generation, saved, names, end - 1, end)
+            }
+        }
+    }
+}
+
+machine author(
+    pool: @[u8],
+    file: @|custody|::SourceFile,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    span: |syntax|::SyntaxSourceSpan
+) -> u32 {
+    let start: u64 = file.source.start;
+    let size: u64 = file.source.len;
+    transition {
+        start > pool.length || size > pool.length - start || span.source_id != file.source_id.index -> 0,
+        span.span.start >= span.span.end || span.span.end > size -> 0,
+        _ -> {
+            let source: @[u8] = @pool[start..start + size];
+            let key: u32 = |symbols|::lookup_name_id(@resolved.names, @source[span.span.start..span.span.end]);
+            |symbols|::find_direct_child_in_namespace(resolved, |symbols|::ROOT_SYMBOL, key, |symbols|::NS_VALUE)
+        }
+    }
+}
+
+data Projection [copy] {
+    case Skip;
+    case Selected(root: |declarations|::Root);
+}
+
+// Select only roots projected from this exact parsed and typed page.
+machine select(
+    session: @|installed|::Session,
+    index: u64,
+    pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage03Workspace,
+    binding: @|resolution|::ResolvedPage,
+    root: u64,
+    required: bool
+) -> u32
+    requires root <= product.parsed.roots.count
+    terminates by product.parsed.roots.count - root
+{
+    let count: u64 = product.parsed.roots.count;
+    let imports: u64 = roots.import_count;
+    let members: u64 = roots.used as u64;
+    let names: u64 = product.parsed.roots.used as u64;
+    transition {
+        root == count || count > product.parsed.roots.items.length || count > binding.root_syms.length -> 0,
+        imports > roots.imports.length || members > roots.members.length || names > product.parsed.roots.members.length -> 0,
+        _ -> {
+            let item: |parser|::Root = product.parsed.roots.items[root];
+            let projected: Projection = match item {
+                |parser|::Root::Trait { declaration as definition } ->
+                    match required {
+                        true -> Projection::Selected { root: |declarations|::Root::Trait { definition: definition } },
+                        false -> Projection::Skip
+                    },
+                |parser|::Root::Machine { declaration as body } ->
+                    match required {
+                        false -> Projection::Selected { root: |declarations|::Root::Machine { declaration: body } },
+                        true -> Projection::Skip
+                    },
+                _ -> Projection::Skip
+            };
+            let result: |declarations|::Selection = match projected {
+                Projection::Skip -> |declarations|::Selection::Refused,
+                Projection::Selected { root as declaration } -> {
+                    |declarations|::select(
+                        session,
+                        index,
+                        build,
+                        resolved,
+                        |symbols|::ROOT_SYMBOL,
+                        roots.tables.text.sources[0].generation,
+                        @roots.imports[..imports],
+                        @roots.members[..members],
+                        pool,
+                        file,
+                        @product.resolved,
+                        @product.typed,
+                        @product.parsed.roots.tables.text,
+                        @binding.root_syms[..count],
+                        root,
+                        declaration,
+                        @product.parsed.roots.signatures,
+                        @product.parsed.roots.members[..names]
+                    )
+                }
+            };
+            transition result {
+                |declarations|::Selection::Requirement { symbol,.. } -> symbol,
+                |declarations|::Selection::Fixture { symbol } -> symbol,
+                |declarations|::Selection::Refused -> select(session, index, pool, build, roots, resolved, file, product, binding, root + 1, required)
+            }
+        }
+    }
+}
+
+// Formations are searched by source occurrence. Keep the events in
+// execution order, including repeated execution of the same request.
+machine insert(
+    rows: @mutable [|policy|::AuthoredFormationRow],
+    count: u64,
+    row: |policy|::AuthoredFormationRow
+)
+    requires count < rows.length
+    terminates by count
+{
+    transition {
+        count == 0 || !|policy|::occurrence_key_less(row.occurrence, rows[count - 1].occurrence) -> {
+            rows[count] = row;
+        },
+        _ -> {
+            rows[count] = rows[count - 1];
+            insert(rows, count - 1, row)
+        }
+    }
+}
+
+machine refused(
+    status: u8
+) -> |policy|::DeclarationAdmission {
+    |policy|::DeclarationAdmission { status: status, count: 0 }
+}
+
+// This single-entry route can check only the formations it can rejoin.
+// Keep an unexecuted registration closed until its Product operands have
+// their own checked declaration lookup.
+machine declared(
+    typed: @|types|::TypedSyntaxSideTable,
+    end: u64,
+    total: u64
+) -> u64
+    terminates by end
+{
+    transition {
+        end == 0 -> total,
+        end > typed.selections.length -> 0,
+        _ -> {
+            let row: |types|::BuildSelection = typed.selections[end - 1];
+            transition row.route.kind == |symbols|::CALL_PRODUCT && row.route.operation == |ops|::BUILD_OP_TEST_GROUP_REGISTRATION {
+                true -> declared(typed, end - 1, total +| 1),
+                false -> declared(typed, end - 1, total)
+            }
+        }
+    }
+}
+
+// The workspace can be reused for another Product entry with the same
+// source index and generation. Rejoin the name retained by resolution.
+machine same_entry(
+    pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable
+) -> bool {
+    mutable path: [u8; 4096];
+    mutable starts: [u64; 128];
+    mutable lengths: [u64; 128];
+    let name: |custody|::LogicalFilenameResult = |custody|::logical_filename($file, pool, @mutable path[..], @mutable starts[..], @mutable lengths[..]);
+    transition {
+        name.status != |custody|::CUSTODY_OK || name.written == 0 || name.written > path.length -> false,
+        _ -> |symbols|::name_equals(@product.names, product.module_filename[0], @path[..name.written])
+    }
+}
+
+// All symbols in a result refer to one checked Product entry. Resolve the
+// requirement and optional fixture before admitting the entire returned set.
+// The original evaluated settings stay at session.groups.rows[event_ordinal].
+public machine admit(
+    session: @|installed|::Session,
+    pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage03Workspace,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    output: @mutable [|policy|::AdmittedTestGroupRow]
+) -> |policy|::DeclarationAdmission {
+    mutable rows: [|policy|::AuthoredFormationRow; 512];
+    mutable events: [|policy|::ExecutedDeclarationEvent; 512];
+    let n: u64 = session.groups.count;
+    transition {
+        n == 0 || session.host.registrations.count != 0 -> refused(|policy|::DECL_ACTIVATION_MISSING),
+        n > session.groups.rows.length || n > rows.length || n > events.length || n > output.length -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
+        !|types|::is_ok(typed) || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation == 0 || (roots.tables.text.sources[0].text_len as u64) != build.source.len ->
+            refused(|policy|::DECL_FORMATION_MISSING),
+        !same_entry(pool, file, @product.resolved) -> refused(|policy|::DECL_OPERAND_INVALID),
+        binding.source_id != file.source_id.index || binding.module_scope != |symbols|::ROOT_SYMBOL || binding.generation == 0 ->
+            refused(|policy|::DECL_OPERAND_INVALID),
+        page.source_id != binding.source_id || page.module_scope != binding.module_scope || page.generation != binding.generation ->
+            refused(|policy|::DECL_OPERAND_INVALID),
+        product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != page.generation ->
+            refused(|policy|::DECL_OPERAND_INVALID),
+        _ -> {
+            let status: u8 = collect(session, pool, build, roots, resolved, typed, file, product, binding, @mutable rows[..n], @mutable events[..n], 0);
+            transition status == |policy|::DECL_OK {
+                false -> refused(status),
+                true -> {
+                    let result: |policy|::DeclarationAdmission = |policy|::admit_test_groups(
+                        |tickets|::returned_to(@session.host.roots, session.groups.owner),
+                        @rows[..n],
+                        @events[..n],
+                        output
+                    );
+                    transition result.status == |policy|::DECL_OK && declared(typed, typed.selection_count, 0) != n {
+                        true -> refused(|policy|::DECL_FORMATION_MISSING),
+                        false -> result
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect(
+    session: @|installed|::Session,
+    pool: @[u8],
+    build: @|custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    file: @|custody|::SourceFile,
+    product: @|frontend|::Stage03Workspace,
+    binding: @|resolution|::ResolvedPage,
+    rows: @mutable [|policy|::AuthoredFormationRow],
+    events: @mutable [|policy|::ExecutedDeclarationEvent],
+    index: u64
+) -> u8
+    requires index <= events.length
+    terminates by events.length - index
+{
+    transition {
+        index == events.length -> |policy|::DECL_OK,
+        index >= rows.length || index >= session.groups.rows.length -> |policy|::DECL_CAPACITY_EXCEEDED,
+        _ -> {
+            let row: |returned|::Registration = session.groups.rows[index];
+            let request: u64 = formation(typed, roots.tables.text.sources[0].generation, row.request, @session.groups.names, typed.selection_count, 0);
+            let issuer: u32 = author(pool, build, resolved, row.selecting_machine);
+            let fixture: bool = row.request.provider.name != 0;
+            let requirement: u32 = select(session, index, pool, build, roots, resolved, file, product, binding, 0, true);
+            let adapter: u32 = match fixture {
+                true -> select(session, index, pool, build, roots, resolved, file, product, binding, 0, false),
+                false -> 0
+            };
+            transition {
+                request == 0 || request > typed.selections.length -> |policy|::DECL_OCCURRENCE_MISSING,
+                issuer == 0 -> |policy|::DECL_AUTHOR_INVALID,
+                requirement == 0 || (fixture && adapter == 0) -> |policy|::DECL_OPERAND_INVALID,
+                _ -> {
+                    let original: |types|::BuildSelection = typed.selections[request - 1];
+                    let occurrence: |syntax|::SyntaxSourceSpan = original.operands.source_span;
+                    let saved: |syntax|::SyntaxSourceSpan = row.request.source_span;
+                    let authored: |policy|::AuthoredFormationRow = |policy|::AuthoredFormationRow {
+                        occurrence: |policy|::DeclarationOccurrenceKey {
+                            source_id: occurrence.source_id,
+                            span_start: occurrence.span.start,
+                            span_end: occurrence.span.end
+                        },
+                        author_symbol_id: issuer as u64,
+                        request_signature_id: request,
+                        operand_count: original.names.count as u64,
+                        primary_symbol_id: requirement as u64,
+                        adapter_symbol_id: adapter as u64,
+                        operation: |policy|::OP_TEST_GROUP_REGISTRATION,
+                        author_in_build_scope: resolved.module_in_build_scope[0],
+                        shape_valid: |types|::valid_test_group(typed, original),
+                        ..
+                    };
+                    insert(rows, index, authored);
+                    events[index] = |policy|::ExecutedDeclarationEvent {
+                        occurrence: |policy|::DeclarationOccurrenceKey {
+                            source_id: saved.source_id,
+                            span_start: saved.span.start,
+                            span_end: saved.span.end
+                        },
+                        request_signature_id: request,
+                        author_symbol_id: issuer as u64,
+                        operation: |policy|::OP_TEST_GROUP_REGISTRATION,
+                        has_valid_author: issuer != 0,
+                        has_evaluated_configuration: index < session.host.roots.group_count,
+                        ..
+                    };
+                    collect(session, pool, build, roots, resolved, typed, file, product, binding, rows, events, index + 1)
+                }
+            }
+        }
+    }
+}
