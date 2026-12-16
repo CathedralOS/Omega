@@ -151,7 +151,12 @@ pub(crate) fn decode_x86_64(bytes: &[u8]) -> DecodedInsn {
                 return DecodedInsn::BARRIER;
             }
             return match rm {
-                RmOperand::Reg(src) => DecodedInsn::pure(x86_gpr(src), x86_gpr(reg), 1),
+                RmOperand::Reg(src) => {
+                    if size == 1 && rex == 0 && src >= 4 {
+                        return DecodedInsn::BARRIER;
+                    }
+                    DecodedInsn::pure(x86_gpr(src), x86_gpr(reg), 1)
+                }
                 RmOperand::Mem { reads, loc } => DecodedInsn {
                     reads,
                     writes: x86_gpr(reg),

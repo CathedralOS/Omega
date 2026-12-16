@@ -2745,3 +2745,86 @@ fn aarch64_spill_reload_detects_multi_word_and_extended_reg_sp_escape() {
         0xaa01_03e4u32.to_le_bytes()
     );
 }
+
+#[test]
+fn x86_peephole_respects_vmovntdq_read_and_fails_closed_on_vmaskmovdqu_and_high_byte_movzx() {
+    use super::spill_reload::eliminate_redundant_spill_reloads;
+    use super::x86_decode::decode_x86_64;
+    use super::x86_peephole::{
+        classify_vex_simd_mem, decode_vex_simd_gpr_reads, optimize_x86_64_region,
+    };
+
+    // 1. `vmovntdq (%rsi), %xmm1` (`c5 f9 e7 0e`) reads `%xmm1` and writes memory,
+    //    so `vmovdqu (%rdi), %xmm1; vpaddd %xmm1, %xmm0, %xmm2` must NOT fold away `%xmm1`.
+    let vmovdqu_xmm1_rdi = [0xc5, 0xfa, 0x6f, 0x0f]; // vmovdqu (%rdi), %xmm1
+    let vpaddd_xmm2_xmm0_xmm1 = [0xc5, 0xf9, 0xfe, 0xd1]; // vpaddd %xmm1, %xmm0, %xmm2
+    let vmovntdq_rsi_xmm1 = [0xc5, 0xf9, 0xe7, 0x0e]; // vmovntdq %xmm1, (%rsi)
+    let vpxor_xmm1_zero = [0xc5, 0xf1, 0xef, 0xc9]; // vpxor %xmm1, %xmm1, %xmm1 (kills %xmm1)
+
+    let mut nt_neg = make_x86_single_block_fragment(&[
+        &vmovdqu_xmm1_rdi,
+        &vpaddd_xmm2_xmm0_xmm1,
+        &vmovntdq_rsi_xmm1,
+    ]);
+    assert!(!optimize_x86_64_region(
+        &mut nt_neg.blocks[0].instructions,
+        false,
+        u16::MAX
+    ));
+    assert_eq!(nt_neg.blocks[0].instructions[0].bytes, vmovdqu_xmm1_rdi);
+
+    // Positive twin: when `%xmm1` is overwritten by `vpxor`, the load folds into `vpaddd`.
+    let mut nt_pos = make_x86_single_block_fragment(&[
+        &vmovdqu_xmm1_rdi,
+        &vpaddd_xmm2_xmm0_xmm1,
+        &vpxor_xmm1_zero,
+    ]);
+    assert!(optimize_x86_64_region(
+        &mut nt_pos.blocks[0].instructions,
+        false,
+        u16::MAX
+    ));
+    assert!(nt_pos.blocks[0].instructions[0].bytes.is_empty());
+
+    // 2. `vmaskmovdqu %xmm2, %xmm1` (`c5 f9 f7 ca`) implicitly reads `%rdi` and stores to `(%rdi)`,
+    //    so VEX memory/GPR analyzers fail closed, vector load folding refuses, and spill reload flushes.
+    let vmaskmovdqu_xmm1_xmm2 = [0xc5, 0xf9, 0xf7, 0xca];
+    assert_eq!(classify_vex_simd_mem(&vmaskmovdqu_xmm1_xmm2), None);
+    assert_eq!(decode_vex_simd_gpr_reads(&vmaskmovdqu_xmm1_xmm2), None);
+
+    let mut mask_neg = make_x86_single_block_fragment(&[
+        &vmovdqu_xmm1_rdi,
+        &vpaddd_xmm2_xmm0_xmm1,
+        &vmaskmovdqu_xmm1_xmm2,
+    ]);
+    assert!(!optimize_x86_64_region(
+        &mut mask_neg.blocks[0].instructions,
+        false,
+        u16::MAX
+    ));
+    assert_eq!(mask_neg.blocks[0].instructions[0].bytes, vmovdqu_xmm1_rdi);
+
+    let store_sp = [0x48, 0x89, 0x44, 0x24, 0x10]; // mov %rax, 16(%rsp)
+    let load_sp = [0x48, 0x8b, 0x4c, 0x24, 0x10]; // mov 16(%rsp), %rcx
+    let mut mask_spill =
+        make_x86_single_block_fragment(&[&store_sp, &vmaskmovdqu_xmm1_xmm2, &load_sp]);
+    assert!(!eliminate_redundant_spill_reloads(
+        &mut mask_spill,
+        Architecture::X86_64,
+        None
+    ));
+    assert_eq!(mask_spill.blocks[0].instructions[2].bytes, load_sp);
+
+    // 3. `movzx`/`movsx` 8-bit without REX (`ah`..`bh`, rm >= 4) must decode as a barrier,
+    //    while low-byte (`al`) and REX-prefixed (`spl`) forms decode normally.
+    assert!(decode_x86_64(&[0x0f, 0xb6, 0xc4]).is_barrier); // movzbl %ah, %eax
+    assert!(decode_x86_64(&[0x0f, 0xbe, 0xc5]).is_barrier); // movsbl %ch, %eax
+    let movzx_al = decode_x86_64(&[0x0f, 0xb6, 0xc0]); // movzbl %al, %eax
+    assert!(!movzx_al.is_barrier);
+    assert_eq!(movzx_al.reads, 1u128 << 0);
+    assert_eq!(movzx_al.writes, 1u128 << 0);
+    let movzx_spl = decode_x86_64(&[0x40, 0x0f, 0xb6, 0xc4]); // movzbl %spl, %eax
+    assert!(!movzx_spl.is_barrier);
+    assert_eq!(movzx_spl.reads, 1u128 << 4);
+    assert_eq!(movzx_spl.writes, 1u128 << 0);
+}
