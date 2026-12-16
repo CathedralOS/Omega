@@ -6,13 +6,18 @@ use {backend_wasm}/lowering/atomics_and_memory64.omg as wasm;
 
 machine lower(
     block: |scalar|::ScalarBlock,
-    operations: @[|scalar|::ScalarOperation; 256],
-    stack: @mutable [u64; 256],
-    ops: @mutable [|wasm|::WasmOp; 261],
+    operations: @[|scalar|::ScalarOperation],
+    stack: @mutable [u64],
+    ops: @mutable [|wasm|::WasmOp],
     index: u64,
     depth: u64
 ) -> u64
-    requires index <= block.op_count && block.op_count <= 256u64 && depth <= index
+    requires index <= block.op_count
+        && block.op_count <= operations.length
+        && ops.length >= 5u64
+        && block.op_count <= ops.length - 5u64
+        && depth <= index
+        && depth <= stack.length
     terminates by block.op_count - index
 {
     transition {
@@ -27,7 +32,7 @@ machine lower(
                         false -> 0u64
                     },
                 |scalar|::ScalarExit::Return { edge as _, value } ->
-                    match depth == 1u64 && stack[0u64] == value {
+                    match depth == 1u64 && stack.length >= 1u64 && stack[0u64] == value {
                         false -> 0u64,
                         true -> {
                             // A freestanding process has no proc_exit import.
