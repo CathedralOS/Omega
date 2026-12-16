@@ -181,8 +181,18 @@ impl SideTableImportRoots {
         let Ok(manifest_text) = std::fs::read_to_string(&manifest_path) else {
             return;
         };
+        let mut var_paths: Vec<(String, PathBuf)> = Vec::new();
         let mut cursor = manifest_text.as_str();
         while let Some(pos) = cursor.find("location:") {
+            let prefix = &cursor[..pos];
+            let line_prefix = prefix.rsplit('\n').next().unwrap_or(prefix).trim_start();
+            let bound_var = line_prefix
+                .strip_prefix("mutable ")
+                .or_else(|| line_prefix.strip_prefix("let "))
+                .and_then(|rest| rest.split([':', '=', ' ']).next())
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned);
             cursor = &cursor[pos + "location:".len()..];
             let trimmed = cursor.trim_start();
             let Some(after_quote) = trimmed.strip_prefix('"') else {
@@ -195,6 +205,9 @@ impl SideTableImportRoots {
             cursor = &after_quote[end_quote + 1..];
             let candidate = entry_dir.join(rel_location);
             let resolved = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+            if let Some(var_name) = bound_var {
+                var_paths.push((var_name, resolved.clone()));
+            }
             if let Some(pkg_name) = resolved.file_name().and_then(|name| name.to_str())
                 && !self
                     .named_packages
@@ -203,6 +216,39 @@ impl SideTableImportRoots {
             {
                 self.named_packages
                     .push((pkg_name.to_owned(), resolved.clone()));
+            }
+        }
+        let mut alias_cursor = manifest_text.as_str();
+        while let Some(pos) = alias_cursor.find("with_alias(") {
+            alias_cursor = &alias_cursor[pos + "with_alias(".len()..];
+            let Some(close_paren) = alias_cursor.find(')') else {
+                break;
+            };
+            let args_text = &alias_cursor[..close_paren];
+            alias_cursor = &alias_cursor[close_paren + 1..];
+            let Some((target_arg, alias_arg)) = args_text.split_once(',') else {
+                continue;
+            };
+            let target_var = target_arg
+                .trim()
+                .trim_start_matches("@mutable")
+                .trim_start_matches('@')
+                .trim();
+            let alias_trimmed = alias_arg.trim();
+            let Some(alias_name) = alias_trimmed
+                .strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+            else {
+                continue;
+            };
+            if let Some((_, resolved)) = var_paths.iter().find(|(var, _)| var == target_var)
+                && !self
+                    .named_packages
+                    .iter()
+                    .any(|(existing, _)| existing == alias_name)
+            {
+                self.named_packages
+                    .push((alias_name.to_owned(), resolved.clone()));
             }
         }
     }
@@ -410,7 +456,7 @@ impl SideTablePipelineRequest {
                         queue.push((resolved_path, pkg_root, new_id, target_origin));
                         new_id
                     };
-                    let binding = crate::source_symbols::SourceScopedTopLevelBinding::new(
+                    let binding = crate::source_symbols::SourceScopedTopLevelBinding::file_import(
                         source_id,
                         target_source_id,
                         import.target.alias.clone(),

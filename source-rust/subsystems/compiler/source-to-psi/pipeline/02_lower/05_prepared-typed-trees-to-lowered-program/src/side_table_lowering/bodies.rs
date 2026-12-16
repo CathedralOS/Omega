@@ -1169,8 +1169,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return Ok(());
                 }
                 if subjects.len() == 1 {
-                    let subject_expr = self.lower_expression(subjects[0])?;
+                    let mut subject_expr = self.lower_expression(subjects[0])?;
                     if let Some(ValueType::Record(record_id, _, _)) = subject_expr.result {
+                        if !is_place_expression(&subject_expr) {
+                            let subject_type = subject_expr.result.expect("record result type");
+                            let temp_slot = self.scope.push_local(
+                                subject_type,
+                                None,
+                                format!("__dispatch_subject_{}", self.scope.slots.len()),
+                            );
+                            out.push(Statement::Bind {
+                                slot: temp_slot,
+                                value: subject_expr,
+                            });
+                            subject_expr = Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Slot(temp_slot),
+                                result: Some(subject_type),
+                                source: SourceOrigin::of(dispatch.source_span),
+                            };
+                        }
                         let mut arms = Vec::new();
                         let mut default_arm = None;
                         for arm in &dispatch.arms {
@@ -4227,6 +4245,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let mut arms = Vec::new();
         let mut default = None;
         let mut inferred_result: Option<ValueType> = None;
+        let mut match_prefix_bindings: Vec<Statement> = Vec::new();
 
         if lowered_subjects.is_empty() {
             // Subjectless match: `{ cond1 -> v1, cond2 -> v2, _ -> fallback }`
@@ -4243,7 +4262,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
         } else if lowered_subjects.len() == 1 {
-            let subject_expr = lowered_subjects[0].value.clone();
+            let mut subject_expr = lowered_subjects[0].value.clone();
             let sum_record_id = match subject_expr.result {
                 Some(ValueType::Record(record_id, _, _))
                     if self
@@ -4255,6 +4274,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
                 _ => None,
             };
+            if sum_record_id.is_some() && !is_place_expression(&subject_expr) {
+                let subject_type = subject_expr.result.expect("sum record result type");
+                let temp_slot = self.scope.push_local(
+                    subject_type,
+                    None,
+                    format!("__match_subject_{}", self.scope.slots.len()),
+                );
+                match_prefix_bindings.push(Statement::Bind {
+                    slot: temp_slot,
+                    value: subject_expr,
+                });
+                subject_expr = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Slot(temp_slot),
+                    result: Some(subject_type),
+                    source,
+                };
+                lowered_subjects[0].value = subject_expr.clone();
+            }
 
             for arm in &arm_rows {
                 let arm_origin = SourceOrigin::of(arm.source_span);
@@ -4500,7 +4538,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
 
         self.saved_subjects.truncate(saved_subjects_checkpoint);
-        Ok(Expression {
+        let match_expr = Expression {
             call_context: None,
             kind: ExpressionKind::Match {
                 subjects: lowered_subjects,
@@ -4509,7 +4547,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             },
             result: inferred_result.or(result_type),
             source,
-        })
+        };
+        let final_result = match_expr.result;
+        if match_prefix_bindings.is_empty() {
+            Ok(match_expr)
+        } else {
+            Ok(Expression {
+                call_context: None,
+                kind: ExpressionKind::Block {
+                    statements: match_prefix_bindings,
+                    value: Some(Box::new(match_expr)),
+                },
+                result: final_result,
+                source,
+            })
+        }
     }
 
     fn lower_destructure_fields(
@@ -5091,7 +5143,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     _ => IeeeFloatFormat::Binary64,
                 };
                 let ieee = match format {
-                    IeeeFloatFormat::Binary32 => IeeeFloatValue::Binary32(bits as u32),
+                    IeeeFloatFormat::Binary32 => {
+                        IeeeFloatValue::Binary32((f64::from_bits(bits) as f32).to_bits())
+                    }
                     IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(bits),
                 };
                 Ok(Some(Expression {
@@ -5677,6 +5731,34 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 .expressions
                 .identifier_path_members(*members);
             if let Some(last) = path.last() {
+                if path.len() >= 2 {
+                    let qualifier = path[path.len() - 2].as_str(self.context.syntax);
+                    if !qualifier.starts_with('|')
+                        && let Some(record) = self.context.records.get(record_id)
+                    {
+                        let record_short = record
+                            .identity
+                            .rsplit("::")
+                            .next()
+                            .unwrap_or(&record.identity);
+                        let record_base = record_short
+                            .split(['<', '@'])
+                            .next()
+                            .unwrap_or(record_short);
+                        if record.identity != qualifier
+                            && record_short != qualifier
+                            && record_base != qualifier
+                        {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Transition(
+                                    "sum case pattern owner does not match subject carrier",
+                                ),
+                            ));
+                        }
+                    }
+                }
                 let case_name = last.as_str(self.context.syntax);
                 if let Some(index) = metadata
                     .case_names
@@ -6099,5 +6181,15 @@ fn collect_borrowed_names_in_expr(
             collect_borrowed_names_in_expr(syntax, range.end, out);
         }
         _ => {}
+    }
+}
+
+fn is_place_expression(expression: &Expression) -> bool {
+    match &expression.kind {
+        ExpressionKind::Slot(_) => true,
+        ExpressionKind::Field { base, .. }
+        | ExpressionKind::Payload { base, .. }
+        | ExpressionKind::Index { base, .. } => is_place_expression(base),
+        _ => false,
     }
 }

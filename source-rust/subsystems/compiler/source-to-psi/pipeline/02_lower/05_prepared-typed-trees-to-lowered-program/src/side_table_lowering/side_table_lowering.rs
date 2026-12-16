@@ -760,16 +760,31 @@ fn lower_from_side_tables_internal(
     for (machine_id, signature) in signatures.iter() {
         let suspends = signature.operational.suspension.unwrap_or(false);
         let blocks = signature.operational.blocking.unwrap_or(false);
-        let termination = match signature.termination {
-            crate::body::Termination::Promised => {
-                terminal_psi::TerminalCallableTermination::Terminates {
-                    premises: Vec::new(),
+        let termination = elaboration
+            .module
+            .machines
+            .iter()
+            .find(|machine| machine.id == machine_id)
+            .map(|machine| match machine.contract.termination {
+                semantic_vocabulary::Termination::Terminates => {
+                    terminal_psi::TerminalCallableTermination::Terminates {
+                        premises: Vec::new(),
+                    }
                 }
-            }
-            crate::body::Termination::Silent => {
-                terminal_psi::TerminalCallableTermination::NotGuaranteed
-            }
-        };
+                semantic_vocabulary::Termination::NoGuarantee => {
+                    terminal_psi::TerminalCallableTermination::NotGuaranteed
+                }
+            })
+            .unwrap_or(match signature.termination {
+                crate::body::Termination::Promised => {
+                    terminal_psi::TerminalCallableTermination::Terminates {
+                        premises: Vec::new(),
+                    }
+                }
+                crate::body::Termination::Silent => {
+                    terminal_psi::TerminalCallableTermination::NotGuaranteed
+                }
+            });
         let mut invocations = Vec::new();
         if let Some(plan) = context
             .machine_plans

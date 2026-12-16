@@ -2278,3 +2278,115 @@ fn soundness_five_negative_samples_and_positive_twins() {
     publish_sample_files_via_side_tables(&root, &[trap_rel.to_owned()], &product_inputs)
         .expect("float_comparison_route/invalid_local should compile as a runtime-trap program");
 }
+
+#[test]
+fn tail_bucket_dispatch_domain_const_float_and_alias_fixes_and_negative_twins() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    let product_inputs = standalone_product_inputs();
+
+    // 1. Non-place sum-record dispatch subjects + qualified case owner soundness:
+    let (generic_psi, _) = publish_sample_files_via_side_tables(
+        &root,
+        &["samples/spec/language/generic_case_subject/local/main.omg".to_owned()],
+        &product_inputs,
+    )
+    .expect("generic_case_subject/local must publish via side tables");
+    assert_sealed_psi_artifact(&generic_psi);
+    assert!(
+        publish_sample_files_via_side_tables(
+            &root,
+            &["samples/spec/language/generic_case_subject/invalid_local/main.omg".to_owned()],
+            &product_inputs,
+        )
+        .is_err(),
+        "generic_case_subject/invalid_local (mismatched Other::Value on Choice<u64>) must fail closed"
+    );
+
+    // 2. Sum case payload domain constraints (`value: u64 in PayloadValue`) + negative twin:
+    let (prefix_psi, _) = publish_sample_files_via_side_tables(
+        &root,
+        &["samples/spec/language/prefix_case_identity/local/main.omg".to_owned()],
+        &product_inputs,
+    )
+    .expect("prefix_case_identity/local must publish via side tables");
+    assert_sealed_psi_artifact(&prefix_psi);
+    assert!(
+        publish_sample_files_via_side_tables(
+            &root,
+            &["samples/spec/language/prefix_case_identity/invalid_local/main.omg".to_owned()],
+            &product_inputs,
+        )
+        .is_err(),
+        "prefix_case_identity/invalid_local must fail closed"
+    );
+
+    // 3. `build.omg` `with_alias` + `FileAlias` import wiring (`checked_dependency_reuse`):
+    let cdr_entry = root.join("samples/spec/language/checked_dependency_reuse/main.omg");
+    let mut cdr_roots = super::SideTableImportRoots::with_library_root(&library_root);
+    cdr_roots.register_build_manifest_paths(cdr_entry.parent().expect("entry parent"));
+    let cdr_request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+        &cdr_entry,
+        &cdr_roots,
+        &mut crate::CompileTimings::default(),
+    )
+    .expect("checked_dependency_reuse must load aliased dependency");
+    assert!(
+        cdr_request
+            .resolution
+            .sources
+            .as_ref()
+            .is_some_and(|sources| sources.files().any(|file| file
+                .path
+                .to_string_lossy()
+                .contains("support/checked_dependency_reuse"))),
+        "checked_dependency_reuse must load support/checked_dependency_reuse/main.omg via build.omg with_alias"
+    );
+    if let Err(diags) = publish_sample_entry_with_imports(
+        &root,
+        "samples/spec/language/checked_dependency_reuse/main.omg",
+        &library_root,
+    ) {
+        assert!(
+            !diags
+                .iter()
+                .any(|diag| diag.message.contains("UndeclaredIdentifier")),
+            "checked_dependency_reuse must not fail Stage 02 with UndeclaredIdentifier, got: {diags:?}"
+        );
+    }
+
+    // 4. Suffixed & signed float const folding (`-0.0f32`, `1.0f32`, `-0.0f64`) + negative twin:
+    for rel in [
+        "samples/spec/language/crash_entry_signed_zero/local/main.omg",
+        "samples/spec/language/named_float_literal_bits/local/main.omg",
+    ] {
+        let result = if rel.contains("named_float_literal_bits") {
+            publish_sample_entry_with_imports(&root, rel, &library_root).map(|_| ())
+        } else {
+            publish_sample_files_via_side_tables(&root, &[rel.to_owned()], &product_inputs)
+                .map(|_| ())
+        };
+        if let Err(diags) = result {
+            assert!(
+                !diags.iter().any(|diag| {
+                    matches!(
+                        diag.refusal_kind,
+                        Some(diagnostics::RefusalKind::Driver(
+                            diagnostics::DriverRefusalKind::CompileTimeInvocationFailed
+                        ))
+                    )
+                }),
+                "{rel} must not fail with CompileTimeInvocationFailed, got: {diags:?}"
+            );
+        }
+    }
+    assert!(
+        publish_sample_files_via_side_tables(
+            &root,
+            &["samples/spec/language/named_float_literal_bits/invalid_local/main.omg".to_owned()],
+            &product_inputs,
+        )
+        .is_err(),
+        "named_float_literal_bits/invalid_local must fail closed"
+    );
+}
