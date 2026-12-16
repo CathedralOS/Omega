@@ -14,7 +14,11 @@
 
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_declaration_encoding}/error.omg as codec;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
@@ -619,6 +623,134 @@ machine require_refused(
         _ -> {
             crash Trap;
         }
+    }
+}
+
+// The system Build imports hundreds of distinct locator shapes. Even
+// dormant declarations are indexed before the first operation runs.
+public machine test_launch_indexes_every_published_structural_type(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    mutable input: |publish|::CanonicalPublishInput;
+    mutable scratch: |publish|::CanonicalPublishScratch;
+    |publish|::reset_publish_input(@mutable input);
+    input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    input.machines[0] = |publish|::PublishedMachineSpec {
+        id: 1,
+        name_len: 10,
+        block_count: 1,
+        entry_block: 1,
+        promises: |publish|::ScalarPromises { termination: true, .. },
+        result: |scalar|::ScalarValue { scalar_type: |scalar|::unit_result_type(), .. },
+        ..
+    };
+    input.machines[0].package_key[0] = 17;
+    input.machine_count = 1;
+    input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
+    input.blocks.count = 1;
+    require_ok(|publish|::push_name_bytes(@mutable input, "root::main") == 0);
+    let field: u64 = |publish|::push_name_bytes(@mutable input, "x");
+    records(@mutable input, field, 0);
+    launch(bufs, @mutable input, @mutable scratch, 257);
+    launch(bufs, @mutable input, @mutable scratch, 512);
+
+    // Offer enough bytes and ID scratch for a 513th row. The catalog
+    // must reject the count before attempting to decode its payload.
+    mutable ids: [u64; 513];
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 513);
+    let overflow: |structural|::CatalogResult = |structural|::decode_structural_catalog(
+        @bufs.semantic[..],
+        0,
+        @mutable bufs.tables.structural_types[..],
+        @mutable bufs.tables.path_scratch[..],
+        @mutable bufs.identities[..],
+        @mutable ids[..]
+    );
+    require_ok(overflow.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && overflow.type_count == 0);
+    mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
+    summary.counts.structural_type_count = 513;
+    require_ok(|eng|::init(@bufs.semantic[..], @summary, @bufs.tables, 10000, @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
+
+    machine records(
+        input: @mutable |publish|::CanonicalPublishInput,
+        field: u64,
+        i: u64
+    )
+        requires i <= 512
+        terminates by 512 - i
+        crashes? Trap
+    {
+        transition i < 512 {
+            false -> {},
+            true -> {
+                let name: [u8; 4] = [
+                    84,
+                    (48 + i / 100) as u8,
+                    (48 + (i / 10) % 10) as u8,
+                    (48 + i % 10) as u8
+                ];
+                let start: u64 = |publish|::push_name_bytes(input, @name[..]);
+                require_ok(start < input.name_pool.length);
+                input.structural_fields[i] = |publish|::PublishedStructuralField {
+                    id: 1,
+                    name_start: field,
+                    name_len: 1,
+                    relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                    field_type: |sfield|::FieldType::Scalar { value: scalar_u8_type() },
+                    ..
+                };
+                input.structural_types[i] = |publish|::PublishedStructuralTypeSpec {
+                    id: i + 1,
+                    name_start: start,
+                    name_len: name.length,
+                    multiplicity: 1,
+                    shape_tag: |stype|::TAG_RECORD_PACKED,
+                    first_field: i,
+                    field_count: 1,
+                    ..
+                };
+                records(input, field, i + 1)
+            }
+        }
+    }
+
+    machine launch(
+        bufs: @mutable EngineTestBufs,
+        input: @mutable |publish|::CanonicalPublishInput,
+        scratch: @mutable |publish|::CanonicalPublishScratch,
+        count: u64
+    )
+        requires count > 0 && count <= 512
+        terminates?
+        crashes? Trap
+    {
+        input.structural_type_count = count;
+        input.structural_field_count = count;
+        mutable artifact: [u8; 131072];
+        let result: |publish|::CanonicalPublishResult = |publish|::publish_canonical_psiart_v4(input, scratch, @mutable artifact[..]);
+        require_ok(result.ok && result.written > 0 && result.written <= artifact.length);
+        mutable identities: [|prefix|::IdentitySlot; 2048];
+        mutable declarations: [u8; 65536];
+        mutable metadata: |mi|::EntryMetadataBuffer;
+        let event: |eng|::RunEvent = |eng|::execute_compilation(
+            @artifact[..result.written],
+            result.fingerprint,
+            1,
+            10000,
+            @mutable identities[..],
+            @mutable declarations[..],
+            @mutable metadata,
+            @mutable bufs.tables,
+            @mutable bufs.vm
+        );
+        require_ok(event in |eng|::RunEvent::CompleteUnit);
+        require_ok(bufs.tables.structural_types[count - 1].header.type_id == count);
+        require_ok(bufs.vm.field_map_count == count && bufs.vm.zero_shapes[count - 1].fields_end == count);
     }
 }
 
