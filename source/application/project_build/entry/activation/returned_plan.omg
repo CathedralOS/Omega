@@ -1,0 +1,85 @@
+// Commit the executed product and settings before the caller reuses its
+// activation buffers. Keep the source selection and any registered rows.
+// Only the planner can validate the resulting manifest for a target.
+use activation/receiver_inputs.omg as receiver;
+use activation/returned_product.omg as product;
+use {build_evaluation_activation}/project_and_providers.omg as project;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+
+public machine apply(
+    result: |receiver|::Invocation,
+    text: @[u8],
+    manifest: @mutable |planner|::ParsedBuildManifest
+) -> bool {
+    transition result {
+        |receiver|::Invocation::Completed { receiver_type, root_id, destination, proof, tests_disabled } -> {
+            transition {
+                receiver_type == 0 || root_id == 0 || manifest.free_build_machine_count != 1 -> false,
+                manifest.product_count != 0 || manifest.has_malformed_statement || manifest.has_capacity_overflow -> false,
+                _ -> {
+                    let terms: u64 = match
+                    proof {
+                        |receiver|::ProofLimit::Terms { value } -> value, _ -> 0
+                    }
+                    ;
+                    transition {
+                        terms == 0 && proof in |receiver|::ProofLimit::Terms -> false,
+                        !retain_product(destination, text, manifest) -> false,
+                        _ -> {
+                            manifest.has_proof_terms = terms != 0;
+                            manifest.proof_index_expansion_terms = terms;
+                            manifest.tests_disabled = tests_disabled;
+                            manifest.product_count = 1;
+                            true
+                        }
+                    }
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine retain_product(
+    destination: |product|::Destination,
+    text: @[u8],
+    manifest: @mutable |planner|::ParsedBuildManifest
+) -> bool {
+    let kind: u8 = match destination {
+        |product|::Destination::Named { variant,.. } ->
+            match variant {
+                |project|::PRODUCT_VARIANT_PACKAGE -> |planner|::PRODUCT_KIND_PACKAGE,
+                |project|::PRODUCT_VARIANT_APPLICATION -> |planner|::PRODUCT_KIND_APPLICATION,
+                |project|::PRODUCT_VARIANT_SHARED_LIBRARY -> |planner|::PRODUCT_KIND_SHARED_LIBRARY,
+                _ -> |planner|::PRODUCT_KIND_NONE
+            },
+        |product|::Destination::Successor { .. } -> |planner|::PRODUCT_KIND_INTERPRETED_BUILD,
+        _ -> |planner|::PRODUCT_KIND_NONE
+    };
+    let size: u64 = match destination {
+        |product|::Destination::Named { length,.. } -> length,
+        |product|::Destination::Successor { length } -> length,
+        _ -> 0
+    };
+    transition {
+        kind == |planner|::PRODUCT_KIND_NONE || size == 0 || size > text.length -> false,
+        _ -> {
+            let stored: |planner|::TextAppendResult = |planner|::manifest_append_text(manifest, @text[..size]);
+            transition stored.ok {
+                false -> false,
+                true -> {
+                    manifest.product_kind = kind;
+                    match kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD {
+                        true -> {
+                            manifest.entry_path = stored.span;
+                        },
+                        false -> {
+                            manifest.product_name = stored.span;
+                        }
+                    };
+                    true
+                }
+            }
+        }
+    }
+}

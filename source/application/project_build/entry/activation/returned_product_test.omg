@@ -1,3 +1,5 @@
+use activation/returned_plan.omg as plan;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use activation/returned_product.omg as product;
 use activation/receiver_inputs_test.omg as fixtures;
 use {build_evaluation_activation}/project_and_providers.omg as project;
@@ -311,7 +313,9 @@ machine exercise(
         }
     };
     check(|views|::view_bytes_equal(@out[..], |views|::FieldSpan { offset: 0, length: 4 }, "tiny"));
-    check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::Named);
+    let returned_named: |product|::Destination = |product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]);
+    check(returned_named in |product|::Destination::Named);
+    check_plan(returned_named, @out[..], root, false);
     check(|storage|::case_set(vm, root, package_root, 4));
     check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidPackageRoot);
     check(|storage|::case_set(vm, root, package_root, 12));
@@ -336,7 +340,9 @@ machine exercise(
         }
     };
     check(|views|::view_bytes_equal(@out[..], |views|::FieldSpan { offset: 0, length: 11 }, "product.omg"));
-    check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::Successor);
+    let returned_successor: |product|::Destination = |product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]);
+    check(returned_successor in |product|::Destination::Successor);
+    check_plan(returned_successor, @out[..], root, true);
     check(|storage|::case_set(vm, root, package_root, 14));
     check(|product|::complete_closed(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::DirectoryNeedsHost);
     check(|storage|::case_set(vm, root, package_root, 12));
@@ -347,4 +353,64 @@ machine exercise(
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidEntryPath);
     check(|storage|::case_set(vm, root, path, 7));
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::InvalidCase);
+}
+
+machine check_plan(
+    destination: |product|::Destination,
+    text: @[u8],
+    root: u64,
+    successor: bool
+)
+    crashes? Trap
+{
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable validated: |planner|::ValidatedBuildPlan;
+    |planner|::manifest_init(@mutable manifest);
+    manifest.free_build_machine_count = 1;
+    manifest.free_main_machine_count = 1;
+    let proof: |receiver|::ProofLimit = match successor {
+        true -> |receiver|::ProofLimit::Absent,
+        false -> |receiver|::ProofLimit::Terms { value: 18446744073709551615u64 }
+    };
+    let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        receiver_type: 3,
+        root_id: root,
+        destination: destination,
+        proof: proof,
+        tests_disabled: !successor
+    };
+    check(!|plan|::apply(|receiver|::Invocation::InvalidReceiver, text, @mutable manifest));
+    check(!|plan|::apply(result, "x", @mutable manifest));
+    check(manifest.product_count == 0 && manifest.text_len == 0);
+    check(|plan|::apply(result, text, @mutable manifest));
+    check(!|plan|::apply(result, text, @mutable manifest));
+    |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", |planner|::default_plan_request(), @mutable validated);
+    check(validated.status == |planner|::PLAN_OK && !validated.default_main_slot.exists);
+    check(validated.evaluated_settings.tests_disabled == !successor);
+    match successor {
+        true -> {
+            check(validated.product_kind == |planner|::PRODUCT_KIND_INTERPRETED_BUILD);
+            check(validated.evaluated_settings.proof_index_expansion_terms == 64);
+            check(|views|::view_bytes_equal(
+                @validated.normalized_pool[..],
+                |views|::FieldSpan {
+                    offset: validated.entry_path.offset,
+                    length: validated.entry_path.length
+                },
+                "product.omg"
+            ));
+        },
+        false -> {
+            check(validated.product_kind == |planner|::PRODUCT_KIND_PACKAGE);
+            check(validated.evaluated_settings.proof_index_expansion_terms == 18446744073709551615u64);
+            check(|views|::view_bytes_equal(
+                @validated.normalized_pool[..],
+                |views|::FieldSpan {
+                    offset: validated.product_name.offset,
+                    length: validated.product_name.length
+                },
+                "tiny"
+            ));
+        }
+    }
 }

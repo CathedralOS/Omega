@@ -166,7 +166,7 @@ public data ParsedBuildManifest {
     has_x86_claim: bool;
     x86_claim_variant: ManifestTextSpan;
     has_proof_terms: bool;
-    proof_index_expansion_terms: i64;
+    proof_index_expansion_terms: u64;
     tests_disabled: bool;
     test_group_count: u64;
     bound_profiles_mask: u16;
@@ -337,7 +337,7 @@ public machine manifest_init(
     manifest.has_x86_claim = false;
     manifest.x86_claim_variant = ManifestTextSpan { offset: 0u64, length: 0u64 };
     manifest.has_proof_terms = false;
-    manifest.proof_index_expansion_terms = 0i64;
+    manifest.proof_index_expansion_terms = 0u64;
     manifest.tests_disabled = false;
     manifest.test_group_count = 0u64;
     manifest.bound_profiles_mask = 0u16;
@@ -2075,7 +2075,7 @@ public machine plan_build_manifest(
                                 transition !x86_ok {
                                     true -> fail_plan(out_plan, PLAN_ERR_INVALID_X86_CLAIM),
                                     false -> {
-                                        let proof_res: |build_config|::ProofWorkDecodeResult = |build_config|::decode_proof_work_policy(
+                                        let proof_res: |build_config|::ProofWorkDecodeResult = |build_config|::decode_proof_work_limit(
                                             manifest.has_proof_terms,
                                             manifest.proof_index_expansion_terms
                                         );
