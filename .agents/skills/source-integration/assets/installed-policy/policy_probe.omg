@@ -123,18 +123,21 @@ machine probe(
     transition ok {
         false -> {},
         true -> {
-            // The unbound publication path can select a different machine.
-            // Report its entry separately from the checked policy entry.
             mutable publish: |publication|::CanonicalPsiPublishWorkspace;
             mutable bytes: [u8; 1048576];
-            let result: |publication|::CanonicalPsiPublishResult = |publication|::publish_canonical_psiart(
+            let custody: |publication|::CanonicalPublicationCustody = |publication|::default_portable_publication_custody();
+            let published: |publication|::CanonicalPsiCustodyPublishResult = |publication|::publish_checked_callable(
                 @workspace.candidates.symbols,
                 @workspace.surface.types,
                 @workspace.helpers.policy.lowered.program,
                 verdict,
+                @custody,
+                workspace.helpers.policy.entry_id,
+                workspace.names.realization.machine,
                 @mutable publish,
                 @mutable bytes[..]
             );
+            let result: |publication|::CanonicalPsiPublishResult = published.result;
             show("structural types ", publish.input.structural_type_count);
             show("structural fields ", publish.input.structural_field_count);
             show("structural cases ", publish.input.structural_case_count);
