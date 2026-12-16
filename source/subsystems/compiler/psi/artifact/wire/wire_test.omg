@@ -1,3 +1,4 @@
+use verification/operation_evidence.omg as seals;
 use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/hashes/digest_encoder.omg as de;
 use {wire}/codec_bytes.omg as bytes;
@@ -999,19 +1000,23 @@ public machine test_scalar_entry_closure()
     graph.sites[0].callee = 4;
     graph.sites[1].callee = 2;
     graph.sites[2].callee = 4;
+    mutable checked: [|seals|::GoalLink; 2];
     let evidence: [|prefix|::IdentitySlot; 2] = [
         |prefix|::IdentitySlot { start: 3, end: 1 },
         |prefix|::IdentitySlot { start: 4, end: 1 }
     ];
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 0, @evidence[..0]));
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 5, @evidence[..0]));
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0]));
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 0, @evidence[..0], @checked[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 5, @evidence[..0], @checked[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..], @checked[..0]));
+    checked[1].site.operation = 24;
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..], @checked[..]));
     graph.sites[2].callee = 5;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..0], @checked[..0]));
     graph.sites[2].callee = 4;
     require_true(graph.count == 4 && graph.rows[1].decl.machine == 2 && graph.rows[3].decl.machine == 4);
-    require_true(|scalar_scope|::select_closure(@mutable graph, 4, @evidence[..1]));
+    checked[1].psi_operation = 7;
+    require_true(|scalar_scope|::select_closure(@mutable graph, 4, @evidence[..], @checked[..]));
     require_true(graph.count == 2 && graph.obligation_owner_count == 0 && !graph.has_entry_requirements);
     require_true(|scalar_scope|::machine_index(@graph, 2) == 0);
     require_true(|scalar_scope|::machine_index(@graph, 4) == 1);
@@ -1038,15 +1043,16 @@ public machine test_scalar_closure_preserves_high_catalog_ids()
     graph.rows[511].call_count = 1;
     graph.sites[0].callee = 512;
     graph.sites[1].callee = 129;
+    mutable checked: [|seals|::GoalLink; 2];
     let evidence: [|prefix|::IdentitySlot; 2] = [
         |prefix|::IdentitySlot { start: 511, end: 1 },
         |prefix|::IdentitySlot { start: 129, end: 1 }
     ];
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..], @checked[..0]));
     graph.sites[1].callee = 513;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..0], @checked[..0]));
     graph.sites[1].callee = 129;
-    require_true(|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..1]));
+    require_true(|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..1], @checked[..0]));
     require_true(graph.count == 2 && graph.obligation_owner_count == 1);
     require_true(|scalar_scope|::machine_index(@graph, 129) == 0);
     require_true(|scalar_scope|::machine_index(@graph, 512) == 1);

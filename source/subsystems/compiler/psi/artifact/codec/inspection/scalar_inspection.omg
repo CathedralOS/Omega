@@ -196,7 +196,7 @@ machine close_scalar(
     arguments: @mutable [u64],
     native_admission: bool
 ) -> InspectionStatus
-    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= ids.length
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= ids.length && size <= scratch.goals.length
 {
     let keys_end: u64 = count + size;
     mutable sites: |evidence|::SiteMatches;
@@ -211,6 +211,10 @@ machine close_scalar(
         @mutable scratch.goals[..]
     );
     let identities: @[|prefix|::IdentitySlot] = @ids[..count];
+    let checked: u64 = match native_admission {
+        true -> size,
+        false -> 0
+    };
     let selected: bool = target.length > 0 && module.counts.program_entry_contract_count > 0;
     let contract: |providers|::ProgramEntryContractRow = match selected && module.status == |codec|::CODEC_OK {
         true -> |contracts|::selected_contract(bytes, @module.counts, @scratch.tables, identities, target, native_admission),
@@ -242,9 +246,10 @@ machine close_scalar(
         !|mod_insp|::validate_declaration_references(bytes, identities, @module.counts, @scratch.tables) ->
             InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         selected && (root == 0 || !matches_entry(layout.entry, root)) -> InspectionStatus::UnsupportedShape,
-        !selected && layout.seal_count != 0 -> InspectionStatus::UnsupportedShape,
+        layout.sections.pub_evidence_start > artifact.length || layout.sections.pub_evidence_len > artifact.length - layout.sections.pub_evidence_start ->
+            InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
         record_count > scratch.tables.structural_types.length -> InspectionStatus::UnsupportedShape,
-        !|scope|::bind_program_graph(bytes, layout.next_semantic_table, identities, @mutable scratch.types[..], @scratch.tables, @module.counts, root, @ids[count..keys_end], @mutable scratch.graph, record_count != 0) ->
+        !|scope|::bind_program_graph(bytes, layout.next_semantic_table, identities, @mutable scratch.types[..], @scratch.tables, @module.counts, root, @ids[count..keys_end], @scratch.goals[..checked], @mutable scratch.graph, record_count != 0) ->
             InspectionStatus::UnsupportedShape,
         scratch.graph.count > scratch.summary.machines.length -> InspectionStatus::UnsupportedShape,
         _ -> {
@@ -274,7 +279,7 @@ machine close_scalar(
                 // precise refusal without handing out a program to a driver.
                 layout.entry in |prefix|::CallableEntry::None -> InspectionStatus::MissingEntry { fingerprint: layout.semantic_identity.program_fingerprint },
                 !|report|::synchronization_free(bytes, @decoded, @scratch.tables) -> InspectionStatus::UnsupportedShape,
-                !bodies(bytes, native_admission, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariant_offsets[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
+                !bodies(bytes, native_admission, @artifact[layout.sections.pub_evidence_start..layout.sections.pub_evidence_start + layout.sections.pub_evidence_len], @ids[count..keys_end], @scratch.goals[..checked], @mutable sites.work, @scratch.tables.structural_types[..record_count], @scratch.tables.scalar_invariant_offsets[..], @scratch.graph, identities, parameters, operations, arguments, @mutable scratch.summary, @mutable reach.heads[..], 0, 0, 0, 0) ->
                     InspectionStatus::UnsupportedShape,
                 !call_rows(@scratch.graph, @scratch.summary, @mutable reach, 0) || !linked(@scratch.graph, @reach, @scratch.summary, parameters, operations, arguments, 0) ->
                     InspectionStatus::UnsupportedShape,
@@ -314,6 +319,10 @@ machine has_crashing_call(
 machine bodies(
     bytes: @[u8],
     native_admission: bool,
+    section: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    goals: @[|evidence|::GoalLink],
+    work: @mutable |loading|::LoadAccount,
     storage: @[|record_types|::StructuralRow],
     invariant_offsets: @[u64],
     graph: @|scope|::ScalarGraph,
@@ -364,13 +373,15 @@ machine bodies(
                     transition {
                         !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
                             false,
-                        (native_admission && !|scalar|::supports_native_output(@body)) || (!native_admission && !|scalar|::supports_scalar_output(@body)) ->
+                        (native_admission && !|scalar|::supports_native_output(@body, machine_row.owns_obligations)) || (!native_admission && !|scalar|::supports_scalar_output(@body)) ->
+                            false,
+                        body.has_safety_obligations && !bind_integer_seals(section, keys, goals, work, owner, @mutable operations[first_operation..first_operation + body.operation_count], 0) ->
                             false,
                         // Rust mints Trap coverage obligations at trapping operations
                         // as well as explicit exits. A declaration alone is insufficient.
                         // Older scalar writers omitted owners for crash sites.
                         (body.tail_count != 0 || crashing_call) && !machine_row.owns_obligations -> false,
-                        machine_row.owns_obligations && body.tail_count == 0 && !body.has_crash_exit && !body.has_trapping_integer && !crashing_call && !|scalar|::proves_dispatch_arrival(bytes, invariant_offsets, owner, @summary.blocks, @body, @operations[first_operation..oc], arguments) ->
+                        machine_row.owns_obligations && !body.has_safety_obligations && body.tail_count == 0 && !body.has_crash_exit && !body.has_trapping_integer && !crashing_call && !|scalar|::proves_dispatch_arrival(bytes, invariant_offsets, owner, @summary.blocks, @body, @operations[first_operation..oc], arguments) ->
                             false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
@@ -382,6 +393,10 @@ machine bodies(
                             bodies(
                                 bytes,
                                 native_admission,
+                                section,
+                                keys,
+                                goals,
+                                work,
                                 storage,
                                 invariant_offsets,
                                 graph,
@@ -399,6 +414,40 @@ machine bodies(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// In the reverse direction every selected checked operation needs its own
+// seal. The receipt and canonical goal checks have already run on this section.
+machine bind_integer_seals(
+    section: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    goals: @[|evidence|::GoalLink],
+    work: @mutable |loading|::LoadAccount,
+    owner: u64,
+    operations: @mutable [|scalar|::ScalarOperation],
+    i: u64
+) -> bool
+    requires i <= operations.length
+    terminates by operations.length - i
+{
+    transition i < operations.length {
+        false -> true,
+        true -> {
+            let op: |scalar|::ScalarOperation = operations[i];
+            transition {
+                op.obligation == 0 -> bind_integer_seals(section, keys, goals, work, owner, operations, i + 1),
+                !|scalar|::native_checked_integer(op.kind) -> false,
+                _ ->
+                    match |evidence|::integer_seal(section, keys, goals, owner, op.id, op.obligation, work) {
+                        |evidence|::IntegerSeal::Sealed { fingerprint } -> {
+                            operations[i].proof_bundle_fp = fingerprint;
+                            bind_integer_seals(section, keys, goals, work, owner, operations, i + 1)
+                        },
+                        _ -> false
+                    }
             }
         }
     }
@@ -578,7 +627,7 @@ machine check_calls(
         // The native reader checks record operations against their places
         // and trapping operations against the caller's Trap route.
         // Keep every other non-leaf subject to the direct-call checks below.
-        (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_integer && |scalar|::is_trapping_integer(@caller_ops[operation_index])) ->
+        (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || |scalar|::native_checked_integer(caller_ops[operation_index].kind) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_integer && |scalar|::is_trapping_integer(@caller_ops[operation_index])) ->
             check_calls(graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
         !|scalar|::direct_call(caller_ops[operation_index].kind) -> false,
         _ -> {

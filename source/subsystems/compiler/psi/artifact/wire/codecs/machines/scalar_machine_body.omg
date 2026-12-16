@@ -211,6 +211,9 @@ public data ScalarOperation [copy] {
     constant_high: u64;
     // The wire carries a distinct proof obligation ID on integer tags 21 through 32.
     obligation: u64;
+    // Native inspection binds the verified receipt to its exact operation.
+    // This digest is not encoded as part of the operation itself.
+    proof_bundle_fp: [u8; 32];
     callee: u64;
     argument_count: u64;
     argument_start: u64;
@@ -956,7 +959,8 @@ machine read_operations(
                         argument_count: 0,
                         argument_start: body.argument_end,
                         left: 0,
-                        right: 0
+                        right: 0,
+                        ..
                     };
                     transition {
                         !kind.ok || unit != (op.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || op.kind == UNIT_CALL || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE) || storage != (op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || op.kind == |structural|::OP_STRUCTURAL_LEAF_COPY || op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || local_constructor(op.kind) || op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL) || (!unit && !storage && result.id == 0) ->
@@ -2935,12 +2939,23 @@ public machine supports_scalar_output(
     body.ok && body.has_empty_write_frame && !body.has_trapping_integer && !body.has_safety_obligations
 }
 
-// Native lowering can carry a checked Trap route for a binary operation. This does
-// not supply the integer evidence required by other operations in the body.
-public machine supports_native_output(
-    body: @ScalarBodyResult
+// The register pipeline admits these checked integer operations. Division,
+// remainder and exact conversion need additional target legalization.
+public machine native_checked_integer(
+    kind: u8
 ) -> bool {
-    supports_scalar_output(body) || (body.ok && !body.has_safety_obligations && body.has_trapping_integer && !body.has_empty_write_frame && (body.crash_mask & CRASH_MASK_TRAP) != 0)
+    kind >= |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT && kind <= |structural|::OP_EXACT_INTEGER_MULTIPLY
+}
+
+public machine supports_native_output(
+    body: @ScalarBodyResult,
+    checked_integers: bool
+) -> bool {
+    let frame: bool = match body.has_trapping_integer {
+        true -> !body.has_empty_write_frame && (body.crash_mask & CRASH_MASK_TRAP) != 0,
+        false -> body.has_empty_write_frame
+    };
+    body.ok && frame && (!body.has_safety_obligations || checked_integers)
 }
 
 // The caller supplies a previously located checked declaration and the machine
