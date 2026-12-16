@@ -477,15 +477,14 @@ public machine test_joined_literal_result_publication()
     // The false arm is never selected by this caller. It still belongs to
     // the callee's promise, even if the original admission is reused.
     let index: u64 = find_literal(@workspace.lowered, 0);
-    check(index < workspace.lowered.insts.length);
-    transition index < workspace.lowered.insts.length {
+    match index < workspace.lowered.insts.length {
         true -> {
             workspace.lowered.insts[index].imm_u64 = 69;
         },
         false -> {
             crash Trap;
         }
-    }
+    };
     let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
     check(!stale.ok && stale.written == 0);
 
