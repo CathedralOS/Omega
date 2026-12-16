@@ -73,27 +73,27 @@ public machine possibilities_is_bottom(
     p.descriptors_len == 0u64 && p.inputs_len == 0u64 && p.unresolved_ceilings_len == 0u64
 }
 
-// Merge two strictly increasing u32 slices (cap 16) into a strictly increasing output, failing closed on overflow.
+// Merge two strictly increasing u32 slices into a strictly increasing output, failing closed on overflow.
 machine merge_u32_step(
-    left: [u32; 16],
+    left: @[u32],
     left_count: u64,
-    right: [u32; 16],
+    right: @[u32],
     right_count: u64,
     left_index: u64,
     right_index: u64,
-    out: @mutable [u32; 16],
+    out: @mutable [u32],
     out_count: u64,
     changed: bool
 ) -> MergeSetResult
-    requires left_count <= 16u64
-    requires right_count <= 16u64
+    requires left_count <= left.length
+    requires right_count <= right.length
     requires left_index <= left_count
     requires right_index <= right_count
-    requires out_count <= 16u64
-    ensures result.count <= 16u64
-    terminates by 16u64 - out_count
+    requires out_count <= out.length
+    ensures result.count <= out.length
+    terminates by out.length - out_count
 {
-    transition out_count == 16u64 {
+    transition out_count == out.length {
         true -> {
             transition left_index < left_count || right_index < right_count {
                 true -> MergeSetResult { ok: false, count: 0u64, changed: false },
@@ -146,27 +146,27 @@ machine merge_u32_step(
     }
 }
 
-// Merge two strictly increasing u64 slices (cap 16) into a strictly increasing output, failing closed on overflow.
+// Merge two strictly increasing u64 slices into a strictly increasing output, failing closed on overflow.
 machine merge_u64_step(
-    left: [u64; 16],
+    left: @[u64],
     left_count: u64,
-    right: [u64; 16],
+    right: @[u64],
     right_count: u64,
     left_index: u64,
     right_index: u64,
-    out: @mutable [u64; 16],
+    out: @mutable [u64],
     out_count: u64,
     changed: bool
 ) -> MergeSetResult
-    requires left_count <= 16u64
-    requires right_count <= 16u64
+    requires left_count <= left.length
+    requires right_count <= right.length
     requires left_index <= left_count
     requires right_index <= right_count
-    requires out_count <= 16u64
-    ensures result.count <= 16u64
-    terminates by 16u64 - out_count
+    requires out_count <= out.length
+    ensures result.count <= out.length
+    terminates by out.length - out_count
 {
-    transition out_count == 16u64 {
+    transition out_count == out.length {
         true -> {
             transition left_index < left_count || right_index < right_count {
                 true -> MergeSetResult { ok: false, count: 0u64, changed: false },
@@ -233,13 +233,13 @@ public machine possibilities_join(
                 false -> {
                     mutable merged_descriptors: [u32; 16];
                     let desc_res: MergeSetResult = merge_u32_step(
-                        dst.descriptors,
+                        @dst.descriptors[..],
                         dst.descriptors_len,
-                        other.descriptors,
+                        @other.descriptors[..],
                         other.descriptors_len,
                         0u64,
                         0u64,
-                        @mutable merged_descriptors,
+                        @mutable merged_descriptors[..],
                         0u64,
                         false
                     );
@@ -248,13 +248,13 @@ public machine possibilities_join(
                         true -> {
                             mutable merged_inputs: [u64; 16];
                             let in_res: MergeSetResult = merge_u64_step(
-                                dst.inputs,
+                                @dst.inputs[..],
                                 dst.inputs_len,
-                                other.inputs,
+                                @other.inputs[..],
                                 other.inputs_len,
                                 0u64,
                                 0u64,
-                                @mutable merged_inputs,
+                                @mutable merged_inputs[..],
                                 0u64,
                                 false
                             );
@@ -263,13 +263,13 @@ public machine possibilities_join(
                                 true -> {
                                     mutable merged_ceilings: [u32; 16];
                                     let ceil_res: MergeSetResult = merge_u32_step(
-                                        dst.unresolved_ceilings,
+                                        @dst.unresolved_ceilings[..],
                                         dst.unresolved_ceilings_len,
-                                        other.unresolved_ceilings,
+                                        @other.unresolved_ceilings[..],
                                         other.unresolved_ceilings_len,
                                         0u64,
                                         0u64,
-                                        @mutable merged_ceilings,
+                                        @mutable merged_ceilings[..],
                                         0u64,
                                         false
                                     );

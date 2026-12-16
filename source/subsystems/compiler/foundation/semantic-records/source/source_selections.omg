@@ -169,26 +169,26 @@ public machine product_target_from_code(
 public machine product_target_from_canonical_name(
     name: @[u8]
 ) -> u8 {
-    target_index(name, @TARGET_NAME_POOL[..], @TARGET_NAME_START, @TARGET_NAME_LEN, 0)
+    target_index(name, @TARGET_NAME_POOL[..], @TARGET_NAME_START[..], @TARGET_NAME_LEN[..], 0)
 }
 
 public machine product_target_from_source_case(
     name: @[u8]
 ) -> u8 {
-    target_index(name, @TARGET_CASE_POOL[..], @TARGET_CASE_START, @TARGET_CASE_LEN, 0)
+    target_index(name, @TARGET_CASE_POOL[..], @TARGET_CASE_START[..], @TARGET_CASE_LEN[..], 0)
 }
 
 machine target_index(
     name: @[u8],
     pool: @[u8],
-    starts: @[u64; 16],
-    lengths: @[u64; 16],
+    starts: @[u64],
+    lengths: @[u64],
     index: u64
 ) -> u8
     requires index <= starts.length
     terminates by starts.length - index
 {
-    transition index < starts.length && index < lengths.length {
+    transition index < starts.length && index < lengths.length && index < 255u64 {
         false -> TARGET_NONE,
         true -> {
             let start: u64 = starts[index];

@@ -284,19 +284,19 @@ public machine location_is_captured(
 }
 
 machine copy_suffix_step(
-    source_path: [DescriptorPathSegment; 8],
+    source_path: @[DescriptorPathSegment],
     source_index: u64,
     source_length: u64,
-    destination_path: @mutable [DescriptorPathSegment; 8],
+    destination_path: @mutable [DescriptorPathSegment],
     destination_index: u64
 ) -> u64
     requires source_index <= source_length
-    requires source_length <= 8u64
-    requires destination_index <= 8u64
-    ensures result <= 8u64
+    requires source_length <= source_path.length
+    requires destination_index <= destination_path.length
+    ensures result <= destination_path.length
     terminates by source_length - source_index
 {
-    transition source_index == source_length || destination_index == 8u64 {
+    transition source_index == source_length || destination_index == destination_path.length {
         true -> destination_index,
         false -> {
             destination_path[destination_index] = source_path[source_index];
@@ -318,7 +318,7 @@ public machine location_transported(
                 true -> TransportResult { present: false, location: location_whole(0u32) },
                 false -> {
                     mutable output: DescriptorLocation = destination;
-                    output.path_len = copy_suffix_step(loc.path, source.path_len, loc.path_len, @mutable output.path, destination.path_len);
+                    output.path_len = copy_suffix_step(@loc.path[..], source.path_len, loc.path_len, @mutable output.path[..], destination.path_len);
                     TransportResult { present: true, location: output }
                 }
             }
