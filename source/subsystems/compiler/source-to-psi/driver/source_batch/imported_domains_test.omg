@@ -44,7 +44,6 @@ machine check_domain(
 )
     crashes? Trap
 {
-    check(split <= bytes.length);
     let files: [|custody|::SourceFile; 3] = [
         file(0, 0, split),
         file(1, split, 21),
@@ -68,18 +67,22 @@ machine check_domain(
     mutable first: |resolve_batch|::ResolvedPage;
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
-    let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
-        @bytes[..split],
-        files[0],
-        @pages[0].parsed.roots,
-        bytes,
-        @pages[1..],
-        |sources|::SourceRoots { .. },
-        @imports[..],
-        @mutable first,
-        @mutable bindings[..],
-        @mutable symbols
-    );
+    let result: |resolve_batch|::ModuleResult = match split <= bytes.length {
+        false -> |resolve_batch|::ModuleResult::InvalidPage { index: 0 },
+        true ->
+            |resolve_batch|::resolve_imported_with_entry(
+                @bytes[..split],
+                files[0],
+                @pages[0].parsed.roots,
+                bytes,
+                @pages[1..],
+                |sources|::SourceRoots { .. },
+                @imports[..],
+                @mutable first,
+                @mutable bindings[..],
+                @mutable symbols
+            )
+    };
     match refusal_at == 0 {
         true -> {
             check(result in |resolve_batch|::ModuleResult::Complete);
