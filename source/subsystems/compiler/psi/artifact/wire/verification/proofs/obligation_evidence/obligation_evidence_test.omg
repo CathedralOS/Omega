@@ -58,7 +58,7 @@ machine test_weighted_seal_ranges()
     mutable seals: [|oe|::ObligationEvidenceSeal; 128];
 
     // Empty bundle produces 0 ranges.
-    let empty: |oe|::WeightedSealRanges = |oe|::weighted_seal_ranges(@seals, 0, 4);
+    let empty: |oe|::WeightedSealRanges = |oe|::weighted_seal_ranges(@seals[..], 0, 4);
     require_true(empty.count == 0);
 
     // Skewed work: seal 0 has 100 assumptions, seals 1..5 have 1 each.
@@ -67,7 +67,7 @@ machine test_weighted_seal_ranges()
     seals[2] = make_seal(1, 3, 30, 1, 0, 33, 33);
     seals[3] = make_seal(1, 4, 40, 1, 0, 44, 44);
     seals[4] = make_seal(1, 5, 50, 1, 0, 55, 55);
-    let skewed: |oe|::WeightedSealRanges = |oe|::weighted_seal_ranges(@seals, 5, 2);
+    let skewed: |oe|::WeightedSealRanges = |oe|::weighted_seal_ranges(@seals[..], 5, 2);
     require_true(skewed.count >= 2 && skewed.count <= |oe|::MAX_SEALS);
     require_true(skewed.ranges[0].start == 0 && skewed.ranges[0].end == 1);
     let skewed_last_end: u64 = match skewed.count >= 1 && skewed.count <= |oe|::MAX_SEALS {
@@ -77,8 +77,8 @@ machine test_weighted_seal_ranges()
     require_true(skewed_last_end == 5);
 
     // 70 light seals with 1 worker still respect MAX_SEALS_PER_CHUNK (64).
-    fill_light(@mutable seals, 0);
-    let capped: |oe|::WeightedSealRanges = |oe|::weighted_seal_ranges(@seals, 70, 1);
+    fill_light(@mutable seals[..], 0);
+    let capped: |oe|::WeightedSealRanges = |oe|::weighted_seal_ranges(@seals[..], 70, 1);
     require_true(capped.count >= 2 && capped.count <= |oe|::MAX_SEALS && capped.ranges[0].end <= |oe|::MAX_SEALS_PER_CHUNK);
     let capped_last_end: u64 = match capped.count >= 1 && capped.count <= |oe|::MAX_SEALS {
         true -> capped.ranges[capped.count - 1].end,
@@ -87,10 +87,10 @@ machine test_weighted_seal_ranges()
     require_true(capped_last_end == 70);
 
     machine fill_light(
-        seals: @mutable [|oe|::ObligationEvidenceSeal; 128],
+        seals: @mutable [|oe|::ObligationEvidenceSeal],
         i: u64
     )
-        requires i <= 70
+        requires seals.length >= 70, i <= 70
         terminates by 70u64 - i
         reaches none
     {
