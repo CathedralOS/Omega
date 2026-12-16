@@ -9237,3 +9237,414 @@ public machine test_write_only_reference_return_and_access_isolation(
     let mismatch_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     require_ok(!mismatch_res.ok && mismatch_res.written == 0u64);
 }
+
+public machine test_conditional_requires_ensures_soundness(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies CanonicalPublishSealTests::run
+    crashes? Trap
+{
+    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let i64_ty: |scalar|::ScalarType = |scalar|::signed_type(64);
+
+    // Positive 1: `add(a <= 50, b <= 50) -> result <= 100` + `probe(a <= 50, b <= 50) -> add(a, b)`
+    // proves conditional `ensures` across arithmetic and direct `SCALAR_CALL` and round-trips through `decode_semantic_module`.
+    |canon|::reset_publish_input(@mutable bufs.input);
+    let add_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "add");
+    let probe_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "probe");
+    require_ok(add_name < |canon|::CANONICAL_MAX_NAMES && probe_name < |canon|::CANONICAL_MAX_NAMES);
+    bufs.input.params[0] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        is_mutable: false
+    };
+    bufs.input.params[1] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        is_mutable: false
+    };
+    bufs.input.params[2] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        is_mutable: false
+    };
+    bufs.input.params[3] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        is_mutable: false
+    };
+    bufs.input.param_count = 4u64;
+    bufs.input.args[0] = 1u64;
+    bufs.input.args[1] = 2u64;
+    bufs.input.arg_count = 2u64;
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+        kind: |scalar|::WRAPPING_INTEGER_ADD,
+        left: 1u64,
+        right: 2u64,
+        ..
+    };
+    bufs.input.ops[1] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+        kind: |scalar|::SCALAR_CALL,
+        callee: 1u64,
+        argument_start: 0u64,
+        argument_count: 2u64,
+        ..
+    };
+    bufs.input.op_count = 2u64;
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 4u64 },
+        ..
+    };
+    bufs.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 1u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 4u64 },
+        ..
+    };
+    bufs.input.blocks.count = 2u64;
+    // Push requires in non-sorted order (`b <= 50` before `a <= 50`) to verify canonical sorting on the wire.
+    require_ok(|canon|::push_contract_require(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 2u64,
+            right_literal: 50i128,
+            carrier: u64_ty,
+            ..
+        }
+    ));
+    require_ok(|canon|::push_contract_require(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 1u64,
+            right_literal: 50i128,
+            carrier: u64_ty,
+            ..
+        }
+    ));
+    require_ok(|canon|::push_contract_require(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 1u64,
+            right_literal: 50i128,
+            carrier: u64_ty,
+            ..
+        }
+    ));
+    require_ok(|canon|::push_contract_require(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 2u64,
+            right_literal: 50i128,
+            carrier: u64_ty,
+            ..
+        }
+    ));
+    require_ok(|canon|::push_contract_ensure(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 3u64,
+            right_literal: 100i128,
+            carrier: u64_ty,
+            ..
+        }
+    ));
+    require_ok(|canon|::push_contract_ensure(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 3u64,
+            right_literal: 100i128,
+            carrier: u64_ty,
+            ..
+        }
+    ));
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(34u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: add_name,
+        name_len: 3u64,
+        first_param: 0u64,
+        param_count: 2u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+        first_contract_require: 0u32,
+        contract_require_count: 2u32,
+        first_contract_ensure: 0u32,
+        contract_ensure_count: 1u32,
+        ..
+    };
+    bufs.input.machines[1] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(34u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 2u64,
+        name_start: probe_name,
+        name_len: 5u64,
+        first_param: 2u64,
+        param_count: 2u64,
+        first_block: 1u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+        first_contract_require: 2u32,
+        contract_require_count: 2u32,
+        first_contract_ensure: 1u32,
+        contract_ensure_count: 1u32,
+        ..
+    };
+    bufs.input.machine_count = 2u64;
+    let sum_pub: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let sum_len: u64 = sum_pub.written;
+    require_ok(sum_pub.ok && sum_len > 35u64 && sum_len <= bufs.artifact.length);
+    let sum_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..sum_len], |cm|::default_load_limits());
+    require_ok(sum_env.status == |env|::ENV_OK && sum_env.slices.marker == 4u16 && sum_env.slices.has_publication);
+    let sum_sem_start: u64 = sum_env.slices.semantic_start;
+    let sum_sem_len: u64 = sum_env.slices.semantic_len;
+    require_ok(sum_sem_start <= sum_len && sum_sem_len <= sum_len - sum_sem_start);
+    mutable sum_tables: |catalog|::ModuleCatalogTables;
+    let sum_mod: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bufs.artifact[sum_sem_start..sum_sem_start + sum_sem_len],
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable sum_tables
+    );
+    require_ok(sum_mod.status == 0u8 && sum_mod.failed_section == |catalog|::SECTION_NONE && sum_mod.next == sum_sem_len);
+    require_ok(sum_tables.machines[0].contract.requires_count == 2u64 && sum_tables.machines[0].contract.ensures_count == 1u64);
+    require_ok(sum_tables.machines[1].contract.requires_count == 2u64 && sum_tables.machines[1].contract.ensures_count == 1u64);
+
+    // Negative twin 1a: unproved `ensures result <= 99` even with `requires a <= 50 && b <= 50` must be refused.
+    bufs.input.contract_ensures[0].right_literal = 99i128;
+    let unproved_sum: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!unproved_sum.ok && unproved_sum.written == 0u64);
+    bufs.input.contract_ensures[0].right_literal = 100i128;
+
+    // Negative twin 1b: `probe` weakening `requires a <= 51` violates `add`'s `requires a <= 50` and must be refused.
+    bufs.input.contract_requires[2].right_literal = 51i128;
+    let call_req_bad: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!call_req_bad.ok && call_req_bad.written == 0u64);
+    bufs.input.contract_requires[2].right_literal = 50i128;
+
+    // Negative twin 1c: dropping `add`'s `requires b <= 50` leaves `result <= 100` unproved and must be refused.
+    bufs.input.machines[0].contract_require_count = 1u32;
+    let missing_req_bad: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!missing_req_bad.ok && missing_req_bad.written == 0u64);
+
+    // Positive 2: signed bounds + equality (`-10 <= x <= 10 && y == 5 -> -5 <= result <= 15`)
+    // and parameter comparison (`a <= b -> result <= b`).
+    |canon|::reset_publish_input(@mutable bufs.input);
+    let signed_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "signed_sum");
+    let cmp_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "pick_le");
+    require_ok(signed_name < |canon|::CANONICAL_MAX_NAMES && cmp_name < |canon|::CANONICAL_MAX_NAMES);
+    bufs.input.params[0] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: i64_ty },
+        is_mutable: false
+    };
+    bufs.input.params[1] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 2u64, scalar_type: i64_ty },
+        is_mutable: false
+    };
+    bufs.input.params[2] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        is_mutable: false
+    };
+    bufs.input.params[3] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        is_mutable: false
+    };
+    bufs.input.param_count = 4u64;
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: |scalar|::ScalarValue { id: 4u64, scalar_type: i64_ty },
+        kind: |scalar|::WRAPPING_INTEGER_ADD,
+        left: 1u64,
+        right: 2u64,
+        ..
+    };
+    bufs.input.op_count = 1u64;
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 4u64 },
+        ..
+    };
+    bufs.input.blocks.rows[1] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 1u64,
+        op_count: 0u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+        ..
+    };
+    bufs.input.blocks.count = 2u64;
+    // signed_sum requires: -10 <= x, x <= 10, y == 5
+    require_ok(|canon|::push_contract_require(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_literal: -10i128,
+            right_value_id: 1u64,
+            carrier: i64_ty,
+            ..
+        }
+    ));
+    require_ok(|canon|::push_contract_require(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 1u64,
+            right_literal: 10i128,
+            carrier: i64_ty,
+            ..
+        }
+    ));
+    require_ok(|canon|::push_contract_require(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_EQUAL,
+            left_value_id: 2u64,
+            right_literal: 5i128,
+            carrier: i64_ty,
+            ..
+        }
+    ));
+    // pick_le requires: a <= b
+    require_ok(|canon|::push_contract_require(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 1u64,
+            right_value_id: 2u64,
+            carrier: u64_ty,
+            ..
+        }
+    ));
+    // signed_sum ensures: -5 <= result, result <= 15
+    require_ok(|canon|::push_contract_ensure(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_literal: -5i128,
+            right_value_id: 3u64,
+            carrier: i64_ty,
+            ..
+        }
+    ));
+    require_ok(|canon|::push_contract_ensure(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 3u64,
+            right_literal: 15i128,
+            carrier: i64_ty,
+            ..
+        }
+    ));
+    // pick_le ensures: result <= b
+    require_ok(|canon|::push_contract_ensure(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 3u64,
+            right_value_id: 2u64,
+            carrier: u64_ty,
+            ..
+        }
+    ));
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(35u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: signed_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 2u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: i64_ty },
+        first_contract_require: 0u32,
+        contract_require_count: 3u32,
+        first_contract_ensure: 0u32,
+        contract_ensure_count: 2u32,
+        ..
+    };
+    bufs.input.machines[1] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(35u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 2u64,
+        name_start: cmp_name,
+        name_len: 7u64,
+        first_param: 2u64,
+        param_count: 2u64,
+        first_block: 1u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+        first_contract_require: 3u32,
+        contract_require_count: 1u32,
+        first_contract_ensure: 2u32,
+        contract_ensure_count: 1u32,
+        ..
+    };
+    bufs.input.machine_count = 2u64;
+    let signed_pub: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let signed_len: u64 = signed_pub.written;
+    require_ok(signed_pub.ok && signed_len > 35u64 && signed_len <= bufs.artifact.length);
+    let signed_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..signed_len], |cm|::default_load_limits());
+    require_ok(signed_env.status == |env|::ENV_OK && signed_env.slices.marker == 4u16 && signed_env.slices.has_publication);
+    let signed_sem_start: u64 = signed_env.slices.semantic_start;
+    let signed_sem_len: u64 = signed_env.slices.semantic_len;
+    require_ok(signed_sem_start <= signed_len && signed_sem_len <= signed_len - signed_sem_start);
+    mutable signed_tables: |catalog|::ModuleCatalogTables;
+    let signed_mod: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bufs.artifact[signed_sem_start..signed_sem_start + signed_sem_len],
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable signed_tables
+    );
+    require_ok(signed_mod.status == 0u8 && signed_mod.failed_section == |catalog|::SECTION_NONE && signed_mod.next == signed_sem_len);
+    require_ok(signed_tables.machines[0].contract.requires_count == 3u64 && signed_tables.machines[0].contract.ensures_count == 2u64);
+    require_ok(signed_tables.machines[1].contract.requires_count == 1u64 && signed_tables.machines[1].contract.ensures_count == 1u64);
+
+    // Negative twin 2a: unproved signed upper bound (`result <= 14`) must be refused.
+    bufs.input.contract_ensures[1].right_literal = 14i128;
+    let signed_bad_ens: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!signed_bad_ens.ok && signed_bad_ens.written == 0u64);
+    bufs.input.contract_ensures[1].right_literal = 15i128;
+
+    // Negative twin 2b: malformed `requires` referencing nonexistent parameter ID `99` must be refused.
+    bufs.input.contract_requires[3].left_value_id = 99u64;
+    let malformed_req: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!malformed_req.ok && malformed_req.written == 0u64);
+    bufs.input.contract_requires[3].left_value_id = 1u64;
+
+    // Negative twin 2c: contradictory `requires` (`20 <= x && x <= 10`) must be refused (no vacuous proof).
+    bufs.input.contract_requires[0].left_literal = 20i128;
+    let contra_req: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!contra_req.ok && contra_req.written == 0u64);
+    bufs.input.contract_requires[0].left_literal = -10i128;
+
+    // Negative twin 2d: duplicate `requires` proposition must be refused.
+    require_ok(|canon|::push_contract_require(
+        @mutable bufs.input,
+        |evidence|::ScalarContractProp {
+            relation_tag: |evidence|::SCALAR_PROP_LESS_OR_EQUAL,
+            left_value_id: 1u64,
+            right_value_id: 2u64,
+            carrier: u64_ty,
+            ..
+        }
+    ));
+    bufs.input.machines[1].contract_require_count = 2u32;
+    let dup_req: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!dup_req.ok && dup_req.written == 0u64);
+}
