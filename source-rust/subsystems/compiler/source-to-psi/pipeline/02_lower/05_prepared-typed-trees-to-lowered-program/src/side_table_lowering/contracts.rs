@@ -348,6 +348,58 @@ impl<'a> ClauseScope<'a> {
     }
 }
 
+/// For a private, non-boundary helper machine whose entire body is a single boolean literal
+/// (`machine premise(...) -> bool { true }` / `{ false }`) and which has no authored `ensures`,
+/// synthesize its exact tautological `ensures result == <literal>` postcondition so callers
+/// (such as `abstract_signature_call`) can discharge contracts from its return value. Stage 06
+/// still verifies the synthesized clause against the machine's body.
+fn maybe_synthesize_pure_boolean_literal_ensures(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    spec_type_args: &[u32],
+    machine_decl: &Machine,
+    state: Option<&State>,
+    signature: &mut Signature,
+) -> Checked<()> {
+    if machine_decl.is_public
+        || machine_decl.boundary
+        || !signature.ensures.is_empty()
+        || !matches!(
+            signature.result,
+            Some(ValueType::Scalar(ScalarType::Boolean, _))
+        )
+    {
+        return Ok(());
+    }
+    let Some(state_node) = state else {
+        return Ok(());
+    };
+    let stmts = context.syntax.items.statements(state_node.statements);
+    if stmts.len() != 1 {
+        return Ok(());
+    }
+    let StatementNode::Expression(expr) = context.syntax.statements.statement(stmts[0]) else {
+        return Ok(());
+    };
+    let ExpressionNode::Boolean(literal_value) = context.syntax.expressions.expression(*expr)
+    else {
+        return Ok(());
+    };
+    let ensures_scope =
+        ClauseScope::from_signature(context, machine_id, spec_type_args, state, signature, true);
+    let Some((result_id, result_scalar)) = ensures_scope.result_value else {
+        return Ok(());
+    };
+    let eq = crate::canonical::equal(
+        ScalarTerm::value(result_id, result_scalar),
+        ScalarTerm::Boolean(*literal_value),
+        machine_id,
+    )?;
+    signature.ensures =
+        crate::canonical::clauses(vec![eq], crate::canonical::Repeated::Merge, machine_id)?;
+    Ok(())
+}
+
 /// Lowers `requires`, `ensures`, and `crashes` clauses on `machine_decl` and `state` into `signature`.
 pub(crate) fn lower_machine_contracts(
     context: &mut SideTableContext<'_>,
@@ -379,6 +431,14 @@ pub(crate) fn lower_machine_contracts(
         );
     }
     if contracts.is_empty() {
+        maybe_synthesize_pure_boolean_literal_ensures(
+            context,
+            machine_id,
+            spec_type_args,
+            machine_decl,
+            state,
+            signature,
+        )?;
         return Ok(());
     }
 
@@ -2783,7 +2843,10 @@ fn fnv1a_static_tag(name: &str) -> u32 {
     (hash & 0x3fff_ffff) | 0x4000_0000
 }
 
-fn find_machine_by_fnv_tag<'a>(context: &'a SideTableContext<'a>, tag: u32) -> Option<&'a Machine> {
+pub(super) fn find_machine_by_fnv_tag<'a>(
+    context: &'a SideTableContext<'a>,
+    tag: u32,
+) -> Option<&'a Machine> {
     fn search_machine<'a>(
         context: &'a SideTableContext<'a>,
         machine: &'a Machine,
@@ -6082,6 +6145,213 @@ mod contract_tests {
         assert!(
             build_case("u32", TypeId::U32).is_err(),
             "$(@f64_val as @u32) mismatched width must stay fail-closed"
+        );
+    }
+
+    #[test]
+    fn specializes_generic_callback_termination_and_suspension_fail_closed() {
+        let build_case = |callback_terminates: bool, callback_suspends: bool| {
+            let mut syntax = SyntaxTrees::new(SourceId(1));
+            let u32_ty = syntax.type_references.insert_named(ident("u32", 1));
+            let cb_param = syntax
+                .items
+                .insert_state_parameter_node(StateParameterNode {
+                    name: ident("v", 10),
+                    type_reference: u32_ty,
+                    ..Default::default()
+                });
+            let cb_params = push_params(&mut syntax, &[cb_param]);
+            let cb_body_expr = make_name_expr(&mut syntax, "v", 14);
+            let cb_stmt = syntax
+                .statements
+                .insert(StatementNode::Expression(cb_body_expr));
+            let cb_stmts = push_statements(&mut syntax, &[cb_stmt]);
+            let cb_state = syntax.items.insert_state(&State {
+                name: ident("step_cb", 5),
+                parameters: cb_params,
+                return_type: u32_ty,
+                statements: cb_stmts,
+                ..Default::default()
+            });
+            let cb_states = push_states(&mut syntax, &[cb_state]);
+            let cb_item = syntax.push_root_item(Item::Machine(Machine {
+                name: ident("step_cb", 5),
+                terminates_guarantee: callback_terminates,
+                suspends: callback_suspends,
+                states: cb_states,
+                ..Default::default()
+            }));
+
+            let f_param = syntax
+                .items
+                .append_type_parameter(syntax_trees::item::TypeParameter {
+                    name: ident("F", 30),
+                    kind: super::TypeParameterKind::Type,
+                    ..Default::default()
+                });
+            let apply_param = syntax
+                .items
+                .insert_state_parameter_node(StateParameterNode {
+                    name: ident("x", 35),
+                    type_reference: u32_ty,
+                    ..Default::default()
+                });
+            let apply_params = push_params(&mut syntax, &[apply_param]);
+            let apply_body_expr = make_name_expr(&mut syntax, "x", 40);
+            let apply_stmt = syntax
+                .statements
+                .insert(StatementNode::Expression(apply_body_expr));
+            let apply_stmts = push_statements(&mut syntax, &[apply_stmt]);
+            let apply_state = syntax.items.insert_state(&State {
+                name: ident("apply", 25),
+                parameters: apply_params,
+                return_type: u32_ty,
+                statements: apply_stmts,
+                ..Default::default()
+            });
+            let apply_states = push_states(&mut syntax, &[apply_state]);
+            let apply_item = syntax.push_root_item(Item::Machine(Machine {
+                name: ident("apply", 25),
+                type_parameters: HandleSpan::from_parts(f_param, 1),
+                terminates_guarantee: false,
+                suspends: true,
+                states: apply_states,
+                ..Default::default()
+            }));
+
+            let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
+            let cb_sym = SymbolId::new(2).unwrap();
+            let apply_sym = SymbolId::new(3).unwrap();
+            resolved.bind_item_symbol(&dense_index, cb_item, cb_sym);
+            resolved.bind_item_symbol(&dense_index, apply_item, apply_sym);
+            typed.bind_type_reference_type(
+                dense_index.type_reference_slot(u32_ty).unwrap(),
+                TypeId::U32,
+            );
+            let spec_id = prepared
+                .register_specialization(
+                    apply_sym.raw(),
+                    0,
+                    false,
+                    &[super::fnv1a_static_tag("step_cb")],
+                    0,
+                    dense_index.expressions.len() as u32,
+                )
+                .expect("spec id");
+            let mut context =
+                super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+            let signatures = super::super::declarations::lower_declarations_and_signatures(
+                &mut context,
+                Some(spec_id),
+            )
+            .expect("declarations should lower");
+            let (_, sig) = signatures.iter().next().expect("apply signature");
+            (sig.termination, sig.operational.suspension)
+        };
+
+        assert_eq!(
+            build_case(true, false),
+            (crate::body::Termination::Promised, None),
+            "terminating, non-suspending callback must promote wrapper termination and clear suspension"
+        );
+        assert_eq!(
+            build_case(false, true),
+            (crate::body::Termination::Silent, Some(true)),
+            "non-terminating, suspending callback must keep wrapper Silent and suspending (fail-closed)"
+        );
+    }
+
+    #[test]
+    fn synthesizes_pure_boolean_literal_helper_ensures_for_both_true_and_false() {
+        let build_case = |literal_bool: bool| {
+            let mut syntax = SyntaxTrees::new(SourceId(1));
+            let bool_ty = syntax.type_references.insert_named(ident("bool", 1));
+            let p_kept = syntax
+                .items
+                .insert_state_parameter_node(StateParameterNode {
+                    name: ident("kept", 10),
+                    type_reference: bool_ty,
+                    ..Default::default()
+                });
+            let params = push_params(&mut syntax, &[p_kept]);
+            let body_expr = syntax
+                .expressions
+                .insert(ExpressionNode::Boolean(literal_bool));
+            let body_stmt = syntax
+                .statements
+                .insert(StatementNode::Expression(body_expr));
+            let stmts = push_statements(&mut syntax, &[body_stmt]);
+            let state = syntax.items.insert_state(&State {
+                name: ident("premise", 5),
+                parameters: params,
+                return_type: bool_ty,
+                statements: stmts,
+                ..Default::default()
+            });
+            let states = push_states(&mut syntax, &[state]);
+            let machine_item = syntax.push_root_item(Item::Machine(Machine {
+                name: ident("premise", 5),
+                is_public: false,
+                declares_no_crash_route: true,
+                states,
+                ..Default::default()
+            }));
+
+            let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
+            let sym = SymbolId::new(2).unwrap();
+            resolved.bind_item_symbol(&dense_index, machine_item, sym);
+            typed.bind_type_reference_type(
+                dense_index.type_reference_slot(bool_ty).unwrap(),
+                TypeId::BOOL,
+            );
+            typed.bind_expression_type(
+                dense_index.expression_slot(body_expr).unwrap(),
+                TypeId::BOOL,
+            );
+            prepared.register_monomorphic_specialization(
+                sym.raw(),
+                0,
+                false,
+                0,
+                dense_index.expressions.len() as u32,
+            );
+            lower_from_side_tables(SideTableLoweringInput {
+                syntax: &syntax,
+                dense_index: &dense_index,
+                resolved: &resolved,
+                typed: &typed,
+                prepared: &prepared,
+                entry_specialization: None,
+            })
+            .expect("pure boolean helper should lower")
+        };
+
+        let positive = build_case(true);
+        assert!(
+            positive.module.machines[0]
+                .contract
+                .ensures
+                .iter()
+                .any(|clause| matches!(
+                    clause.proposition,
+                    Proposition::Equal(_, ScalarTerm::Boolean(true))
+                        | Proposition::Equal(ScalarTerm::Boolean(true), _)
+                )),
+            "private `{{ true }}` helper must synthesize `result == true`"
+        );
+
+        let negative = build_case(false);
+        assert!(
+            negative.module.machines[0]
+                .contract
+                .ensures
+                .iter()
+                .any(|clause| matches!(
+                    clause.proposition,
+                    Proposition::Equal(_, ScalarTerm::Boolean(false))
+                        | Proposition::Equal(ScalarTerm::Boolean(false), _)
+                )),
+            "private `{{ false }}` helper must synthesize `result == false` (never weakening)"
         );
     }
 }

@@ -1009,22 +1009,37 @@ fn lower_machine_signature(
         CrashCeiling::Inferred
     };
 
-    let termination =
-        if machine_decl.terminates_guarantee || !machine_decl.ranking_subjects.is_empty() {
-            Termination::Promised
-        } else {
-            Termination::Silent
-        };
+    let callback_machines: Vec<&Machine> = spec_type_args
+        .iter()
+        .copied()
+        .filter(|&raw_arg| (raw_arg & 0x4000_0000) != 0)
+        .filter_map(|tag| super::contracts::find_machine_by_fnv_tag(context, tag))
+        .collect();
+
+    let termination = if machine_decl.terminates_guarantee
+        || !machine_decl.ranking_subjects.is_empty()
+        || (!callback_machines.is_empty()
+            && callback_machines.iter().all(|m| m.terminates_guarantee))
+    {
+        Termination::Promised
+    } else {
+        Termination::Silent
+    };
+
+    let specialized_suspends = machine_decl.suspends
+        && (callback_machines.is_empty() || callback_machines.iter().any(|m| m.suspends));
+    let specialized_blocks = machine_decl.blocks
+        && (callback_machines.is_empty() || callback_machines.iter().any(|m| m.blocks));
 
     let operational = OperationalCeilings {
-        suspension: if machine_decl.suspends {
+        suspension: if specialized_suspends {
             Some(true)
         } else if machine_decl.is_public {
             Some(false)
         } else {
             None
         },
-        blocking: if machine_decl.blocks {
+        blocking: if specialized_blocks {
             Some(true)
         } else if machine_decl.is_public {
             Some(false)
