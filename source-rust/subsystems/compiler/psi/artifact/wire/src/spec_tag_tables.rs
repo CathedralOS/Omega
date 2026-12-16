@@ -14,6 +14,7 @@ compares the set of accepted tags, not the row names or field lists.
 
 use crate::CodecError;
 use crate::sections::debug_map;
+use crate::sections::interface_summary;
 use crate::wire_fields::Field;
 use crate::wire_fields::wire::Reader;
 
@@ -577,6 +578,21 @@ fn tag_tables() -> Vec<TagTable> {
             debug_refusal(debug_map::decode_subject(reader))
         }),
         table(
+            "interface-summary-presence-tags",
+            &["InterfaceSummaryPresence"],
+            |reader| interface_summary_refusal(interface_summary::decode_presence_flag(reader)),
+        ),
+        table(
+            "interface-summary-decl-kind-tags",
+            &["PublicDeclKind"],
+            |reader| interface_summary_refusal(interface_summary::decode_public_decl_kind(reader)),
+        ),
+        table(
+            "interface-summary-type-kind-tags",
+            &["PublicTypeKind"],
+            |reader| interface_summary_refusal(interface_summary::decode_public_type_kind(reader)),
+        ),
+        table(
             "proof-evidence-declaration-kind-tags",
             &["declaration kind"],
             read::<_, proof_evidence::DeclKind>,
@@ -655,6 +671,15 @@ fn tag_tables() -> Vec<TagTable> {
 fn debug_refusal<T>(result: Result<T, debug_map::DebugMapError>) -> Refusal {
     match result {
         Err(debug_map::DebugMapError::InvalidTag(space, tag)) => Some((space, tag)),
+        _ => None,
+    }
+}
+
+fn interface_summary_refusal<T>(
+    result: Result<T, interface_summary::InterfaceSummaryError>,
+) -> Refusal {
+    match result {
+        Err(interface_summary::InterfaceSummaryError::InvalidTag(space, tag)) => Some((space, tag)),
         _ => None,
     }
 }

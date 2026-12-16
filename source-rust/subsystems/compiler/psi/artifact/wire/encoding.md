@@ -3822,6 +3822,7 @@ written inline with no sharing table.
 | Optimization execution | Selection/output semantic provenance is rejoined at decoding. |
 | Installation | Separate `PSIINST\0` bytes and identity, retaining realization evidence without granting admission. |
 | Debug map | Replaceable presentation metadata bound to the exact semantic subject, never program meaning. |
+| Interface summary (Section 6) | Public declaration, type, field, and 64-byte `MachineSummary` table with `abi_hash` and `content_sha256` commitments for O(summary size) cross-package loading without decoding full machine bodies. |
 | Publication | Commits the published artifact identity to the exact declaration metadata and optional operation evidence. |
 
 Each codec-emitted envelope opens with an eight-byte magic and a `u16` format
@@ -3837,6 +3838,8 @@ outside this codec.
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |
+| interface summary | `PSISUM\0\0` | 1 | yes |
+| modular container | `PSIMOD\0\0` | 1 | no |
 | optimization execution | `PSIOEXE\0` | 2 | no |
 | mathematical proof evidence | `PSICORE\0` | 5 | no |
 
@@ -4007,3 +4010,72 @@ profile from the validated module, and compares every group and the complete
 canonical encoding, rejecting unknown tags, zero commitments, malformed
 schemas, changed associations, and trailing bytes.
 [Failure denotations and comparison rules](../../../../../../wiki/spec/terminal-psi/observations.md)
+
+## Modular interface summary (Section 6)
+
+A modular `.psi` container (`PSIMOD\0\0`, `u16` format marker `1`) frames an
+optional Section 6 interface summary ahead of the canonical `PSITERM\0` semantic
+module payload behind a one-byte compatibility presence flag:
+
+<!-- interface-summary-presence-tags -->
+| Tag | Interface summary presence | Fields after the tag |
+| --- | --- | --- |
+| 0 | Absent | `u64` semantic module byte length + `PSITERM\0` bytes |
+| 1 | Present | `u64` Section 6 byte length + `PSISUM\0\0` bytes + `u64` semantic module byte length + `PSITERM\0` bytes |
+
+Dependent packages load only the `PSISUM\0\0` slice in O(summary size) without
+reading or decoding the `PSITERM\0` machine bodies. A standalone `PSISUM\0\0`
+section opens with its eight-byte magic, `u16` format marker (`1`), `u16`
+vocabulary marker (`143`), nonzero 32-byte semantic fingerprint, nonzero 32-byte
+canonical `abi_hash`, and nonzero 32-byte `content_sha256`. Five counted flat
+tables follow in wire order (no `HashMap`/`BTreeMap`, no hard caps):
+
+1. **Identities:** `u32` entry count (`>= 1`; index `0` is the implicit empty
+   string `""`), followed by `count - 1` length-prefixed non-empty bytewise-unique
+   UTF-8 strings (each `<= 1 MiB`).
+2. **Public declarations (`PublicDeclSummary`, strictly ordered by nonzero `decl_id`):**
+   `u64` `decl_id` + `u8` kind + `u32` `name_index` + `u32` `flags` + `u32`
+   `first_member` + `u32` `member_count` + `u64` `abi_hash`.
+3. **Public types (`PublicTypeSummary`, strictly ordered by nonzero `type_id`):**
+   `u64` `type_id` + `u8` kind + `u8` `flags` + `u16` `bit_width` + `u32`
+   `name_index` + `u32` `byte_size` + `u32` `align`.
+4. **Public fields (`PublicFieldSummary`):** `u64` `field_id` + `u32`
+   `name_index` + `u64` `type_id` (`0` or an entry in `public_types`) + `u32`
+   `byte_offset` + `u32` `byte_size` + `u32` `flags`.
+5. **Machine summaries (`MachineSummary` + parallel `content_sha256`, strictly
+   ordered by nonzero `decl_id`):** 64-byte cache-line record (`u64` `decl_id`,
+   `u64` `reaches_mask`, `u64` `write_frame`, `i64` `ret_lo`, `i64` `ret_hi`,
+   `u64` `abi_hash`, `u32` `crashes_mask`, `u32` `flags`, `u32` `frame_bytes`,
+   `u32` `code_offset`) followed by its nonzero 32-byte `content_sha256`.
+
+<!-- interface-summary-decl-kind-tags -->
+| Tag | Public declaration kind |
+| --- | --- |
+| 1 | Data |
+| 2 | Machine |
+| 3 | Trait |
+| 4 | Conformance |
+| 5 | Domain |
+| 6 | Const |
+| 7 | Proposition |
+
+<!-- interface-summary-type-kind-tags -->
+| Tag | Public type kind |
+| --- | --- |
+| 1 | Unit |
+| 2 | Bool |
+| 3 | Int |
+| 4 | Float |
+| 5 | Ref |
+| 6 | Array |
+| 7 | Slice |
+| 8 | Record |
+| 9 | Sum |
+| 10 | Callable |
+
+Decoding checks canonical ordering, reserved flag/crash bits, table bounds,
+`abi_hash` recomputation, and zero trailing bytes under the host's `LoadAccount`.
+Per [stage trust](../../../../../../wiki/drafts/designs/stage_trust.md), clean
+decoding and valid hashes grant no trust or execution authority; reusing a
+received Section 6 summary requires explicit host authorization of the exact
+`(semantic, abi_hash, content_sha256)` commitment.

@@ -1,7 +1,7 @@
 /*
 Companion artifact section codecs for `TerminalArtifactManifest` (`artifact_manifest`),
-`TerminalDebugMap` (`debug_map`), and `OptimizationExecutionReceipt`
-(`optimization_execution`), plus re-export of `semantic_module`.
+`TerminalDebugMap` (`debug_map`), `InterfaceSummarySection` (`interface_summary`), and
+`OptimizationExecutionReceipt` (`optimization_execution`), plus re-export of `semantic_module`.
 */
 
 pub(crate) use crate::semantic_module;
@@ -9,6 +9,7 @@ pub(crate) use crate::semantic_module;
 pub(crate) mod artifact_manifest;
 pub(crate) mod debug_map;
 mod debug_map_records;
+pub(crate) mod interface_summary;
 pub(crate) mod optimization_execution;
 
 pub(crate) fn write_hex_32(
