@@ -104,6 +104,15 @@ public machine nominal(
     kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE
 }
 
+// Whole fixed arrays use the same owned argument and result
+// forms as nominal values. The storage declaration retains the extent.
+public machine owned_call_type(
+    pool: @|types|::TypePool,
+    ty: u32
+) -> bool {
+    nominal(pool, ty) || |types|::type_kind(pool, ty) == |types|::TY_KIND_ARRAY
+}
+
 data Member [copy] {
     id: u64;
     variant: u64;

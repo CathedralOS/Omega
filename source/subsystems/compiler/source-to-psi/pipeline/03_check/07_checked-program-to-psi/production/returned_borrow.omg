@@ -41,7 +41,7 @@ public machine consumer(
             transition {
                 call.op != |ir|::OP_CALL && call.op != |ir|::OP_BOUNDARY_CALL -> false,
                 call.imm_u64 != 1 || first >= program.args.length || first >= (program.arg_count as u64) -> false,
-                |projection|::nominal(@typed.pool, call.type_id) || |types|::type_kind(@typed.pool, call.type_id) == |types|::TY_KIND_REFERENCE -> false,
+                |projection|::owned_call_type(@typed.pool, call.type_id) || |types|::type_kind(@typed.pool, call.type_id) == |types|::TY_KIND_REFERENCE -> false,
                 _ -> (program.args[first] as u64) == next
             }
         }
