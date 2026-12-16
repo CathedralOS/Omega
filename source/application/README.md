@@ -53,6 +53,8 @@ For a standalone file, [project preparation](project_build/project_build.omg)
 parses the file once and plans a separate entry for each target. A free
 `build` takes precedence over `main`. With [core's default Build](../../wiki/spec/build/command_line.md#build-first-entry-selection),
 a free `main` takes no parameters and returns unit.
+For an authored Build, follow [entry selection](project_build/entry/README.md)
+to the interpreter, host requests and the returned Product.
 [Source publication](project_build/source_to_native/application_image.omg)
 checks the selected slot. Follow `emit_default_application` to see where
 portable verification and native emission diverge. The same checked Psi can

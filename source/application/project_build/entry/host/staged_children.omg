@@ -2,9 +2,9 @@
 // and the acquired member for each slot. Retain a closed child's name
 // before reusing its interpreter. Only a complete batch can supply names.
 // This step neither admits a library nor marks a registration prepared.
-use receiver_inputs.omg as receiver;
-use returned_product.omg as product;
-use dependency_requests.omg as requests;
+use activation/receiver_inputs.omg as receiver;
+use activation/returned_product.omg as product;
+use host/dependency_requests.omg as requests;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;

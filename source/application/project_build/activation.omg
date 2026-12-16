@@ -1,6 +1,6 @@
 // Reuse the interpreter workspace only after consuming the returned plan.
-use {build_entry}/receiver_inputs.omg as receiver;
-use {build_entry}/returned_product.omg as product;
+use {build_entry}/activation/receiver_inputs.omg as receiver;
+use {build_entry}/activation/returned_product.omg as product;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;

@@ -1,5 +1,5 @@
-use provider_requests.omg as adapter;
-use receiver_inputs_test.omg as fixtures;
+use host/provider_requests.omg as adapter;
+use activation/receiver_inputs_test.omg as fixtures;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {checked_program_to_psi}/production/provider_bindings.omg as providers;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;

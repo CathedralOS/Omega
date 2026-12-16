@@ -1,7 +1,7 @@
-use returned_product.omg as product;
-use receiver_inputs_test.omg as fixtures;
+use activation/returned_product.omg as product;
+use activation/receiver_inputs_test.omg as fixtures;
 use {build_evaluation_activation}/project_and_providers.omg as project;
-use receiver_inputs.omg as receiver;
+use activation/receiver_inputs.omg as receiver;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;

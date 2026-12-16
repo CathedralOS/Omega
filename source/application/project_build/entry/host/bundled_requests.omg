@@ -1,7 +1,7 @@
 // Bridge the dependency retained by the checked launcher to the frozen
 // catalog. Acquisition cannot mark a registration prepared. The selected
 // package still needs its own Build and dependency closure.
-use dependency_requests.omg as requests;
+use host/dependency_requests.omg as requests;
 use {build_host_requests}/registrations.omg;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {pm_bundled_build_store}/catalog.omg;

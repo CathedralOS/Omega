@@ -1,5 +1,5 @@
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use imported_member.omg as imported;
+use product/imported_member.omg as imported;
 use {compiler_driver_root_bindings_and_authored_defaults}/root_bindings.omg as bindings;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;

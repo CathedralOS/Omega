@@ -1,0 +1,29 @@
+# Build entry
+
+[Project preparation](../project_build.omg) asks
+[build_entry.omg](build_entry.omg) to record free root declarations.
+That decides whether the file supplies a Build. Follow the part of the
+invocation you are investigating.
+
+| Question | Start here | Next decision |
+| --- | --- | --- |
+| What ran? | [Start an activation](../activation.omg) | [Prepare the receiver](activation/receiver_inputs.omg), then read the [returned Product](activation/returned_product.omg) and [test settings](activation/returned_tests.omg). |
+| What did the Build request? | [Dependency requests](host/dependency_requests.omg) or [provider requests](host/provider_requests.omg) | For a bundled dependency, follow the [captured input](../bundled_input.omg) to [acquisition](host/bundled_requests.omg). Check [child registrations](host/staged_children.omg) before using a completed name. |
+| Which local entry does the Product name? | [Select the imported file](product/product_imports.omg) | [Match the member and slot](product/imported_member.omg) in the Product's own symbol table. |
+
+[build.omg](build.omg) registers the tests for this package. Each test sits
+beside the code it exercises. The [Rust implementation](../../../../source-rust/subsystems/compiler/build/evaluation/README.md)
+splits execution between activation and host calls in the compiler.
+The hosted CLI keeps its adapters here in the application.
+
+## Run one group
+
+For a focused comparison, pass the full group name to `--group`.
+The name includes the directory that owns the test trait.
+
+| Owner | Group |
+| --- | --- |
+| [Entry](build_entry_test.omg) | `BuildEntryTests::run` |
+| [activation](activation) | `activation::ReceiverInputTests::run`, `activation::ReturnedProductTests::run` |
+| [host](host) | `host::DependencyRequestTests::run`, `host::ProviderRequestTests::run`, `host::StagedChildrenTests::run` |
+| [product](product) | `product::ImportedMemberTests::run`, `product::ProductImportTests::run` |
