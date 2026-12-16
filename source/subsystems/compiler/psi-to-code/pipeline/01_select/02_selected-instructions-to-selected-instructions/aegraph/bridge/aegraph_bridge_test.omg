@@ -4243,7 +4243,7 @@ machine check_bound_operation(
         arg1_value_id: right
     };
     let incoming: [|cc|::ExactFact; 1] = [fact];
-    mutable bindings: [|cc|::ExactBinding; 1] = [|cc|::ExactBinding { op_kind: operation, instruction_index: 2u64, left: 0u32, right: 1u32, immediate_bits: 0u64, destination: 2u32 }];
+    mutable bindings: [|cc|::ExactBinding; 1] = [|cc|::ExactBinding { proof: |pir|::MixedProof { present: true, obligation_id: 3u32, digest0: 1u64, digest1: 2u64, digest2: 3u64, digest3: 4u64 }, op_kind: operation, instruction_index: 2u64, left: 0u32, right: 1u32, immediate_bits: 0u64, destination: 2u32 }];
     let input: |sc|::ShiftRegisterInfo = |sc|::ShiftRegisterInfo {
         is_integer: true,
         reg_class: 0u16,
@@ -4338,6 +4338,14 @@ public machine test_indexed_masked_arithmetic(
     ];
     mutable bindings: [|cc|::ExactBinding; 2] = [
         |cc|::ExactBinding {
+            proof: |pir|::MixedProof {
+                present: true,
+                obligation_id: 1u32,
+                digest0: 1u64,
+                digest1: 2u64,
+                digest2: 3u64,
+                digest3: 4u64
+            },
             op_kind: |cc|::FACT_OP_ADD,
             instruction_index: 1u64,
             left: 0u32,
@@ -4346,6 +4354,14 @@ public machine test_indexed_masked_arithmetic(
             destination: 1u32
         },
         |cc|::ExactBinding {
+            proof: |pir|::MixedProof {
+                present: true,
+                obligation_id: 5u32,
+                digest0: 5u64,
+                digest1: 6u64,
+                digest2: 7u64,
+                digest3: 8u64
+            },
             op_kind: |cc|::FACT_OP_ADD,
             instruction_index: 4u64,
             left: 1u32,
@@ -4382,6 +4398,34 @@ public machine test_indexed_masked_arithmetic(
         @mutable consumed[..]
     );
     require_true(complete.status == |cc|::CORR_STATUS_OK && complete.discharged_count == 2u64);
+    // Substituting the same token on both sides must still disagree with
+    // the proof on the original selected instruction.
+    mutable changed: [|cc|::ExactFact; 2] = [facts[0u64], facts[1u64]];
+    changed[1u64].digest3 = facts[0u64].digest3;
+    let wrong_digest: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
+        @mutable bufs.alg_ws,
+        @changed[..],
+        @changed[1u64..2u64],
+        @origins[..],
+        @bindings[..],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..]
+    );
+    require_true(wrong_digest.status == |cc|::CORR_STATUS_FACT_MISMATCH && wrong_digest.discharged_count == 0u64);
+    changed[1u64] = facts[1u64];
+    changed[1u64].obligation_id = facts[0u64].obligation_id;
+    let wrong_obligation: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
+        @mutable bufs.alg_ws,
+        @changed[..],
+        @changed[0u64..0u64],
+        @origins[0u64..0u64],
+        @bindings[..],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..]
+    );
+    require_true(wrong_obligation.status == |cc|::CORR_STATUS_FACT_MISMATCH && wrong_obligation.discharged_count == 0u64);
 
     let partial: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
         @mutable bufs.alg_ws,

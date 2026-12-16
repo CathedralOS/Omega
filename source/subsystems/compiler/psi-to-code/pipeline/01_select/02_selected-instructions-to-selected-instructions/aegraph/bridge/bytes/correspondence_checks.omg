@@ -8,6 +8,7 @@
 
 use analysis/algebra_values.omg as av;
 use analysis/shift_catalog_and_call_literal.omg as sc;
+use bytes/packed_isolated_replay.omg as pir;
 
 public const CORR_NONE_U32: u32 = 4294967295u32;
 
@@ -778,6 +779,8 @@ public machine compare_indexed_exact_facts(
 // Original selected register numbers, in incoming fact order. The right
 // operand is an immediate only when its register is CORR_NONE_U32.
 public data ExactBinding [copy] {
+    // Supplied by the original selected instruction, independently of the algebra facts.
+    proof: |pir|::MixedProof;
     op_kind: u8;
     instruction_index: u64;
     left: u32;
@@ -807,9 +810,15 @@ machine bound_exact_subject(
     fact: ExactFact
 ) -> bool {
     let destination: u64 = binding.destination as u64;
-    match binding.op_kind == fact.op_kind && destination < registers.length && |sc|::is_typed_scalar_single_def(registers, destination) && registers[destination].has_producer
-            && registers[destination].producer_row == binding.instruction_index && binding.destination != binding.left && binding.destination != binding.right
-            && bound_operand(ws, registers, values, binding.left, binding.instruction_index, fact.arg0_value_id) {
+    match destination < registers.length && |sc|::is_typed_scalar_single_def(registers, destination) && registers[destination].has_producer && registers[destination].producer_row == binding.instruction_index
+            && binding.destination != binding.left && binding.destination != binding.right && bound_operand(
+            ws,
+            registers,
+            values,
+            binding.left,
+            binding.instruction_index,
+            fact.arg0_value_id
+        ) {
         false -> false,
         true ->
             match binding.right == CORR_NONE_U32 {
@@ -879,21 +888,29 @@ machine count_bound_discharges(
     }
 }
 
-// A second occurrence must have its own original instruction.
-machine ordered_exact_bindings(
+// Match every occurrence, including those removed before the retained roster.
+// Each original instruction can provide evidence only once.
+machine exact_bindings_match(
     bindings: @[ExactBinding],
+    incoming: @[ExactFact],
     cursor: u64
 ) -> bool
     requires cursor <= bindings.length
+    requires bindings.length == incoming.length
     terminates by bindings.length - cursor
 {
     transition cursor >= bindings.length {
         true -> true,
-        false ->
-            match cursor > 0u64 && bindings[cursor - 1u64].instruction_index >= bindings[cursor].instruction_index {
-                true -> false,
-                false -> ordered_exact_bindings(bindings, cursor + 1u64)
+        false -> {
+            let proof: |pir|::MixedProof = bindings[cursor].proof;
+            let fact: ExactFact = incoming[cursor];
+            match (cursor == 0u64 || bindings[cursor - 1u64].instruction_index < bindings[cursor].instruction_index) && bindings[cursor].op_kind == fact.op_kind
+                    && proof.present && proof.obligation_id == fact.obligation_id && proof.digest0 == fact.digest0 && proof.digest1 == fact.digest1
+                    && proof.digest2 == fact.digest2 && proof.digest3 == fact.digest3 {
+                true -> exact_bindings_match(bindings, incoming, cursor + 1u64),
+                false -> false
             }
+        }
     }
 }
 
@@ -907,7 +924,11 @@ public machine compare_bound_indexed_exact_facts(
     values: @[u32],
     consumed: @mutable [u8]
 ) -> FactCompareResult {
-    match bindings.length == incoming.length && values.length == registers.length && origins.length == retained.length && ordered_exact_bindings(bindings, 0u64) {
+    match bindings.length == incoming.length && values.length == registers.length && origins.length == retained.length && exact_bindings_match(
+            bindings,
+            incoming,
+            0u64
+        ) {
         false ->
             FactCompareResult {
                 status: CORR_STATUS_FACT_MISMATCH,
