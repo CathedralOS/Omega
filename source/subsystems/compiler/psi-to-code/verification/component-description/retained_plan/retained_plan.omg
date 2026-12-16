@@ -235,12 +235,12 @@ machine tuple4_lt(
 }
 
 machine has_method_requirement_prefix(
-    methods: @[MethodSchema; 16],
+    methods: @[MethodSchema],
     limit: u64,
     req_id: u64,
     idx: u64
 ) -> bool
-    requires limit <= MAX_METHODS && idx <= limit
+    requires limit <= methods.length && idx <= limit
     terminates by limit - idx
 {
     transition idx < limit {
@@ -254,12 +254,12 @@ machine has_method_requirement_prefix(
 }
 
 machine has_row_requirement_prefix(
-    rows: @[RetainedPlanRow; 16],
+    rows: @[RetainedPlanRow],
     limit: u64,
     req_id: u64,
     idx: u64
 ) -> bool
-    requires limit <= MAX_PLAN_ROWS && idx <= limit
+    requires limit <= rows.length && idx <= limit
     terminates by limit - idx
 {
     transition idx < limit {
@@ -275,25 +275,25 @@ machine has_row_requirement_prefix(
 // Binary search over the strictly sorted method roster `(name_id, requirement_id)`.
 // Returns `MAX_METHODS` when absent, or the exact index `< count`.
 public machine binary_search_method(
-    methods: @[MethodSchema; 16],
+    methods: @[MethodSchema],
     count: u64,
     name_id: u64,
     requirement_id: u64
 ) -> u64
-    requires count <= MAX_METHODS
+    requires count <= MAX_METHODS && count <= methods.length
     ensures result <= MAX_METHODS
 {
     binary_search_method_range(methods, 0, count, name_id, requirement_id)
 }
 
 machine binary_search_method_range(
-    methods: @[MethodSchema; 16],
+    methods: @[MethodSchema],
     lo: u64,
     hi: u64,
     name_id: u64,
     requirement_id: u64
 ) -> u64
-    requires lo <= hi && hi <= MAX_METHODS
+    requires lo <= hi && hi <= MAX_METHODS && hi <= methods.length
     ensures result <= MAX_METHODS
     terminates by hi - lo
 {
@@ -320,13 +320,13 @@ machine binary_search_method_range(
 }
 
 machine validate_entry_claims(
-    claims: @[EntryClaim; 16],
+    claims: @[EntryClaim],
     total: u64,
     start: u64,
     end: u64,
     idx: u64
 ) -> u64
-    requires total <= MAX_CLAIMS && start <= idx && idx <= end && end <= total
+    requires total <= claims.length && start <= idx && idx <= end && end <= total
     terminates by end - idx
 {
     transition idx < end {
@@ -352,13 +352,13 @@ machine validate_entry_claims(
 }
 
 machine validate_result_claims(
-    claims: @[ResultClaim; 16],
+    claims: @[ResultClaim],
     total: u64,
     start: u64,
     end: u64,
     idx: u64
 ) -> u64
-    requires total <= MAX_CLAIMS && start <= idx && idx <= end && end <= total
+    requires total <= claims.length && start <= idx && idx <= end && end <= total
     terminates by end - idx
 {
     transition idx < end {
@@ -399,7 +399,7 @@ machine membership_has_subject(
 }
 
 machine validate_memberships(
-    memberships: @[DomainMembership; 16],
+    memberships: @[DomainMembership],
     total: u64,
     start: u64,
     end: u64,
@@ -407,7 +407,7 @@ machine validate_memberships(
     has_result: u64,
     idx: u64
 ) -> u64
-    requires total <= MAX_MEMBERSHIPS && start <= idx && idx <= end && end <= total
+    requires total <= memberships.length && start <= idx && idx <= end && end <= total
     terminates by end - idx
 {
     transition idx < end {
@@ -442,14 +442,14 @@ machine validate_memberships(
 }
 
 machine validate_invocations(
-    invocations: @[SyncInvocation; 16],
+    invocations: @[SyncInvocation],
     total: u64,
     start: u64,
     end: u64,
     parameter_count: u64,
     idx: u64
 ) -> u64
-    requires total <= MAX_INVOCATIONS && start <= idx && idx <= end && end <= total
+    requires total <= invocations.length && start <= idx && idx <= end && end <= total
     terminates by end - idx
 {
     transition idx < end {
@@ -496,13 +496,13 @@ machine validate_invocations(
 }
 
 machine validate_premises(
-    premises: @[ProgressPremise; 16],
+    premises: @[ProgressPremise],
     total: u64,
     start: u64,
     end: u64,
     idx: u64
 ) -> u64
-    requires total <= MAX_PREMISES && start <= idx && idx <= end && end <= total
+    requires total <= premises.length && start <= idx && idx <= end && end <= total
     terminates by end - idx
 {
     transition idx < end {
@@ -528,14 +528,14 @@ machine validate_premises(
 }
 
 machine validate_calling_apps(
-    apps: @[CallingApplication; 16],
+    apps: @[CallingApplication],
     total: u64,
     start: u64,
     end: u64,
     method_req: u64,
     idx: u64
 ) -> u64
-    requires total <= MAX_CALLING_APPS && start <= idx && idx <= end && end <= total
+    requires total <= apps.length && start <= idx && idx <= end && end <= total
     terminates by end - idx
 {
     transition idx < end {
@@ -570,25 +570,25 @@ machine validate_calling_apps(
 
 machine validate_single_method_subtables(
     m: MethodSchema,
-    entry_claims: @[EntryClaim; 16],
+    entry_claims: @[EntryClaim],
     entry_claim_total: u64,
-    result_claims: @[ResultClaim; 16],
+    result_claims: @[ResultClaim],
     result_claim_total: u64,
-    memberships: @[DomainMembership; 16],
+    memberships: @[DomainMembership],
     membership_total: u64,
-    invocations: @[SyncInvocation; 16],
+    invocations: @[SyncInvocation],
     invocation_total: u64,
-    premises: @[ProgressPremise; 16],
+    premises: @[ProgressPremise],
     premise_total: u64,
-    calling_apps: @[CallingApplication; 16],
+    calling_apps: @[CallingApplication],
     calling_app_total: u64
 ) -> u64
-    requires entry_claim_total <= MAX_CLAIMS
-        && result_claim_total <= MAX_CLAIMS
-        && membership_total <= MAX_MEMBERSHIPS
-        && invocation_total <= MAX_INVOCATIONS
-        && premise_total <= MAX_PREMISES
-        && calling_app_total <= MAX_CALLING_APPS
+    requires entry_claim_total <= entry_claims.length
+        && result_claim_total <= result_claims.length
+        && membership_total <= memberships.length
+        && invocation_total <= invocations.length
+        && premise_total <= premises.length
+        && calling_app_total <= calling_apps.length
 {
     match m.claim_start <= entry_claim_total && m.claim_count <= entry_claim_total - m.claim_start {
         true -> {
@@ -682,29 +682,29 @@ machine validate_single_method_subtables(
 }
 
 machine validate_methods_loop(
-    methods: @[MethodSchema; 16],
+    methods: @[MethodSchema],
     method_count: u64,
-    entry_claims: @[EntryClaim; 16],
+    entry_claims: @[EntryClaim],
     entry_claim_total: u64,
-    result_claims: @[ResultClaim; 16],
+    result_claims: @[ResultClaim],
     result_claim_total: u64,
-    memberships: @[DomainMembership; 16],
+    memberships: @[DomainMembership],
     membership_total: u64,
-    invocations: @[SyncInvocation; 16],
+    invocations: @[SyncInvocation],
     invocation_total: u64,
-    premises: @[ProgressPremise; 16],
+    premises: @[ProgressPremise],
     premise_total: u64,
-    calling_apps: @[CallingApplication; 16],
+    calling_apps: @[CallingApplication],
     calling_app_total: u64,
     idx: u64
 ) -> u64
-    requires method_count <= MAX_METHODS
-        && entry_claim_total <= MAX_CLAIMS
-        && result_claim_total <= MAX_CLAIMS
-        && membership_total <= MAX_MEMBERSHIPS
-        && invocation_total <= MAX_INVOCATIONS
-        && premise_total <= MAX_PREMISES
-        && calling_app_total <= MAX_CALLING_APPS
+    requires method_count <= methods.length
+        && entry_claim_total <= entry_claims.length
+        && result_claim_total <= result_claims.length
+        && membership_total <= memberships.length
+        && invocation_total <= invocations.length
+        && premise_total <= premises.length
+        && calling_app_total <= calling_apps.length
         && idx <= method_count
     terminates by method_count - idx
 {
@@ -796,16 +796,23 @@ machine validate_binding(
 }
 
 machine validate_rows_loop(
-    methods: @[MethodSchema; 16],
+    methods: @[MethodSchema],
     method_count: u64,
-    raw_rows: @[RawProviderRow; 16],
+    raw_rows: @[RawProviderRow],
     row_count: u64,
-    out_rows: @mutable [RetainedPlanRow; 16],
-    covered: @mutable [u64; 16],
+    out_rows: @mutable [RetainedPlanRow],
+    covered: @mutable [u64],
     covered_count: u64,
     idx: u64
 ) -> u64
-    requires method_count <= MAX_METHODS && row_count <= MAX_PLAN_ROWS && idx <= row_count && covered_count <= idx
+    requires method_count <= MAX_METHODS
+        && method_count <= methods.length
+        && method_count <= covered.length
+        && row_count <= MAX_PLAN_ROWS
+        && row_count <= raw_rows.length
+        && row_count <= out_rows.length
+        && idx <= row_count
+        && covered_count <= idx
     terminates by row_count - idx
 {
     transition idx < row_count {
@@ -829,11 +836,11 @@ machine validate_rows_loop(
                                     ),
                                 _ -> true
                             };
-                            match !order_ok || has_row_requirement_prefix(out_rows, idx, r.requirement_id, 0) {
+                            match !order_ok || has_row_requirement_prefix(@out_rows[..], idx, r.requirement_id, 0) {
                                 true -> ERR_ROW_ORDER_OR_SCHEMA,
                                 _ -> {
                                     let method_idx: u64 = binary_search_method(methods, method_count, r.name_id, r.declared_requirement_id);
-                                    match method_idx < method_count {
+                                    match method_idx < method_count && method_idx < covered.length {
                                         true -> {
                                             let brc: u64 = validate_binding(r);
                                             match brc != STATUS_OK {
@@ -910,31 +917,33 @@ machine validate_rows_loop(
 
 public machine read_provider_plan_input(
     header: ProviderPlanHeader,
-    methods: @[MethodSchema; 16],
+    methods: @[MethodSchema],
     method_count: u64,
-    entry_claims: @[EntryClaim; 16],
+    entry_claims: @[EntryClaim],
     entry_claim_total: u64,
-    result_claims: @[ResultClaim; 16],
+    result_claims: @[ResultClaim],
     result_claim_total: u64,
-    memberships: @[DomainMembership; 16],
+    memberships: @[DomainMembership],
     membership_total: u64,
-    invocations: @[SyncInvocation; 16],
+    invocations: @[SyncInvocation],
     invocation_total: u64,
-    premises: @[ProgressPremise; 16],
+    premises: @[ProgressPremise],
     premise_total: u64,
-    calling_apps: @[CallingApplication; 16],
+    calling_apps: @[CallingApplication],
     calling_app_total: u64,
-    raw_rows: @[RawProviderRow; 16],
+    raw_rows: @[RawProviderRow],
     row_count: u64
 ) -> ProviderPlanInput
     requires method_count <= MAX_METHODS
-        && entry_claim_total <= MAX_CLAIMS
-        && result_claim_total <= MAX_CLAIMS
-        && membership_total <= MAX_MEMBERSHIPS
-        && invocation_total <= MAX_INVOCATIONS
-        && premise_total <= MAX_PREMISES
-        && calling_app_total <= MAX_CALLING_APPS
+        && method_count <= methods.length
+        && entry_claim_total <= entry_claims.length
+        && result_claim_total <= result_claims.length
+        && membership_total <= memberships.length
+        && invocation_total <= invocations.length
+        && premise_total <= premises.length
+        && calling_app_total <= calling_apps.length
         && row_count <= MAX_PLAN_ROWS
+        && row_count <= raw_rows.length
 {
     match header.bytes_len > MAX_BYTES || header.actual_commitment != header.expected_commitment {
         true -> fail_plan(ERR_COMMITMENT_OR_BOUNDS),
@@ -964,7 +973,7 @@ public machine read_provider_plan_input(
                         _ -> {
                             mutable out_rows: [RetainedPlanRow; 16];
                             mutable covered: [u64; 16];
-                            let rrc: u64 = validate_rows_loop(methods, method_count, raw_rows, row_count, @mutable out_rows, @mutable covered, 0, 0);
+                            let rrc: u64 = validate_rows_loop(methods, method_count, raw_rows, row_count, @mutable out_rows[..], @mutable covered[..], 0, 0);
                             match rrc != STATUS_OK {
                                 true -> fail_plan(rrc),
                                 _ ->

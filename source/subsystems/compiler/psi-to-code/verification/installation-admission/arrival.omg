@@ -159,13 +159,13 @@ machine domain_peak_bucket(
 }
 
 machine clear_inline_peaks_iter(
-    inline_peaks: @mutable [u64; 16],
+    inline_peaks: @mutable [u64],
     slot_index: u64
 )
-    requires slot_index <= DOMAIN_PEAK_INLINE_LIMIT
-    terminates by DOMAIN_PEAK_INLINE_LIMIT - slot_index
+    requires slot_index <= inline_peaks.length
+    terminates by inline_peaks.length - slot_index
 {
-    transition slot_index < DOMAIN_PEAK_INLINE_LIMIT {
+    transition slot_index < inline_peaks.length {
         true -> {
             inline_peaks[slot_index] = 0u64;
             clear_inline_peaks_iter(inline_peaks, slot_index + 1u64)
@@ -175,13 +175,13 @@ machine clear_inline_peaks_iter(
 }
 
 machine clear_overflow_peaks_iter(
-    overflow_used: @mutable [bool; 128],
+    overflow_used: @mutable [bool],
     bucket_index: u64
 )
-    requires bucket_index <= DOMAIN_PEAK_OVERFLOW_BUCKETS
-    terminates by DOMAIN_PEAK_OVERFLOW_BUCKETS - bucket_index
+    requires bucket_index <= overflow_used.length
+    terminates by overflow_used.length - bucket_index
 {
-    transition bucket_index < DOMAIN_PEAK_OVERFLOW_BUCKETS {
+    transition bucket_index < overflow_used.length {
         true -> {
             overflow_used[bucket_index] = false;
             clear_overflow_peaks_iter(overflow_used, bucket_index + 1u64)
@@ -194,8 +194,8 @@ machine domain_peak_table_clear(
     domain_peaks: @mutable DomainPeakTable
 ) {
     domain_peaks.root_peak = 0u64;
-    clear_inline_peaks_iter(@mutable domain_peaks.inline_peaks, 0u64);
-    clear_overflow_peaks_iter(@mutable domain_peaks.overflow_used, 0u64)
+    clear_inline_peaks_iter(@mutable domain_peaks.inline_peaks[..], 0u64);
+    clear_overflow_peaks_iter(@mutable domain_peaks.overflow_used[..], 0u64)
 }
 
 data DomainPeakLookup [copy] {
@@ -315,16 +315,16 @@ machine domain_peak_table_get(
 }
 
 machine find_or_alloc_slot_iter(
-    slots: @mutable [OccupancySlot; 4],
+    slots: @mutable [OccupancySlot],
     has_dom: bool,
     dom: u16,
     idx: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= slots.length
+    terminates by slots.length - idx
 {
-    transition (idx >= 4u64) {
-        true -> 4u64,
+    transition (idx >= slots.length) {
+        true -> slots.length,
         false -> {
             let s: OccupancySlot = slots[idx];
             transition (!s.used) {
@@ -351,11 +351,11 @@ machine find_or_alloc_slot_iter(
 // Evaluate one arrival history sequence of length 1..=3.
 machine evaluate_history(
     entries: @[ArrivalEntryInput],
-    hist: @[u64; 3],
+    hist: @[u64],
     hist_len: u64,
     domain_peaks: @mutable DomainPeakTable
 ) -> u32
-    requires hist_len <= 3u64
+    requires hist_len <= hist.length && hist_len <= 3u64
 {
     let zero_slot: OccupancySlot = OccupancySlot {
         used: false,
@@ -370,7 +370,7 @@ machine evaluate_history(
         domain_class: 0u16,
         bytes: 0u64
     };
-    let step_st: u32 = apply_history_steps_iter(entries, hist, hist_len, 0u64, false, 0u16, @mutable slots);
+    let step_st: u32 = apply_history_steps_iter(entries, hist, hist_len, 0u64, false, 0u16, @mutable slots[..]);
     transition (step_st != ARRIVAL_OK) {
         true -> step_st,
         false -> {
@@ -379,7 +379,7 @@ machine evaluate_history(
             transition (!col_ok) {
                 true -> ARRIVAL_ERR_RELOAD_DEDICATED_TOP,
                 false -> {
-                    let recorded: bool = update_all_slot_peaks_iter(@slots, 0u64, domain_peaks);
+                    let recorded: bool = update_all_slot_peaks_iter(@slots[..], 0u64, domain_peaks);
                     transition (!recorded) {
                         true -> ARRIVAL_ERR_CAPACITY,
                         false -> ARRIVAL_OK
@@ -392,14 +392,14 @@ machine evaluate_history(
 
 machine apply_history_steps_iter(
     entries: @[ArrivalEntryInput],
-    hist: @[u64; 3],
+    hist: @[u64],
     hist_len: u64,
     step: u64,
     active_has_dom: bool,
     active_dom: u16,
-    slots: @mutable [OccupancySlot; 4]
+    slots: @mutable [OccupancySlot]
 ) -> u32
-    requires hist_len <= 3u64 && step <= hist_len
+    requires hist_len <= hist.length && step <= hist_len
     terminates by hist_len - step
 {
     transition (step >= hist_len) {
@@ -422,7 +422,7 @@ machine apply_history_steps_iter(
                                 false -> active_dom
                             };
                             let s_idx: u64 = find_or_alloc_slot_iter(slots, next_has, next_dom, 0u64);
-                            transition (s_idx >= 4u64) {
+                            transition (s_idx >= slots.length) {
                                 true -> ARRIVAL_ERR_CAPACITY,
                                 false -> {
                                     let cur: u64 = slots[s_idx].bytes;
@@ -460,10 +460,10 @@ machine check_pair_collision(
 
 machine check_simultaneous_collisions(
     entries: @[ArrivalEntryInput],
-    hist: @[u64; 3],
+    hist: @[u64],
     hist_len: u64
 ) -> bool
-    requires hist_len <= 3u64
+    requires hist_len <= hist.length && hist_len <= 3u64
 {
     transition (hist_len <= 1u64) {
         true -> true,
@@ -487,14 +487,14 @@ machine check_simultaneous_collisions(
 }
 
 machine update_all_slot_peaks_iter(
-    slots: @[OccupancySlot; 4],
+    slots: @[OccupancySlot],
     slot_idx: u64,
     domain_peaks: @mutable DomainPeakTable
 ) -> bool
-    requires slot_idx <= 4u64
-    terminates by 4u64 - slot_idx
+    requires slot_idx <= slots.length
+    terminates by slots.length - slot_idx
 {
-    transition (slot_idx >= 4u64) {
+    transition (slot_idx >= slots.length) {
         true -> true,
         false -> {
             let s: OccupancySlot = slots[slot_idx];
@@ -532,13 +532,13 @@ machine find_vector_iter(
 }
 
 machine clear_seen_iter(
-    seen: @mutable [bool; 256],
+    seen: @mutable [bool],
     idx: u64
 )
-    requires idx <= 256u64
-    terminates by 256u64 - idx
+    requires idx <= seen.length
+    terminates by seen.length - idx
 {
-    transition (idx >= 256u64) {
+    transition (idx >= seen.length) {
         true -> {},
         false -> {
             seen[idx] = false;
@@ -550,7 +550,7 @@ machine clear_seen_iter(
 machine check_vectors_iter(
     entries: @[ArrivalEntryInput],
     idx: u64,
-    seen: @mutable [bool; 256]
+    seen: @mutable [bool]
 ) -> u32
     requires idx <= entries.length
     terminates by entries.length - idx
@@ -559,7 +559,7 @@ machine check_vectors_iter(
         true -> ARRIVAL_OK,
         false -> {
             let v: u64 = entries[idx].vector as u64;
-            transition (v >= 256u64) {
+            transition (v >= seen.length) {
                 true -> ARRIVAL_ERR_INVALID_GATE,
                 false -> {
                     transition (seen[v]) {
@@ -576,10 +576,10 @@ machine check_vectors_iter(
 }
 
 machine check_arch_exceptions_iter(
-    seen: @[bool; 256],
+    seen: @[bool],
     idx: u64
 ) -> bool
-    requires idx <= 32u64
+    requires 32u64 <= seen.length && idx <= 32u64
     terminates by 32u64 - idx
 {
     transition (idx >= 32u64) {
@@ -607,12 +607,12 @@ machine run_nmi_branch(
         true -> prev_status,
         false -> {
             let h_nmi: [u64; 3] = [first, nmi_idx, 0u64];
-            let rn: u32 = evaluate_history(entries, @h_nmi, 2u64, domain_peaks);
+            let rn: u32 = evaluate_history(entries, @h_nmi[..], 2u64, domain_peaks);
             transition (rn != ARRIVAL_OK || !has_mc) {
                 true -> rn,
                 false -> {
                     let h_nmi_mc: [u64; 3] = [first, nmi_idx, mc_idx];
-                    evaluate_history(entries, @h_nmi_mc, 3u64, domain_peaks)
+                    evaluate_history(entries, @h_nmi_mc[..], 3u64, domain_peaks)
                 }
             }
         }
@@ -630,7 +630,7 @@ machine run_histories_for_first(
     requires first < entries.length
 {
     let h1: [u64; 3] = [first, 0u64, 0u64];
-    let r1: u32 = evaluate_history(entries, @h1, 1u64, domain_peaks);
+    let r1: u32 = evaluate_history(entries, @h1[..], 1u64, domain_peaks);
     transition (r1 != ARRIVAL_OK) {
         true -> r1,
         false -> {
@@ -641,12 +641,12 @@ machine run_histories_for_first(
                 true -> r2,
                 false -> {
                     let h_mc: [u64; 3] = [first, mc_idx, 0u64];
-                    let rm: u32 = evaluate_history(entries, @h_mc, 2u64, domain_peaks);
+                    let rm: u32 = evaluate_history(entries, @h_mc[..], 2u64, domain_peaks);
                     transition (rm != ARRIVAL_OK || !has_nmi) {
                         true -> rm,
                         false -> {
                             let h_mc_nmi: [u64; 3] = [first, mc_idx, nmi_idx];
-                            evaluate_history(entries, @h_mc_nmi, 3u64, domain_peaks)
+                            evaluate_history(entries, @h_mc_nmi[..], 3u64, domain_peaks)
                         }
                     }
                 }
@@ -751,12 +751,12 @@ public machine compose_arrival_domains(
                                     transition (!scope.has_context_anchor) {
                                         true -> ARRIVAL_ERR_MISSING_ANCHOR,
                                         false -> {
-                                            clear_seen_iter(@mutable scratch.seen_vectors, 0u64);
-                                            let vec_st: u32 = check_vectors_iter(entries, 0u64, @mutable scratch.seen_vectors);
+                                            clear_seen_iter(@mutable scratch.seen_vectors[..], 0u64);
+                                            let vec_st: u32 = check_vectors_iter(entries, 0u64, @mutable scratch.seen_vectors[..]);
                                             transition (vec_st != ARRIVAL_OK) {
                                                 true -> vec_st,
                                                 false -> {
-                                                    let arch_ok: bool = check_arch_exceptions_iter(@scratch.seen_vectors, 0u64);
+                                                    let arch_ok: bool = check_arch_exceptions_iter(@scratch.seen_vectors[..], 0u64);
                                                     transition (!arch_ok) {
                                                         true -> ARRIVAL_ERR_INCOMPLETE_EXCEPTIONS,
                                                         false -> {

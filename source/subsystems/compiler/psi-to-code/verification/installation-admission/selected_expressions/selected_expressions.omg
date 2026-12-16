@@ -529,13 +529,13 @@ machine eq_depth_weight(
 machine expr_eq_worklist(
     arena: @ExprArena,
     cnt: u64,
-    stack_a: @mutable [u64; 16],
-    stack_b: @mutable [u64; 16],
-    stack_d: @mutable [u64; 16],
+    stack_a: @mutable [u64],
+    stack_b: @mutable [u64],
+    stack_d: @mutable [u64],
     top: u64,
     rem_pot: u64
 ) -> bool
-    requires cnt <= MAX_NODES && top <= MAX_EQ_DEPTH
+    requires cnt <= MAX_NODES && top <= stack_a.length && stack_a.length == stack_b.length && stack_a.length == stack_d.length && stack_a.length <= MAX_EQ_DEPTH
     terminates by rem_pot
 {
     transition top > 0 {
@@ -591,7 +591,7 @@ machine expr_eq_worklist(
                                                 _ ->
                                                     match a.kind == WORD_BINARY {
                                                         true ->
-                                                            match !is_valid_bin_op(a.op) || a.op != b.op || next_top + 2 > MAX_EQ_DEPTH || d == 0 {
+                                                            match !is_valid_bin_op(a.op) || a.op != b.op || next_top + 2 > stack_a.length || d == 0 {
                                                                 true -> false,
                                                                 _ -> {
                                                                     let w_new: u64 = 2 * eq_depth_weight(d - 1);
@@ -653,20 +653,20 @@ public machine expr_eq(
             stack_a[0] = a_id;
             stack_b[0] = b_id;
             stack_d[0] = depth;
-            expr_eq_worklist(arena, arena.count, @mutable stack_a, @mutable stack_b, @mutable stack_d, 1, eq_depth_weight(depth))
+            expr_eq_worklist(arena, arena.count, @mutable stack_a[..], @mutable stack_b[..], @mutable stack_d[..], 1, eq_depth_weight(depth))
         }
     }
 }
 
 machine find_unique_operand_loop(
-    operands: @[InstrOperand; 8],
+    operands: @[InstrOperand],
     count: u64,
     target_index: u64,
     i: u64,
     found_reg: u64,
     matches: u64
 ) -> OperandLookup
-    requires count <= MAX_OPERANDS && i <= count && matches <= i
+    requires count <= operands.length && i <= count && matches <= i
     terminates by count - i
 {
     transition i < count {
@@ -688,11 +688,11 @@ machine find_unique_operand_loop(
 }
 
 public machine lookup_unique_operand(
-    operands: @[InstrOperand; 8],
+    operands: @[InstrOperand],
     count: u64,
     target_index: u64
 ) -> OperandLookup {
-    match count > MAX_OPERANDS {
+    match count > MAX_OPERANDS || count > operands.length {
         true -> OperandLookup { status: ERR_CAPACITY, virtual_register: 0 },
         _ -> find_unique_operand_loop(operands, count, target_index, 0, 0, 0)
     }

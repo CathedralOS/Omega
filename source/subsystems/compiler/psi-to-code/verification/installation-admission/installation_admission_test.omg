@@ -167,11 +167,11 @@ public machine test_guards_and_authority_verify(
 }
 
 machine fill_32_vectors_iter(
-    arr_entries: @mutable [|arr|::ArrivalEntryInput; 40],
-    reqs: @mutable [|grd|::InstalledStackRequirement; 40],
+    arr_entries: @mutable [|arr|::ArrivalEntryInput],
+    reqs: @mutable [|grd|::InstalledStackRequirement],
     idx: u64
 )
-    requires idx <= 32u64
+    requires 32u64 <= arr_entries.length && 32u64 <= reqs.length && idx <= 32u64
     terminates by 32u64 - idx
 {
     transition (idx >= 32u64) {
@@ -225,7 +225,7 @@ public machine test_arrival_domain_composition(
     satisfies InstallationAdmissionTests::run
     crashes? Trap
 {
-    fill_32_vectors_iter(@mutable bufs.arr_entries, @mutable bufs.reqs, 0u64);
+    fill_32_vectors_iter(@mutable bufs.arr_entries[..], @mutable bufs.reqs[..], 0u64);
     let scope: |arr|::ArrivalScopeSpec = |arr|::ArrivalScopeSpec {
         machine_id: 1u32,
         operation_id: 2u32,

@@ -95,12 +95,12 @@ public machine test_provenance_insensitive_eq_and_unique_operand()
     mutable ops: [|se|::InstrOperand; 8];
     ops[0] = |se|::InstrOperand { operand_index: 0, virtual_register: 11 };
     ops[1] = |se|::InstrOperand { operand_index: 1, virtual_register: 22 };
-    let ok: |se|::OperandLookup = |se|::lookup_unique_operand(@ops, 2, 1);
+    let ok: |se|::OperandLookup = |se|::lookup_unique_operand(@ops[..], 2, 1);
     require_true(ok.status == |se|::EXPR_OK && ok.virtual_register == 22);
-    require_true(|se|::lookup_unique_operand(@ops, 2, 2).status == |se|::ERR_OPERAND_NOT_UNIQUE);
+    require_true(|se|::lookup_unique_operand(@ops[..], 2, 2).status == |se|::ERR_OPERAND_NOT_UNIQUE);
     ops[2] = |se|::InstrOperand { operand_index: 1, virtual_register: 33 };
-    require_true(|se|::lookup_unique_operand(@ops, 3, 1).status == |se|::ERR_OPERAND_NOT_UNIQUE);
-    require_true(|se|::lookup_unique_operand(@ops, 9, 0).status == |se|::ERR_CAPACITY);
+    require_true(|se|::lookup_unique_operand(@ops[..], 3, 1).status == |se|::ERR_OPERAND_NOT_UNIQUE);
+    require_true(|se|::lookup_unique_operand(@ops[..], 9, 0).status == |se|::ERR_CAPACITY);
 
     // Invalid binary op and root boundary kinds fail closed.
     let c1: |se|::ExprRef = |se|::expr_constant(@mutable arena, 1);
