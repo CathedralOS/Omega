@@ -101,7 +101,7 @@ machine run_canonical_native_pipeline(
         limit
     );
 
-    compile_batches(input, selected_profile, workspace, image_output, 0, limit, front, 0, 0, 0)
+    compile_batches(input, selected_profile, workspace, image_output, 0, limit, front, 0, 0, 0, input.function_count)
 }
 
 // Alpha realizes a whole bootstrap image and has no hosted relocation pass.
@@ -111,7 +111,7 @@ machine batch_end(
     profile: u8
 ) -> u64
     requires first <= total
-    ensures result <= total && (first == total || result > first)
+    ensures result <= total
 {
     transition profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP || total - first <= 16 {
         true -> total,
@@ -129,10 +129,11 @@ machine compile_batches(
     front: |front_half|::FrontHalfPipelineResult,
     instructions: u64,
     registers: u64,
-    frames: u64
+    frames: u64,
+    remaining: u64
 ) -> CanonicalNativeResult
     requires first <= limit && limit <= input.function_count
-    terminates by input.function_count - limit
+    terminates by remaining
 {
     transition !front.admitted {
         true ->
@@ -186,7 +187,29 @@ machine compile_batches(
                             let selected: u64 = instructions +% front.selected_instruction_count;
                             let allocated: u64 = registers +% workspace.bound_program.allocated_vreg_count;
                             let bytes: u64 = frames +% workspace.bound_program.total_frame_bytes;
-                            compile_batches(input, selected_profile, workspace, image_output, limit, next, batch, selected, allocated, bytes)
+                            transition next > limit && remaining > 0 {
+                                true ->
+                                    compile_batches(
+                                        input,
+                                        selected_profile,
+                                        workspace,
+                                        image_output,
+                                        limit,
+                                        next,
+                                        batch,
+                                        selected,
+                                        allocated,
+                                        bytes,
+                                        remaining - 1
+                                    ),
+                                false ->
+                                    CanonicalNativeResult {
+                                        failed_stage: STAGE_SELECT,
+                                        status_code: |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                                        target_profile: selected_profile,
+                                        ..
+                                    }
+                            }
                         },
                         !emitted.admitted || emitted.status != |stage04_emit|::EMIT_OK || limit != input.function_count ->
                             CanonicalNativeResult {

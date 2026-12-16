@@ -6754,14 +6754,12 @@ machine emit_hosted_image(
     first: u64,
     total: u64
 ) -> EmittedNativeImage {
-    let pending: u64 = workspace.pending_functions;
+    let ready: bool = first == 0 || (first == workspace.pending_functions && total == workspace.pending_total && selected_profile == workspace.pending_profile
+        && bound.entry_machine_id == workspace.pending_entry && workspace.pending_length <= text_store.length);
     workspace.pending_functions = 0;
-    transition {
-        total > |bound_ir|::MAX_BOUND_FUNCTIONS || first > total || bound.function_count > total - first ->
-            failed_emit(EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
-        first != 0 && (first != pending || total != workspace.pending_total || selected_profile != workspace.pending_profile || bound.entry_machine_id != workspace.pending_entry || workspace.pending_length > text_store.length) ->
-            failed_emit(EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
-        _ -> {
+    transition !ready {
+        true -> failed_emit(EMIT_REFUSAL_INVALID_SPAN, first, selected_profile),
+        false -> {
             transition !bound.admitted {
                 true -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0u64, selected_profile),
                 false -> {
@@ -6780,8 +6778,10 @@ machine emit_hosted_image(
                             transition !arch_ok {
                                 true -> failed_emit(EMIT_REFUSAL_ARCH_MISMATCH, bound.target_arch as u64, selected_profile),
                                 false -> {
-                                    transition bound.function_count == 0u64 || bound.block_count == 0u64 || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS
-                                            || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+                                    transition total > |bound_ir|::MAX_BOUND_FUNCTIONS || first > total || bound.function_count > total - first
+                                            || bound.function_count == 0u64 || bound.block_count == 0u64 || bound.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS
+                                            || first > |bound_ir|::MAX_BOUND_FUNCTIONS - bound.function_count || bound.block_count > |bound_ir|::MAX_BOUND_BLOCKS
+                                            || bound.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
                                         true -> failed_emit(EMIT_REFUSAL_EMPTY_PROGRAM, 0u64, selected_profile),
                                         false -> {
                                             match first == 0 {
@@ -6870,7 +6870,7 @@ machine emit_hosted_image(
         cursor: EncodeCursor,
         ws: @mutable EmitScratch
     ) -> EncodeCursor
-        requires fn_index <= fn_count && fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS && base <= |bound_ir|::MAX_BOUND_FUNCTIONS - fn_count
+        requires fn_index <= fn_count && fn_count <= |bound_ir|::MAX_BOUND_FUNCTIONS && base <= |bound_ir|::MAX_BOUND_FUNCTIONS
         terminates by fn_count - fn_index
     {
         transition fn_index >= fn_count || cursor.status != EMIT_OK {
@@ -6879,8 +6879,8 @@ machine emit_hosted_image(
                 let func: |bound_ir|::BoundFunctionEntry = prog.functions[fn_index];
                 let bstart: u64 = func.blocks_start;
                 let blen: u64 = func.blocks_len;
-                transition blen == 0u64 || bstart > |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart || bstart > prog.block_count
-                        || blen > prog.block_count - bstart {
+                transition fn_index >= |bound_ir|::MAX_BOUND_FUNCTIONS - base || blen == 0u64 || bstart > |bound_ir|::MAX_BOUND_BLOCKS || blen > |bound_ir|::MAX_BOUND_BLOCKS - bstart
+                        || bstart > prog.block_count || blen > prog.block_count - bstart {
                     true -> EncodeCursor {
                             status: EMIT_REFUSAL_INVALID_SPAN,
                             site: fn_index,

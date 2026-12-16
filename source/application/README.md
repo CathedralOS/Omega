@@ -66,8 +66,19 @@ and calls the [single-file parser](../subsystems/compiler/source-to-psi/source-s
 For malformed input, follow [source diagnostics](project_build/source_diagnostics.omg)
 for project builds or the command's own error handling for a single parse.
 
-Saved input goes through [read_artifact](saved_program/input.omg). Inspection
-can report on programs the interpreter cannot run. Execution requires the
+Saved compilation and inspection use [snapshot](saved_program/input.omg).
+They read at most 64 KiB at a time and retain one contiguous page allocation
+for random access. The host byte limit applies even when the file grows or
+reports no size. All targets and output retries share the same bytes.
+
+The [canonical native driver](../subsystems/compiler/psi-to-code/driver/canonical_native_pipeline/canonical_native_pipeline.omg)
+compacts scalar value IDs per machine before admission. Hosted selection
+through emission runs in batches of up to 16 functions. Calls are patched
+after the final batch. The scalar decoder and admission still require the
+whole program to fit their tables.
+
+Run and analysis still use bounded buffers via [read_artifact](saved_program/input.omg).
+Inspection can report on programs the interpreter cannot run. Execution requires the
 manifest identity from a trusted producer. That identity check leaves the
 interpreter's checks on synchronization, host calls and supported operations
 in force. See [the run adapter](commands/run/run.omg) for the exact refusals.
