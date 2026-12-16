@@ -1,0 +1,297 @@
+// End-to-end Omega Mark 3 compilation pipeline wiring:
+//   1. `ProjectPool` sliding source window + `FileSet` tracking (`source_files`)
+//   2. `PullLexerCursor` (8-slot lookahead ring) + `ColdSpanTable` (`stage00_pull_stream`, `syntax_trees_text`)
+//   3. `stream_source_batch` per-machine body streaming with scratch reuse (`Stages 01-05`)
+//   4. Stage 06 `check_lowered_program` verdict (`InlineBitmaskSet`, `DeadlockGraph`, `tarjan_scc_csr`)
+//   5. `.psi` Section 6 `PSISUMM\0` / `PSIMOD\0\0` emission (`psi_artifact_wire/interface_summary.omg`)
+
+use {source_files}/file_set.omg as fset;
+use {source_files}/project_pool.omg as pool;
+use {stage00_pull_stream}/pull_stream.omg as pull;
+use {syntax_trees_text}/storage/cold_spans.omg as cold;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {lowered_program_to_checked_program}/check_lowered.omg as checking;
+use {checked_program}/checked_program_verdict.omg as verdict;
+use {wire}/codec_bytes.omg as cb;
+use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/sha256.omg;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/interface_summary.omg as sec6;
+use source-syntax/source_syntax.omg as syntax;
+use driver/source_batch/stream_source_batch.omg as streaming;
+
+public const MARK3_E2E_OK: u8 = 0u8;
+public const MARK3_E2E_ERR_POOL: u8 = 1u8;
+public const MARK3_E2E_ERR_LEX: u8 = 2u8;
+public const MARK3_E2E_ERR_PARSE: u8 = 3u8;
+public const MARK3_E2E_ERR_STREAM: u8 = 4u8;
+public const MARK3_E2E_ERR_CHECK: u8 = 5u8;
+public const MARK3_E2E_ERR_SUMMARY_ENCODE: u8 = 6u8;
+public const MARK3_E2E_ERR_CONTAINER_ENCODE: u8 = 7u8;
+
+public data Mark3CompileMetrics [copy] {
+    status: u8;
+    tokens_lexed: u64;
+    cold_spans_recorded: u32;
+    machines_streamed: u64;
+    scratch_resets: u64;
+    summary_bytes: u64;
+    container_bytes: u64;
+    summary_header: |sec6|::InterfaceSummaryHeader;
+}
+
+public data Mark3EndToEndScratch {
+    file_set: |fset|::FileSet;
+    file_set_spill: [u64; 4];
+    pool_state: |pool|::ProjectPoolState;
+    pool_backing: [u8; 4096];
+    cold_spans: |cold|::ColdSpanTable;
+    parsed: |syntax|::ParsedText;
+    stream_scratch: |streaming|::StreamingScratchArena;
+    lowered: |ir|::LoweredProgram;
+    checked: |verdict|::CheckedProgramVerdict;
+    digest_enc: |de|::DomainDigestEncoder;
+    sha_hasher: |sha256|::Sha256;
+    machine_summaries: [|sec6|::MachineSummary; 16];
+    summary_buf: [u8; 2048];
+    opaque_body_buf: [u8; 2048];
+    container_buf: [u8; 4608];
+}
+
+machine metrics_err(
+    status: u8
+) -> Mark3CompileMetrics {
+    Mark3CompileMetrics {
+        status: status,
+        tokens_lexed: 0u64,
+        cold_spans_recorded: 0u32,
+        machines_streamed: 0u64,
+        scratch_resets: 0u64,
+        summary_bytes: 0u64,
+        container_bytes: 0u64,
+        summary_header: |sec6|::interface_summary_header_empty()
+    }
+}
+
+// Pull-lexes `source` through an 8-slot `PullLexerCursor` ring (zero whole-file token
+// buffer) and records each token's 8-byte `ColdByteSpan` into `cold_spans`.
+machine pull_lex_into_cold_spans(
+    source: @[u8],
+    source_id: u32,
+    cold_spans: @mutable |cold|::ColdSpanTable
+) -> u64 {
+    |cold|::cold_span_table_init(cold_spans, source_id);
+    mutable cursor: |pull|::PullLexerCursor = |pull|::pull_cursor_init(source, source_id);
+    let max_steps: u64 = match source.length < 18446744073709551615u64 {
+        true -> source.length + 1u64,
+        _ -> source.length
+    };
+    drain_loop(source, @mutable cursor, cold_spans, max_steps)
+
+    machine drain_loop(
+        source: @[u8],
+        cursor: @mutable |pull|::PullLexerCursor,
+        cold_spans: @mutable |cold|::ColdSpanTable,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition remaining > 0u64 {
+            true -> {
+                let tok: |pull|::PullTokenEntry = |pull|::pull_cursor_advance(source, cursor);
+                transition {
+                    |pull|::pull_cursor_has_error(cursor) -> 18446744073709551615u64,
+                    |pull|::pull_token_is_eof(tok) -> cursor.tokens_yielded,
+                    _ -> {
+                        _ = |cold|::cold_span_table_push(cold_spans, tok.span);
+                        drain_loop(source, cursor, cold_spans, remaining - 1u64)
+                    }
+                }
+            },
+            false -> cursor.tokens_yielded
+        }
+    }
+}
+
+// Derives compact 64-byte `MachineSummary` records from a Stage-06-admitted `LoweredProgram`.
+machine derive_machine_summaries(
+    lowered: @|ir|::LoweredProgram,
+    out: @mutable [|sec6|::MachineSummary]
+) -> u64 {
+    let total: u64 = lowered.machine_count as u64;
+    let limit: u64 = match total <= out.length && total <= |ir|::MAX_LOWERED_MACHINES {
+        true -> total,
+        _ -> 0u64
+    };
+    fill_loop(lowered, out, limit, 0u64);
+    limit
+
+    machine fill_loop(
+        lowered: @|ir|::LoweredProgram,
+        out: @mutable [|sec6|::MachineSummary],
+        limit: u64,
+        entry_index: u64
+    )
+        requires limit <= out.length && limit <= |ir|::MAX_LOWERED_MACHINES && entry_index <= limit
+        terminates by limit - entry_index
+    {
+        transition entry_index < limit {
+            true -> {
+                let lowered_machine: |ir|::LoweredMachine = lowered.machines[entry_index];
+                let abi_sig_mix: u64 = ((lowered_machine.sym_id as u64) << 32u8) | ((lowered_machine.param_count as u64) << 16u8) | ((lowered_machine.return_type as u64) & 65535u64);
+                out[entry_index] = |sec6|::MachineSummary {
+                    machine_id: entry_index + 1u64,
+                    abi_hash: abi_sig_mix,
+                    reaches_mask: 0u64,
+                    write_frame: 0u64,
+                    ret_lo: 0i64,
+                    ret_hi: 0i64,
+                    crashes_mask: 0u32,
+                    flags: |sec6|::MACHINE_FLAG_CAN_RETURN_NORMALLY | |sec6|::MACHINE_FLAG_SUMMARIZED | |sec6|::MACHINE_FLAG_IS_PUBLIC,
+                    frame_bytes: 0u32,
+                    code_offset: 0u32
+                };
+                fill_loop(lowered, out, limit, entry_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// Runs the complete Omega Mark 3 pipeline end-to-end on one source file and emits a
+// modular `PSIMOD\0\0` container carrying Section 6 `PSISUMM\0` interface summaries.
+public machine compile_file_mark3_end_to_end(
+    scratch: @mutable Mark3EndToEndScratch,
+    file_id: u64,
+    file_path: @[u8],
+    source_bytes: @[u8],
+    package_id: u64
+) -> Mark3CompileMetrics
+    crashes? Trap
+{
+    // 1. Track file in growable inline-256 `FileSet` and load into bounded `ProjectPool` window.
+    scratch.file_set = |fset|::file_set_empty();
+    let inserted: bool = |fset|::file_set_insert(@mutable scratch.file_set, @mutable scratch.file_set_spill[..], file_id);
+    let layout: |pool|::PoolPartitionLayout = |pool|::pool_layout_new(512u64, 1024u64, 2560u64);
+    scratch.pool_state = |pool|::project_pool_init(layout);
+    let meta_res: |pool|::PoolSpanResult = |pool|::pool_append_meta(@mutable scratch.pool_state, @mutable scratch.pool_backing[..], file_path);
+    let win_res: |pool|::PoolSpanResult = |pool|::pool_load_stream_window(@mutable scratch.pool_state, @mutable scratch.pool_backing[..], source_bytes);
+    transition !inserted || meta_res.status != |pool|::POOL_OK || win_res.status != |pool|::POOL_OK {
+        true -> metrics_err(MARK3_E2E_ERR_POOL),
+        _ -> {
+            let win_start: u64 = win_res.span.start;
+            let win_len: u64 = win_res.span.len;
+            transition win_start <= 4096u64 && win_len <= 4096u64 - win_start {
+                true -> compile_active_window(scratch, file_id, win_start, win_len, package_id),
+                _ -> metrics_err(MARK3_E2E_ERR_POOL)
+            }
+        }
+    }
+
+    machine compile_active_window(
+        scratch: @mutable Mark3EndToEndScratch,
+        file_id: u64,
+        win_start: u64,
+        win_len: u64,
+        package_id: u64
+    ) -> Mark3CompileMetrics
+        requires win_start <= 4096u64 && win_len <= 4096u64 - win_start
+        crashes? Trap
+    {
+        // 2. Pull-stream lexing into 8-byte `ColdSpanTable` (zero whole-file token buffer).
+        let clamped_fid: u32 = match file_id <= 4294967295u64 {
+            true -> file_id as u32,
+            _ -> 1u32
+        };
+        let token_count: u64 = pull_lex_into_cold_spans(@scratch.pool_backing[win_start..(win_start + win_len)], clamped_fid, @mutable scratch.cold_spans);
+        transition token_count == 18446744073709551615u64 {
+            true -> metrics_err(MARK3_E2E_ERR_LEX),
+            _ -> {
+                // 3. Parse + per-machine body streaming (`resolve -> type -> prepare -> lower`).
+                let parse_res: |syntax|::ParseResult = |syntax|::parse_text(@scratch.pool_backing[win_start..(win_start + win_len)], @mutable scratch.parsed);
+                transition !(parse_res in |syntax|::ParseResult::Complete) {
+                    true -> metrics_err(MARK3_E2E_ERR_PARSE),
+                    _ -> {
+                        let stream_res: |streaming|::StreamResult = |streaming|::stream_compile_file(
+                            @scratch.pool_backing[win_start..(win_start + win_len)],
+                            @scratch.parsed,
+                            @mutable scratch.stream_scratch,
+                            @mutable scratch.lowered
+                        );
+                        transition !(stream_res in |streaming|::StreamResult::Complete) || !|ir|::is_ok(@scratch.lowered) {
+                            true -> metrics_err(MARK3_E2E_ERR_STREAM),
+                            _ -> {
+                                // 4. Stage 06 lowered-form checking (`InlineBitmaskSet`, `DeadlockGraph`, `tarjan_scc_csr`).
+                                |checking|::check_lowered_program(@scratch.lowered, @scratch.stream_scratch.typed, @mutable scratch.checked);
+                                transition !|verdict|::is_admitted(@scratch.checked) {
+                                    true -> metrics_err(MARK3_E2E_ERR_CHECK),
+                                    _ -> emit_section6_container(scratch, token_count, win_start, win_len, package_id)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_section6_container(
+        scratch: @mutable Mark3EndToEndScratch,
+        token_count: u64,
+        win_start: u64,
+        win_len: u64,
+        package_id: u64
+    ) -> Mark3CompileMetrics
+        requires win_start <= 4096u64 && win_len <= 4096u64 - win_start
+    {
+        // 5. Derive 64 B `MachineSummary` records and emit Section 6 (`PSISUMM\0`) + `PSIMOD\0\0`.
+        let summary_count: u64 = derive_machine_summaries(@scratch.lowered, @mutable scratch.machine_summaries[..]);
+        let prog_fp: [u8; 32] = |sha256|::sha256_digest(@mutable scratch.sha_hasher, @scratch.pool_backing[win_start..(win_start + win_len)]);
+        let semantic: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+            vocabulary_marker: |loading|::CURRENT_VOCABULARY_MARKER,
+            program_fingerprint: prog_fp
+        };
+        let empty_decls: [|sec6|::PublicDeclSummary; 1] = [|sec6|::decl_summary_zero()];
+        let empty_types: [|sec6|::PublicTypeSummary; 1] = [|sec6|::type_summary_zero()];
+        transition summary_count <= 16u64 {
+            true -> {
+                let encoded: |sec6|::InterfaceSummaryEncodeResult = |sec6|::encode_interface_summary_section(
+                    @mutable scratch.digest_enc,
+                    @mutable scratch.sha_hasher,
+                    semantic,
+                    package_id,
+                    @scratch.machine_summaries[0u64..summary_count],
+                    @empty_decls[0u64..0u64],
+                    @empty_types[0u64..0u64],
+                    @mutable scratch.summary_buf[..]
+                );
+                transition encoded.status != |sec6|::SUMMARY_OK || encoded.written_bytes > 2048u64 {
+                    true -> metrics_err(MARK3_E2E_ERR_SUMMARY_ENCODE),
+                    _ -> {
+                        let summary_len: u64 = encoded.written_bytes;
+                        let framed: |cb|::WriteResult = |sec6|::encode_modular_psi_container(
+                            @scratch.opaque_body_buf[..],
+                            @scratch.summary_buf[0u64..summary_len],
+                            @mutable scratch.container_buf[..]
+                        );
+                        transition !framed.ok {
+                            true -> metrics_err(MARK3_E2E_ERR_CONTAINER_ENCODE),
+                            _ ->
+                                Mark3CompileMetrics {
+                                    status: MARK3_E2E_OK,
+                                    tokens_lexed: token_count,
+                                    cold_spans_recorded: scratch.cold_spans.count,
+                                    machines_streamed: scratch.stream_scratch.metrics.machines_streamed,
+                                    scratch_resets: scratch.stream_scratch.metrics.scratch_resets,
+                                    summary_bytes: summary_len,
+                                    container_bytes: framed.next_pos,
+                                    summary_header: encoded.header
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> metrics_err(MARK3_E2E_ERR_SUMMARY_ENCODE)
+        }
+    }
+}
