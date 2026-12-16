@@ -115,6 +115,7 @@ data MachineCheckWorkspace {
     loan_count: u64;
     loan_segment_count: u64;
     last_loan_instruction: u32;
+    first_loan_use: u32;
     dirty_val_min: u64;
     dirty_val_max: u64;
     val_retired_dirty: bool;
@@ -821,11 +822,17 @@ machine check_ssa_use(
     machine_idx: u32,
     block_idx: u32,
     inst_idx: u32,
-    workspace: @MachineCheckWorkspace,
+    workspace: @mutable MachineCheckWorkspace,
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires current_block_local < MAX_MACHINE_BLOCKS
 {
+    match value_id == workspace.last_loan_instruction && workspace.first_loan_use == 0 {
+        true -> {
+            workspace.first_loan_use = current_inst_id;
+        },
+        false -> {}
+    };
     match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || verdict.moved_into_argument[(value_id - 1u32) as u64] != 0
             || verdict.moved_into_local[(value_id - 1u32) as u64] != 0 {
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_idx, value_id),
@@ -1494,6 +1501,7 @@ machine register_and_check_borrow(
                                                             workspace.local_loan_bits[local_slot] = local_mask | (1u64 << active_count);
                                                             workspace.loan_count = active_count + 1u64;
                                                             workspace.last_loan_instruction = inst_id;
+                                                            workspace.first_loan_use = 0;
                                                         },
                                                         false ->
                                                             |cverdict|::record_refusal(
@@ -1587,48 +1595,96 @@ machine register_and_check_borrow(
     }
 }
 
-// An immediately consumed shared borrow cannot have an earlier carrier.
-// A single shared parameter and a scalar or unit result leave no place
-// through which the call could return the loan. Retire just this borrow
-// and remove its SSA definition so no later use can revive the carrier.
+// A temporary may be evaluated before later arguments. Only its first
+// SSA consumer can close it, and only if the call has no other carrier.
+// An earlier store, aggregate use or second reference keeps the loan live.
 machine finish_call_borrow(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
     call: |lpir|::LoweredInst,
-    call_slot: u64,
-    formal: u32,
+    call_id: u32,
+    first_formal: u64,
+    states: @mutable LocalStateTable,
     workspace: @mutable MachineCheckWorkspace
 ) {
-    let first: u64 = call.arg_b as u64;
     let count: u64 = workspace.loan_count;
     let previous: u32 = workspace.last_loan_instruction;
+    let id: u64 = previous as u64;
+    let start: u64 = call.arg_b as u64;
     transition {
-        call.imm_u64 != 1 || first >= program.args.length || program.args[first] != previous -> {},
-        call_slot == 0 || call_slot > program.insts.length || call_slot != previous as u64 -> {},
-        call.type_id != |tside|::TYPE_UNIT && call.type_id != |tside|::TYPE_BOOL && |tside|::type_kind(@typed.pool, call.type_id) != |tside|::TY_KIND_INT -> {},
-        |tside|::type_kind(@typed.pool, formal) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, formal) != |tside|::REF_ACCESS_SHARED -> {},
-        count == 0 || count > MAX_ACTIVE_LOANS -> {},
+        count == 0 || count > MAX_ACTIVE_LOANS || workspace.first_loan_use != call_id -> {},
+        id == 0 || previous >= call_id || id > program.insts.length -> {},
+        start > program.args.length || call.imm_u64 > program.args.length - start -> {},
+        call.type_id != |tside|::TYPE_UNIT && call.type_id != |tside|::TYPE_BOOL && !|tside|::is_numeric_type(@typed.pool, call.type_id) -> {},
         _ -> {
             let last: u64 = count - 1;
-            let source: |lpir|::LoweredInst = program.insts[call_slot - 1];
+            let source: |lpir|::LoweredInst = program.insts[id - 1];
             let loan: |s6_loans|::LoanRegionSpec = workspace.loan_region[last];
+            let root: u64 = workspace.loan_root_slots[last] as u64;
             transition {
-                workspace.loan_access[last] != |s6_loans|::REF_SHARED -> {},
-                source.op != |lpir|::OP_BORROW || source.type_id != formal || source.arg_b != |tside|::REF_ACCESS_SHARED -> {},
-                loan.path_len > workspace.loan_segment_count -> {},
+                source.op != |lpir|::OP_BORROW || |tside|::type_kind(@typed.pool, source.type_id) != |tside|::TY_KIND_REFERENCE -> {},
+                source.arg_b != |tside|::type_data_b(@typed.pool, source.type_id) || source.arg_b > |tside|::REF_ACCESS_MUTABLE -> {},
+                workspace.loan_access[last] != reference_access(source.arg_b) || root >= |lpir|::MAX_LOWERED_LOCALS || loan.path_len > workspace.loan_segment_count -> {},
+                !sole_carrier(program, typed, call, first_formal, previous, 0, false) -> {},
                 _ -> {
-                    let root_slot: u64 = workspace.loan_root_slots[last] as u64;
-                    match root_slot < |lpir|::MAX_LOWERED_LOCALS {
+                    match source.arg_b == |tside|::REF_ACCESS_MUTABLE {
                         true -> {
-                            let bit: u64 = 1u64 << last;
-                            workspace.local_loan_bits[root_slot] = workspace.local_loan_bits[root_slot] & (bit ^ 18446744073709551615u64);
+                            states.ranges[root] = |cverdict|::Interval { .. };
+                            states.kb_mask[root] = 0;
+                            states.kb_value[root] = 0;
+                            states.kb_width[root] = 64;
                         },
                         false -> {}
                     };
-                    workspace.val_def_block[call_slot - 1] = 0;
+                    let bit: u64 = 1u64 << last;
+                    workspace.local_loan_bits[root] = workspace.local_loan_bits[root] & (bit ^ 18446744073709551615u64);
+                    workspace.val_def_block[id - 1] = 0;
                     workspace.loan_count = last;
                     workspace.loan_segment_count = workspace.loan_segment_count - loan.path_len;
                     workspace.last_loan_instruction = 0;
+                }
+            }
+        }
+    }
+
+    machine sole_carrier(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        call: |lpir|::LoweredInst,
+        first: u64,
+        borrowed: u32,
+        offset: u64,
+        found: bool
+    ) -> bool
+        requires offset <= call.imm_u64
+        terminates by call.imm_u64 - offset
+    {
+        let at: u64 = (call.arg_b as u64) +| offset;
+        transition {
+            offset == call.imm_u64 -> found,
+            at >= program.args.length -> false,
+            _ -> {
+                let id: u32 = program.args[at];
+                let slot: u64 = (id as u64) -| 1;
+                let param: u64 = first +| offset;
+                let formal: u32 = match {
+                    call.op == |lpir|::OP_BOUNDARY_CALL && param < typed.pool.args.length -> typed.pool.args[param],
+                    call.op == |lpir|::OP_CALL && param < program.locals.length && param < program.local_count as u64 && program.locals[param].is_param ->
+                        program.locals[param].type_id,
+                    _ -> |tside|::TYPE_NONE
+                };
+                transition {
+                    id == 0 || slot >= program.insts.length || formal == |tside|::TYPE_NONE -> false,
+                    _ -> {
+                        let arg: |lpir|::LoweredInst = program.insts[slot];
+                        let plain: bool = formal == |tside|::TYPE_BOOL || |tside|::is_numeric_type(@typed.pool, formal) || (arg.op == |lpir|::OP_CASE_INIT
+                            && arg.arg_b == 0);
+                        transition {
+                            id == borrowed && (found || formal != arg.type_id) -> false,
+                            id != borrowed && (!plain || !|tside|::types_compatible(@typed.pool, formal, arg.type_id)) -> false,
+                            _ -> sole_carrier(program, typed, call, first, borrowed, offset + 1, found || id == borrowed)
+                        }
+                    }
                 }
             }
         }
@@ -2964,8 +3020,8 @@ machine check_instruction(
                 _ -> {
                     check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
                     let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
-                    match |cverdict|::is_ok(verdict) && inst.imm_u64 == 1 && first < typed.pool.args.length {
-                        true -> finish_call_borrow(program, typed, inst, inst_slot, typed.pool.args[first], workspace),
+                    match |cverdict|::is_ok(verdict) {
+                        true -> finish_call_borrow(program, typed, inst, inst_id, first, states, workspace),
                         false -> {}
                     }
                 }
@@ -2996,9 +3052,8 @@ machine check_instruction(
                                     check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
                                     check_preconditions(program, typed, callee_id, inst.arg_b, machine_idx, block_idx, inst_id, verdict);
                                     let first: u64 = callee.param_start as u64;
-                                    match |cverdict|::is_ok(verdict) && callee.return_type == inst.type_id && arg_count == 1 && first < program.locals.length
-                                            && program.locals[first].is_param {
-                                        true -> finish_call_borrow(program, typed, inst, inst_slot, program.locals[first].type_id, workspace),
+                                    match |cverdict|::is_ok(verdict) && callee.return_type == inst.type_id {
+                                        true -> finish_call_borrow(program, typed, inst, inst_id, first, states, workspace),
                                         false -> {}
                                     };
                                     |call_progress|::record(@mutable workspace.calls, program, typed, machine_idx, callee_id, block_idx, inst_id, verdict);
