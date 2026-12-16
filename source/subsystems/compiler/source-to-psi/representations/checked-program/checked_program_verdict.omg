@@ -71,8 +71,8 @@ public data CheckedProgramVerdict {
     discharged_obligations: u32;
     unproved_obligations: u64;
     ranges: [Interval; MAX_CHECKED_VALUES];
-    // One guaranteed length per index read or write. Zero cannot
-    // discharge a nonnegative selector and marks an absent proof.
+    // Guaranteed source length at an indexed read, write or window.
+    // Zero records no positive lower bound, including for an empty suffix.
     index_minimum_length: [u64; MAX_CHECKED_VALUES];
     // Definedness and a known result range are separate proof facts.
     exact_arithmetic_proved: [bool; MAX_CHECKED_VALUES];
