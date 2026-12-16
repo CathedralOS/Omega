@@ -107,22 +107,30 @@ machine write_rows(
     transition index == rows.length {
         true -> true,
         false -> {
-            transition rows[index].destination {
-                |output|::Destination::Native { directory_end,.. } -> {
-                    transition directory_end > 0 && directory_end <= rows[index].storage.length {
-                        false -> false,
-                        true -> {
-                            let wrote: bool = blocks? write_native(file, @rows[index].storage[..directory_end], rows[index].target, windows);
-                            transition wrote {
-                                true -> blocks? write_rows(file, rows, windows, index + 1),
-                                false -> false
-                            }
-                        }
-                    }
-                },
-                _ -> false
+            transition blocks? write_row(file, @rows[index], windows) {
+                true -> blocks? write_rows(file, rows, windows, index + 1),
+                false -> false
             }
         }
+    }
+}
+
+machine write_row(
+    file: |fs|::File,
+    row: @|output|::Directory,
+    windows: bool
+) -> bool
+    reaches |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    transition row.destination {
+        |output|::Destination::Native { file as _, directory_end, marker_end as _ } ->
+            match directory_end > 0 && directory_end <= row.storage.length {
+                true -> blocks? write_native(file, @row.storage[..directory_end], row.target, windows),
+                false -> false
+            },
+        _ -> false
     }
 }
 
