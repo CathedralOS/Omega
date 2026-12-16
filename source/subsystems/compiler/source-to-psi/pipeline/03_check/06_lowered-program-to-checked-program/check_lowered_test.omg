@@ -3149,3 +3149,123 @@ public machine test_wrapping_and_saturating_arithmetic_intervals_and_refusal()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
 }
+
+public machine test_nested_record_constructor_and_multilevel_field_bounds_and_refusal()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let inner_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10u32, 0u32, 0u32);
+    let outer_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 11u32, 0u32, 0u32);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let blk: u32 = |lpir|::append_block(@mutable program);
+    let val_c: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 60u64);
+    require_ok(|lpir|::append_arg(@mutable program, val_c));
+    let inner_v: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_STRUCT_INIT, inner_ty, 0u32, 1u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, inner_v));
+    let outer_v: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_STRUCT_INIT, outer_ty, 1u32, 1u32, 0u64);
+    let read_inner: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_FIELD_READ, inner_ty, outer_v, 0u32, 0u64);
+    let read_val: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_FIELD_READ, |tside|::TYPE_U64, read_inner, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, read_val, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: blk,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 60i128, maximum: 60i128 };
+
+    // Positive: 2-level nested constructor `Outer { inner: Inner { val: 60 } }.inner.val` proves `[60, 60]`.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: postcondition `[61, 61]` must fail closed.
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 61i128, maximum: 61i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    // Positive: 2-level `FieldBound` (`depth == 2`, `owner = Outer`, `offsets = [0, 0]`, `<= 50`) on parameter.
+    mutable prog_fb: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable prog_fb);
+    let p_outer: u32 = |lpir|::append_local(@mutable prog_fb, 2u32, outer_ty, true, false);
+    let b0: u32 = |lpir|::append_block(@mutable prog_fb);
+    let ld_outer: u32 = |lpir|::append_inst(@mutable prog_fb, b0, |lpir|::OP_PARAM, outer_ty, p_outer, 0u32, 0u64);
+    let rd_in: u32 = |lpir|::append_inst(@mutable prog_fb, b0, |lpir|::OP_FIELD_READ, inner_ty, ld_outer, 0u32, 0u64);
+    let rd_v: u32 = |lpir|::append_inst(@mutable prog_fb, b0, |lpir|::OP_FIELD_READ, |tside|::TYPE_U64, rd_in, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable prog_fb, b0, |lpir|::TERM_RETURN, rd_v, 0u32, 0u32, 0u32);
+    prog_fb.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 1u32,
+        local_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b0,
+        block_count: 1u32,
+        ..
+    };
+    prog_fb.machine_count = 1u32;
+    prog_fb.field_bounds[0] = |lpir|::FieldBound { owner: 11u32, depth: 2u64, upper: true, endpoint: 50u64, .. };
+    prog_fb.field_bound_count = 1u64;
+    prog_fb.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 50i128 };
+    |checker|::check_lowered_program(@prog_fb, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: mismatched outer field offset (`offsets[1] = 1`) must NOT apply and must fail closed.
+    prog_fb.field_bounds[0].offsets[1] = 1u32;
+    |checker|::check_lowered_program(@prog_fb, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+}
+
+public machine test_immutable_alias_inherits_branch_narrowing_and_mutable_refuses()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let param_l: u32 = |lpir|::append_local(@mutable program, 2u32, |tside|::TYPE_U64, true, false);
+    let alias_l: u32 = |lpir|::append_local(@mutable program, 3u32, |tside|::TYPE_U64, false, false);
+    let b_entry: u32 = |lpir|::append_block(@mutable program);
+    let b_then: u32 = |lpir|::append_block(@mutable program);
+    let b_else: u32 = |lpir|::append_block(@mutable program);
+    let p_val: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, param_l, 0u32, 0u64);
+    let _st: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_UNIT, alias_l, p_val, 0u64);
+    let lim: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 255u64);
+    let cond: u32 = |lpir|::append_inst(@mutable program, b_entry, |lpir|::OP_LE, |tside|::TYPE_BOOL, p_val, lim, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_entry, |lpir|::TERM_BRANCH, cond, 0u32, b_then, b_else);
+    |lpir|::begin_block_insts(@mutable program, b_then);
+    let ld_alias: u32 = |lpir|::append_inst(@mutable program, b_then, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, alias_l, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_then, |lpir|::TERM_RETURN, ld_alias, 0u32, 0u32, 0u32);
+    |lpir|::begin_block_insts(@mutable program, b_else);
+    let zero: u32 = |lpir|::append_inst(@mutable program, b_else, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b_else, |lpir|::TERM_RETURN, zero, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 1u32,
+        local_count: 2u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b_entry,
+        block_count: 3u32,
+        ..
+    };
+    program.machine_count = 1u32;
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 0i128, maximum: 255i128 };
+
+    // Positive: immutable alias `alias_l` inherits `param_l <= 255` on the true edge.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin: mutable `alias_l` must NOT inherit `param_l`'s branch narrowing.
+    program.locals[1].is_mutable = true;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+}
