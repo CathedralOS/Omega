@@ -59,6 +59,9 @@ public const MIX_STATUS_MISSING_VECTOR_RESULT: u8 = 16u8;
 public const MIX_STATUS_SCALAR_VECTOR_ALIAS: u8 = 17u8;
 public const MIX_STATUS_CAPACITY_EXCEEDED: u8 = 18u8;
 public const MIX_STATUS_INVALID_ARITY: u8 = 19u8;
+public const MIX_STATUS_INVALID_CHILD: u8 = 20u8;
+public const MIX_STATUS_INVALID_CLASS_SPAN: u8 = 21u8;
+public const MIX_STATUS_INVALID_PICK: u8 = 22u8;
 
 public data MixedCostResult [copy] {
     supported: bool;
@@ -689,8 +692,105 @@ public machine validate_mixed_rows(
     }
 }
 
+// An alternative may be unused. Its operand shape and class references
+// still have to be valid before it can enter a cost comparison.
+machine graph_form_arity(
+    kind: u8
+) -> u8 {
+    match kind == MIX_OP_INPUT || kind == MIX_OP_VECTOR_INPUT || kind == MIX_OP_PACKED_ZERO {
+        true -> 0u8,
+        false ->
+            match kind == MIX_OP_ADD || kind == MIX_OP_SUB {
+                true -> 2u8,
+                false ->
+                    match kind == MIX_OP_ADD_IMM || kind == MIX_OP_SUB_IMM || kind == MIX_OP_PACKED_COPY {
+                        true -> 1u8,
+                        false -> scalar_row_arity(kind)
+                    }
+            }
+    }
+}
+
+machine valid_form_children(
+    form: MixedGraphForm,
+    class_count: u64
+) -> bool {
+    (form.child_count < 1u8 || (form.child0 as u64) < class_count) && (form.child_count < 2u8 || (form.child1 as u64) < class_count) && (form.child_count < 3u8
+        || (form.child2 as u64) < class_count)
+}
+
+// Class ranges may occur in any order. Check disjointness separately
+// from the total so overlaps cannot compensate for omitted alternatives.
+machine overlaps_prior_class(
+    classes: @[MixedGraphClass],
+    remaining: u64,
+    start: u64,
+    end: u64
+) -> bool
+    requires remaining <= classes.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> false,
+        false -> {
+            let prior: MixedGraphClass = classes[remaining - 1u64];
+            let prior_start: u64 = prior.forms_start as u64;
+            let prior_end: u64 = prior_start + (prior.forms_len as u64);
+            match prior_start < end && start < prior_end {
+                true -> true,
+                false -> overlaps_prior_class(classes, remaining - 1u64, start, end)
+            }
+        }
+    }
+}
+
+machine check_class_inventory(
+    classes: @[MixedGraphClass],
+    picks: @[u32],
+    form_count: u64,
+    index: u64,
+    unclaimed: u64,
+    furthest_end: u64
+) -> u8
+    requires index <= classes.length
+    terminates by classes.length - index
+{
+    transition classes.length != picks.length {
+        true -> MIX_STATUS_INVALID_PICK,
+        false ->
+            match index >= classes.length {
+                true ->
+                    match unclaimed == 0u64 {
+                        true -> MIX_STATUS_OK,
+                        false -> MIX_STATUS_INVALID_CLASS_SPAN
+                    },
+                false -> {
+                    let group: MixedGraphClass = classes[index];
+                    let start: u64 = group.forms_start as u64;
+                    let count: u64 = group.forms_len as u64;
+                    let end: u64 = start + count;
+                    // Ordered ranges need no backwards scan.
+                    let overlaps: bool = start < furthest_end && overlaps_prior_class(classes, index, start, end);
+                    let next_end: u64 = match end > furthest_end {
+                        true -> end,
+                        false -> furthest_end
+                    };
+                    match count == 0u64 || count > unclaimed || end > form_count || overlaps {
+                        true -> MIX_STATUS_INVALID_CLASS_SPAN,
+                        false ->
+                            match picks[index] != MIX_PICK_NONE && picks[index] >= group.forms_len {
+                                true -> MIX_STATUS_INVALID_PICK,
+                                false -> check_class_inventory(classes, picks, form_count, index + 1u64, unclaimed - count, next_end)
+                            }
+                    }
+                }
+            }
+    }
+}
+
 machine verify_mixed_alternatives_loop(
     forms: @[MixedGraphForm],
+    class_count: u64,
     cursor: u64,
     is_arm: bool
 ) -> u8
@@ -707,7 +807,15 @@ machine verify_mixed_alternatives_loop(
                 false ->
                     match !form.has_bytes || form.encoded_bytes != cost.bytes || form.latency != cost.latency {
                         true -> MIX_STATUS_WRONG_ACTION_PRICE,
-                        false -> verify_mixed_alternatives_loop(forms, cursor + 1u64, is_arm)
+                        false ->
+                            match form.child_count != graph_form_arity(form.op_kind) {
+                                true -> MIX_STATUS_INVALID_ARITY,
+                                false ->
+                                    match !valid_form_children(form, class_count) {
+                                        true -> MIX_STATUS_INVALID_CHILD,
+                                        false -> verify_mixed_alternatives_loop(forms, class_count, cursor + 1u64, is_arm)
+                                    }
+                            }
                     }
             }
         }
@@ -715,10 +823,16 @@ machine verify_mixed_alternatives_loop(
 }
 
 public machine verify_mixed_alternatives(
+    classes: @[MixedGraphClass],
     forms: @[MixedGraphForm],
+    picks: @[u32],
     is_arm: bool
 ) -> u8 {
-    verify_mixed_alternatives_loop(forms, 0u64, is_arm)
+    let inventory: u8 = check_class_inventory(classes, picks, forms.length, 0u64, forms.length, 0u64);
+    match inventory != MIX_STATUS_OK {
+        true -> inventory,
+        false -> verify_mixed_alternatives_loop(forms, classes.length, 0u64, is_arm)
+    }
 }
 
 machine next_packed_copy_index(
@@ -1439,7 +1553,7 @@ public machine verify_packed_isolated(
         true -> rows,
         false ->
             match check_output_demands_loop(original, retained, demand_regs, roots, classes.length, 0u64, 0u64) {
-                true -> verify_mixed_alternatives(forms, is_arm),
+                true -> verify_mixed_alternatives(classes, forms, picks, is_arm),
                 false -> MIX_STATUS_PACKED_ROOT_MISMATCH
             }
     };
