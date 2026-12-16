@@ -1298,10 +1298,11 @@ machine finish_lower_expr(
                     // even when used under a wrapping or saturating operator.
                     check_integer_destination(tables, typed, prepared, handle, expr_ty, program);
                     let before: u32 = program.inst_count;
-                    let emitted: u32 = match folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL {
+                    let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+                    let is_cast_node: bool = node in |exprs|::ExpressionNode::Cast;
+                    let emitted: u32 = match !is_cast_node && (folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL) {
                         true -> emit_const_value(program, block_id, expr_ty, folded),
                         false -> {
-                            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
                             match node {
                                 |exprs|::ExpressionNode::Integer { value, digits,.. } ->
                                     match |numbers|::needs_integer128(value) {
@@ -1392,7 +1393,7 @@ machine finish_lower_expr(
                                                                 }
                                                             }
                                                         },
-                                                        kind == |rside|::KIND_STATE || kind == |rside|::KIND_TRAIT || is_callable_type_param ->
+                                                        kind == |rside|::KIND_STATE || kind == |rside|::KIND_TRAIT || is_callable_type_param || (kind == |rside|::KIND_CONSTANT && sym > 0u32 && ((sym - 1u32) as u64) < |rside|::MAX_SYMBOLS && resolved.symbol_decl_index[(sym - 1u32) as u64] == |rside|::NO_ROOT_DECLARATION) ->
                                                             |lpir|::VALUE_NONE,
                                                         _ -> {
                                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_LOCAL, span_start, span_end, sym);
