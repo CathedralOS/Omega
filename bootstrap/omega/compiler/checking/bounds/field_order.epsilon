@@ -5,14 +5,36 @@ machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], sta
     left: i32, right: i32, bound: OmegaEntryBound, guard: i32, truth: i32, strict: i32) -> i32 {
     transition bound.field >= 0 {
         true -> return self.prove_record_field_pair_order(source, state, before, left, right, bound, guard, truth, strict)
-        _ -> right_kind()
+        _ -> zero_unsigned()
+    }
+    machine zero_unsigned() {
+        transition (strict == 0) && (bound.right_field >= 0) &&
+            (omega_unsigned_width(self.field_types[bound.right_field]) > 0) &&
+            (self.interval_literal(left) == 0) {
+            true -> return 1
+            _ -> right_kind()
+        }
     }
     machine right_kind() {
         transition self.value_kinds[right] {
             OmegaCheckedValueKind::ForwardedReference -> base(self.value_payloads[right], bound.right_offset)
             OmegaCheckedValueKind::Borrow -> borrowed(self.value_payloads[right])
             OmegaCheckedValueKind::Place -> direct_place()
+            OmegaCheckedValueKind::RecordLiteral -> struct_scan(self.parser.struct_literals[self.parser.expressions[right].payload0], 0)
             _ -> return 0
+        }
+    }
+    machine struct_scan(row: OmegaStructLiteralSyntax, offset: i32) {
+        transition offset < row.field_count {
+            true -> struct_check(row, offset)
+            _ -> return 0
+        }
+    }
+    machine struct_check(row: OmegaStructLiteralSyntax, offset: i32) {
+        transition self.struct_field_slots[row.first_field + offset] == bound.right_field {
+            true -> return self.prove_actual_scalar_order(source, state, before, left,
+                self.parser.struct_literal_fields[row.first_field + offset].value, guard, truth, strict)
+            _ -> struct_scan(row, offset + 1)
         }
     }
     machine direct_place() {

@@ -38,6 +38,7 @@ data OmegaGuardGoal {
     case PlaceNotEqualWord(root: i32, offset: i32, low: i32, high: i32);
     case PlaceBool(root: i32, offset: i32, want: i32);
     case IndexedOrder(state: i32, left: i32, right: i32, strictness: i32);
+    case WeightedPairStrict(state: i32, weight: i32, next_a: i32, next_b: i32, caller_a: i32, caller_b: i32);
 }
 
 machine OmegaScalarCompiler::guard_goal_depth(@mutable self, goal: OmegaGuardGoal) -> i32 {
@@ -643,6 +644,10 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                     (((stable_only == 0) && (self.same_index_read(other, right) == 1)) ||
                      ((self.stable_predicate(state, right) == 1) && (self.stable_predicate(state, other) == 1) &&
                       ((self.same_unsigned_value(other, right) == 1) || (self.same_scalar_place(other, right) == 1))))
+            OmegaGuardGoal::WeightedPairStrict{state, weight, next_a, next_b, caller_a, caller_b} ->
+                return (strict == 1) &&
+                    (self.guard_weighted_pair_expr(state, weight, next_a, next_b, 0, subject) == 1) &&
+                    (self.guard_weighted_pair_expr(state, weight, caller_a, caller_b, 1, other) == 1)
             _ -> return 0
         }
     }
@@ -2858,4 +2863,64 @@ machine OmegaScalarCompiler::active_scope_eq_pair(
         }
     }
 }
+
+machine OmegaScalarCompiler::guard_weighted_pair_expr(
+    @mutable self, state: i32, weight: i32, a_target: i32, b_target: i32,
+    targets_are_slots: i32, expr: i32
+) -> i32 {
+    let add_idx: i32 = self.exact_sum_binary_row(state, expr, 0);
+    transition add_idx >= 0 {
+        true -> check_add(self.parser.binary_expressions[add_idx])
+        _ -> return 0
+    }
+    machine check_add(arow: OmegaBinaryExpressionSyntax) {
+        return ((self.guard_weighted_pair_term(state, arow.right, b_target, targets_are_slots) == 1) &&
+                (self.guard_weighted_pair_mul(state, arow.left, weight, a_target, targets_are_slots) == 1)) ||
+            ((self.guard_weighted_pair_term(state, arow.left, b_target, targets_are_slots) == 1) &&
+             (self.guard_weighted_pair_mul(state, arow.right, weight, a_target, targets_are_slots) == 1));
+    }
+}
+
+machine OmegaScalarCompiler::guard_weighted_pair_mul(
+    @mutable self, state: i32, expr: i32, weight: i32, a_target: i32, targets_are_slots: i32
+) -> i32 {
+    let v: i32 = self.immutable_value_source(expr);
+    transition (v >= 0) && (omega_unsigned_width(self.cell_types[98304 + v]) > 0) &&
+        ((v == expr) || (self.stable_predicate(state, v) == 1)) {
+        true -> kind(v)
+        _ -> return 0
+    }
+    machine kind(v: i32) {
+        transition self.value_kinds[v] {
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_idx(self.parser.expressions[v].payload0)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_idx(self.parser.expressions[v].payload0)
+            _ -> return 0
+        }
+    }
+    machine check_idx(row_idx: i32) {
+        transition row_idx >= 0 {
+            true -> check_op(self.parser.binary_expressions[row_idx])
+            _ -> return 0
+        }
+    }
+    machine check_op(mrow: OmegaBinaryExpressionSyntax) {
+        transition mrow.operator {
+            OmegaBinaryOperatorKind::Multiply -> return ((self.interval_literal(mrow.left) == weight) &&
+                    (self.guard_weighted_pair_term(state, mrow.right, a_target, targets_are_slots) == 1)) ||
+                ((self.interval_literal(mrow.right) == weight) &&
+                 (self.guard_weighted_pair_term(state, mrow.left, a_target, targets_are_slots) == 1))
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::guard_weighted_pair_term(
+    @mutable self, state: i32, expr: i32, target: i32, target_is_slot: i32
+) -> i32 {
+    transition target_is_slot {
+        1 -> return self.sum_operand(state, expr) == target
+        _ -> return self.same_sum_operand(state, expr, target)
+    }
+}
+
 
