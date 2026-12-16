@@ -46,9 +46,16 @@ fn check_selection_view(
     })
 }
 
+use checked_program::PublicationPurpose;
+
+struct RetainedPublication {
+    purpose: PublicationPurpose,
+    result: Result<Arc<CanonicalTerminalArtifact>, Vec<Diagnostic>>,
+}
+
 pub struct SourcePublication {
     optimizations: PsiOptimizationSelections,
-    program: OnceLock<Result<Arc<CanonicalTerminalArtifact>, Vec<Diagnostic>>>,
+    program: OnceLock<RetainedPublication>,
     accepted: Option<(Arc<crate::AcceptedTerminalSource>, SourceCompilationRoster)>,
 }
 
@@ -57,7 +64,10 @@ impl std::fmt::Debug for SourcePublication {
         formatter
             .debug_struct("SourcePublication")
             .field("optimizations", &self.optimizations)
-            .field("published", &self.program.get().map(Result::is_ok))
+            .field(
+                "published",
+                &self.program.get().map(|record| record.result.is_ok()),
+            )
             .field("accepted", &self.accepted.is_some())
             .finish()
     }
@@ -168,8 +178,37 @@ impl SourcePublication {
         authority: Option<&dyn declaration_scope::DeclarationSelectionAuthority>,
         timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<Arc<CanonicalTerminalArtifact>, Vec<Diagnostic>> {
-        self.retain(optimizations, || {
-            let produced = self.accepted()?.produce(Default::default(), timings)?;
+        self.publish_for(
+            PublicationPurpose::Program,
+            optimizations,
+            authority,
+            timings,
+        )
+    }
+
+    pub fn review_package(
+        &self,
+        optimizations: &PsiOptimizationSelections,
+        authority: Option<&dyn declaration_scope::DeclarationSelectionAuthority>,
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<Arc<CanonicalTerminalArtifact>, Vec<Diagnostic>> {
+        self.publish_for(
+            PublicationPurpose::PackageReview,
+            optimizations,
+            authority,
+            timings,
+        )
+    }
+
+    fn publish_for(
+        &self,
+        purpose: PublicationPurpose,
+        optimizations: &PsiOptimizationSelections,
+        authority: Option<&dyn declaration_scope::DeclarationSelectionAuthority>,
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<Arc<CanonicalTerminalArtifact>, Vec<Diagnostic>> {
+        self.retain(purpose, optimizations, || {
+            let produced = self.accepted()?.prepare_for(purpose, None, timings)?.publish(timings)?;
             let artifact =
                 produced.artifact().map_err(|error| {
                     vec![Diagnostic::error(error.to_string()).with_refusal_kind(
@@ -254,12 +293,14 @@ impl SourcePublication {
                 )
                 .with_refusal_kind(PublicationRefusalKind::PublicationLifecycleViolation)]
             })?
+            .result
             .as_deref()
             .map_err(Clone::clone)
     }
 
     fn retain(
         &self,
+        purpose: PublicationPurpose,
         optimizations: &PsiOptimizationSelections,
         produce: impl FnOnce() -> Result<Arc<CanonicalTerminalArtifact>, Vec<Diagnostic>>,
     ) -> Result<Arc<CanonicalTerminalArtifact>, Vec<Diagnostic>> {
@@ -271,7 +312,19 @@ impl SourcePublication {
             .with_refusal_kind(PublicationRefusalKind::OptimizationSelectionMismatch)],
             );
         }
-        self.program.get_or_init(produce).clone()
+        let retained = self.program.get_or_init(|| RetainedPublication {
+            purpose,
+            result: produce(),
+        });
+        if retained.purpose != purpose {
+            return Err(vec![
+                Diagnostic::error(
+                    "package review and program publication cannot share a cached decision",
+                )
+                .with_refusal_kind(PublicationRefusalKind::PublicationLifecycleViolation),
+            ]);
+        }
+        retained.result.clone()
     }
 }
 
@@ -282,18 +335,40 @@ mod tests {
     use optimization::PsiOptimization;
 
     #[test]
+    fn package_review_cannot_supply_the_program_cache() {
+        let opts = PsiOptimizationSelections::default();
+        let publication = SourcePublication::new(opts.clone());
+        let _ = publication.retain(PublicationPurpose::PackageReview, &opts, || Err(Vec::new()));
+        let error = publication
+            .retain(PublicationPurpose::Program, &opts, || {
+                panic!("must not retry")
+            })
+            .unwrap_err();
+        assert_eq!(
+            error[0].refusal_kind,
+            Some(RefusalKind::Publication(
+                PublicationRefusalKind::PublicationLifecycleViolation
+            ))
+        );
+    }
+
+    #[test]
     fn publication_keeps_its_projection_and_one_refusal_without_retry() {
         let publication = SourcePublication::new(PsiOptimizationSelections::default());
         let mut attempts = 0;
         for _ in 0..2 {
-            let result = publication.retain(&PsiOptimizationSelections::default(), || {
-                attempts += 1;
-                Err(vec![
-                    Diagnostic::error("fixed source refusal").with_refusal_kind(
-                        PublicationRefusalKind::PortableArtifactPublicationFailed,
-                    ),
-                ])
-            });
+            let result = publication.retain(
+                PublicationPurpose::Program,
+                &PsiOptimizationSelections::default(),
+                || {
+                    attempts += 1;
+                    Err(vec![
+                        Diagnostic::error("fixed source refusal").with_refusal_kind(
+                            PublicationRefusalKind::PortableArtifactPublicationFailed,
+                        ),
+                    ])
+                },
+            );
             let error = result.unwrap_err();
             assert_eq!(
                 error[0].refusal_kind,
@@ -307,7 +382,7 @@ mod tests {
         let different =
             PsiOptimizationSelections::new([PsiOptimization::ControlFlowCleanup]).unwrap();
         let error = publication
-            .retain(&different, || {
+            .retain(PublicationPurpose::Program, &different, || {
                 attempts += 1;
                 Err(Vec::new())
             })

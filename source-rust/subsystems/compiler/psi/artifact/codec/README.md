@@ -36,3 +36,30 @@ Native code encodes structural domains, access plans and quotient declarations t
 
 Sealing confirms valid encoding and structure, not that a checker accepted the
 program or that the producer is trustworthy.
+
+## Package review and calling policies
+
+The package manager reviews the complete entryless declaration inventory.
+It pairs each asynchronous callback binder with one application at the
+same registrar machine, operation and static machine ordinal. The inbound
+requirement, owner, published contract, local body and provider candidate
+must agree. Missing, extra, synchronous or ambiguous registrations fail
+review. A registrar still contributes tag 152 if its application list
+is removed.
+
+A package may describe raw borrows and pending synchronous provider
+requirements. No policy can execute them. Review closes the set of
+declared policy roots under direct calls and checks every block of
+each body in that set. A policy cannot enter a callback, a registrar
+or a body with a blocking or suspension declaration. The instruction
+list excludes indirect calls, boundary calls, assembly, cleanup calls
+and suspension crossings. Only the original in-memory module retains
+the checked policy roots. The compile-time interpreter checks the
+selected entry against those roots. Ordinary Psi execution, program
+publication and native lowering continue to refuse tag 152.
+
+For a saved launch with an approved host package lock, `omega run --keep`
+writes `psi.receiver`. Its first 66 bytes repeat `psi.identity`, followed
+by the 32-byte BLAKE3 digest checked when the host opened the lock.
+The offline reviewer supplies its own approved digest and lock bytes.
+The compiler never reads this record to grant permission.

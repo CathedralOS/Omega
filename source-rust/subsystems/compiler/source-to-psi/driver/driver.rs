@@ -123,7 +123,15 @@ pub(crate) fn publish_stage_with_typing(
     let psi = timings.record_scope(stages::EMIT_PSI, |timings| {
         #[cfg(feature = "publication-profile")]
         let _window = profile::start(timings.is_enabled(), "publish");
-        product.publish(&checked, timings)
+        if matches!(entry, ProductEntry::PackageReview) {
+            checked.terminal_publication.review_package(
+                &product.optimizations,
+                product.declaration_scope.as_deref().map(|scope| scope as _),
+                timings,
+            )
+        } else {
+            product.publish(&checked, timings)
+        }
     })?;
     if let Some(declaration_usage) = declaration_usage {
         declaration_usage.extend(&checked.declaration_usage);

@@ -433,6 +433,276 @@ pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
     Ok(())
 }
 
+/// A calling policy computes an ABI plan during package review. It is
+/// separate from the callbacks described by the plan. Check the entire
+/// inventory first, then close all policy entries under direct calls.
+/// The only admissible transfers are internal block edges and direct calls.
+pub(crate) fn package_policies(
+    module: &TerminalModule,
+) -> Result<std::collections::BTreeSet<semantic_vocabulary::MachineId>, String> {
+    review_inventory(module)?;
+    let mut roots = std::collections::BTreeSet::new();
+    if module.interfaces.callback_applications.is_empty() {
+        return Ok(roots);
+    }
+    for request in &module.interfaces.calling_policy_requests {
+        for instance in request.instances.iter().flatten() {
+            if let Ok(TargetMachineCallable::Machine(id)) = instance.policy
+                && instance.policy_declaration.is_ok()
+            {
+                roots.insert(id);
+            }
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pending: Vec<_> = roots.iter().copied().collect();
+    while let Some(id) = pending.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let machine = module.machine(id).ok_or("missing policy callee")?;
+        if machine.blocks.is_empty()
+            || machine.published_may_block
+            || machine.published_may_suspend
+            || machine.declared_must_block
+            || machine.declared_must_suspend
+            || module
+                .interfaces
+                .callback_applications
+                .iter()
+                .any(|a| a.registrar_machine == id || machine.declaration.as_ref() == Some(&a.body))
+        {
+            return Err(format!("unsafe package policy machine {}", id.get()));
+        }
+        for block in &machine.blocks {
+            if block.assembly_exit.is_some()
+                || !matches!(
+                    block.terminator,
+                    Terminator::Jump { .. }
+                        | Terminator::Conditional { .. }
+                        | Terminator::StructuralCase { .. }
+                        | Terminator::Return { .. }
+                        | Terminator::ReturnUnit { .. }
+                        | Terminator::ReturnStructural { .. }
+                        | Terminator::Crash { .. }
+                        | Terminator::EliminateEmpty { .. }
+                )
+                || block.terminator.cleanup_rosters().any(|(_, actions)| {
+                    actions
+                        .iter()
+                        .any(|action| action.invoked_machine().is_some())
+                })
+            {
+                return Err(format!(
+                    "unsupported package policy exit in machine {}",
+                    id.get()
+                ));
+            }
+            for op in &block.operations {
+                if op.suspension_crossing.is_some() || !policy_operation(&op.kind) {
+                    return Err(format!(
+                        "unsupported package policy operation in machine {}",
+                        id.get()
+                    ));
+                }
+                if let Some(callee) = op.kind.direct_callee() {
+                    pending.push(callee);
+                }
+            }
+        }
+    }
+    Ok(roots)
+}
+
+// A positive list keeps new opcodes out of the policy evaluator even
+// when they have been reviewed for other kinds of Psi execution.
+fn policy_operation(kind: &OperationKind) -> bool {
+    use OperationKind::*;
+    operation(kind) == SynchronizationRow::Other(0)
+        && matches!(
+            kind,
+            BooleanConstant { .. }
+                | BooleanEqual { .. }
+                | BooleanNot { .. }
+                | Call { .. }
+                | CallUnit { .. }
+                | CallStructuralScalar { .. }
+                | CallStructural { .. }
+                | CallStructuralWithScalarArguments { .. }
+                | EstablishByteSequenceLiteral { .. }
+                | EstablishRecord { .. }
+                | EstablishReference { .. }
+                | EstablishScalarCase { .. }
+                | EstablishStructuralCase { .. }
+                | EstablishStructuralLocal { .. }
+                | EstablishZeroedStructural { .. }
+                | ExactIntegerAdd { .. }
+                | ExactIntegerDivide { .. }
+                | ExactIntegerMultiply { .. }
+                | ExactIntegerRemainder { .. }
+                | ExactIntegerSubtract { .. }
+                | IntegerConstant { .. }
+                | IntegerEqual { .. }
+                | IntegerLessOrEqual { .. }
+                | IntegerLessThan { .. }
+                | MoveStructuralValue { .. }
+                | PrimitiveScalarRead { .. }
+                | ReleaseReference { .. }
+                | StoreStructuralField { .. }
+                | StructuralLeafCopy { .. }
+                | StructuralScalarFieldStore { .. }
+        )
+}
+
+fn review_inventory(module: &TerminalModule) -> Result<(), String> {
+    if module.entry.is_some() {
+        return Err("package review requires an entryless declaration inventory".into());
+    }
+    review_registrations(module)
+        .map_err(|reason| format!("Psi package callback review refused tag 152: {reason}"))?;
+    let root = module
+        .machines
+        .first()
+        .map(|m| TargetMachineCallable::Machine(m.id));
+    let inventory_row = |row| {
+        // BorrowAt is a declaration of raw access here. Its body cannot
+        // run under this decision. Only the global callback row above
+        // has been accounted for by the registration check.
+        reviewed_for_publication(row) || matches!(row, SynchronizationRow::Other(77 | 152))
+    };
+    let pending = |id| {
+        // Inventory all declared synchronous service edges. No provider
+        // has been chosen yet, so installation must settle them afresh.
+        module.boundary_machine(id).is_some_and(|decl| {
+            matches!(
+                decl.declaration.as_ref().map(|c| &c.execution),
+                Some(terminal_psi::CheckedBoundaryExecution::Provider)
+            ) && !decl.published_synchronous_entries.is_empty()
+                && decl
+                    .published_synchronous_entries
+                    .iter()
+                    .all(|&id| module.service(id).is_some())
+        })
+    };
+    if let Some((machine, tag)) = first_unreviewed_with(module, root, inventory_row, pending) {
+        return Err(format!(
+            "Psi package review refused machine {machine}, tag {tag}"
+        ));
+    }
+    Ok(())
+}
+
+// A caller cannot erase the global obligation by dropping application
+// rows. Only an actual call to the declaration instantiates a registrar.
+fn has_registrar(module: &TerminalModule) -> bool {
+    let has_callbacks = |abi: &terminal_psi::CallingAbiDeclaration| {
+        abi.formals.iter().any(|f| f.callback.is_some())
+            || abi
+                .storage
+                .as_ref()
+                .is_ok_and(|s| !s.telescope.binders.is_empty())
+    };
+    module
+        .interfaces
+        .calling_abi_signatures
+        .iter()
+        .any(has_callbacks)
+        && module.machines.iter().any(|machine| {
+            machine.operations().any(|op| {
+                matches!(op.kind, OperationKind::BoundaryCall {boundary, ..}
+                if module.boundary_calling_abi(boundary).is_ok_and(has_callbacks))
+            })
+        })
+}
+
+fn review_registrations(module: &TerminalModule) -> Result<(), &'static str> {
+    // Derive sites from the calls, independently of the application list.
+    // One removal per binder checks both directions, even for an empty list.
+    let mut applications = std::collections::BTreeMap::new();
+    for app in &module.interfaces.callback_applications {
+        let slot = (
+            app.registrar_machine,
+            app.registrar,
+            app.static_machine_ordinal,
+        );
+        if applications.insert(slot, app).is_some() {
+            return Err("duplicate callback registration");
+        }
+    }
+    for machine in &module.machines {
+        for op in machine.operations() {
+            let OperationKind::BoundaryCall { boundary, .. } = op.kind else {
+                continue;
+            };
+            let Ok(abi) = module.boundary_calling_abi(boundary) else {
+                continue;
+            };
+            let Ok(storage) = &abi.storage else {
+                if abi.formals.iter().any(|formal| formal.callback.is_some()) {
+                    return Err("unresolved callback storage");
+                }
+                continue;
+            };
+            for binder in &storage.telescope.binders {
+                if binder.invokes_synchronously {
+                    return Err("synchronous callback");
+                }
+                let slot = (machine.id, op.id, binder.static_machine_ordinal);
+                let app = applications
+                    .remove(&slot)
+                    .ok_or("missing callback registration")?;
+                let inbound = app
+                    .boundary
+                    .and_then(|id| module.boundary_machine(id))
+                    .ok_or("missing inbound boundary")?;
+                let callable = inbound
+                    .declaration
+                    .as_ref()
+                    .ok_or("missing inbound declaration")?;
+                if !app.entry_admitted
+                    || app.requirement.is_empty()
+                    || module.identities.text(binder.requirement_identity)
+                        != Some(app.requirement.as_str())
+                    || module.identities.text(inbound.identity) != Some(app.requirement.as_str())
+                    || callable.source.contract != app.published_contract
+                    || app.published_contract == [0; 32]
+                {
+                    return Err("callback requirement or contract differs");
+                }
+                let inbound_abi = module
+                    .boundary_calling_abi(inbound.id)
+                    .map_err(|_| "missing inbound calling application")?;
+                if app.calling_owner_application.is_empty()
+                    || module.identities.text(inbound_abi.declaring_application)
+                        != Some(app.calling_owner_application.as_str())
+                {
+                    return Err("callback owner differs");
+                }
+                let mut bodies = module
+                    .machines
+                    .iter()
+                    .filter(|m| m.declaration.as_ref() == Some(&app.body));
+                let (Some(body), None) = (bodies.next(), bodies.next()) else {
+                    return Err("missing or ambiguous checked callback body");
+                };
+                if app.body.contract == [0; 32]
+                    || !module
+                        .interfaces
+                        .provider_candidates
+                        .iter()
+                        .any(|p| p.boundary == inbound.id && p.candidate == body.id)
+                {
+                    return Err("callback body lacks an exact provider candidate");
+                }
+            }
+        }
+    }
+    if !applications.is_empty() {
+        return Err("callback lacks a registrar binder");
+    }
+    Ok(())
+}
+
 /// Visit the same ordered rows for publication, reload and pre-invocation
 /// dispatch classification. No reachability pruning or observed effects.
 pub fn visit(
@@ -549,7 +819,7 @@ pub fn visit_at(
     {
         emit(Other(121));
     }
-    if !interfaces.callback_applications.is_empty() {
+    if !interfaces.callback_applications.is_empty() || has_registrar(module) {
         emit(Other(152));
     }
     if !interfaces.installed_interrupt_registrations.is_empty() {
@@ -814,6 +1084,200 @@ mod tests {
         assert_eq!(decoded.synchronization_projection(), expected);
         assert!(!module.requires_host_trust());
         assert!(decoded.requires_host_trust());
+    }
+
+    fn callback_inventory() -> TerminalModule {
+        use semantic_vocabulary::{
+            CallingDeclarationOwner, CallingSignatureId, StaticMachineBinderId,
+            callback_requirement_id,
+        };
+        use terminal_psi::{
+            CallingAbiDeclaration, CallingAbiStorage, CallingCallbackBinder,
+            CallingSignatureDeclaration, CallingSignatureTelescope, TerminalCallbackApplication,
+        };
+
+        // Exercise the review predicate on an in-memory registrar with
+        // one checked body. The fixture provides the actual BoundaryCall.
+        let bytes = include_bytes!(
+            "../../../../../../tests/fixtures/providers/pass/source_provider_choices/reached_default.psi"
+        );
+        let artifact = crate::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        let mut module = artifact.semantic_module().clone();
+        module.entry = None;
+        let inbound = &module.interfaces.boundary_machines[0];
+        let name = inbound.identity;
+        let requirement = module.identities.text(name).unwrap().to_owned();
+        let body = module.machines[1].declaration.clone().unwrap();
+        let owner = body.callable;
+        let signature = CallingSignatureId::new(1).unwrap();
+        module.interfaces.calling_signatures = vec![CallingSignatureDeclaration {
+            boundary: inbound.id,
+            application: Ok(signature),
+        }];
+        module.interfaces.calling_abi_signatures = vec![CallingAbiDeclaration {
+            id: signature,
+            requirement_identity: name,
+            declaring_application: owner,
+            operands: vec![],
+            formals: vec![],
+            default_eligible: true,
+            physical_owner: Ok(CallingDeclarationOwner::TopLevelRequirement),
+            storage: Ok(CallingAbiStorage {
+                parameters: vec![],
+                result: None,
+                telescope: CallingSignatureTelescope {
+                    parameters: vec![],
+                    direct_callbacks: vec![],
+                    binders: vec![CallingCallbackBinder {
+                        binder: StaticMachineBinderId::new(1).unwrap(),
+                        requirement: callback_requirement_id(&requirement),
+                        requirement_identity: name,
+                        static_machine_ordinal: 0,
+                        invokes_synchronously: false,
+                    }],
+                },
+            }),
+        }];
+        module.interfaces.callback_applications = vec![TerminalCallbackApplication {
+            application_index: 0,
+            registrar_machine: module.machines[0].id,
+            registrar: module.machines[0].blocks[0].operations[0].id,
+            static_machine_ordinal: 0,
+            requirement,
+            calling_owner_application: module.identities.text(owner).unwrap().into(),
+            boundary: Some(inbound.id),
+            published_contract: inbound.declaration.as_ref().unwrap().source.contract,
+            entry_admitted: true,
+            body,
+        }];
+        module
+    }
+
+    #[test]
+    fn policy_review_is_closed_under_direct_calls_and_cannot_enter_callbacks() {
+        use semantic_vocabulary::MachineId;
+        use terminal_psi::{CallingPolicyInstance, CallingPolicyRequest, ProofDeclarationId};
+
+        let mut module = callback_inventory();
+        let registrar = module.machines[0].id;
+        let callback = module.machines[1].id;
+        let root = MachineId::new(3).unwrap();
+        let leaf = MachineId::new(4).unwrap();
+        let direct = |callee| OperationKind::CallUnit {
+            callee,
+            arguments: vec![],
+            erased_arguments: vec![],
+            erased_proof_arguments: vec![],
+            structural_arguments: vec![],
+            claim_transfers: vec![],
+            requirement_obligations: vec![],
+            crash_continuations: vec![],
+        };
+        let mut policy = module.machines[0].clone();
+        policy.id = root;
+        policy.blocks[0].operations[0].kind = direct(leaf);
+        let mut helper = policy.clone();
+        helper.id = leaf;
+        helper.blocks[0].operations.clear();
+        module.machines.extend([policy, helper]);
+        let owner = module.interfaces.calling_abi_signatures[0].declaring_application;
+        module.interfaces.calling_policy_requests = vec![CallingPolicyRequest {
+            declaration: Ok(owner),
+            display_name: "review".into(),
+            instances: Ok(vec![CallingPolicyInstance {
+                declaring_application: owner,
+                policy_declaration: Ok(ProofDeclarationId(1)),
+                policy: Ok(TargetMachineCallable::Machine(root)),
+                signatures: Ok(vec![]),
+            }]),
+        }];
+        assert_eq!(package_policies(&module).unwrap(), [root].into());
+        assert_eq!(
+            first_unreviewed_row(&module, Some(TargetMachineCallable::Machine(root))),
+            Some((0, 152))
+        );
+        let mut operation = module.machines[2].blocks[0].operations[0].clone();
+        for target in [callback, registrar, MachineId::new(99).unwrap()] {
+            operation.kind = direct(target);
+            module.machines[3].blocks[0].operations = vec![operation.clone()];
+            assert!(package_policies(&module).is_err());
+        }
+        operation.kind = OperationKind::RegisterAccess {
+            service: None,
+            event: terminal_psi::RegisterAccessEvent::CpuPause,
+        };
+        module.machines[3].blocks[0].operations = vec![operation];
+        assert!(package_policies(&module).is_err());
+    }
+
+    #[test]
+    fn reviewing_exact_registrations_never_admits_a_root() {
+        let mut module = callback_inventory();
+        let root = Some(TargetMachineCallable::Machine(module.machines[0].id));
+        review_inventory(&module).unwrap();
+        for entry in [None, root] {
+            module.entry = entry;
+            assert!(
+                admit_psi_publication(&module)
+                    .unwrap_err()
+                    .contains("tag 152")
+            );
+            assert_eq!(first_unreviewed_row(&module, root), Some((0, 152)));
+            assert_eq!(
+                first_unreviewed_publication_row(&module, root),
+                Some((0, 152))
+            );
+        }
+        assert!(review_inventory(&module).is_err());
+    }
+
+    #[test]
+    fn review_checks_both_sides_of_the_registrar_binding() {
+        let original = callback_inventory();
+        let reject = |change: fn(&mut terminal_psi::TerminalCallbackApplication)| {
+            let mut module = original.clone();
+            change(&mut module.interfaces.callback_applications[0]);
+            assert!(review_inventory(&module).unwrap_err().contains("tag 152"));
+        };
+        reject(|a| a.registrar_machine = semantic_vocabulary::MachineId::new(2).unwrap());
+        reject(|a| a.registrar = semantic_vocabulary::OperationId::new(2).unwrap());
+        reject(|a| a.static_machine_ordinal += 1);
+        reject(|a| a.requirement.push('x'));
+        reject(|a| a.calling_owner_application.push('x'));
+        reject(|a| a.entry_admitted = false);
+        reject(|a| a.boundary = None);
+        reject(|a| a.published_contract[0] ^= 1);
+        reject(|a| a.body.contract[0] ^= 1);
+        let mut module = original.clone();
+        let mut duplicate = module.interfaces.callback_applications[0].clone();
+        duplicate.application_index += 1;
+        module.interfaces.callback_applications.push(duplicate);
+        assert!(review_inventory(&module).is_err());
+        module.interfaces.callback_applications.clear();
+        assert!(review_inventory(&module).is_err());
+        let root = Some(TargetMachineCallable::Machine(module.machines[0].id));
+        assert_eq!(first_unreviewed_row(&module, root), Some((0, 152)));
+        assert_eq!(
+            first_unreviewed_publication_row(&module, root),
+            Some((0, 152))
+        );
+        assert!(
+            admit_psi_publication(&module)
+                .unwrap_err()
+                .contains("tag 152")
+        );
+        let mut module = original.clone();
+        module.interfaces.provider_candidates.clear();
+        assert!(review_inventory(&module).is_err());
+        let mut module = original;
+        module.interfaces.calling_abi_signatures[0]
+            .storage
+            .as_mut()
+            .unwrap()
+            .telescope
+            .binders[0]
+            .invokes_synchronously = true;
+        assert!(review_inventory(&module).is_err());
     }
 
     #[test]

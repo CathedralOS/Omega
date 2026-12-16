@@ -3,7 +3,10 @@ use crate::lock::{PackageLock, PackageLockError, PackageLockRecoveryLimits};
 /// A host can pin an existing application package lock for saved Psi programs.
 /// Only the host selects this path and digest. Artifact and current-directory
 /// contents play no part in selecting an installation.
-pub struct ReviewedHostPackages(PackageLock);
+pub struct ReviewedHostPackages {
+    lock: PackageLock,
+    approved_digest: [u8; 32],
+}
 
 impl ReviewedHostPackages {
     pub fn open(path: &std::path::Path, expected_blake3: &str) -> Result<Self, String> {
@@ -34,8 +37,17 @@ impl ReviewedHostPackages {
         let text =
             std::str::from_utf8(&bytes).map_err(|e| format!("host package lock text: {e}"))?;
         PackageLock::recover_text(text, limits)
-            .map(Self)
+            .map(|lock| Self {
+                lock,
+                approved_digest: expected,
+            })
             .map_err(|e| e.to_string())
+    }
+
+    /// The host pin checked against the same bytes from which this installation
+    /// was recovered. Retention must never reopen a potentially replaced file.
+    pub fn approved_digest(&self) -> [u8; 32] {
+        self.approved_digest
     }
 
     pub fn providers(
@@ -43,7 +55,7 @@ impl ReviewedHostPackages {
         profile: target::TargetProfile,
     ) -> Result<host_provider_inputs::InstalledPackageProviders, String> {
         use declaration_scope::ProductDeclarationScope;
-        let target = self.0.target(profile).ok_or_else(|| {
+        let target = self.lock.target(profile).ok_or_else(|| {
             format!(
                 "host package lock has no reviewed {} installation",
                 profile.target_name()

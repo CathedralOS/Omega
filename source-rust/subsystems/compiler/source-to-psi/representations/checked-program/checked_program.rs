@@ -77,7 +77,15 @@ impl CheckedProgram {
     }
 
     pub fn prepare_publication(&self) -> Result<CheckedPublicationModule, PublicationError> {
+        self.prepare_for(PublicationPurpose::Program)
+    }
+
+    pub fn prepare_for(
+        &self,
+        purpose: PublicationPurpose,
+    ) -> Result<CheckedPublicationModule, PublicationError> {
         prepare(
+            purpose,
             &self.elaboration,
             self.seals.clone(),
             self.optimization.as_ref(),
@@ -119,6 +127,7 @@ pub fn prepare_accepted_publication(
     optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
 ) -> Result<CheckedPublicationModule, PublicationError> {
     prepare(
+        PublicationPurpose::Program,
         elaboration,
         EvidenceSealList::new(seals.to_vec()),
         optimization,
@@ -208,6 +217,7 @@ pub enum PublicationError {
 /// Closed Terminal Psi module, proof seals, and preserved Stage 06 semantic
 /// facts ready for publication, with no retained typed trees or checker tables.
 pub struct CheckedPublicationModule {
+    purpose: PublicationPurpose,
     module: terminal_codec::ClosedTerminalModule,
     optimization: Option<terminal_codec::PsiOptimizationExecutionRecord>,
     seals: terminal_codec::EvidenceSeals,
@@ -259,6 +269,11 @@ impl CheckedPublicationModule {
     pub fn publish_invocation(
         self,
     ) -> Result<RoutePublication<terminal_codec::InvocationTerminalCode>, PublicationError> {
+        if self.purpose != PublicationPurpose::Program {
+            return Err(PublicationError::Semantic(
+                "package review cannot issue invocation code".into(),
+            ));
+        }
         let Self {
             module,
             seals,
@@ -281,7 +296,16 @@ impl CheckedPublicationModule {
     }
 }
 
+/// Package review inspects an entryless declaration inventory. It can
+/// neither issue invocation code nor stand in for program publication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicationPurpose {
+    Program,
+    PackageReview,
+}
+
 fn prepare(
+    purpose: PublicationPurpose,
     elaboration: &Elaboration,
     seals: EvidenceSealList,
     optimization: Option<&terminal_codec::PsiOptimizationExecutionRecord>,
@@ -301,16 +325,25 @@ fn prepare(
             Some(Arc::new(combined))
         }
     };
-    let module =
+    let mut module =
         terminal_codec::ClosedTerminalModule::new(module).map_err(PublicationError::Seals)?;
-    // Both portable artifacts and invocation-only code consume this exact
-    // closed image. Screen it before either route can issue executable code.
-    terminal_codec::admit_psi_publication(module.module()).map_err(PublicationError::Semantic)?;
+    match purpose {
+        PublicationPurpose::Program => {
+            terminal_codec::admit_psi_publication(module.module())
+                .map_err(PublicationError::Semantic)?;
+        }
+        PublicationPurpose::PackageReview => {
+            module
+                .review_package_inventory()
+                .map_err(PublicationError::Semantic)?;
+        }
+    }
     let seals = terminal_codec::EvidenceSeals {
         module: module.identity(),
         seals,
     };
     Ok(CheckedPublicationModule {
+        purpose,
         module,
         seals,
         optimization: optimization.cloned(),

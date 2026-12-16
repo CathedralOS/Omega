@@ -585,6 +585,19 @@ impl AcceptedTerminalSource {
         invocation_sources: Option<&dyn crate::source_inputs::InvocationSourceConsent>,
         timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<PreparedTerminalPublication, Vec<Diagnostic>> {
+        self.prepare_for(
+            checked_program::PublicationPurpose::Program,
+            invocation_sources,
+            timings,
+        )
+    }
+
+    pub(crate) fn prepare_for(
+        &self,
+        purpose: checked_program::PublicationPurpose,
+        invocation_sources: Option<&dyn crate::source_inputs::InvocationSourceConsent>,
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<PreparedTerminalPublication, Vec<Diagnostic>> {
         use artifacts::compile_timings::StageMeta;
         let module = timings
             .record_result(
@@ -593,7 +606,7 @@ impl AcceptedTerminalSource {
                     "CheckedProgram",
                     "ClosedModule",
                 ),
-                || self.closure.prepare_publication(),
+                || self.closure.prepare_for(purpose),
             )
             .map_err(|error| {
                 vec![
