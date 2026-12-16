@@ -434,7 +434,21 @@ pub(crate) fn lower_machine_contracts(
                 .cloned(),
         );
     }
-    if contracts.is_empty() {
+    let has_param_or_return_domains = state.is_some_and(|state_node| {
+        context
+            .syntax
+            .items
+            .state_parameters(state_node.parameters)
+            .iter()
+            .any(|&param_handle| {
+                let param = context.syntax.items.state_parameter(param_handle);
+                type_reference_has_non_policy_domain(context, param.type_reference)
+            })
+            || (state_node.return_type.is_valid()
+                && type_reference_has_non_policy_domain(context, state_node.return_type))
+    });
+    let has_satisfies = !machine_decl.satisfies.is_empty();
+    if contracts.is_empty() && !has_param_or_return_domains && !has_satisfies {
         maybe_synthesize_pure_boolean_literal_ensures(
             context,
             machine_id,
@@ -530,6 +544,47 @@ pub(crate) fn lower_machine_contracts(
     let mut requires_clauses = Vec::new();
     let mut ensures_clauses = Vec::new();
     let mut authored_crash_routes: Vec<terminal_psi::CrashRouteBucket> = Vec::new();
+
+    if let Some(state_node) = state {
+        for (position, &param_handle) in context
+            .syntax
+            .items
+            .state_parameters(state_node.parameters)
+            .iter()
+            .enumerate()
+        {
+            let param = context.syntax.items.state_parameter(param_handle);
+            expand_formal_domain_predicates(
+                context,
+                &requires_scope,
+                position,
+                param.type_reference,
+                &mut requires_clauses,
+            )?;
+        }
+        if state_node.return_type.is_valid() {
+            expand_result_domain_predicates(
+                context,
+                &ensures_scope,
+                state_node.return_type,
+                &mut ensures_clauses,
+            )?;
+        }
+    }
+
+    if !machine_decl.satisfies.is_empty() {
+        inherit_satisfies_trait_contracts(
+            context,
+            machine_id,
+            machine_decl,
+            &requires_scope,
+            &ensures_scope,
+            signature,
+            &mut requires_clauses,
+            &mut ensures_clauses,
+            &mut authored_crash_routes,
+        )?;
+    }
 
     for contract in contracts {
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
@@ -842,6 +897,13 @@ fn expand_domain_facts(
     domain_def: &DomainDefinition,
     out: &mut Vec<Proposition>,
 ) -> Checked<()> {
+    if domain_def.access_policy.is_some() {
+        return Err(refuse(
+            scope.machine_id,
+            Construct::Machine,
+            Unserved::Contract("runtime contract membership governed by an access policy"),
+        ));
+    }
     let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
     if facts.is_empty() {
         return Ok(());
@@ -856,6 +918,307 @@ fn expand_domain_facts(
     };
     for fact in facts {
         lower_proof_fact(context, &domain_scope, fact, out)?;
+    }
+    Ok(())
+}
+
+fn unwrap_constrained_type_reference(
+    context: &SideTableContext<'_>,
+    mut type_ref: syntax_trees::types::TypeReferenceHandle,
+) -> Option<arena::HandleSpan<syntax_trees::types::DomainConstraint>> {
+    while type_ref.is_valid() {
+        match context.syntax.type_references.type_reference(type_ref) {
+            syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } => {
+                return Some(*constraints);
+            }
+            syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
+                type_ref = *referee;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn is_arithmetic_policy_name(short_name: &str) -> bool {
+    matches!(
+        short_name,
+        "Wrapping" | "Saturating" | "Truncating" | "Checked" | "Exact"
+    )
+}
+
+fn type_reference_has_non_policy_domain(
+    context: &SideTableContext<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+) -> bool {
+    let Some(constraints) = unwrap_constrained_type_reference(context, type_ref) else {
+        return false;
+    };
+    context
+        .syntax
+        .type_references
+        .constraints(constraints)
+        .iter()
+        .any(|constraint| {
+            let raw = constraint.name.as_str(context.syntax);
+            let short = raw.rsplit("::").next().unwrap_or(raw);
+            !is_arithmetic_policy_name(short) && context.domain_definition_by_name(short).is_some()
+        })
+}
+
+fn expand_domain_constraints_on_scope(
+    context: &SideTableContext<'_>,
+    base_scope: &ClauseScope<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+    self_scalar: Option<(ScalarTerm, ScalarType)>,
+    self_structural: Option<(PlaceId, StructuralTypeId)>,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    let Some(constraints) = unwrap_constrained_type_reference(context, type_ref) else {
+        return Ok(());
+    };
+    let constraint_list: Vec<_> = context
+        .syntax
+        .type_references
+        .constraints(constraints)
+        .to_vec();
+    for constraint in constraint_list {
+        let raw = constraint.name.as_str(context.syntax);
+        let short = raw.rsplit("::").next().unwrap_or(raw);
+        if is_arithmetic_policy_name(short) {
+            continue;
+        }
+        let Some(domain_def) = context.domain_definition_by_name(short) else {
+            continue;
+        };
+        if domain_def.access_policy.is_some() {
+            return Err(refuse(
+                base_scope.machine_id,
+                Construct::Machine,
+                Unserved::Contract("runtime contract membership governed by an access policy"),
+            ));
+        }
+        let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
+        if facts.is_empty() {
+            continue;
+        }
+        let mut domain_scope = if let Some((place_id, record_id)) = self_structural {
+            base_scope.with_self_structural(place_id, Vec::new(), record_id)
+        } else if let Some((term, scalar_ty)) = self_scalar.clone() {
+            base_scope.with_self_scalar(term, scalar_ty)
+        } else {
+            continue;
+        };
+        let type_params = context
+            .syntax
+            .items
+            .type_parameters(domain_def.type_parameters);
+        let domain_args = context
+            .syntax
+            .type_references
+            .type_reference_handles(constraint.arguments);
+        for (param, &arg_ref) in type_params.iter().zip(domain_args.iter()) {
+            if let syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) =
+                context.syntax.type_references.type_reference(arg_ref)
+                && let Ok((term, scalar_ty)) =
+                    lower_scalar_term(context, base_scope, *expr_handle, None)
+            {
+                domain_scope.const_bindings.push((
+                    param.name.as_str(context.syntax).to_owned(),
+                    term,
+                    scalar_ty,
+                ));
+            }
+        }
+        for fact in facts {
+            lower_proof_fact(context, &domain_scope, fact, out)?;
+        }
+    }
+    Ok(())
+}
+
+fn expand_formal_domain_predicates(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    position: usize,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    if !type_reference_has_non_policy_domain(context, type_ref) {
+        return Ok(());
+    }
+    let Some(&formal_ty) = scope.formal_types.get(position) else {
+        return Ok(());
+    };
+    let (self_scalar, self_structural) = match formal_ty {
+        ValueType::Scalar(scalar_type, _) => {
+            if let Some(Some(value_id)) = scope.formal_values.get(position) {
+                (
+                    Some((ScalarTerm::value(*value_id, scalar_type), scalar_type)),
+                    None,
+                )
+            } else if let Some(Some(place_id)) = scope.formal_places.get(position) {
+                (
+                    Some((
+                        ScalarTerm::StructuralRead {
+                            root: *place_id,
+                            path: Vec::new(),
+                            scalar_type,
+                        },
+                        scalar_type,
+                    )),
+                    None,
+                )
+            } else {
+                (None, None)
+            }
+        }
+        ValueType::Record(record_id, _, _) => {
+            if let Some(Some(place_id)) = scope.formal_places.get(position) {
+                (None, Some((*place_id, record_id)))
+            } else {
+                (None, None)
+            }
+        }
+        ValueType::Rigid(_) => (None, None),
+    };
+    expand_domain_constraints_on_scope(context, scope, type_ref, self_scalar, self_structural, out)
+}
+
+fn expand_result_domain_predicates(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    if !type_reference_has_non_policy_domain(context, type_ref) {
+        return Ok(());
+    }
+    let self_scalar = scope
+        .result_value
+        .map(|(value_id, scalar_ty)| (ScalarTerm::value(value_id, scalar_ty), scalar_ty));
+    let self_structural = scope.result_place;
+    expand_domain_constraints_on_scope(context, scope, type_ref, self_scalar, self_structural, out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inherit_satisfies_trait_contracts(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    machine_decl: &Machine,
+    requires_scope: &ClauseScope<'_>,
+    ensures_scope: &ClauseScope<'_>,
+    signature: &mut Signature,
+    requires_clauses: &mut Vec<Proposition>,
+    ensures_clauses: &mut Vec<Proposition>,
+    authored_crash_routes: &mut Vec<terminal_psi::CrashRouteBucket>,
+) -> Checked<()> {
+    let satisfies_list: Vec<_> = context
+        .syntax
+        .items
+        .satisfies_clauses(machine_decl.satisfies)
+        .to_vec();
+    let machine_name = machine_decl.name.as_str(context.syntax);
+    for sat in satisfies_list {
+        let raw_trait = sat.trait_name.as_str(context.syntax);
+        let trait_leaf = raw_trait.rsplit("::").next().unwrap_or(raw_trait);
+        let req_name = sat
+            .requirement
+            .as_ref()
+            .map(|ident| ident.as_str(context.syntax))
+            .unwrap_or(machine_name);
+        let mut matched_sig = None;
+        for item in context.syntax.root_items() {
+            let Item::Trait(trait_def) = item else {
+                continue;
+            };
+            let candidate_trait = trait_def.name.as_str(context.syntax);
+            if candidate_trait != trait_leaf
+                && candidate_trait.rsplit("::").next() != Some(trait_leaf)
+            {
+                continue;
+            }
+            for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
+                let state_sig = context.syntax.items.state_signature(sig_handle);
+                if state_sig.name.as_str(context.syntax) == req_name {
+                    matched_sig = Some(sig_handle);
+                    break;
+                }
+            }
+            if matched_sig.is_some() {
+                break;
+            }
+        }
+        let Some(sig_handle) = matched_sig else {
+            continue;
+        };
+        let state_sig = context.syntax.items.state_signature(sig_handle);
+        let sig_contracts: Vec<CapabilityContract> = context
+            .syntax
+            .items
+            .capability_contracts(state_sig.contracts)
+            .to_vec();
+        if sig_contracts.is_empty() {
+            continue;
+        }
+        let mut sat_req_scope = requires_scope.clone();
+        let mut sat_ens_scope = ensures_scope.clone();
+        let sig_param_names: Vec<String> = context
+            .syntax
+            .items
+            .state_parameters(state_sig.parameters)
+            .iter()
+            .map(|&param_handle| {
+                context
+                    .syntax
+                    .items
+                    .state_parameter(param_handle)
+                    .name
+                    .as_str(context.syntax)
+                    .to_owned()
+            })
+            .collect();
+        if sig_param_names.len() == sat_req_scope.formal_names.len() {
+            sat_req_scope.formal_names = sig_param_names.clone();
+            sat_ens_scope.formal_names = sig_param_names;
+        }
+        for contract in sig_contracts {
+            let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
+            match contract.kind {
+                CapabilityContractKind::Requires => {
+                    for fact in facts {
+                        lower_proof_fact(context, &sat_req_scope, fact, requires_clauses)?;
+                    }
+                }
+                CapabilityContractKind::Ensures => {
+                    for fact in facts {
+                        lower_proof_fact(context, &sat_ens_scope, fact, ensures_clauses)?;
+                    }
+                }
+                CapabilityContractKind::Crashes {
+                    cause, modality, ..
+                } => {
+                    if modality == language_core::OperationalModality::Must {
+                        signature.operational.must_crash = true;
+                    }
+                    if !facts.is_empty() {
+                        let mut guard_clauses = Vec::new();
+                        for fact in facts {
+                            lower_proof_fact(context, &sat_req_scope, fact, &mut guard_clauses)?;
+                        }
+                        let guard = crash_guard_from_clauses(guard_clauses, machine_id)?;
+                        push_crash_route(authored_crash_routes, cause, guard);
+                    } else {
+                        push_crash_route(
+                            authored_crash_routes,
+                            cause,
+                            terminal_psi::CrashRouteGuard::Truth,
+                        );
+                    }
+                }
+                CapabilityContractKind::EnsuresForResultCase { .. } => {}
+            }
+        }
     }
     Ok(())
 }
@@ -6546,6 +6909,215 @@ mod contract_tests {
                         | Proposition::Equal(ScalarTerm::Boolean(false), _)
                 )),
             "private `{{ false }}` helper must synthesize `result == false` (never weakening)"
+        );
+    }
+
+    #[test]
+    fn access_policy_domain_membership_refuses_direct_and_inherited_contracts_while_plain_domain_expands()
+     {
+        use crate::side_table_lowering::{SideTableLoweringInput, lower_from_side_tables};
+        use syntax_trees::expression::StaticMachineArgument;
+        use syntax_trees::item::{
+            DomainDefinition, ProofMembershipFact, SatisfiesClause, StateSignature, TraitDefinition,
+        };
+        use syntax_trees::types::TypeReferenceNode;
+
+        let build_case = |has_access_policy: bool, inherited_via_satisfies: bool| {
+            let mut syntax = SyntaxTrees::new(SourceId(1));
+            let u64_target = syntax
+                .type_references
+                .insert(TypeReferenceNode::Named(ident("u64", 1)));
+            let u64_param_ty = syntax
+                .type_references
+                .insert(TypeReferenceNode::Named(ident("u64", 1)));
+            let u64_ret_ty = syntax
+                .type_references
+                .insert(TypeReferenceNode::Named(ident("u64", 1)));
+
+            let domain_fact = if has_access_policy {
+                HandleSpan::empty()
+            } else {
+                let self_expr = make_name_expr(&mut syntax, "self", 1);
+                let zero_expr = syntax
+                    .expressions
+                    .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+                let gt_zero =
+                    syntax
+                        .expressions
+                        .insert(ExpressionNode::Binary(TableBinaryExpression {
+                            left: self_expr,
+                            operator: BinaryOperator::Greater,
+                            right: zero_expr,
+                            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                            negation: false,
+                        }));
+                let fact_h = syntax
+                    .items
+                    .append_proof_fact(ProofFact::Expression(gt_zero));
+                HandleSpan::from_parts(fact_h, 1)
+            };
+            let access_policy =
+                has_access_policy.then(|| Box::new(StaticMachineArgument::default()));
+            let domain_item = syntax.push_root_item(Item::Domain(DomainDefinition {
+                name: ident("Fair", 1),
+                target_type: u64_target,
+                is_public: true,
+                access_policy,
+                facts: domain_fact,
+                ..Default::default()
+            }));
+
+            let req_val = make_name_expr(&mut syntax, "value", 2);
+            let req_domain_h = syntax.items.append_identifier_path_member(ident("Fair", 2));
+            let req_domain_path = HandleSpan::from_parts(req_domain_h, 1);
+            let req_fact_h =
+                syntax
+                    .items
+                    .append_proof_fact(ProofFact::Membership(ProofMembershipFact {
+                        value: req_val,
+                        domain: req_domain_path,
+                        domain_arguments: HandleSpan::empty(),
+                    }));
+            let req_facts = HandleSpan::from_parts(req_fact_h, 1);
+            let req_contract_h = syntax.items.append_capability_contract(CapabilityContract {
+                kind: CapabilityContractKind::Requires,
+                facts: req_facts,
+                ..Default::default()
+            });
+            let req_contract = HandleSpan::from_parts(req_contract_h, 1);
+
+            let (machine_contracts, satisfies_span) = if inherited_via_satisfies {
+                let sig_param_ty = syntax
+                    .type_references
+                    .insert(TypeReferenceNode::Named(ident("u64", 3)));
+                let sig_ret_ty = syntax
+                    .type_references
+                    .insert(TypeReferenceNode::Named(ident("u64", 3)));
+                let sig_param = syntax
+                    .items
+                    .insert_state_parameter_node(StateParameterNode {
+                        name: ident("value", 3),
+                        type_reference: sig_param_ty,
+                        ..Default::default()
+                    });
+                let sig_params = push_params(&mut syntax, &[sig_param]);
+                let sig_handle = syntax.items.insert_state_signature(&StateSignature {
+                    name: ident("step", 3),
+                    parameters: sig_params,
+                    return_type: sig_ret_ty,
+                    contracts: req_contract,
+                    ..Default::default()
+                });
+                let sig_slot = syntax.items.append_state_signature_handle(sig_handle);
+                syntax.push_root_item(Item::Trait(TraitDefinition {
+                    is_boundary: false,
+                    is_public: true,
+                    name: ident("StepContract", 3),
+                    lifetime_parameters: Vec::new(),
+                    type_parameters: HandleSpan::empty(),
+                    conformance_bounds: Vec::new(),
+                    parents: HandleSpan::empty(),
+                    requires: HandleSpan::empty(),
+                    machines: HandleSpan::from_parts(sig_slot, 1),
+                    fields: HandleSpan::empty(),
+                    requires_facts: HandleSpan::empty(),
+                    refines: None,
+                    refinement_clauses: Vec::new(),
+                }));
+                let sat_h = syntax.items.append_satisfies_clause(SatisfiesClause {
+                    trait_name: ident("StepContract", 4),
+                    requirement: Some(ident("step", 4)),
+                    ..Default::default()
+                });
+                (HandleSpan::empty(), HandleSpan::from_parts(sat_h, 1))
+            } else {
+                (req_contract, HandleSpan::empty())
+            };
+
+            let param = syntax
+                .items
+                .insert_state_parameter_node(StateParameterNode {
+                    name: ident("value", 5),
+                    type_reference: u64_param_ty,
+                    ..Default::default()
+                });
+            let params = push_params(&mut syntax, &[param]);
+            let body_expr = make_name_expr(&mut syntax, "value", 5);
+            let body_stmt = syntax
+                .statements
+                .insert(StatementNode::Expression(body_expr));
+            let stmts = push_statements(&mut syntax, &[body_stmt]);
+            let state = syntax.items.insert_state(&State {
+                name: ident("consume", 5),
+                parameters: params,
+                return_type: u64_ret_ty,
+                statements: stmts,
+                ..Default::default()
+            });
+            let states = push_states(&mut syntax, &[state]);
+            let machine_item = syntax.push_root_item(Item::Machine(Machine {
+                name: ident("consume", 5),
+                is_public: true,
+                terminates_guarantee: true,
+                declares_no_crash_route: true,
+                satisfies: satisfies_span,
+                contracts: machine_contracts,
+                states,
+                ..Default::default()
+            }));
+
+            let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
+            let domain_sym = SymbolId::new(2).unwrap();
+            let machine_sym = SymbolId::new(3).unwrap();
+            resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
+            resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+            for ty_ref in [u64_target, u64_param_ty, u64_ret_ty] {
+                typed.bind_type_reference_type(
+                    dense_index.type_reference_slot(ty_ref).unwrap(),
+                    TypeId::U64,
+                );
+            }
+            for expr in [req_val, body_expr] {
+                typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+            }
+            prepared.register_monomorphic_specialization(
+                machine_sym.raw(),
+                0,
+                false,
+                0,
+                dense_index.expressions.len() as u32,
+            );
+            lower_from_side_tables(SideTableLoweringInput {
+                syntax: &syntax,
+                dense_index: &dense_index,
+                resolved: &resolved,
+                typed: &typed,
+                prepared: &prepared,
+                entry_specialization: None,
+            })
+        };
+
+        // Positive: plain predicate domain expands cleanly on both direct and inherited contracts.
+        let direct_ok = build_case(false, false).expect("plain domain direct requires must lower");
+        assert!(
+            !direct_ok.module.machines[0].contract.requires.is_empty(),
+            "plain domain predicate must populate signature.requires"
+        );
+        let inherited_ok =
+            build_case(false, true).expect("plain domain inherited satisfies requires must lower");
+        assert!(
+            !inherited_ok.module.machines[0].contract.requires.is_empty(),
+            "inherited satisfies trait requires must populate signature.requires"
+        );
+
+        // Negative twins: access-policy-governed domains must fail closed on both direct and inherited contracts.
+        assert!(
+            build_case(true, false).is_err(),
+            "access-policy domain membership in direct requires must refuse fail-closed"
+        );
+        assert!(
+            build_case(true, true).is_err(),
+            "access-policy domain membership inherited via `satisfies` must refuse fail-closed"
         );
     }
 }
