@@ -181,13 +181,32 @@ impl SlotScope {
         self.name_slots.push((name, slot));
     }
 
-    fn push_local(&mut self, value_type: ValueType, symbol_id: Option<u32>, name: String) -> usize {
+    pub(super) fn push_local(
+        &mut self,
+        value_type: ValueType,
+        symbol_id: Option<u32>,
+        name: String,
+    ) -> usize {
         let slot = self.slots.len();
         self.slots.push(value_type);
         self.borrowed_slots.push(None);
         self.homed_slots.push(false);
         self.bind_formal(slot, symbol_id, name);
         slot
+    }
+
+    pub(super) fn slot_count(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub(super) fn slot_type(&self, slot: usize) -> Option<ValueType> {
+        self.slots.get(slot).copied()
+    }
+
+    pub(super) fn name_for_slot(&self, slot: usize) -> Option<&str> {
+        self.name_slots
+            .iter()
+            .find_map(|(name, bound)| (*bound == slot).then_some(name.as_str()))
     }
 
     fn mark_homed(&mut self, slot: usize) {
@@ -202,7 +221,7 @@ impl SlotScope {
         }
     }
 
-    fn is_borrowed(&self, slot: usize) -> bool {
+    pub(super) fn is_borrowed(&self, slot: usize) -> bool {
         self.borrowed_slots.get(slot).copied().flatten().is_some()
     }
 
@@ -210,7 +229,7 @@ impl SlotScope {
         self.borrowed_slots.get(slot).copied().flatten()
     }
 
-    fn is_homed(&self, slot: usize) -> bool {
+    pub(super) fn is_homed(&self, slot: usize) -> bool {
         self.homed_slots.get(slot).copied().unwrap_or(false)
     }
 
@@ -234,14 +253,14 @@ impl SlotScope {
 
 pub(super) struct BodyLowerer<'a, 'ctx> {
     pub(super) context: &'a mut SideTableContext<'ctx>,
-    signatures: &'a IdTable<MachineId, Signature>,
+    pub(super) signatures: &'a IdTable<MachineId, Signature>,
     source: MachineSource,
     pub(super) machine_id: MachineId,
     active_spec: Option<SpecId>,
     spec_type_args: &'a [u32],
-    scope: &'a mut SlotScope,
+    pub(super) scope: &'a mut SlotScope,
     has_result: bool,
-    result_type: Option<ValueType>,
+    pub(super) result_type: Option<ValueType>,
     return_reference_access: Option<language_core::ReferenceAccess>,
     saved_subjects: &'a mut Vec<(Handle<MatchSubjectCapture>, Expression)>,
     pub(super) collected_calls: &'a mut Vec<SideTableCallSite>,
@@ -462,7 +481,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .lower_type(self.machine_id, concrete_type_id, self.spec_type_args)
     }
 
-    fn coerce_literal_expression(
+    pub(super) fn coerce_literal_expression(
         &self,
         handle: ExpressionHandle,
         expr: &mut Expression,
@@ -1436,53 +1455,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Ok(())
             }
             StatementNode::AuthoredAssembly(authored_handle) => {
-                let authored = self
-                    .context
-                    .syntax
-                    .statements
-                    .authored_assembly(authored_handle)
-                    .clone();
-                for (reg_ident, reg_expr_handle) in &authored.registers {
-                    if reg_expr_handle.is_valid() {
-                        let reg_val = self.lower_expression(*reg_expr_handle)?;
-                        if let Some(val_type) = reg_val.result {
-                            let reg_name = reg_ident.as_str(self.context.syntax).to_owned();
-                            let slot = self.scope.push_local(val_type, None, reg_name);
-                            out.push(Statement::Bind {
-                                slot,
-                                value: reg_val,
-                            });
-                        }
-                    }
-                }
-                let mut lowered_blocks = Vec::with_capacity(authored.blocks.len());
-                for (block_index, block) in authored.blocks.iter().enumerate() {
-                    let label = block
-                        .label
-                        .as_ref()
-                        .map(|ident| ident.as_str(self.context.syntax).to_owned())
-                        .unwrap_or_else(|| format!("asm_{block_index}"));
-                    lowered_blocks.push(AssemblyGraphBlock {
-                        label,
-                        requires: Vec::new(),
-                        ranking: None,
-                        statements: Vec::new(),
-                        ensures: Vec::new(),
-                        exit: AssemblyGraphExit::Fallthrough,
-                        source: SourceOrigin::of(authored.source_span),
-                    });
-                }
-                out.push(Statement::AssemblyGraph {
-                    hardware_entry: None,
-                    scratch_slots: Vec::new(),
-                    hardware_registers: Vec::new(),
-                    scalar_clause_slots: Vec::new(),
-                    structural_clause_slots: Vec::new(),
-                    result_type: if is_tail { self.result_type } else { None },
-                    blocks: lowered_blocks,
-                    source: SourceOrigin::of(authored.source_span),
-                });
-                Ok(())
+                super::authored_assembly::lower_authored_assembly(
+                    self,
+                    authored_handle,
+                    is_tail,
+                    out,
+                )
             }
             StatementNode::AssemblyFact(_) => Ok(()),
         }
