@@ -185,8 +185,7 @@ machine type_signatures(
         transition {
             !signature.bodyless || (!selection && signature.generics.type_parameters.count != 0) || signature.native_callback_parameters.count != 0 -> false,
             signature.service_reach_is_installation_bound -> false,
-            signature.service_reaches.count != 0 || signature.invokes.count != 0 || !supported_clauses(@roots.clauses, signature.clauses, roots.tables.text.sources[0].generation) ->
-                false,
+            signature.invokes.count != 0 || !supported_clauses(@roots.clauses, signature.clauses, roots.tables.text.sources[0].generation) -> false,
             count == 0 -> true,
             used > parameters.items.length || first == 0 || first > used || count > used - first + 1 -> false,
             _ -> runtime_parameters(@parameters.items[..used], first - 1, count)
@@ -223,7 +222,8 @@ machine type_signatures(
             index >= items.length || items[index].facts.count != 0 -> false,
             _ -> {
                 let kind: |machine_decl|::ClauseKind = items[index].kind;
-                transition kind in |machine_decl|::ClauseKind::ReachesNone || kind in |machine_decl|::ClauseKind::Suspends || kind in |machine_decl|::ClauseKind::Blocks {
+                transition kind in |machine_decl|::ClauseKind::ReachesNone || kind in |machine_decl|::ClauseKind::Reaches || kind in |machine_decl|::ClauseKind::Suspends
+                        || kind in |machine_decl|::ClauseKind::Blocks {
                     false -> false,
                     true -> clauses(items, index + 1, count - 1)
                 }

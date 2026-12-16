@@ -634,6 +634,34 @@ public machine test_boundary_parents_close_reach_but_not_invocations()
     check(|envelope|::parse_through_check_text(exact, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
 
+public machine test_boundary_requirement_contributes_its_fixed_reach()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} boundary trait Device { machine read() reaches Child; } machine leaf() { Device::read(); } machine main() { leaf(); leaf(); }";
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.entry_machine_id == 2 && publication.input.service_count == 3);
+    check(publication.input.boundary_machine_count == 1 && publication.input.boundary_machines[0].owning_service == 1);
+    check(publication.input.boundary_machines[0].fixed_reach_count == 2 && publication.input.boundary_machines[0].service_ceiling_count == 2);
+    check(publication.input.boundary_service_id_count == 2 && publication.input.boundary_service_ids[0] == 2 && publication.input.boundary_service_ids[1] == 3);
+    check(publication.input.machines[0].service_reach_count == 2 && publication.input.machines[1].service_reach_count == 2);
+    check(publication.input.machines[0].synchronous_entry_count == 0 && publication.input.machines[1].synchronous_entry_count == 0);
+    check(publication.input.root_service_reach_concrete_count == 2 && publication.input.root_service_reach_concrete[0] == 2 && publication.input.root_service_reach_concrete[1] == 3);
+
+    let narrow: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} boundary trait Device { machine read() reaches Child; } machine leaf() reaches Parent { Device::read(); }";
+    check(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    let indirect: @[u8] = "boundary trait Service {} boundary trait Device { machine read() reaches Service; } machine leaf() { Device::read(); } machine main() reaches none { leaf(); }";
+    check(|envelope|::parse_through_check_text(indirect, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+}
+
 public machine test_boundary_argument_lends_shared_access_only()
     satisfies DirectCallOverloadTests::run
     crashes? Trap

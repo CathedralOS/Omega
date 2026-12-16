@@ -173,7 +173,7 @@ public machine emit(
                 _ -> {
                     let id: u64 = match old == 0 {
                         false -> old,
-                        true -> declare(resolved, owner, row.symbol, inst.arg_a, outcome, order, scalars, rows.first_param, catalog, input)
+                        true -> declare(resolved, program, owner, row.symbol, inst.arg_a, outcome, order, scalars, rows.first_param, catalog, input)
                     };
                     let emitted: |args|::Emitted = |args|::finish(input, rows, start, op, id, result, shape.storage);
                     match emitted.ok && catalog.collect_requests {
@@ -198,6 +198,7 @@ public machine emit(
 
 machine declare(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
     owner: u32,
     member: u32,
     application: u32,
@@ -210,9 +211,17 @@ machine declare(
 ) -> u64 {
     let at: u64 = input.boundary_machine_count;
     let svc: u64 = service(resolved, owner, catalog, input);
+    let first: u64 = input.boundary_service_id_count;
+    let requirement: u64 = |ir|::requirement_id(program, member);
     transition {
         svc == 0 || at >= input.boundary_machines.length || at >= catalog.applications.length -> 0,
+        !publish_requirement(@program.requirement_reach, resolved, requirement, catalog, input) -> 0,
         _ -> {
+            let count: u64 = input.boundary_service_id_count -| first;
+            let start: u64 = match count == 0 {
+                true -> 0,
+                false -> first
+            };
             let root: |storage|::Name = |storage|::push_name(resolved, owner, "root::", input);
             let leaf: |storage|::Name = |storage|::push_name(resolved, member, "::", input);
             transition root.len != 0 && leaf.len != 0 {
@@ -229,6 +238,10 @@ machine declare(
                         completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
                         has_owning_service: true,
                         owning_service: svc,
+                        first_fixed_reach: start,
+                        fixed_reach_count: count,
+                        first_service_ceiling: start,
+                        service_ceiling_count: count,
                         first_param_order: order,
                         param_order_count: input.boundary_param_order_count -| order,
                         first_scalar_param: scalars,
@@ -242,6 +255,33 @@ machine declare(
                     input.boundary_machine_count = at + 1;
                     at + 1
                 }
+            }
+        }
+    }
+}
+
+// declare/boundaries.rs publishes the same closed row for fixed reach
+// and the ceiling. The owning service stays separate from both.
+machine publish_requirement(
+    rows: @|ir|::ServiceRows,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    requirement: u64,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    transition {
+        requirement == 0 -> true,
+        requirement > rows.counts.length -> false,
+        _ -> {
+            let count: u64 = rows.counts[requirement - 1];
+            let base: u64 = (requirement - 1) * |ir|::MAX_SERVICE_REACH;
+            let first: u64 = input.boundary_service_id_count;
+            mutable selected: [bool; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool; |codec|::CANONICAL_MAX_SERVICES]>();
+            transition {
+                count > |ir|::MAX_SERVICE_REACH -> false,
+                !mark_services(@rows.symbols[base..base + |ir|::MAX_SERVICE_REACH], count, resolved, catalog, input, @mutable selected[..], 0) -> false,
+                !append_marked(@selected[..], @mutable input.boundary_service_ids[..], @mutable input.boundary_service_id_count, 0) -> false,
+                _ -> input.boundary_service_id_count -| first == count
             }
         }
     }
@@ -426,7 +466,7 @@ machine publish_parents(
                 !selected[slot] -> false,
                 _ -> {
                     selected[slot] = false;
-                    transition append_parents(@selected[..], input, 0) {
+                    transition append_marked(@selected[..], @mutable input.service_parents[..], @mutable input.service_parent_count, 0) {
                         false -> false,
                         true -> {
                             input.services[slot].first_parent = first;
@@ -454,23 +494,24 @@ machine publish_parents(
     }
 }
 
-machine append_parents(
+machine append_marked(
     selected: @[bool],
-    input: @mutable |codec|::CanonicalPublishInput,
+    ids: @mutable [u64],
+    used: @mutable u64,
     at: u64
 ) -> bool
     requires at <= selected.length
     terminates by selected.length - at
 {
-    let index: u64 = input.service_parent_count;
+    let index: u64 = $used;
     transition {
         at == selected.length -> true,
-        !selected[at] -> append_parents(selected, input, at + 1),
-        index >= input.service_parents.length -> false,
+        !selected[at] -> append_marked(selected, ids, used, at + 1),
+        index >= ids.length -> false,
         _ -> {
-            input.service_parents[index] = at + 1;
-            input.service_parent_count = index + 1;
-            append_parents(selected, input, at + 1)
+            ids[index] = at + 1;
+            $used = index + 1;
+            append_marked(selected, ids, used, at + 1)
         }
     }
 }

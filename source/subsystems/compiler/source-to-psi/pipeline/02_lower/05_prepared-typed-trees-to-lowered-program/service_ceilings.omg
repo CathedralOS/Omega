@@ -89,11 +89,59 @@ machine collect(
     }
 }
 
-// Only direct calls can add reach in this profile. A boundary with
-// "reaches none" contributes no service by virtue of its owner alone.
+// Resolve fixed boundary contracts on the declaring page just like
+// machine ceilings. The owner contributes only when explicitly named.
+public machine retain_requirements(
+    types: @|references|::TypeReferenceTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    signatures: @|machines|::MachinePage,
+    span: |rel|::PageHandleSpan,
+    owner: u32,
+    program: @mutable |ir|::LoweredProgram,
+    offset: u32
+)
+    requires offset <= span.count
+    terminates by span.count - offset
+{
+    let start: u64 = span.start.arena_index as u64;
+    let at: u64 = start + (offset as u64);
+    transition {
+        offset == span.count || !|ir|::is_ok(program) -> {},
+        start == 0 || at == 0 || at > signatures.items.length || at > signatures.used as u64 ->
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+        _ -> {
+            let index: u64 = at -| 1;
+            match index < signatures.items.length && signatures.items[index].service_reaches.count != 0 {
+                true -> {
+                    let member: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, index as u32, |symbols|::KIND_STATE);
+                    let slot: u64 = (member as u64) -| 1;
+                    let row: u64 = program.requirement_count;
+                    match {
+                        member == 0 || slot >= typed.boundary_owner.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+                        typed.boundary_owner[slot] != owner -> {},
+                        row >= program.requirement_members.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, member),
+                        !retain_row(types, resolved, signatures.items[index].service_reaches, row, @mutable program.requirement_reach) ->
+                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+                        _ -> {
+                            program.requirement_members[row] = member;
+                            program.requirement_count = row + 1;
+                        }
+                    };
+                },
+                false -> {}
+            };
+            retain_requirements(types, resolved, typed, signatures, span, owner, program, offset + 1)
+        }
+    }
+}
+
 data Calls {
     machines: [|reach|::MachineReachInput; |ir|::MAX_LOWERED_MACHINES];
     targets: [u64; |ir|::MAX_LOWERED_INSTS];
+    requirements: [|reach|::BoundaryReachInput; |ir|::MAX_LOWERED_MACHINES];
+    boundary_calls: [u64; |ir|::MAX_LOWERED_INSTS];
+    boundary_used: u64;
     used: u64;
 }
 
@@ -105,12 +153,14 @@ public machine finish(
     let n: u64 = program.machine_count as u64;
     mutable calls: Calls;
     calls.used = 0;
+    calls.boundary_used = 0;
     transition {
         !|ir|::is_ok(program) -> {},
         !|service_parents|::close(resolved, typed, program) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        !has_services(@program.reach, n) && !has_services(@program.entries, n) -> {},
-        n > calls.machines.length || !index_calls(program, @mutable calls, n, 0) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
-        !propagate(@mutable calls, n, @mutable program.reach) || !propagate(@mutable calls, n, @mutable program.entries) ->
+        program.requirement_count == 0 && !has_services(@program.reach, n) && !has_services(@program.entries, n) -> {},
+        !index_requirements(@program.requirement_reach, @mutable calls, program.requirement_count) || n > calls.machines.length || !index_calls(program, typed, @mutable calls, n, 0) ->
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
+        !propagate(@mutable calls, n, @mutable program.reach, @program.requirement_reach.symbols[..], program.requirement_count) || !propagate(@mutable calls, n, @mutable program.entries, @program.requirement_reach.symbols[..], 0) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
         _ -> {}
     }
@@ -121,35 +171,38 @@ public machine finish(
 machine propagate(
     calls: @mutable Calls,
     n: u64,
-    rows: @mutable |ir|::ServiceRows
+    rows: @mutable |ir|::ServiceRows,
+    ceilings: @[u64],
+    count: u64
 ) -> bool
     requires n <= |ir|::MAX_LOWERED_MACHINES
 {
-    transition !has_services(rows, n) {
+    transition count == 0 && !has_services(rows, n) {
         true -> true,
         false -> {
-            apply_authorship(calls, rows, n);
+            apply_authorship(calls, rows, n, count != 0);
             mutable links: [|reach|::ReachLink; |ir|::MAX_LOWERED_INSTS];
             mutable slots: [|reach|::ReachSlot; |ir|::MAX_LOWERED_MACHINES];
             mutable scratch: [u64; |ir|::MAX_SERVICE_REACH];
-            let empty: [u64; 0] = [];
-            let boundaries: [|reach|::BoundaryReachInput; 0] = [];
-            let status: u64 = |reach|::propagate_service_reach(
-                @calls.machines[..],
-                n,
-                @calls.targets[..],
-                @empty[..],
-                @boundaries[..],
-                0,
-                @empty[..],
-                @mutable rows.symbols[..],
-                @mutable rows.counts[..],
-                |ir|::MAX_SERVICE_REACH,
-                @mutable slots[..],
-                @mutable links[..],
-                @mutable scratch[..]
-            );
-            status == |reach|::REACH_OK
+            transition count <= calls.requirements.length {
+                false -> false,
+                true ->
+                    |reach|::propagate_service_reach(
+                        @calls.machines[..],
+                        n,
+                        @calls.targets[..],
+                        @calls.boundary_calls[..],
+                        @calls.requirements[..],
+                        count,
+                        ceilings,
+                        @mutable rows.symbols[..],
+                        @mutable rows.counts[..],
+                        |ir|::MAX_SERVICE_REACH,
+                        @mutable slots[..],
+                        @mutable links[..],
+                        @mutable scratch[..]
+                    ) == |reach|::REACH_OK
+            }
         }
     }
 }
@@ -157,7 +210,8 @@ machine propagate(
 machine apply_authorship(
     calls: @mutable Calls,
     rows: @|ir|::ServiceRows,
-    n: u64
+    n: u64,
+    include_boundaries: bool
 )
     requires n <= |ir|::MAX_LOWERED_MACHINES
     terminates by n
@@ -166,7 +220,13 @@ machine apply_authorship(
         n == 0 -> {},
         _ -> {
             calls.machines[n - 1].has_authored_ceiling = rows.authored[n - 1];
-            apply_authorship(calls, rows, n - 1)
+            match !include_boundaries {
+                true -> {
+                    calls.machines[n - 1].boundary_count = 0;
+                },
+                false -> {}
+            };
+            apply_authorship(calls, rows, n - 1, include_boundaries)
         }
     }
 }
@@ -186,6 +246,7 @@ machine has_services(
 
 machine index_calls(
     program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
     calls: @mutable Calls,
     n: u64,
     slot: u64
@@ -199,11 +260,18 @@ machine index_calls(
         _ -> {
             let machine_row: |ir|::LoweredMachine = program.machines[slot];
             let first: u64 = calls.used;
-            transition !blocks (program, calls, machine_row.block_start as u64, machine_row.block_count as u64) || calls.used < first {
+            let boundary: u64 = calls.boundary_used;
+            transition !blocks (program, typed, calls, machine_row.block_start as u64, machine_row.block_count as u64) || calls.used < first {
                 true -> false,
                 false -> {
-                    calls.machines[slot] = |reach|::MachineReachInput { direct_start: first, direct_count: calls.used -| first, .. };
-                    index_calls(program, calls, n, slot + 1)
+                    calls.machines[slot] = |reach|::MachineReachInput {
+                        has_authored_ceiling: false,
+                        direct_start: first,
+                        direct_count: calls.used -| first,
+                        boundary_start: boundary,
+                        boundary_count: calls.boundary_used -| boundary
+                    };
+                    index_calls(program, typed, calls, n, slot + 1)
                 }
             }
         }
@@ -211,7 +279,7 @@ machine index_calls(
 }
 
 machine
-    blocks (program: @|ir|::LoweredProgram, calls: @mutable Calls, at: u64, remaining: u64)
+    blocks (program: @|ir|::LoweredProgram, typed: @|types|::TypedSyntaxSideTable, calls: @mutable Calls, at: u64, remaining: u64)
     -> bool
     terminates by remaining
 {
@@ -220,9 +288,9 @@ machine
         at >= program.blocks.length || at >= program.block_count as u64 -> false,
         _ -> {
             let block: |ir|::LoweredBlock = program.blocks[at];
-            transition instructions(program, calls, block.inst_start as u64, block.inst_count as u64) {
+            transition instructions(program, typed, calls, block.inst_start as u64, block.inst_count as u64) {
                 false -> false,
-                true -> blocks (program, calls, at + 1, remaining - 1)
+                true -> blocks (program, typed, calls, at + 1, remaining - 1)
             }
         }
     }
@@ -230,6 +298,7 @@ machine
 
 machine instructions(
     program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
     calls: @mutable Calls,
     at: u64,
     remaining: u64
@@ -242,7 +311,8 @@ machine instructions(
         _ -> {
             let inst: |ir|::LoweredInst = program.insts[at];
             transition {
-                inst.op != |ir|::OP_CALL -> instructions(program, calls, at + 1, remaining - 1),
+                inst.op == |ir|::OP_BOUNDARY_CALL && !record_boundary(program, typed, inst.arg_a as u64, calls) -> false,
+                inst.op != |ir|::OP_CALL -> instructions(program, typed, calls, at + 1, remaining - 1),
                 _ -> {
                     let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
                     let slot: u64 = calls.used;
@@ -251,9 +321,59 @@ machine instructions(
                         _ -> {
                             calls.targets[slot] = id - 1;
                             calls.used = slot + 1;
-                            instructions(program, calls, at + 1, remaining - 1)
+                            instructions(program, typed, calls, at + 1, remaining - 1)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// Prepare each declaration once. Calls hold only its one-based row ID.
+machine index_requirements(
+    rows: @|ir|::ServiceRows,
+    calls: @mutable Calls,
+    n: u64
+) -> bool
+    terminates by n
+{
+    transition {
+        n == 0 -> true,
+        n > calls.requirements.length -> false,
+        _ -> {
+            let slot: u64 = n - 1;
+            let start: u64 = slot * |ir|::MAX_SERVICE_REACH;
+            calls.requirements[slot] = |reach|::BoundaryReachInput {
+                boundary_id: n,
+                ceiling_start: start,
+                ceiling_count: rows.counts[slot],
+                ..
+            };
+            index_requirements(rows, calls, slot)
+        }
+    }
+}
+
+machine record_boundary(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    application: u64,
+    calls: @mutable Calls
+) -> bool {
+    let index: u64 = application -| 1;
+    let at: u64 = calls.boundary_used;
+    transition {
+        application == 0 || index >= typed.boundary_applications.length || application > typed.boundary_count as u64 -> false,
+        _ -> {
+            let id: u64 = |ir|::requirement_id(program, typed.boundary_applications[index].symbol);
+            transition {
+                id == 0 -> true,
+                id > program.requirement_count || at >= calls.boundary_calls.length -> false,
+                _ -> {
+                    calls.boundary_calls[at] = id;
+                    calls.boundary_used = at + 1;
+                    true
                 }
             }
         }
