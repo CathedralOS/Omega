@@ -286,34 +286,100 @@ public machine file(
 ) -> FileLookup {
     transition |paths|::valid_source_relative_path(path) {
         false -> FileLookup::Invalid,
-        true -> search(bytes, entries, path, 0, entries.length)
+        true -> search(bytes, entries, "", path, 0, entries.length)
     }
+}
 
-    machine search(
-        bytes: @[u8],
-        entries: @[Entry],
-        path: @[u8],
-        first: u64,
-        count: u64
-    ) -> FileLookup
-        terminates by count
-    {
-        let half: u64 = count / 2;
-        let mid: u64 = first +| half;
-        transition {
-            count == 0 -> FileLookup::Missing,
-            half >= count || mid >= entries.length -> FileLookup::Invalid,
-            _ -> {
-                let row: Entry = entries[mid];
-                transition {
-                    row.start >= row.end || row.end > bytes.length || row.body > row.limit || row.limit > bytes.length -> FileLookup::Invalid,
-                    _ -> {
-                        let candidate: @[u8] = @bytes[row.start..row.end];
-                        transition {
-                            before(candidate, path, 0) -> search(bytes, entries, path, mid +| 1, count - half - 1),
-                            before(path, candidate, 0) -> search(bytes, entries, path, first, half),
-                            row.directory -> FileLookup::Missing,
-                            _ -> FileLookup::Found { file: row }
+// An acquired directory survives reuse of the member scratch by a sibling.
+// Its index belongs to this exact verified inventory. Return the same
+// member-relative path and original body as file on the acquired rows.
+public machine file_in(
+    bytes: @[u8],
+    entries: @[Entry],
+    directory: u64,
+    path: @[u8]
+) -> FileLookup {
+    transition {
+        directory >= entries.length || !|paths|::valid_source_relative_path(path) -> FileLookup::Invalid,
+        _ -> {
+            let row: Entry = entries[directory];
+            transition {
+                !row.directory || row.start >= row.end || row.end > bytes.length -> FileLookup::Invalid,
+                row.body != row.limit || row.limit > bytes.length || row.executable -> FileLookup::Invalid,
+                _ -> {
+                    let root: @[u8] = @bytes[row.start..row.end];
+                    transition {
+                        !|paths|::valid_source_relative_path(root) -> FileLookup::Invalid,
+                        _ -> search(bytes, entries, root, path, directory + 1, entries.length - directory - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+data Order [copy] {
+    case Earlier;
+    case Later;
+    case Same;
+}
+
+// Compare against root + "/" + path without building a second path pool.
+// A sibling like lib.extra sorts between lib and lib/build.omg.
+machine compare(
+    candidate: @[u8],
+    root: @[u8],
+    path: @[u8]
+) -> Order {
+    let length: u64 = root.length;
+    let skip: u64 = match length == 0 {
+        true -> 0,
+        false -> length +| 1
+    };
+    transition {
+        before(candidate, root, 0) -> Order::Earlier,
+        length > candidate.length || !equal(@candidate[..length], root) -> Order::Later,
+        candidate.length == length || (length != 0 && candidate[length] < 47) -> Order::Earlier,
+        length != 0 && candidate[length] > 47 -> Order::Later,
+        skip > candidate.length -> Order::Earlier,
+        before(@candidate[skip..], path, 0) -> Order::Earlier,
+        before(path, @candidate[skip..], 0) -> Order::Later,
+        _ -> Order::Same
+    }
+}
+
+machine search(
+    bytes: @[u8],
+    entries: @[Entry],
+    root: @[u8],
+    path: @[u8],
+    first: u64,
+    count: u64
+) -> FileLookup
+    terminates by count
+{
+    let half: u64 = count / 2;
+    let mid: u64 = first +| half;
+    transition {
+        count == 0 -> FileLookup::Missing,
+        half >= count || mid >= entries.length -> FileLookup::Invalid,
+        _ -> {
+            mutable row: Entry = entries[mid];
+            transition {
+                row.start >= row.end || row.end > bytes.length || row.body > row.limit || row.limit > bytes.length -> FileLookup::Invalid,
+                _ -> {
+                    let candidate: @[u8] = @bytes[row.start..row.end];
+                    transition compare(candidate, root, path) {
+                        Order::Earlier -> search(bytes, entries, root, path, mid +| 1, count - half - 1),
+                        Order::Later -> search(bytes, entries, root, path, first, half),
+                        Order::Same -> {
+                            transition {
+                                row.directory || (root.length != 0 && !select(candidate, root)) -> FileLookup::Missing,
+                                _ -> {
+                                    row.start = row.end -| path.length;
+                                    FileLookup::Found { file: row }
+                                }
+                            }
                         }
                     }
                 }

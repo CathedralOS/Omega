@@ -579,6 +579,25 @@ machine test_bundled_frozen_member(
             require_true(|member|::file(bytes, @output[..0], "build.omg") in |member|::FileLookup::Missing);
             output[2].limit = bytes.length +| 1;
             require_true(|member|::file(bytes, @output[..], "sub/a") in |member|::FileLookup::Invalid);
+            // Reuse of the acquisition scratch cannot change the frozen view.
+            match |member|::file_in(bytes, @rows[..], directory, "sub/a") {
+                |member|::FileLookup::Found { file } -> {
+                    require_true(file.start == 61 && file.end == 66 && file.body == 66 && file.limit == 68);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            require_true(|member|::file_in(bytes, @rows[..], directory, "build.omg") in |member|::FileLookup::Found);
+            require_true(|member|::file_in(bytes, @rows[..], directory, "sub") in |member|::FileLookup::Missing);
+            require_true(|member|::file_in(bytes, @rows[..], directory, "sub/aa") in |member|::FileLookup::Missing);
+            require_true(|member|::file_in(bytes, @rows[..], directory, "build/x") in |member|::FileLookup::Missing);
+            require_true(|member|::file_in(bytes, @rows[..], directory, "../lib.extra") in |member|::FileLookup::Invalid);
+            require_true(|member|::file_in(bytes, @rows[..], directory, "packages.tsv") in |member|::FileLookup::Missing);
+            require_true(|member|::file_in(bytes, @rows[..6], directory, "sub/a") in |member|::FileLookup::Missing);
+            require_true(|member|::file_in(bytes, @rows[..], 1, "sub/a") in |member|::FileLookup::Invalid);
+            require_true(|member|::file_in(bytes, @rows[..], 8, "sub/a") in |member|::FileLookup::Invalid);
+            require_true(|member|::file_in(@bytes[..67], @rows[..7], directory, "sub/a") in |member|::FileLookup::Invalid);
         },
         _ -> {
             crash Trap;
