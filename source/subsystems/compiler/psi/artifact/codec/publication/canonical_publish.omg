@@ -62,8 +62,10 @@ public const CANONICAL_MAX_OPS: u64 = 10240u64;
 // Count arguments across the whole module. The system Build's 775 native
 // and 213 provider selections each pass an activation and a target.
 public const CANONICAL_MAX_ARGS: u64 = 2048u64;
-// Keep all six hosted schemas and their policy names in one publication.
-public const CANONICAL_MAX_NAMES: u64 = 49152u64;
+// The system Build declares both closed locator types for each of 125
+// import width triples. Their coordinates, fields and cases share this
+// pool with the hosted schemas, boundary names and policy names.
+public const CANONICAL_MAX_NAMES: u64 = 131072u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = 1024u64;
 public const CANONICAL_MAX_ID_TEXT: u64 = 262144u64;
 public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 1048576u64;

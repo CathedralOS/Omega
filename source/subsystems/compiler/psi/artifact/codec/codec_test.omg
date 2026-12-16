@@ -960,6 +960,34 @@ public machine test_scalar_storage_cleanup(
     require_ok(bufs.input.structural_type_count == 4);
 }
 
+public machine test_fixed_array_coordinate_fits_the_last_name_bytes(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::constructor_limits
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    let byte: |scalar|::ScalarType = |scalar|::unsigned_type(8);
+    require_ok(|canon|::scalar_storage_type(@mutable bufs.input, byte, false, 0) == 1);
+    let spelling: @[u8] = "array(named(name(u8)),literal(1366))";
+    let limit: u64 = bufs.input.name_pool.length;
+    require_ok(limit == |canon|::CANONICAL_MAX_NAMES && limit > 49152 && spelling.length < limit);
+    let start: u64 = limit - spelling.length;
+    // One byte short must leave both live prefixes intact.
+    bufs.input.name_len = start + 1;
+    require_ok(|canon|::scalar_storage_type(@mutable bufs.input, byte, true, 1366) == 0);
+    require_ok(bufs.input.structural_type_count == 1 && bufs.input.name_len == start + 1);
+    bufs.input.name_len = start;
+    require_ok(|canon|::scalar_storage_type(@mutable bufs.input, byte, true, 1366) == 2);
+    let array: |canon|::PublishedStructuralTypeSpec = bufs.input.structural_types[1];
+    require_ok(array.name_start == start && array.name_len == spelling.length && bufs.input.name_len == limit);
+    require_ok(contains_slice(@bufs.input.name_pool[start..limit], spelling));
+    // Reusing the array needs no bytes. A different extent must fail.
+    require_ok(|canon|::scalar_storage_type(@mutable bufs.input, byte, true, 1366) == 2);
+    require_ok(|canon|::scalar_storage_type(@mutable bufs.input, byte, true, 1367) == 0);
+    require_ok(bufs.input.structural_type_count == 2 && bufs.input.name_len == limit);
+}
+
 public machine test_publish_fixed_scalar_array(
     bufs: @mutable PublishTestBufs
 )
