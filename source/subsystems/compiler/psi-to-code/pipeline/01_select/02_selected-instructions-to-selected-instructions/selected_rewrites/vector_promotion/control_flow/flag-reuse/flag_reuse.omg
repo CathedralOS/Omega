@@ -303,6 +303,8 @@ machine rewrite_term_with_cond(
                 kind: new_kind,
                 cond: new_cond,
                 reads_nzcv: term.reads_nzcv,
+                writes_nzcv: term.writes_nzcv,
+                succ_reads_nzcv: term.succ_reads_nzcv,
                 has_operands: term.has_operands,
                 has_op_cont: term.has_op_cont,
                 has_case_dispatch_cont: term.has_case_dispatch_cont,
@@ -463,10 +465,11 @@ machine forward_scan_loop(
                                 targets,
                                 0u64
                             );
+                            let succ_blocks: bool = !scan.hit_flag_write && |fs|::term_succ_reads_nzcv(st.term);
                             let need_term: bool = !scan.hit_flag_write && st.term.reads_nzcv;
-                            let term_cond: u8 = eval_term_cond_if(need_term, st.term, orig_cond, bcmp.nonzero_is_true);
+                            let term_cond: u8 = eval_term_cond_if(scan.can_fold && !succ_blocks && need_term, st.term, orig_cond, bcmp.nonzero_is_true);
                             let term_ok: bool = !need_term || term_cond != |fs|::COND_NONE;
-                            let do_fold: bool = scan.can_fold && term_ok && (scan.target_len > 0u64 || term_cond != |fs|::COND_NONE);
+                            let do_fold: bool = scan.can_fold && !succ_blocks && term_ok && (scan.target_len > 0u64 || term_cond != |fs|::COND_NONE);
                             transition do_fold {
                                 true -> {
                                     _ = apply_select_targets_loop(insts, targets, scan.target_len, 0u64);
@@ -754,6 +757,95 @@ machine copy_inst_if(
     }
 }
 
+machine backward_dead_compare_loop(
+    rem: u64,
+    inst_count: u64,
+    insts: @[|fs|::InstRec],
+    term: |fs|::TermRec,
+    use_counts: @mutable [u64],
+    delete_flags: @mutable [bool],
+    flags_live: bool
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 {
+        true -> 0u64,
+        false -> {
+            let inst_index: u64 = rem - 1u64;
+            transition inst_index >= insts.length || inst_index >= delete_flags.length || delete_flags[inst_index] {
+                true -> backward_dead_compare_loop(inst_index, inst_count, insts, term, use_counts, delete_flags, flags_live),
+                false -> {
+                    let ins: |fs|::InstRec = insts[inst_index];
+                    let lc: |fs|::LiveCompare = |fs|::extract_live_compare(ins, inst_index);
+                    let host_ok: bool = has_later_kept(delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (term.can_transfer_work
+                        || !ins.has_work_prov));
+                    let can_delete: bool = lc.kind != |fs|::LCMP_NONE && !flags_live && !ins.has_mem_access && !ins.other_origin_dep && host_ok;
+                    transition can_delete {
+                        true -> {
+                            _ = dec_use_if_read(use_counts, ins.op0, ins.op0_access);
+                            _ = dec_use_if_read(use_counts, ins.op1, ins.op1_access);
+                            delete_flags[inst_index] = true;
+                            backward_dead_compare_loop(inst_index, inst_count, insts, term, use_counts, delete_flags, false)
+                        },
+                        false -> {
+                            let next_live: bool = match ins.reads_nzcv {
+                                true -> true,
+                                false ->
+                                    match ins.writes_nzcv {
+                                        true -> false,
+                                        false -> flags_live
+                                    }
+                            };
+                            backward_dead_compare_loop(inst_index, inst_count, insts, term, use_counts, delete_flags, next_live)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `#19166` spill-register reference accounting (`SpillAddress`,
+// `LocalStorageSlotId::Spill`, and spill `MemoryAccess` roles) in
+// `count_function_vreg_uses_and_multi_def`: increments `use_counts` for every
+// spill-referenced virtual register so backward DCE never deletes its producer.
+// Fails closed (returns false) if any referenced virtual register is out of bounds.
+machine account_spill_vreg_uses_loop(
+    spill_vregs: @[u64],
+    idx: u64,
+    use_counts: @mutable [u64],
+    all_ok: bool
+) -> bool
+    requires idx <= spill_vregs.length
+    terminates by spill_vregs.length - idx
+{
+    transition idx >= spill_vregs.length {
+        true -> all_ok,
+        false -> {
+            let v: u64 = spill_vregs[idx];
+            transition v < use_counts.length {
+                true -> {
+                    match use_counts[v] < 18446744073709551615u64 {
+                        true -> {
+                            use_counts[v] = use_counts[v] + 1u64;
+                        },
+                        false -> {}
+                    };
+                    account_spill_vreg_uses_loop(spill_vregs, idx + 1u64, use_counts, all_ok)
+                },
+                false -> account_spill_vreg_uses_loop(spill_vregs, idx + 1u64, use_counts, false)
+            }
+        }
+    }
+}
+
+public machine account_spill_vreg_uses(
+    spill_vregs: @[u64],
+    use_counts: @mutable [u64]
+) -> bool {
+    account_spill_vreg_uses_loop(spill_vregs, 0u64, use_counts, true)
+}
+
 public machine fold_block_flag_reuse(
     insts: @mutable [|fs|::InstRec],
     inst_count: u64,
@@ -790,6 +882,8 @@ public machine fold_block_flag_reuse(
                 true -> FoldResult { changed: false, kept_len: inst_count, term: st.term },
                 false -> {
                     _ = backward_dce_loop(inst_count, inst_count, insts, st.term, is_multi_def, use_counts, delete_flags);
+                    let exit_flags_live: bool = st.term.reads_nzcv || |fs|::term_succ_reads_nzcv(st.term);
+                    _ = backward_dead_compare_loop(inst_count, inst_count, insts, st.term, use_counts, delete_flags, exit_flags_live);
                     let kept: u64 = compact_insts_loop(insts, delete_flags, inst_count, 0u64, 0u64);
                     FoldResult { changed: true, kept_len: kept, term: st.term }
                 }

@@ -115,6 +115,8 @@ public data TermRec [copy] {
     kind: u8;
     cond: u8;
     reads_nzcv: bool;
+    writes_nzcv: bool;
+    succ_reads_nzcv: bool;
     has_operands: bool;
     has_op_cont: bool;
     has_case_dispatch_cont: bool;
@@ -128,11 +130,19 @@ public machine term_other(
         kind: TERM_OTHER,
         cond: COND_NONE,
         reads_nzcv: reads_nzcv,
+        writes_nzcv: false,
+        succ_reads_nzcv: false,
         has_operands: false,
         has_op_cont: false,
         has_case_dispatch_cont: false,
         can_transfer_work: true
     }
+}
+
+public machine term_succ_reads_nzcv(
+    term: TermRec
+) -> bool {
+    !term.writes_nzcv && term.succ_reads_nzcv
 }
 
 public data LiveCompare [copy] {
