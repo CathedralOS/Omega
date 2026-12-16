@@ -6,5 +6,6 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "compiler_driver_registered_tests_and_package_handoff" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../compile_time_invocations/demands_and_frontier" }));
     _ = builder.tests.group::<|handoff_tests|::CompilerDriverRegisteredTestsAndPackageHandoffTests::run>();
 }

@@ -1,3 +1,4 @@
+use {source_to_psi_demands_and_frontier}/demands.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {compiler_driver_advisories}/advisories.omg;
@@ -94,9 +95,7 @@ public data CompileHandoffSummary [copy] {
     advisory_alias_id: u64;
     advisory_flag_satisfied: bool;
     test_group_index: u64;
-    test_machine_is_public: bool;
-    test_machine_is_direct_root: bool;
-    test_machine_in_closure: bool;
+    test_subject_index: u64;
 }
 
 public data CompileHandoffOutcome [copy] {
@@ -308,6 +307,9 @@ public machine orchestrate_compile_judge_and_handoff(
     test_groups: @[|roster|::Group],
     test_tags: @[|roster|::Text],
     test_selectors: @[|roster|::Selector],
+    test_subjects: @[|demands|::SubjectDeclarationMetadata],
+    test_selection: |demands|::DeclarationSelectionOutcome,
+    test_closure: @[|demands|::SymbolKey],
     handoff_overrides: @[|package_handoff|::RetainedProviderEntry],
     handoff_defaults: @[|package_handoff|::RetainedProviderEntry],
     sorted_handoff_build_paths: @[u64]
@@ -433,6 +435,9 @@ public machine orchestrate_compile_judge_and_handoff(
                                         test_groups,
                                         test_tags,
                                         test_selectors,
+                                        test_subjects,
+                                        test_selection,
+                                        test_closure,
                                         handoff_overrides,
                                         handoff_defaults,
                                         sorted_handoff_build_paths,
@@ -491,6 +496,9 @@ machine orchestrate_resolve_judge_and_handoff_tail(
     test_groups: @[|roster|::Group],
     test_tags: @[|roster|::Text],
     test_selectors: @[|roster|::Selector],
+    test_subjects: @[|demands|::SubjectDeclarationMetadata],
+    test_selection: |demands|::DeclarationSelectionOutcome,
+    test_closure: @[|demands|::SymbolKey],
     handoff_overrides: @[|package_handoff|::RetainedProviderEntry],
     handoff_defaults: @[|package_handoff|::RetainedProviderEntry],
     sorted_handoff_build_paths: @[u64],
@@ -620,13 +628,18 @@ machine orchestrate_resolve_judge_and_handoff_tail(
                                                         test_selectors,
                                                         summary.test_group_index
                                                     );
-                                                    let test_select_status: u8 = |registered_tests|::selection_status(selection, test_selectors);
-                                                    let group_included: bool = selection in |roster|::Selection::Selected;
-                                                    let deferred_subject: bool = |registered_tests|::machine_is_deferred_test_subject(
-                                                        summary.test_machine_is_public,
-                                                        summary.test_machine_is_direct_root,
-                                                        summary.test_machine_in_closure
+                                                    let subject: |registered_tests|::TestSubject = |registered_tests|::test_subject(
+                                                        test_subjects,
+                                                        summary.test_subject_index,
+                                                        test_selection,
+                                                        test_closure
                                                     );
+                                                    let test_select_status: u8 = match subject in |registered_tests|::TestSubject::Invalid {
+                                                        true -> |registered_tests|::TEST_SELECT_INVALID_REGISTRATION,
+                                                        false -> |registered_tests|::selection_status(selection, test_selectors)
+                                                    };
+                                                    let group_included: bool = selection in |roster|::Selection::Selected;
+                                                    let deferred_subject: bool = subject in |registered_tests|::TestSubject::Deferred;
                                                     mutable interpreted_defaults: |package_handoff|::InterpretedDefaultTable;
                                                     let handoff_extend_status: u8 = |package_handoff|::extend_interpreter_package_defaults(
                                                         handoff_defaults,

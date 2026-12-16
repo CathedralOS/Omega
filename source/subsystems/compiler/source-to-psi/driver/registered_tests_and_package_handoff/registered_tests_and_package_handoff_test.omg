@@ -1,3 +1,4 @@
+use {source_to_psi_demands_and_frontier}/demands.omg;
 use {compiler_foundation}/test-selection/selection.omg as roster;
 use package_handoff.omg as handoff;
 use registered_tests.omg as tests;
@@ -51,10 +52,21 @@ public machine test_registered_test_selection_validation_and_filtering()
     let bad_index: |roster|::Selection = |roster|::select_group("UnitfastslowMore", @groups[..], @tags[..], @selectors[..], 2);
     require_true(|tests|::selection_status(bad_index, @selectors[..]) == |tests|::TEST_SELECT_INVALID_REGISTRATION);
 
-    // Deferred subject machine policy: private or direct root in closure
-    require_true(|tests|::machine_is_deferred_test_subject(false, false, true));
-    require_true(|tests|::machine_is_deferred_test_subject(true, true, true));
-    require_true(!|tests|::machine_is_deferred_test_subject(true, false, true));
+    let key: |demands|::SymbolKey = |demands|::SymbolKey { arena_index: 1, generation: 1 };
+    let symbols: [|demands|::SymbolKey; 1] = [key];
+    mutable subjects: [|demands|::SubjectDeclarationMetadata; 1] = [|demands|::SubjectDeclarationMetadata { symbol: key, is_valid: true, role: |demands|::SubjectRole::PrivateMachine,.. }];
+    mutable closure: |demands|::DeclarationSelectionOutcome = |demands|::DeclarationSelectionOutcome {
+        refusal: |demands|::DemandRefusal::None,
+        selected_count: 1
+    };
+    require_true(|tests|::test_subject(@subjects[..], 0, closure, @symbols[..]) in |tests|::TestSubject::Deferred);
+    subjects[0].role = |demands|::SubjectRole::Ordinary;
+    require_true(|tests|::test_subject(@subjects[..], 0, closure, @symbols[..]) in |tests|::TestSubject::Active);
+    subjects[0].role = |demands|::SubjectRole::FixtureAdapter;
+    require_true(|tests|::test_subject(@subjects[..], 0, closure, @symbols[..]) in |tests|::TestSubject::Deferred);
+    require_true(|tests|::test_subject(@subjects[..], 0, closure, @symbols[..0]) in |tests|::TestSubject::Invalid);
+    closure.refusal = |demands|::DemandRefusal::CapacityExceeded;
+    require_true(|tests|::test_subject(@subjects[..], 0, closure, @symbols[..]) in |tests|::TestSubject::Invalid);
 }
 
 public machine test_late_operands_are_checked_after_the_first_eight()
