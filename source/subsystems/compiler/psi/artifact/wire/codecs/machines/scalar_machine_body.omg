@@ -2555,6 +2555,61 @@ public machine proves_dispatch_arrival(
     }
 }
 
+// A short-circuit expression can send several branches to one crash
+// block. Its Boolean parameter is known only if every incoming arm
+// passes the condition of that branch with the claimed polarity.
+machine guard_from_transfers(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    arguments: @[u64],
+    row: ScalarBlock,
+    guard: BooleanGuard
+) -> bool {
+    let slot: u64 = row.first_param;
+    row.id != body.entry_block && row.param_count == 1 && slot < table.param_count && slot < table.params.length && table.params[slot].id == guard.value
+        && is_boolean(table.params[slot].scalar_type) && incoming(table, body, arguments, row.id, guard.expected, body.block_count, false)
+
+    machine incoming(
+        table: @ScalarBlocks,
+        body: @ScalarBodyResult,
+        args: @[u64],
+        target: u64,
+        expected: bool,
+        remaining: u64,
+        found: bool
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> found,
+            body.first_block >= MAX_BLOCKS || remaining > MAX_BLOCKS - body.first_block -> false,
+            _ -> {
+                let source: ScalarBlock = table.rows[body.first_block + remaining - 1];
+                transition source.exit {
+                    ScalarExit::Jump { successor } ->
+                        match successor.target == target {
+                            true -> false,
+                            false -> incoming(table, body, args, target, expected, remaining - 1, found)
+                        },
+                    ScalarExit::Conditional { condition, when_true, when_false } -> {
+                        let arm: ScalarSuccessor = match expected {
+                            true -> when_true,
+                            false -> when_false
+                        };
+                        transition {
+                            when_true.target != target && when_false.target != target -> incoming(table, body, args, target, expected, remaining - 1, found),
+                            when_true.target == when_false.target || arm.target != target || arm.argument_count != 1 -> false,
+                            arm.argument_start >= body.argument_end || arm.argument_start >= args.length || args[arm.argument_start] != condition -> false,
+                            _ -> incoming(table, body, args, target, expected, remaining - 1, true)
+                        }
+                    },
+                    _ -> incoming(table, body, args, target, expected, remaining - 1, found)
+                }
+            }
+        }
+    }
+}
+
 machine valid_guards(
     table: @ScalarBlocks,
     block_slot: u64,
@@ -2562,19 +2617,21 @@ machine valid_guards(
     body: @ScalarBodyResult,
     ops: @[ScalarOperation],
     at: u64,
+    arguments: @[u64],
     guards: CrashGuards
 ) -> bool
     requires block_slot < MAX_BLOCKS
 {
     let branch: BooleanGuard = branch_fact(table, body, table.rows[block_slot].id, body.block_count);
     let fact: BooleanGuard = normalize_guard(ops, body.operation_count, branch);
-    branch.value != 0 && fact.value != 0 && is_boolean(visible_type(table, block_slot, params, body, ops, at, guards.first.value)) && follows(
+    (guards.second.value == 0 && guard_from_transfers(table, body, arguments, table.rows[block_slot], guards.first)) || (branch.value != 0 && fact.value != 0
+        && is_boolean(visible_type(table, block_slot, params, body, ops, at, guards.first.value)) && follows(
         fact,
         normalize_guard(ops, body.operation_count, guards.first)
     ) && (guards.second.value == 0 || (is_boolean(visible_type(table, block_slot, params, body, ops, at, guards.second.value)) && follows(
         fact,
         normalize_guard(ops, body.operation_count, guards.second)
-    )))
+    ))))
 
     machine follows(
         fact: BooleanGuard,
@@ -2642,7 +2699,7 @@ machine check_values(
                             match guards.first.value == 0 {
                                 true -> declared_crash(body.crash_mask, cause),
                                 false ->
-                                    native_admission && valid_guards(table, block_slot, params, body, ops, at, guards) && (declared_crash(
+                                    native_admission && valid_guards(table, block_slot, params, body, ops, at, arguments, guards) && (declared_crash(
                                         body.crash_mask,
                                         cause
                                     ) || impossible_crash_guard(table, body, ops, row.id).value != 0)
