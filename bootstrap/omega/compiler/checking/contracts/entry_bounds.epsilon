@@ -1674,7 +1674,7 @@ machine OmegaScalarCompiler::prove_record_field_scalar_order(
     machine check_direct() {
         transition self.immutable_record_place(state_index, argument) {
             1 -> try_place(argument)
-            _ -> return 0
+            _ -> delegate_result_field()
         }
     }
     machine try_shared_ref(arg_root: i32) {
@@ -1761,7 +1761,7 @@ machine OmegaScalarCompiler::prove_record_field_scalar_order(
             OmegaCheckedValueKind::RecordLiteral -> record_lit(init)
             OmegaCheckedValueKind::Call -> call_callee(self.value_payloads[init],
                 self.parser.call_expressions[self.parser.expressions[init].payload0])
-            _ -> return 0
+            _ -> delegate_result_field()
         }
     }
     machine record_lit(expr: i32) {
@@ -1790,14 +1790,14 @@ machine OmegaScalarCompiler::prove_record_field_scalar_order(
     machine call_callee(callee: i32, crow: OmegaCallExpressionSyntax) {
         transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> call_scan(callee, crow, 0)
-            _ -> return 0
+            _ -> delegate_result_field()
         }
     }
     machine call_scan(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
         transition offset < self.result_field_bound_count[callee] {
             true -> call_bound(callee, crow, offset,
                 self.result_field_bounds[self.result_field_bound_first[callee] + offset])
-            _ -> return 0
+            _ -> delegate_result_field()
         }
     }
     machine call_bound(callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
@@ -1822,6 +1822,29 @@ machine OmegaScalarCompiler::prove_record_field_scalar_order(
             (self.prove_bound(source, state_index, before, other, b.param_offset + strict, -1, guard, truth) == 1) {
             true -> return 1
             _ -> call_scan(callee, crow, offset + 1)
+        }
+    }
+    machine delegate_result_field() {
+        transition (bound.field >= 0) && (bound.offset == self.field_offsets[bound.field]) {
+            true -> delegate_other(self.immutable_value_source(other))
+            _ -> return 0
+        }
+    }
+    machine delegate_other(other_src: i32) {
+        transition self.value_kinds[other_src] {
+            OmegaCheckedValueKind::Place -> delegate_other_param(other_src, self.place_roots[other_src])
+            _ -> return 0
+        }
+    }
+    machine delegate_other_param(other_src: i32, other_root: i32) {
+        let first_p: i32 = self.state_first_parameter(state_index);
+        transition (self.place_indirect[other_src] == 0) && (self.place_offsets[other_src] == 0) &&
+            (self.place_fields[other_src] < 0) && (other_root >= first_p) &&
+            (other_root < first_p + self.state_parameter_count(state_index)) &&
+            (omega_unsigned_width(self.parameter_types[other_root]) > 0) {
+            true -> return self.prove_result_field_param_upper(source, state_index, before, argument,
+                bound.field, other_root, 0, strict, guard, truth, 8)
+            _ -> return 0
         }
     }
 }
@@ -1860,7 +1883,7 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
     machine nested_call_place(place: i32) {
         transition self.value_kinds[place] {
             OmegaCheckedValueKind::Place -> call_origin(place)
-            _ -> return 0
+            _ -> delegate_result_field()
         }
     }
     machine try_place(place: i32, allow_origin: i32) {
@@ -1912,33 +1935,33 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
         let root: i32 = self.place_roots[place];
         transition (self.place_indirect[place] == 0) && (root >= 65536) && (root < 81920) {
             true -> call_local(self.place_fields[place], self.parser.local_data_statements[root - 65536])
-            _ -> return 0
+            _ -> delegate_result_field()
         }
     }
     machine call_local(outer_fld: i32, decl: OmegaLocalDataStatementSyntax) {
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
             true -> call_init(outer_fld, decl.initial_value)
-            _ -> return 0
+            _ -> delegate_result_field()
         }
     }
     machine call_init(outer_fld: i32, init_expr: i32) {
         transition self.value_kinds[init_expr] {
             OmegaCheckedValueKind::Call -> call_callee(outer_fld, self.value_payloads[init_expr],
                 self.parser.call_expressions[self.parser.expressions[init_expr].payload0])
-            _ -> return 0
+            _ -> delegate_result_field()
         }
     }
     machine call_callee(outer_fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
         transition (callee >= 0) && (callee < self.program_state_count()) {
             true -> call_scan(outer_fld, callee, crow, 0)
-            _ -> return 0
+            _ -> delegate_result_field()
         }
     }
     machine call_scan(outer_fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
         transition offset < self.result_field_bound_count[callee] {
             true -> call_bound(outer_fld, callee, crow, offset,
                 self.result_field_bounds[self.result_field_bound_first[callee] + offset])
-            _ -> return 0
+            _ -> delegate_result_field()
         }
     }
     machine call_bound(outer_fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
@@ -1966,6 +1989,27 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
         transition (alen >= 0) && (olen >= need_strict) && (alen <= olen - need_strict) {
             true -> return 1
             _ -> call_scan(outer_fld, callee, crow, offset + 1)
+        }
+    }
+    machine delegate_result_field() {
+        transition (bound.field >= 0) && (bound.offset == self.field_offsets[bound.field]) {
+            true -> delegate_other()
+            _ -> return 0
+        }
+    }
+    machine delegate_other() {
+        transition self.value_kinds[other] {
+            OmegaCheckedValueKind::ForwardedReference -> delegate_slice_param(self.value_payloads[other])
+            _ -> return 0
+        }
+    }
+    machine delegate_slice_param(target_slot: i32) {
+        let first_p: i32 = self.state_first_parameter(state_index);
+        transition (target_slot >= first_p) && (target_slot < first_p + self.state_parameter_count(state_index)) &&
+            (omega_slice_element(self.parameter_types[target_slot]) > 0) {
+            true -> return self.prove_result_field_param_upper(source, state_index, before, argument,
+                bound.field, target_slot, 1, strict, guard, truth, 8)
+            _ -> return 0
         }
     }
 }

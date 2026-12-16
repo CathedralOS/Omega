@@ -17717,6 +17717,360 @@ machine bad(a: u64, b: u64) -> u64
     )
 
 
+def record_match_call_slice_bounds_stmt_modus_ponens_and_slice_rank_cases():
+    from compiler_cases import application_packet
+
+    pos_src = rb"""data OutputCounts [copy] {
+    written_count: u64;
+    required_count: u64;
+}
+
+machine include_row(counts: OutputCounts, capacity: u64) -> OutputCounts
+    requires counts.written_count <= capacity
+    ensures result.written_count <= capacity
+{
+    let written: u64 = match counts.written_count < capacity {
+        true -> counts.written_count + 1u64,
+        false -> counts.written_count
+    };
+    let req: u64 = match counts.required_count < 1000u64 {
+        true -> counts.required_count + 1u64,
+        false -> counts.required_count
+    };
+    OutputCounts {
+        written_count: written,
+        required_count: req
+    }
+}
+
+machine collect_loop(
+    defs: @[u64],
+    idx: u64,
+    out: @mutable [u64],
+    counts: OutputCounts
+) -> OutputCounts
+    requires idx <= defs.length && counts.written_count <= out.length
+    ensures result.written_count <= out.length
+    terminates by defs.length - idx
+{
+    transition idx < defs.length {
+        false -> counts,
+        true -> {
+            let v: u64 = defs[idx];
+            let next_written: OutputCounts = match v > 1u64 {
+                false -> counts,
+                true -> {
+                    match counts.written_count < out.length {
+                        true -> {
+                            out[counts.written_count] = v;
+                        },
+                        false -> {}
+                    };
+                    include_row(counts, out.length)
+                }
+            };
+            collect_loop(defs, idx + 1u64, out, next_written)
+        }
+    }
+}
+
+machine collect_entry(defs: @[u64], out: @mutable [u64]) -> OutputCounts
+    ensures result.written_count <= out.length
+{
+    collect_loop(defs, 0u64, out, OutputCounts { .. })
+}
+
+machine collect_zero(defs: @[u64], out: @mutable [u64]) -> OutputCounts
+    ensures result.written_count <= out.length
+{
+    collect_loop(defs, 0u64, out, zero_value::<OutputCounts>())
+}
+
+machine visit_step(
+    executes: bool,
+    out_src: @mutable [u64],
+    src_cap: u64,
+    src_len: u64,
+    out_exec: @mutable [u64],
+    exec_cap: u64,
+    exec_len: u64,
+    val: u64
+) -> u64
+    requires src_cap <= out_src.length && src_len <= src_cap
+        && exec_cap <= out_exec.length && exec_len <= exec_cap
+{
+    match src_len >= src_cap || (executes && exec_len >= exec_cap) {
+        true -> 0u64,
+        false -> {
+            out_src[src_len] = val;
+            let next_exec: u64 = match executes {
+                true -> {
+                    out_exec[exec_len] = val;
+                    exec_len + 1u64
+                },
+                false -> exec_len
+            };
+            next_exec
+        }
+    }
+}
+
+machine shrink_prefix(slots: @[u64], acc: u64) -> u64
+    terminates by slots.length
+{
+    match slots.length == 0u64 {
+        true -> acc,
+        false -> {
+            let last: u64 = slots[slots.length - 1u64];
+            let next_acc: u64 = match last < 100u64 && acc < 100u64 {
+                true -> acc + last,
+                false -> acc
+            };
+            shrink_prefix(@slots[0u64..slots.length - 1u64], next_acc)
+        }
+    }
+}
+
+machine shrink_tail(slots: @[u64], acc: u64) -> u64
+    terminates by slots.length
+{
+    match slots.length == 0u64 {
+        true -> acc,
+        false -> {
+            let head: u64 = slots[0u64];
+            let next_acc: u64 = match head < 100u64 && acc < 100u64 {
+                true -> acc + head,
+                false -> acc
+            };
+            shrink_tail(@slots[1u64..slots.length], next_acc)
+        }
+    }
+}
+
+machine main() -> u8 {
+    let defs: [u64; 4] = [1u64, 5u64, 0u64, 9u64];
+    mutable out_a: [u64; 2] = [0u64, 0u64];
+    mutable out_b: [u64; 1] = [0u64];
+    let c_a: OutputCounts = collect_entry(@defs[0u64..4u64], @mutable out_a[0u64..2u64]);
+    let c_b: OutputCounts = collect_zero(@defs[0u64..4u64], @mutable out_b[0u64..1u64]);
+    mutable src_buf: [u64; 2] = [0u64, 0u64];
+    mutable exec_buf: [u64; 2] = [0u64, 0u64];
+    let e1: u64 = visit_step(true, @mutable src_buf[0u64..2u64], 2u64, 0u64, @mutable exec_buf[0u64..2u64], 2u64, 0u64, 11u64);
+    let e2: u64 = visit_step(false, @mutable src_buf[0u64..2u64], 2u64, 1u64, @mutable exec_buf[0u64..2u64], 2u64, 2u64, 13u64);
+    let nums: [u64; 3] = [3u64, 4u64, 5u64];
+    let p_sum: u64 = shrink_prefix(@nums[0u64..3u64], 0u64);
+    let t_sum: u64 = shrink_tail(@nums[0u64..3u64], 0u64);
+    match c_a.written_count == 2u64 && c_b.written_count == 1u64
+        && e1 == 1u64 && e2 == 2u64 && exec_buf[0u64] == 11u64
+        && p_sum == 12u64 && t_sum == 12u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[len(pkt) - arena_len:]
+        off = arena.index(marker)
+        return (name, pkt, (code, off))
+
+    neg_cases = [
+        neg_case(
+            "record-match-call-slice-wrong-arm-refused",
+            b"""machine main() -> u8 { 42u8 }
+data OutputCounts [copy] { written_count: u64; }
+machine take(out: @mutable [u64], counts: OutputCounts) -> u64
+    requires counts.written_count <= out.length
+{ counts.written_count }
+machine bad(out: @mutable [u64], counts: OutputCounts, flag: bool) -> u64
+    requires counts.written_count <= out.length
+{
+    let next: OutputCounts = match flag {
+        false -> counts,
+        true -> {
+            let x: u64 = 99u64;
+            OutputCounts { written_count: x }
+        }
+    };
+    take(out, next)
+}
+""",
+            2,
+            b"take(out, next)",
+        ),
+        neg_case(
+            "record-match-call-slice-wrong-slice-refused",
+            b"""machine main() -> u8 { 42u8 }
+data OutputCounts [copy] { written_count: u64; }
+machine include_row(counts: OutputCounts, cap: u64) -> OutputCounts
+    requires counts.written_count <= cap
+    ensures result.written_count <= cap
+{ counts }
+machine take(out: @mutable [u64], counts: OutputCounts) -> u64
+    requires counts.written_count <= out.length
+{ counts.written_count }
+machine bad(out: @mutable [u64], other: @[u64], counts: OutputCounts, flag: bool) -> u64
+    requires counts.written_count <= out.length && counts.written_count <= other.length
+{
+    let next: OutputCounts = match flag {
+        false -> counts,
+        true -> {
+            let _: u64 = 0u64;
+            include_row(counts, other.length)
+        }
+    };
+    take(out, next)
+}
+""",
+            2,
+            b"take(out, next)",
+        ),
+        neg_case(
+            "record-match-call-slice-strict-zero-refused",
+            b"""machine main() -> u8 { 42u8 }
+data OutputCounts [copy] { written_count: u64; }
+machine take_strict(out: @mutable [u64], counts: OutputCounts) -> u64
+    requires counts.written_count < out.length
+{ counts.written_count }
+machine bad(out: @mutable [u64]) -> u64 {
+    take_strict(out, OutputCounts { .. })
+}
+""",
+            2,
+            b"take_strict(out, OutputCounts { .. })",
+        ),
+        neg_case(
+            "stmt-modus-ponens-false-arm-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(executes: bool, out_exec: @mutable [u64], exec_cap: u64, exec_len: u64) -> u64
+    requires exec_cap <= out_exec.length && exec_len <= exec_cap
+{
+    match executes && exec_len >= exec_cap {
+        true -> 0u64,
+        false -> {
+            let _: u64 = match executes {
+                true -> 0u64,
+                false -> {
+                    out_exec[exec_len] = 1u64;
+                    1u64
+                }
+            };
+            0u64
+        }
+    }
+}
+""",
+            2,
+            b"out_exec[exec_len]",
+        ),
+        neg_case(
+            "stmt-modus-ponens-wrong-flag-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(executes: bool, other: bool, out_exec: @mutable [u64], exec_cap: u64, exec_len: u64) -> u64
+    requires exec_cap <= out_exec.length && exec_len <= exec_cap
+{
+    match executes && exec_len >= exec_cap {
+        true -> 0u64,
+        false -> {
+            let _: u64 = match other {
+                true -> {
+                    out_exec[exec_len] = 1u64;
+                    1u64
+                },
+                false -> 0u64
+            };
+            0u64
+        }
+    }
+}
+""",
+            2,
+            b"out_exec[exec_len]",
+        ),
+        neg_case(
+            "stmt-modus-ponens-mutated-flag-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(out_exec: @mutable [u64], exec_cap: u64, exec_len: u64) -> u64
+    requires exec_cap <= out_exec.length && exec_len <= exec_cap
+{
+    mutable flag: bool = false;
+    match flag && exec_len >= exec_cap {
+        true -> 0u64,
+        false -> {
+            flag = true;
+            let _: u64 = match flag {
+                true -> {
+                    out_exec[exec_len] = 1u64;
+                    1u64
+                },
+                false -> 0u64
+            };
+            0u64
+        }
+    }
+}
+""",
+            2,
+            b"out_exec[exec_len]",
+        ),
+        neg_case(
+            "slice-len-rank-unchanged-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(slots: @[u64]) -> u64
+    terminates by slots.length
+{
+    match slots.length == 0u64 {
+        true -> 0u64,
+        false -> bad(slots)
+    }
+}
+""",
+            2,
+            b"bad(slots)",
+        ),
+        neg_case(
+            "slice-len-rank-full-subrange-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(slots: @[u64]) -> u64
+    terminates by slots.length
+{
+    match slots.length == 0u64 {
+        true -> 0u64,
+        false -> bad(@slots[0u64..slots.length])
+    }
+}
+""",
+            2,
+            b"bad(@slots[0u64..slots.length])",
+        ),
+        neg_case(
+            "slice-len-rank-unrelated-slice-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(slots: @[u64], other: @[u64]) -> u64
+    terminates by slots.length
+{
+    match slots.length == 0u64 {
+        true -> 0u64,
+        false -> bad(other, slots)
+    }
+}
+""",
+            2,
+            b"bad(other, slots)",
+        ),
+    ]
+
+    return (
+        [
+            ("record-match-call-slice-bounds-stmt-modus-ponens-and-slice-rank",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -18023,6 +18377,9 @@ if __name__ == "__main__":
     fs_pr101_pos, fs_pr101_neg = field_scalar_entry_local_subrange_index_and_result_slice_eq_cases()
     programs.extend(fs_pr101_pos)
     refusals.extend(fs_pr101_neg)
+    rm_pr102_pos, rm_pr102_neg = record_match_call_slice_bounds_stmt_modus_ponens_and_slice_rank_cases()
+    programs.extend(rm_pr102_pos)
+    refusals.extend(rm_pr102_neg)
     run_cases(__doc__, programs, refusals)
 
 

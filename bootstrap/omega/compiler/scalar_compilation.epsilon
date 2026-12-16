@@ -11834,8 +11834,9 @@ machine OmegaScalarCompiler::guard_place(@mutable self, expression: i32, root: i
         let read: i32 = self.guard_read(expression, root);
         return (read >= 0) && (self.place_offsets[read] == offset) &&
             ((self.place_extent[read] == 8) ||
+             (self.place_types[read] == 1) ||
              ((self.place_fields[read] >= 0) &&
-              ((self.place_types[read] == 1) || (omega_unsigned_width(self.place_types[read]) > 0) ||
+              ((omega_unsigned_width(self.place_types[read]) > 0) ||
                (omega_signed_width(self.place_types[read]) > 0))));
     }
 }
