@@ -67,6 +67,7 @@ pub mod registered_tests;
 #[path = "resolve_and_type/resolve_and_type.rs"]
 pub(crate) mod resolve_and_type;
 pub(crate) mod rewrite_analysis;
+pub mod side_table_pipeline;
 pub(crate) mod stage_sources;
 
 use crate::{

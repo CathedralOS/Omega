@@ -77,6 +77,25 @@ impl ResolvedStageCounts {
         }
     }
 
+    /// Captures resolved symbol count from Stage 02's additive [`symbol_resolved_trees::side_table::ResolvedSideTable`].
+    pub fn from_side_table(
+        resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    ) -> Self {
+        let max_symbol_raw = resolved
+            .expr_syms
+            .as_slice()
+            .iter()
+            .chain(resolved.type_syms.as_slice().iter())
+            .chain(resolved.item_syms.as_slice().iter())
+            .chain(resolved.local_syms.as_slice().iter())
+            .copied()
+            .max()
+            .unwrap_or(0);
+        Self {
+            symbol_count: max_symbol_raw as u64,
+        }
+    }
+
     pub fn merge(&mut self, other: &Self) {
         self.symbol_count = self.symbol_count.saturating_add(other.symbol_count);
     }
@@ -99,6 +118,32 @@ impl TypedStageCounts {
         let type_reference_count = typed.type_reference_table.type_reference_count() as u64;
         Self {
             machine_count: typed.machines().len() as u64,
+            expression_count,
+            statement_count,
+            type_reference_count,
+            total_node_count: expression_count
+                .saturating_add(statement_count)
+                .saturating_add(type_reference_count),
+        }
+    }
+
+    /// Captures Stage 03 counts from the additive [`typed_trees::side_table::TypedSideTable`].
+    pub fn from_side_table(typed: &typed_trees::side_table::TypedSideTable) -> Self {
+        let machine_count = typed
+            .item_types
+            .as_slice()
+            .iter()
+            .copied()
+            .filter_map(typed_trees::side_table::TypeId::new)
+            .filter(|&type_id| {
+                typed.type_pool.kind(type_id) == Some(typed_trees::side_table::TypeKind::Machine)
+            })
+            .count() as u64;
+        let expression_count = typed.expr_types.len() as u64;
+        let statement_count = typed.local_types.len() as u64;
+        let type_reference_count = typed.type_ref_types.len() as u64;
+        Self {
+            machine_count,
             expression_count,
             statement_count,
             type_reference_count,
@@ -136,6 +181,17 @@ impl PreparedStageCounts {
             specialization_count: typed.machine_specializations.len() as u64,
             constant_count: prepared.constants().count() as u64,
             domain_schema_count: prepared.domain_schemas().len() as u64,
+        }
+    }
+
+    /// Captures Stage 04 counts from the additive [`prepared_source::side_table::PreparedSideTable`].
+    pub fn from_side_table(prepared: &prepared_source::side_table::PreparedSideTable) -> Self {
+        let specialization_count = prepared.specs.len() as u64;
+        Self {
+            machine_count: specialization_count,
+            specialization_count,
+            constant_count: prepared.const_values.len() as u64,
+            domain_schema_count: prepared.provider_bindings.len() as u64,
         }
     }
 
@@ -232,12 +288,30 @@ impl FrontendStageStats {
         self.resolved = ResolvedStageCounts::from_symbol_table(symbols);
     }
 
+    pub fn record_resolved_side_table(
+        &mut self,
+        resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    ) {
+        self.resolved = ResolvedStageCounts::from_side_table(resolved);
+    }
+
     pub fn record_typed(&mut self, typed: &typed_trees::TypedTrees) {
         self.typed = TypedStageCounts::from_typed_trees(typed);
     }
 
+    pub fn record_typed_side_table(&mut self, typed: &typed_trees::side_table::TypedSideTable) {
+        self.typed = TypedStageCounts::from_side_table(typed);
+    }
+
     pub fn record_prepared(&mut self, prepared: &prepared_source::PreparedTypedTrees) {
         self.prepared = PreparedStageCounts::from_prepared_trees(prepared);
+    }
+
+    pub fn record_prepared_side_table(
+        &mut self,
+        prepared: &prepared_source::side_table::PreparedSideTable,
+    ) {
+        self.prepared = PreparedStageCounts::from_side_table(prepared);
     }
 
     pub fn record_lowered_elaboration(
