@@ -2899,9 +2899,13 @@ fn resolve_call_expression(
         if target_text.is_empty() {
             None
         } else if receiver_symbol.is_some_and(|sym| {
-            symbols
-                .record(sym)
-                .is_some_and(|record| record.kind == SideTableSymbolKind::Module)
+            symbols.record(sym).is_some_and(|record| {
+                record.kind == SideTableSymbolKind::Module
+                    || (record.kind == SideTableSymbolKind::Data
+                        && symbols
+                            .build_prelude_module()
+                            .is_some_and(|prelude_module| record.parent == Some(prelude_module)))
+            })
         }) && let ExpressionNode::Name { members, .. } =
             program.ast.expressions.expression(call.receiver)
             && let Some(receiver_ident) = program

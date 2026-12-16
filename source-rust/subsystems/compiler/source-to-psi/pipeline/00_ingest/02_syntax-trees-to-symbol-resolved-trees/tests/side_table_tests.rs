@@ -1640,3 +1640,170 @@ fn side_table_resolves_representative_build_omg_samples_and_refuses_invalid() {
         program.side_table.refusals()
     );
 }
+
+#[test]
+fn side_table_resolves_minimal_build_bind_same_package_and_refuses_cross_package_private() {
+    let prelude = "
+        public data Build {}
+        public boundary trait BuildBindingOperations {
+            machine prepare(builder: @Build) -> u64 reaches none;
+            machine bind(activation: u64) reaches none;
+        }
+        public machine build_selection_receiver<'activation>(builder: @'activation mutable Build) -> @'activation mutable Build {
+            builder
+        }
+    ";
+    let build_text = "
+        use main.omg as entries;
+        machine build(builder: @mutable Build) {
+            Build::bind(builder, linux_x86_64::ProgramEntry, |entries|::one);
+        }
+    ";
+    let main_text = "machine one() reaches none {}";
+
+    // Positive: same-package Build -> Product private entry `|entries|::one` and `Build::bind`
+    // with minimal `<build-prelude>` (no separate `<build-prelude>/Build/mod.omg`) resolve cleanly.
+    let mut sources = SourceMap::default();
+    let build_id = sources
+        .add_checked_instance(
+            PathBuf::from("package/build.omg"),
+            build_text.to_owned(),
+            PathBuf::from("package"),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Build,
+        )
+        .source_id;
+    let prelude_id = sources
+        .add_checked_instance(
+            PathBuf::from(source_admission::source_identity::BUILD_PRELUDE_ROOT),
+            prelude.to_owned(),
+            PathBuf::from(source_admission::source_identity::BUILD_PRELUDE_ROOT),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Build,
+        )
+        .source_id;
+    let product_id = sources
+        .add_checked_instance(
+            PathBuf::from("package/main.omg"),
+            main_text.to_owned(),
+            PathBuf::from("package"),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+
+    let mut syntax = None;
+    let mut page = 1u32;
+    parse_and_append_unit(&mut syntax, &mut page, build_id, build_text).unwrap();
+    parse_and_append_unit(&mut syntax, &mut page, prelude_id, prelude).unwrap();
+    parse_and_append_unit(&mut syntax, &mut page, product_id, main_text).unwrap();
+
+    let program = resolve_to_side_table(ResolutionRequest {
+        syntax: syntax.unwrap(),
+        sources: Some(Arc::new(sources)),
+        top_level_bindings: vec![
+            crate::source_symbols::SourceScopedTopLevelBinding::new(build_id, prelude_id, "Build"),
+            crate::source_symbols::SourceScopedTopLevelBinding::product_file_import(
+                build_id, product_id, "entries",
+            ),
+        ],
+        retained_base: None,
+    });
+    assert!(
+        program.is_ok(),
+        "minimal Build::bind with same-package non-public Product entry must resolve cleanly, got: {:?}",
+        program.side_table.refusals()
+    );
+
+    // Negative twin: cross-package private entry must still fail closed.
+    let mut cross_sources = SourceMap::default();
+    let cross_build_id = cross_sources
+        .add_checked_instance(
+            PathBuf::from("pkg_a/build.omg"),
+            build_text.to_owned(),
+            PathBuf::from("pkg_a"),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Build,
+        )
+        .source_id;
+    let cross_prelude_id = cross_sources
+        .add_checked_instance(
+            PathBuf::from(source_admission::source_identity::BUILD_PRELUDE_ROOT),
+            prelude.to_owned(),
+            PathBuf::from(source_admission::source_identity::BUILD_PRELUDE_ROOT),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Build,
+        )
+        .source_id;
+    let cross_product_id = cross_sources
+        .add_checked_instance(
+            PathBuf::from("pkg_b/main.omg"),
+            main_text.to_owned(),
+            PathBuf::from("pkg_b"),
+            None,
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+
+    let mut cross_syntax = None;
+    let mut cross_page = 1u32;
+    parse_and_append_unit(
+        &mut cross_syntax,
+        &mut cross_page,
+        cross_build_id,
+        build_text,
+    )
+    .unwrap();
+    parse_and_append_unit(
+        &mut cross_syntax,
+        &mut cross_page,
+        cross_prelude_id,
+        prelude,
+    )
+    .unwrap();
+    parse_and_append_unit(
+        &mut cross_syntax,
+        &mut cross_page,
+        cross_product_id,
+        main_text,
+    )
+    .unwrap();
+
+    let cross_program = resolve_to_side_table(ResolutionRequest {
+        syntax: cross_syntax.unwrap(),
+        sources: Some(Arc::new(cross_sources)),
+        top_level_bindings: vec![
+            crate::source_symbols::SourceScopedTopLevelBinding::new(
+                cross_build_id,
+                cross_prelude_id,
+                "Build",
+            ),
+            crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+                cross_build_id,
+                cross_product_id,
+                "entries",
+            ),
+        ],
+        retained_base: None,
+    });
+    assert!(
+        cross_program.side_table.refusals().iter().any(|refusal| {
+            refusal.span.source_id == cross_build_id
+                && refusal.kind == ResolveRefusalKind::UndeclaredIdentifier
+        }),
+        "cross-package private Product entry must fail closed with UndeclaredIdentifier, got: {:?}",
+        cross_program.side_table.refusals()
+    );
+}
