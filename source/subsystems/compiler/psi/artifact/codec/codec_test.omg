@@ -2851,7 +2851,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         && tables.structural_types[6].target_type == 11u64 && tables.structural_types[6].target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW);
     require_ok(tables.structural_types[1].header.has_erased_lifetimes && tables.structural_types[4].header.has_erased_lifetimes);
     require_ok(!tables.structural_types[0].header.has_erased_lifetimes && !tables.structural_types[10].header.has_erased_lifetimes);
-    require_borrowed_byte_views(sem_bytes, @tables);
+    require_borrowed_byte_views(sem_bytes, @tables, 0);
 
     require_ok(tables.structural_referents[0].referent_id == 10u64 && tables.structural_referents[0].foreign_descriptor && !tables.structural_referents[0].abstract_opaque);
     require_ok(tables.structural_referents[1].referent_id == 11u64 && !tables.structural_referents[1].foreign_descriptor && tables.structural_referents[1].abstract_opaque);
@@ -2946,6 +2946,39 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     bufs.input.structural_types[7].array_length = 0u64;
 
+    // The qualified field keeps the same inline link and an independent
+    // predicate mask. Check both after decoding the complete publication.
+    let original: |sfield|::FieldType = bufs.input.structural_fields[3].field_type;
+    mutable qualified: |sfield|::PredicateByteSeqRecord = |sfield|::PredicateByteSeqRecord {
+        carrier: |canon|::borrowed_byte_carrier(|sfield|::TAG_ACCESS_SHARED_BORROW),
+        predicate_bits: |sdomain|::BYTE_PREDICATE_VALID_UTF8
+    };
+    bufs.input.structural_fields[3].field_type = |sfield|::FieldType::PredicateByteSequence { value: qualified };
+    let saved: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(saved.ok && saved.written > 0 && saved.written <= bufs.artifact.length);
+    let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..saved.written], |cm|::default_load_limits());
+    let start: u64 = envelope.slices.semantic_start;
+    let length: u64 = envelope.slices.semantic_len;
+    require_ok(envelope.status == |env|::ENV_OK && start <= saved.written && length <= saved.written - start);
+    let bytes: @[u8] = @bufs.artifact[start..start + length];
+    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(bytes, @mutable ids[..], @mutable tables);
+    require_ok(decoded.status == 0 && decoded.next == length && decoded.counts.structural_type_count == 11);
+    require_borrowed_byte_views(bytes, @tables, |sdomain|::BYTE_PREDICATE_VALID_UTF8);
+
+    bufs.input.structural_fields[3].inline_carrier = 0;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[3].inline_carrier = 9;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[3].inline_carrier = 8;
+    qualified.carrier.access = |sfield|::TAG_ACCESS_MUTABLE_BORROW;
+    bufs.input.structural_fields[3].field_type = |sfield|::FieldType::PredicateByteSequence { value: qualified };
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    qualified.carrier.access = |sfield|::TAG_ACCESS_SHARED_BORROW;
+    qualified.predicate_bits = 0;
+    bufs.input.structural_fields[3].field_type = |sfield|::FieldType::PredicateByteSequence { value: qualified };
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
+    bufs.input.structural_fields[3].field_type = original;
+
     // Missing, non-byte, and mutable carrier links cannot stand in for shared bytes.
     bufs.input.structural_fields[3].inline_carrier = 0u64;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
@@ -2965,7 +2998,8 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
 
 machine require_borrowed_byte_views(
     sem_bytes: @[u8],
-    tables: @|catalog|::ModuleCatalogTables
+    tables: @|catalog|::ModuleCatalogTables,
+    predicates: u8
 )
     crashes? Trap
 {
@@ -2987,7 +3021,9 @@ machine require_borrowed_byte_views(
     require_ok(
         identifier.header.has_inline_carrier && identifier.header.inline_carrier == 8u64 && match identifier.field_type {
             |sfield|::FieldType::ByteSequence { carrier } ->
-                carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW,
+                predicates == 0 && carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW,
+            |sfield|::FieldType::PredicateByteSequence { value } ->
+                predicates != 0 && value.predicate_bits == predicates && value.carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && value.carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW,
             _ -> false
         }
     );

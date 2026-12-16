@@ -4399,6 +4399,20 @@ machine build_identities(
         }
     }
 
+    // A predicate qualifies the field. Its inline shared carrier still
+    // identifies the borrowed region for copies.
+    machine shared_byte_field(
+        input: @CanonicalPublishInput,
+        owner: u64,
+        link: u64,
+        carrier: |sfield|::ByteSequenceCarrierRecord
+    ) -> bool
+        requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
+    {
+        carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW && carrier.capacity == 0 && link < owner
+            && valid_field_link(input, link, true, 0)
+    }
+
     machine validate_field_slice(
         input: @CanonicalPublishInput,
         scratch: @mutable CanonicalPublishScratch,
@@ -4425,9 +4439,12 @@ machine build_identities(
                             |sfield|::FieldType::Scalar { value } ->
                                 valid_scalar_carrier(input, owner, f.inline_carrier, value) && validate_boundary_scalar_type(value),
                             |sfield|::FieldType::Structural { type_id } -> f.inline_carrier == 0u64 && valid_field_link(input, type_id, false, 0u64),
-                            |sfield|::FieldType::ByteSequence { carrier } ->
-                                carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && carrier.access == |sfield|::TAG_ACCESS_SHARED_BORROW && carrier.capacity == 0u64
-                                    && f.inline_carrier < owner && valid_field_link(input, f.inline_carrier, true, 0u64),
+                            |sfield|::FieldType::ByteSequence { carrier } -> shared_byte_field(input, owner, f.inline_carrier, carrier),
+                            |sfield|::FieldType::PredicateByteSequence { value } ->
+                                |sfield|::is_valid_nonempty_predicate_bits(value.predicate_bits) && match value.carrier.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW {
+                                    true -> shared_byte_field(input, owner, f.inline_carrier, value.carrier),
+                                    false -> f.inline_carrier == 0
+                                },
                             |sfield|::FieldType::Erased { identity as _ } -> false,
                             |sfield|::FieldType::ErasedScalar { identity as _, value as _ } -> false,
                             _ -> f.inline_carrier == 0u64
