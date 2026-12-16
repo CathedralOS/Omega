@@ -1427,6 +1427,7 @@ machine push_call_frame(
                 result_value_id: 0u64,
                 has_struct_result: false,
                 result_place_id: 0u64,
+                root_base: vm.next_root_id,
                 scalar_base: vm.scalar_top,
                 scalar_count: 0u64,
                 place_base: vm.place_top,
@@ -6759,11 +6760,7 @@ machine exec_terminator(
                             match ttag.value {
                                 // 13: ReturnUnit
                                 13u8 -> {
-                                    let popped: |st|::CallFrame = vm.frames[fidx];
-                                    vm.scalar_top = popped.scalar_base;
-                                    vm.place_top = popped.place_base;
-                                    vm.frame_depth = fidx;
-                                    transition popped.no_normal {
+                                    transition !|st|::pop_frame(vm, fidx, 0) {
                                         true -> yield_op(RunEvent::Malformed { code: 122u8 }),
                                         false ->
                                             match fidx == 0u64 {
@@ -6783,11 +6780,7 @@ machine exec_terminator(
                                     transition vid.status == |codec|::CODEC_OK && got.found {
                                         false -> yield_op(RunEvent::Malformed { code: 123u8 }),
                                         true -> {
-                                            let popped: |st|::CallFrame = vm.frames[fidx];
-                                            vm.scalar_top = popped.scalar_base;
-                                            vm.place_top = popped.place_base;
-                                            vm.frame_depth = fidx;
-                                            transition popped.no_normal {
+                                            transition !|st|::pop_frame(vm, fidx, 0) {
                                                 true -> yield_op(RunEvent::Malformed { code: 124u8 }),
                                                 false ->
                                                     match fidx == 0u64 {
@@ -6819,11 +6812,7 @@ machine exec_terminator(
                                     transition pid.status == |codec|::CODEC_OK && pl.found {
                                         false -> yield_op(RunEvent::Malformed { code: 126u8 }),
                                         true -> {
-                                            let popped: |st|::CallFrame = vm.frames[fidx];
-                                            vm.scalar_top = popped.scalar_base;
-                                            vm.place_top = popped.place_base;
-                                            vm.frame_depth = fidx;
-                                            transition popped.no_normal {
+                                            transition !|st|::pop_frame(vm, fidx, pl.binding.root_id) {
                                                 true -> yield_op(RunEvent::Malformed { code: 127u8 }),
                                                 false ->
                                                     match fidx == 0u64 {
