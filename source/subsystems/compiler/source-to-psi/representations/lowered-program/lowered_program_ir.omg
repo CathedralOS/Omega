@@ -373,6 +373,13 @@ public data DerefPostcondition [copy] {
     range: EntryRange;
 }
 
+// Scalar `ensures result <op> C` range declared on a boundary trait requirement.
+public const MAX_BOUNDARY_RESULT_RANGES: u64 = 64;
+public data BoundaryResultRange [copy] {
+    member: u32;
+    range: EntryRange;
+}
+
 // Match the service set capacity of a canonical machine. Rows are
 // sorted boundary symbols until the artifact assigns service IDs.
 public const MAX_SERVICE_REACH: u64 = 32;
@@ -461,6 +468,8 @@ public data LoweredProgram {
     guarantees: [ScalarGuarantee; MAX_LOWERED_MACHINES];
     result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
     deref_ensures: [DerefPostcondition; MAX_LOWERED_MACHINES];
+    boundary_result_ranges: [BoundaryResultRange; MAX_BOUNDARY_RESULT_RANGES];
+    boundary_result_range_count: u64;
     // An empty result type or a false guarantee rules out normal return.
     // A residual guarantee alone provides no such evidence.
     impossible_return: [bool; MAX_LOWERED_MACHINES];
@@ -539,6 +548,36 @@ public machine requirement_id(
     }
 }
 
+public machine lookup_boundary_result_range(
+    program: @LoweredProgram,
+    member: u32
+) -> EntryRange {
+    transition member == 0u32 || program.boundary_result_range_count == 0u64 || program.boundary_result_range_count > MAX_BOUNDARY_RESULT_RANGES {
+        true -> EntryRange::Unrestricted,
+        false -> scan(program, member, program.boundary_result_range_count)
+    }
+
+    machine scan(
+        program: @LoweredProgram,
+        member: u32,
+        remaining: u64
+    ) -> EntryRange
+        requires remaining <= MAX_BOUNDARY_RESULT_RANGES
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> EntryRange::Unrestricted,
+            false -> {
+                let row: BoundaryResultRange = program.boundary_result_ranges[remaining - 1u64];
+                transition row.member == member {
+                    true -> row.range,
+                    false -> scan(program, member, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
 public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
@@ -564,6 +603,8 @@ public machine init_lowered_program(
     program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
     program.domain_bounds = zero_value::<[DomainBounds; MAX_RECORD_SYMBOLS]>();
     program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
+    program.deref_ensures = zero_value::<[DerefPostcondition; MAX_LOWERED_MACHINES]>();
+    program.boundary_result_range_count = 0u64;
     program.impossible_return = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.field_bound_count = 0;

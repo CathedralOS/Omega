@@ -18,6 +18,7 @@ public data Target [copy] {
     case Machine(machine_index: u64, postcondition: bool);
     case Record(symbol: u32, subject: u32);
     case Domain(symbol: u32, subject: u32);
+    case Boundary(member: u32, return_type: u32);
 }
 
 public machine lower(
@@ -33,7 +34,8 @@ public machine lower(
     let valid: bool = match owner {
         Target::Machine { machine_index,.. } -> machine_index < (program.machine_count as u64) && machine_index < program.machines.length,
         Target::Domain { symbol, subject } -> symbol > 0 && (symbol as u64) <= program.domain_bounds.length && subject > 0 && subject <= resolved.symbol_count,
-        Target::Record { symbol, subject } -> symbol != 0 && subject != 0 && subject <= resolved.symbol_count && symbol <= resolved.symbol_count
+        Target::Record { symbol, subject } -> symbol != 0 && subject != 0 && subject <= resolved.symbol_count && symbol <= resolved.symbol_count,
+        Target::Boundary { member, return_type } -> member > 0u32 && member <= resolved.symbol_count && return_type != |tside|::TYPE_NONE
     };
     let first: u64 = facts.start.arena_index as u64;
     let count: u64 = facts.count as u64;
@@ -119,6 +121,7 @@ machine visit(
                 |machines|::ProofFact::Membership { test } ->
                     match owner {
                         Target::Domain { .. } -> false,
+                        Target::Boundary { .. } -> false,
                         Target::Machine { machine_index, postcondition } -> {
                             let value: |rel|::PageHandle = typed.fact_values[slot];
                             match slot < typed.fact_targets.length && slot < resolved.fact_syms.length && value.arena_index == test.value.arena_index
@@ -188,7 +191,8 @@ machine retain_residual(
         Target::Record { symbol,.. } -> {
             let residual: |ir|::FieldBound = |ir|::FieldBound { owner: symbol, .. };
             |data_bounds|::retain(program, residual);
-        }
+        },
+        Target::Boundary { .. } -> {}
     }
 }
 
@@ -556,6 +560,7 @@ machine collect(
                     }
                 },
                 Target::Domain { .. } -> value,
+                Target::Boundary { .. } -> value,
                 Target::Record { symbol,.. } -> {
                     let owner: u64 = symbol as u64;
                     match !value && owner > 0 && owner <= program.empty_records.length {
@@ -1706,6 +1711,8 @@ machine compare(
                                 _ -> false
                             }
                         },
+                        Target::Boundary { member, return_type } ->
+                            narrow_boundary_result(tables, resolved, typed, member, return_type, variable, scalar_ne, lower, upper, strict, endpoint, program),
                         Target::Machine { machine_index, postcondition } -> {
                             let unwrapped_var: u64 = unwrap_domain_removal(tables, variable);
                             let deref_var: u64 = match receiver == 0 {
@@ -1842,6 +1849,86 @@ machine compare(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+machine narrow_boundary_result(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    member: u32,
+    return_type: u32,
+    variable: u64,
+    is_ne: bool,
+    lower: bool,
+    upper: bool,
+    strict: bool,
+    endpoint: i128,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    transition {
+        member == 0u32 || variable >= resolved.result_owner.length || variable >= tables.expressions.nodes.length -> false,
+        resolved.result_owner[variable] != member || !(tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name) -> false,
+        _ -> {
+            let ty: u32 = match |tside|::type_kind(@typed.pool, return_type) == |tside|::TY_KIND_POLICY_INTEGER {
+                true -> |tside|::type_data_a(@typed.pool, return_type),
+                false -> return_type
+            };
+            let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+            let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
+            let scalar_ok: bool = (kind == |tside|::TY_KIND_INT && width > 0u64 && width <= 64u64) || (!is_ne && kind == |tside|::TY_KIND_BOOL);
+            transition scalar_ok && program.boundary_result_range_count <= |ir|::MAX_BOUNDARY_RESULT_RANGES {
+                false -> false,
+                true -> {
+                    let count: u64 = program.boundary_result_range_count;
+                    let found_slot: u64 = find_slot(program, member, 0u64, count);
+                    let prior: |ir|::EntryRange = match found_slot < count && found_slot < |ir|::MAX_BOUNDARY_RESULT_RANGES {
+                        true -> program.boundary_result_ranges[found_slot].range,
+                        false -> |ir|::EntryRange::Unrestricted
+                    };
+                    let range: |ir|::EntryRange = match is_ne {
+                        true -> intersect_ne(typed, ty, prior, endpoint),
+                        false -> intersect(typed, ty, prior, lower, upper, strict, endpoint)
+                    };
+                    transition range in |ir|::EntryRange::Bounded {
+                        false -> false,
+                        true ->
+                            match {
+                                found_slot < count && found_slot < |ir|::MAX_BOUNDARY_RESULT_RANGES -> {
+                                    program.boundary_result_ranges[found_slot].range = range;
+                                    true
+                                },
+                                count < |ir|::MAX_BOUNDARY_RESULT_RANGES -> {
+                                    program.boundary_result_ranges[count] = |ir|::BoundaryResultRange { member: member, range: range };
+                                    program.boundary_result_range_count = count + 1u64;
+                                    true
+                                },
+                                _ -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_slot(
+        program: @|ir|::LoweredProgram,
+        member: u32,
+        index: u64,
+        limit: u64
+    ) -> u64
+        requires index <= limit && limit <= |ir|::MAX_BOUNDARY_RESULT_RANGES
+        terminates by limit - index
+    {
+        transition index >= limit {
+            true -> limit,
+            false -> {
+                transition program.boundary_result_ranges[index].member == member {
+                    true -> index,
+                    false -> find_slot(program, member, index + 1u64, limit)
                 }
             }
         }
