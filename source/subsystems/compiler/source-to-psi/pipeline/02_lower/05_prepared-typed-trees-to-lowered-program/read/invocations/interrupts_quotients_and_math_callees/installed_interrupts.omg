@@ -145,24 +145,20 @@ public machine empty_registry(
 
 machine collect_callbacks_loop(
     reg: @mutable InterruptRegistry,
-    specs: @[InstalledCallbackSpec; 4],
+    specs: @[InstalledCallbackSpec],
     spec_count: u64,
     idx: u64,
     ordinal: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= specs.length
+    terminates by specs.length - idx
 {
-    match (idx < spec_count) && (idx < 4u64) {
+    match (idx < spec_count) && (idx < specs.length) {
         false -> 0u64,
         true -> {
             let s: InstalledCallbackSpec = specs[idx];
             match s.is_machine_param {
-                false ->
-                    match idx < 3u64 {
-                        true -> collect_callbacks_loop(reg, specs, spec_count, idx + 1u64, ordinal),
-                        false -> 0u64
-                    },
+                false -> collect_callbacks_loop(reg, specs, spec_count, idx + 1u64, ordinal),
                 true ->
                     match !s.has_selected_machine || !s.is_nominal_contract || !s.owner_trait_found {
                         true -> 2u64,
@@ -194,10 +190,7 @@ machine collect_callbacks_loop(
                                                         true -> ordinal + 1u64,
                                                         false -> ordinal
                                                     };
-                                                    match idx < 3u64 {
-                                                        true -> collect_callbacks_loop(reg, specs, spec_count, idx + 1u64, next_ord),
-                                                        false -> 0u64
-                                                    }
+                                                    collect_callbacks_loop(reg, specs, spec_count, idx + 1u64, next_ord)
                                                 }
                                             }
                                     }
@@ -257,7 +250,7 @@ machine check_install_registrar(
 public machine read_installed_interrupt(
     reg: @mutable InterruptRegistry,
     spec: InterruptInstallSpec,
-    cb_specs: @[InstalledCallbackSpec; 4]
+    cb_specs: @[InstalledCallbackSpec]
 ) -> u64 {
     match !spec.is_static_installer || !spec.registrar_trait_found {
         true -> 2u64,
@@ -309,7 +302,7 @@ public machine read_installed_interrupt(
 public machine record_native_callback_boundary(
     reg: @mutable InterruptRegistry,
     has_closed_requirement: bool,
-    cb_specs: @[InstalledCallbackSpec; 4],
+    cb_specs: @[InstalledCallbackSpec],
     spec_count: u64
 ) -> u64 {
     match has_closed_requirement {

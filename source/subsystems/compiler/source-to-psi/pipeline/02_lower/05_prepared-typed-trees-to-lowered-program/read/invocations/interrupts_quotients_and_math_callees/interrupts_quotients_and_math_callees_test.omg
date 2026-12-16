@@ -43,21 +43,21 @@ public machine test_installed_interrupts_owner_and_registration()
     // Non-installer target refuses as ForeignIdentity (2), mirroring Rust unit test.
     mutable bad_target: |intr|::InterruptInstallSpec = |intr|::default_install_spec();
     bad_target.is_static_installer = false;
-    assert_true(|intr|::read_installed_interrupt(@mutable reg, bad_target, @cbs) == 2u64);
+    assert_true(|intr|::read_installed_interrupt(@mutable reg, bad_target, @cbs[..]) == 2u64);
 
     // Valid installation skips non-machine param, collects 2 callbacks with ordinals 0 & 1,
     // and skips registrar arg allocation when registrar_arg_count == 0.
     mutable ok_spec: |intr|::InterruptInstallSpec = |intr|::default_install_spec();
     ok_spec.spec_count = 3u64;
-    assert_true(|intr|::read_installed_interrupt(@mutable reg, ok_spec, @cbs) == 0u64);
+    assert_true(|intr|::read_installed_interrupt(@mutable reg, ok_spec, @cbs[..]) == 0u64);
     assert_true((reg.installed_count == 1u64) && (reg.last_callback_count == 2u64) && (reg.arg_vecs_allocated == 0u64));
     assert_true((reg.last_callbacks[0u64].ordinal == 0u64) && (reg.last_callbacks[0u64].owner_symbol == 10u64));
     assert_true((reg.last_callbacks[1u64].ordinal == 1u64) && (reg.last_callbacks[1u64].owner_symbol == 77u64));
 
     // Native callback boundary with missing closed requirement -> ForeignIdentity (2).
-    assert_true(|intr|::record_native_callback_boundary(@mutable reg, false, @cbs, 3u64) == 2u64);
+    assert_true(|intr|::record_native_callback_boundary(@mutable reg, false, @cbs[..], 3u64) == 2u64);
     // Valid native callback boundary succeeds.
-    assert_true(|intr|::record_native_callback_boundary(@mutable reg, true, @cbs, 3u64) == 0u64);
+    assert_true(|intr|::record_native_callback_boundary(@mutable reg, true, @cbs[..], 3u64) == 0u64);
     assert_true(reg.native_callback_boundary_count == 1u64);
 }
 
@@ -105,7 +105,7 @@ public machine test_quotient_family_and_pointwise_equivalence()
             base_statement_id: 13u64
         }
     ];
-    let res: |quot|::EquivalenceResult = |quot|::check_equivalence(@rows, 100u64);
+    let res: |quot|::EquivalenceResult = |quot|::check_equivalence(@rows[..], 100u64);
     assert_true(res.status == 0u64);
     assert_true((res.statements[0u64] == 10u64) && (res.statements[1u64] == 11u64));
     assert_true((res.statements[2u64] == 100u64) && (res.statements[3u64] == 101u64));
@@ -116,11 +116,11 @@ public machine test_quotient_family_and_pointwise_equivalence()
     // Unread law machine -> ForeignIdentity (2); wrong formal count -> Violation (1).
     mutable bad_unread: [|quot|::EquivalenceLawInput; 4] = rows;
     bad_unread[1u64].machine_read = false;
-    assert_true(|quot|::check_equivalence(@bad_unread, 100u64).status == 2u64);
+    assert_true(|quot|::check_equivalence(@bad_unread[..], 100u64).status == 2u64);
 
     mutable bad_arity: [|quot|::EquivalenceLawInput; 4] = rows;
     bad_arity[3u64].formal_count = 2u64;
-    assert_true(|quot|::check_equivalence(@bad_arity, 100u64).status == 1u64);
+    assert_true(|quot|::check_equivalence(@bad_arity[..], 100u64).status == 1u64);
 }
 
 public machine test_mathematical_function_and_open_callee_fast_fail()
@@ -256,12 +256,12 @@ public machine test_clause_receiver_and_executable_domain_tests()
             carrier_ok: false
         }
     ];
-    let empty_res: |mcal|::DomainTestSummary = |mcal|::check_executable_domain_tests(@items, 0u64);
+    let empty_res: |mcal|::DomainTestSummary = |mcal|::check_executable_domain_tests(@items[..], 0u64);
     assert_true((empty_res.status == 0u64) && (empty_res.checked_count == 0u64));
 
-    let ok_res: |mcal|::DomainTestSummary = |mcal|::check_executable_domain_tests(@items, 3u64);
+    let ok_res: |mcal|::DomainTestSummary = |mcal|::check_executable_domain_tests(@items[..], 3u64);
     assert_true((ok_res.status == 0u64) && (ok_res.checked_count == 2u64) && (ok_res.formed_count == 1u64));
 
-    let err_res: |mcal|::DomainTestSummary = |mcal|::check_executable_domain_tests(@items, 4u64);
+    let err_res: |mcal|::DomainTestSummary = |mcal|::check_executable_domain_tests(@items[..], 4u64);
     assert_true(err_res.status == 2u64);
 }
