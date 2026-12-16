@@ -562,3 +562,167 @@ fn types_traits_conformances_domains_slices_and_arrays_end_to_end() {
         typed_program.refusals()
     );
 }
+
+#[test]
+fn checks_trait_coherence_missing_methods_and_signature_mismatches() {
+    let duplicate_conformance = "
+        data Item { value: i32; }
+        trait Measure<T> {
+            machine score(item: @T) -> i32;
+        }
+        First satisfies Measure<Item> {
+            machine score(item: @Item) -> i32 { item.value }
+        }
+        Second satisfies Measure<Item> {
+            machine score(item: @Item) -> i32 { item.value + 1 }
+        }
+    ";
+    let dup = parse_resolve_and_type(duplicate_conformance);
+    assert!(
+        dup.refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
+        "expected ContractMismatch for duplicate conformance, got {:?}",
+        dup.refusals()
+    );
+
+    let missing_method = "
+        data Item { value: i32; }
+        trait Measure<T> {
+            machine score(item: @T) -> i32;
+        }
+        Missing satisfies Measure<Item> {}
+    ";
+    let missing = parse_resolve_and_type(missing_method);
+    assert!(
+        missing
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
+        "expected ContractMismatch for missing required trait method, got {:?}",
+        missing.refusals()
+    );
+
+    let wrong_signature = "
+        data Item { value: i32; }
+        trait Measure<T> {
+            machine score(item: @T) -> i32;
+        }
+        WrongSig satisfies Measure<Item> {
+            machine score(item: @Item) -> bool { true }
+        }
+    ";
+    let wrong = parse_resolve_and_type(wrong_signature);
+    assert!(
+        wrong
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
+        "expected ContractMismatch for incompatible conformance method signature, got {:?}",
+        wrong.refusals()
+    );
+}
+
+#[test]
+fn validates_lifetime_declarations_outlives_and_dangling_local_borrows() {
+    let valid_lifetime = "
+        machine pick<'a>(value: @'a i32) -> @'a i32 { value }
+    ";
+    let ok_program = parse_resolve_and_type(valid_lifetime);
+    assert!(
+        ok_program.is_ok(),
+        "valid declared lifetime should type cleanly; stage02={:?}, stage03={:?}",
+        ok_program.resolved.refusals(),
+        ok_program.refusals()
+    );
+    assert!(ok_program.typed.metrics.borrow_checks >= 1);
+
+    let undeclared_lifetime = "
+        machine bad(value: @'missing i32) -> i32 { 0 }
+    ";
+    let undeclared = parse_resolve_and_type(undeclared_lifetime);
+    assert!(
+        undeclared
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "expected InvalidLifetimeArgument for undeclared lifetime, got {:?}",
+        undeclared.refusals()
+    );
+
+    let outlives_mismatch = "
+        machine wrong_return<'a, 'b>(first: @'a i32, second: @'b i32) -> @'a i32 {
+            second
+        }
+    ";
+    let mismatch = parse_resolve_and_type(outlives_mismatch);
+    assert!(
+        mismatch
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "expected InvalidLifetimeArgument for return lifetime mismatch, got {:?}",
+        mismatch.refusals()
+    );
+
+    let dangling_local = "
+        machine escape<'a>() -> @'a i32 {
+            let local_value: i32 = 7;
+            @local_value
+        }
+    ";
+    let dangling = parse_resolve_and_type(dangling_local);
+    assert!(
+        dangling
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::BorrowTarget),
+        "expected BorrowTarget for returning borrow of local, got {:?}",
+        dangling.refusals()
+    );
+}
+
+#[test]
+fn folds_const_array_extents_and_substitutes_const_generic_buffers() {
+    let valid_const_extents = "
+        const BASE: u64 = 2u64;
+        const TOTAL: u64 = BASE + 1u64;
+
+        data Buffer<const N: u64> {
+            bytes: [u8; N];
+        }
+
+        machine use_arrays(buf: Buffer<4u64>) -> u8 {
+            let nums: [i32; TOTAL] = [10, 20, 30];
+            let sized: [u8; 4] = buf.bytes;
+            let _check: i32 = nums[0];
+            sized[0]
+        }
+    ";
+    let ok_program = parse_resolve_and_type(valid_const_extents);
+    assert!(
+        ok_program.is_ok(),
+        "const-folded array extents and Buffer<4u64> substitution should type cleanly; stage02={:?}, stage03={:?}",
+        ok_program.resolved.refusals(),
+        ok_program.refusals()
+    );
+
+    let mismatched_const_extent = "
+        const BASE: u64 = 2u64;
+        const TOTAL: u64 = BASE + 1u64;
+
+        machine bad_array() -> i32 {
+            let nums: [i32; TOTAL] = [10, 20];
+            nums[0]
+        }
+    ";
+    let mismatch = parse_resolve_and_type(mismatched_const_extent);
+    assert!(
+        mismatch
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
+        "expected TypeMismatch when [i32; 2] is assigned to [i32; TOTAL=3], got {:?}",
+        mismatch.refusals()
+    );
+}

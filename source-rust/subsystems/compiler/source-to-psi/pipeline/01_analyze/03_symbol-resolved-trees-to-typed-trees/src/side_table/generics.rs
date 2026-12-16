@@ -3,7 +3,7 @@
 
 use numeric_literals::{FloatFormat, LandedIntegerType};
 use symbol_resolved_trees::side_table::SymbolId;
-use typed_trees::side_table::{TypeId, TypeKind, TypePool};
+use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypePool};
 
 const MAX_SUBSTITUTION_DEPTH: usize = 32;
 
@@ -97,7 +97,7 @@ pub(super) fn type_id_from_float_format(format: FloatFormat) -> TypeId {
 }
 
 /// Builds `(generic_param_symbol_raw, concrete_type_id)` pairs for `owner_symbol` given
-/// positional `type_arguments`.
+/// positional `type_arguments` (covering both type and const generic parameters).
 pub(super) fn generic_bindings_for_owner(
     generic_params: &[GenericParamEntry],
     owner_symbol: u32,
@@ -105,7 +105,7 @@ pub(super) fn generic_bindings_for_owner(
 ) -> Vec<(u32, TypeId)> {
     let mut bindings = Vec::new();
     for entry in generic_params {
-        if entry.owner_symbol != owner_symbol || entry.is_const {
+        if entry.owner_symbol != owner_symbol {
             continue;
         }
         let Some(param_symbol) = entry.param_symbol else {
@@ -177,12 +177,25 @@ fn substitute_type_bounded(
             let Some(element) = TypeId::new(row.data_first) else {
                 return type_id;
             };
-            let substituted = substitute_type_bounded(pool, element, bindings, depth + 1);
-            if substituted == element {
+            let substituted_element = substitute_type_bounded(pool, element, bindings, depth + 1);
+            let extent = pool.array_extent(type_id);
+            let substituted_extent = match extent {
+                FixedArrayExtent::ConstParameter { symbol_slot } => bindings
+                    .iter()
+                    .find_map(|&(param_sym, replacement)| {
+                        (param_sym == symbol_slot)
+                            .then(|| pool.const_u64_value(replacement))
+                            .flatten()
+                    })
+                    .map(FixedArrayExtent::Literal)
+                    .unwrap_or(extent),
+                other => other,
+            };
+            if substituted_element == element && substituted_extent == extent {
                 type_id
             } else {
-                let extent = pool.array_extent(type_id);
-                pool.intern_array(substituted, extent).unwrap_or(type_id)
+                pool.intern_array(substituted_element, substituted_extent)
+                    .unwrap_or(type_id)
             }
         }
         TypeKind::Tuple => {
