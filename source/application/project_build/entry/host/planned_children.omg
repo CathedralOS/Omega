@@ -1,6 +1,9 @@
 // Transfer a complete set of bundled Product requests before the command
 // reuses the interpreter or its child buffers. The request owns the locator.
 // The issuer owns an explicit alias and the selected child owns its default.
+use {build_host_requests}/workspace_catalogs.omg as paths;
+use {build_host_requests}/dependency_options.omg as options;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use host/staged_children.omg as children;
 use host/dependency_requests.omg as requests;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
@@ -15,8 +18,9 @@ public machine apply(
 ) -> |children|::Result {
     let start: u64 = manifest.text_len;
     let before: u64 = manifest.dependency_count;
+    let prior_services: u64 = manifest.service_count;
     let result: |children|::Result = match {
-        manifest.dependency_count != 0 || manifest.has_invalid_dependency -> |children|::Result::InvalidRegistration,
+        manifest.dependency_count != 0 || prior_services != 0 || manifest.has_invalid_dependency -> |children|::Result::InvalidRegistration,
         manifest.has_capacity_overflow || start > manifest.text_pool.length -> |children|::Result::Capacity,
         _ -> {
             let checked: |children|::Result = |children|::check(host, work);
@@ -27,7 +31,7 @@ public machine apply(
                     match {
                         count > host.dependencies.length || count > work.bindings.length || used > host.text.length || names > work.names.length ->
                             |children|::Result::Capacity,
-                        _ -> append(@host.dependencies[..count], @work.bindings[..count], @host.text[..used], @work.names[..names], manifest, 0)
+                        _ -> append(host, @host.dependencies[..count], @work.bindings[..count], @host.text[..used], @work.names[..names], manifest, 0)
                     }
                 },
                 _ -> checked
@@ -40,6 +44,7 @@ public machine apply(
             // Invalidate the plan even if a caller ignores the returned error.
             manifest.text_len = start;
             manifest.dependency_count = before;
+            manifest.service_count = prior_services;
             manifest.has_invalid_dependency = true;
             |children|::reset(work);
         }
@@ -48,6 +53,7 @@ public machine apply(
 }
 
 machine append(
+    host: @|requests|::Host,
     rows: @[|requests|::Dependency],
     bindings: @[|staged|::SuccessorBinding],
     issued: @[u8],
@@ -66,9 +72,6 @@ machine append(
             let locator: |views|::FieldSpan = rows[i].locator;
             let alias: |views|::FieldSpan = binding.name;
             transition {
-                // A name and locator alone cannot convey a service ceiling.
-                // Never turn a restricted edge into a default one.
-                rows[i].service_count != 0 || rows[i].deferred_count != 0 -> |children|::Result::InvalidRegistration,
                 binding.prepared_index != i || !binding.supply_library || !binding.retain_input -> |children|::Result::InvalidRegistration,
                 locator.length == 0 || locator.offset > issued.length || locator.length > issued.length - locator.offset ->
                     |children|::Result::InvalidRegistration,
@@ -78,13 +81,92 @@ machine append(
                         true -> store(manifest, source, issued, alias),
                         false -> store(manifest, source, names, alias)
                     };
-                    transition result in |children|::Result::Retained {
+                    let transferred: |children|::Result = match result in |children|::Result::Retained {
                         false -> result,
-                        true -> append(rows, bindings, issued, names, manifest, i + 1)
+                        true -> transfer_reach(host, rows[i], i, manifest)
+                    };
+                    transition transferred in |children|::Result::Retained {
+                        false -> transferred,
+                        true -> append(host, rows, bindings, issued, names, manifest, i + 1)
                     }
                 }
             }
         }
+    }
+}
+
+// Only a returned activation can contribute services. The catalog owns
+// declared names and their parents. Product paths remain unresolved until
+// the receiving package and target are known.
+machine transfer_reach(
+    host: @|requests|::Host,
+    row: |requests|::Dependency,
+    dependency: u64,
+    manifest: @mutable |planner|::ParsedBuildManifest
+) -> |children|::Result {
+    let used: u64 = host.roots.service_bytes;
+    let owner: |tickets|::Owner = host.roots.owner;
+    transition {
+        row.service_count == 0 && row.deferred_count == 0 -> |children|::Result::Retained,
+        owner.invocation != host.registrations.owner.activation_id || !|tickets|::returned_to(@host.roots, owner) -> |children|::Result::InvalidRegistration,
+        used > host.roots.service_paths.length -> |children|::Result::InvalidRegistration,
+        row.service_start > host.service_ids.length || row.service_count > host.service_ids.length - row.service_start ->
+            |children|::Result::InvalidRegistration,
+        row.deferred_start > host.deferred.length || row.deferred_count > host.deferred.length - row.deferred_start -> |children|::Result::InvalidRegistration,
+        _ ->
+            copy_reach(
+                host,
+                @host.roots.service_paths[..used],
+                @host.service_ids[row.service_start..row.service_start + row.service_count],
+                @host.deferred[row.deferred_start..row.deferred_start + row.deferred_count],
+                dependency,
+                manifest,
+                row.service_count +| row.deferred_count,
+                0
+            )
+    }
+}
+
+machine copy_reach(
+    host: @|requests|::Host,
+    pool: @[u8],
+    declared: @[u32],
+    deferred: @[|paths|::PathSpan],
+    dependency: u64,
+    manifest: @mutable |planner|::ParsedBuildManifest,
+    count: u64,
+    index: u64
+) -> |children|::Result
+    requires index <= count
+    terminates by count - index
+{
+    transition {
+        index == count -> |children|::Result::Retained,
+        _ -> {
+            let pending: bool = index >= declared.length;
+            let name: |paths|::PathSpan = match {
+                index < declared.length -> declared_name(host, declared[index]),
+                index >= declared.length && index - declared.length < deferred.length -> deferred[index - declared.length],
+                _ -> |paths|::PathSpan { .. }
+            };
+            transition {
+                name.len == 0 || name.offset > pool.length || name.len > pool.length - name.offset -> |children|::Result::InvalidRegistration,
+                !|planner|::manifest_add_service(manifest, dependency, @pool[name.offset..name.offset + name.len], pending) -> |children|::Result::Capacity,
+                _ -> copy_reach(host, pool, declared, deferred, dependency, manifest, count, index + 1)
+            }
+        }
+    }
+}
+
+machine declared_name(
+    host: @|requests|::Host,
+    identity: u32
+) -> |paths|::PathSpan {
+    let count: u64 = host.roots.catalog.count;
+    let slot: u64 = |options|::lookup_service_slot(@host.roots.catalog.services[..], count, identity);
+    match identity != 0 && slot < count && slot < host.roots.catalog.names.length {
+        true -> host.roots.catalog.names[slot],
+        false -> |paths|::PathSpan { .. }
     }
 }
 
