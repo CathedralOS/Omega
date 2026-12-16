@@ -1805,8 +1805,8 @@ mod core_catalog_tests {
 
     #[test]
     fn core_operator_declarations_keep_their_actual_applied_signatures() {
-        let typed = TypedTrees::default();
-        let mut declarations = Declarations::detached(&typed);
+        let context = SourceFreeSelectionContext::default();
+        let mut declarations = Declarations::detached(&context);
         let mut output = SelectionQuestions::default();
         let carrier = numerics::integer_carrier::FixedInteger::signed(64);
         let plain = CoreIntegerOperand {

@@ -1672,6 +1672,105 @@ mod tests {
     }
 
     #[test]
+    fn publish_checked_program_round_trips_portable_and_invocation_artifacts_without_typed_trees() {
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x42; 32]).unwrap();
+        let fixture = crate::FixtureFile {
+            path: "source_free_round_trip/main.omg",
+            text: "machine add_one(value: u64) -> u64 requires value < 100u64 ensures result == value + 1u64 { value + 1u64 }\nmachine main() -> u64 { add_one(7u64) }\n",
+            root: "source_free_round_trip",
+            package: Some(package),
+            origin: source_admission::SourceOrigin::User,
+            scope: source_provenance::DependencyScope::Product,
+        };
+
+        // 1. Portable publication round-trip + fail-closed mismatch on Invocation.
+        let portable_lowered = crate::lower_fixture_via_side_tables_for(
+            &[fixture],
+            |_| Vec::new(),
+            terminal_codec::TerminalPublication::Portable,
+        );
+        let (portable_judgment, _) = crate::checking::judge_publication(
+            portable_lowered,
+            Default::default(),
+            Default::default(),
+        )
+        .expect("check portable fixture");
+        let expected_portable_identity = terminal_codec::terminal_psi_identity(
+            &portable_judgment.program().elaboration().module,
+        )
+        .unwrap();
+        let portable_produced = publish_checked_program(
+            portable_judgment.program(),
+            terminal_codec::TerminalPublication::Portable,
+            &mut artifacts::compile_timings::CompileTimings::default(),
+        )
+        .expect("source-free portable publish");
+        let published = portable_produced.into_portable_publication().unwrap();
+        let reopened =
+            terminal_codec::CanonicalTerminalArtifact::from_bytes(&published.to_bytes()).unwrap();
+        assert_eq!(reopened.view().identity(), expected_portable_identity);
+        assert_eq!(
+            reopened.publication_metadata(),
+            published.publication_metadata()
+        );
+        assert_eq!(
+            reopened.published_evidence().unwrap().module,
+            expected_portable_identity
+        );
+        assert_eq!(
+            reopened.published_evidence(),
+            published.published_evidence()
+        );
+        assert!(
+            publish_checked_program(
+                portable_judgment.program(),
+                terminal_codec::TerminalPublication::Invocation,
+                &mut artifacts::compile_timings::CompileTimings::default(),
+            )
+            .is_err(),
+            "portable-scoped CheckedProgram must fail closed on Invocation publication"
+        );
+
+        // 2. Invocation publication + fail-closed mismatch on Portable.
+        let invocation_lowered = crate::lower_fixture_via_side_tables_for(
+            &[crate::FixtureFile {
+                path: "source_free_round_trip/main.omg",
+                text: "machine add_one(value: u64) -> u64 requires value < 100u64 ensures result == value + 1u64 { value + 1u64 }\nmachine main() -> u64 { add_one(7u64) }\n",
+                root: "source_free_round_trip",
+                package: Some(package),
+                origin: source_admission::SourceOrigin::User,
+                scope: source_provenance::DependencyScope::Product,
+            }],
+            |_| Vec::new(),
+            terminal_codec::TerminalPublication::Invocation,
+        );
+        let (invocation_judgment, _) = crate::checking::judge_publication(
+            invocation_lowered,
+            Default::default(),
+            Default::default(),
+        )
+        .expect("check invocation fixture");
+        let invocation_produced = publish_checked_program(
+            invocation_judgment.program(),
+            terminal_codec::TerminalPublication::Invocation,
+            &mut artifacts::compile_timings::CompileTimings::default(),
+        )
+        .expect("source-free invocation publish");
+        assert!(invocation_produced.source_selections().is_none());
+        assert!(invocation_produced.source_records().is_empty());
+        assert!(!invocation_produced.view().module().machines.is_empty());
+        assert!(
+            publish_checked_program(
+                invocation_judgment.program(),
+                terminal_codec::TerminalPublication::Portable,
+                &mut artifacts::compile_timings::CompileTimings::default(),
+            )
+            .is_err(),
+            "invocation-scoped CheckedProgram must fail closed on Portable publication"
+        );
+    }
+
+    #[test]
     fn dependency_calls_from_summaries_works_without_frozen_typed_trees() {
         use lowered_source_publication::SourceDependencyCallSummary;
         use semantic_vocabulary::{
