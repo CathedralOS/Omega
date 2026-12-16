@@ -88,9 +88,11 @@ machine build_two_param_add_and_call(
         source_left_vreg: 3u64,
         source_right_vreg: 0u64,
         call_target_id: 2u64,
-        call_arg_count: 1u64,
+        arguments: |selected_ir|::CallArgumentSpan { start: 0, count: 1 },
         ..
     };
+    selected.arguments.count = 1;
+    selected.arguments.vregs[0] = 3;
     selected.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
         terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
         condition_vreg: 4u64,
@@ -106,8 +108,16 @@ public machine test_call_binds_repeated_arguments_and_refuses_undefined_last(
 {
     build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
     bufs.selected.instructions[1].source_left_vreg = 0;
-    bufs.selected.instructions[1].call_arg_count = 8;
-    bufs.selected.instructions[1].call_argument_vregs = [3, 1, 2, 3, 1, 2, 3, 2];
+    bufs.selected.instructions[1].arguments = |selected_ir|::CallArgumentSpan { start: 1, count: 8 };
+    bufs.selected.arguments.count = 9;
+    bufs.selected.arguments.vregs[1] = 3;
+    bufs.selected.arguments.vregs[2] = 1;
+    bufs.selected.arguments.vregs[3] = 2;
+    bufs.selected.arguments.vregs[4] = 3;
+    bufs.selected.arguments.vregs[5] = 1;
+    bufs.selected.arguments.vregs[6] = 2;
+    bufs.selected.arguments.vregs[7] = 3;
+    bufs.selected.arguments.vregs[8] = 2;
     let valid: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
     require_ok(valid == |bound_ir|::ALLOC_OK);
     let add: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[0];
@@ -115,7 +125,11 @@ public machine test_call_binds_repeated_arguments_and_refuses_undefined_last(
     require_ok(call.call_arg_count == 8 && call.call_arguments[0].preg == add.destination_preg);
     require_ok(call.call_arguments[4].preg == add.source_left_preg && call.call_arguments[6].preg == add.destination_preg);
     require_ok(call.call_arguments[7].preg == add.source_right_preg && call.call_arguments[7].spill_slot == add.source_right_spill_slot);
-    bufs.selected.instructions[1].call_argument_vregs[7] = 5;
+    bufs.selected.arguments.count = 8;
+    let truncated: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
+    require_ok(truncated != |bound_ir|::ALLOC_OK && !bufs.bound.admitted);
+    bufs.selected.arguments.count = 9;
+    bufs.selected.arguments.vregs[8] = 5;
     let invalid: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
     require_ok(invalid == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG && !bufs.bound.admitted);
 }
@@ -431,7 +445,7 @@ public machine test_backedge_call_preserves_the_loop_input(
         fallthrough_target_block: 75u64,
         ..
     };
-    bufs.selected.instructions[1].call_argument_vregs[0] = 3u64;
+    bufs.selected.arguments.vregs[0] = 3u64;
     bufs.selected.instructions[1].source_left_vreg = 0u64;
     let loop_status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
     require_ok(loop_status == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].callee_saved_count == 1u64);
@@ -620,7 +634,7 @@ public machine test_second_liveness_word_and_call_result(
     bufs.selected.instructions[63] = bufs.selected.instructions[1];
     bufs.selected.instructions[63].destination_vreg = 66u64;
     bufs.selected.instructions[63].source_left_vreg = 65u64;
-    bufs.selected.instructions[63].call_argument_vregs[0] = 65u64;
+    bufs.selected.arguments.vregs[0] = 65u64;
     fill(@mutable bufs.selected, 0u64);
     bufs.selected.terminators[0].condition_vreg = 65u64;
     let through: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);

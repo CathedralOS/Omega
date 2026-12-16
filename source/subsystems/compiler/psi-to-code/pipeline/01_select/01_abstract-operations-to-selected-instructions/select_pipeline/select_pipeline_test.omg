@@ -1137,3 +1137,40 @@ public machine test_alpha_selects_trapping_integer_forms_without_flags(
     bufs.abstract_program.operations[0].psi_operation = 0;
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND);
 }
+
+public machine test_select_full_parameter_carriers(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.operation_count = 0;
+    bufs.abstract_program.blocks[0].row.op_count = 0;
+    bufs.abstract_program.blocks[0].operations_len = 0;
+    bufs.abstract_program.blocks[0].scalar_param_count = 64;
+    bufs.abstract_program.functions[0].signature.scalar_params_len = 64;
+    fill(@mutable bufs.abstract_program.functions[0].signature.scalar_params[..], 0);
+    bufs.abstract_program.functions[0].signature.scalar_params[63] = |abstract_ir|::SCALAR_TYPE_I16;
+    bufs.abstract_program.functions[0].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_I16;
+    bufs.abstract_program.terminators[0].value_id = 64;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.functions[0].parameter_count == 64 && bufs.selected_program.terminators[0].condition_vreg == 64);
+    require_ok(bufs.selected_program.functions[0].parameter_carriers[63].bits == 16 && bufs.selected_program.functions[0].parameter_carriers[63].sign == |arithmetic|::SIGN_SIGNED);
+
+    machine fill(
+        types: @mutable [u8],
+        index: u64
+    )
+        requires index <= types.length
+        terminates by types.length - index
+    {
+        transition index < types.length {
+            true -> {
+                types[index] = |abstract_ir|::SCALAR_TYPE_U64;
+                fill(types, index + 1)
+            },
+            false -> {}
+        }
+    }
+}

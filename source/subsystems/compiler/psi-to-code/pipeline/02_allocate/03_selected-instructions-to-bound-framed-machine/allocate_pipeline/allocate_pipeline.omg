@@ -921,9 +921,12 @@ machine scan_reverse(
             let written: u64 = domain_bit(state, destination, word);
             let through: u64 = live & (~written);
             let call: bool = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
-            let arguments: u64 = match call && inst.call_arg_count <= inst.call_argument_vregs.length {
-                true -> call_operand_bits(state, word, @inst.call_argument_vregs[..inst.call_arg_count], 0, 0),
-                false -> 0
+            let span: |selected_ir|::CallArgumentSpan = inst.arguments;
+            let first: u64 = span.start;
+            let count: u64 = span.count;
+            let arguments: u64 = match {
+                !call || first > program.arguments.vregs.length || count > program.arguments.vregs.length - first -> 0,
+                _ -> call_operand_bits(state, word, @program.arguments.vregs[first..first + count], 0, 0)
             };
             let reads: u64 = arguments | domain_bit(state, inst.source_left_vreg, word) | domain_bit(state, inst.source_right_vreg, word);
             let word_pair: bool = program.target_arch == |selected_ir|::SEL_ARCH_X86_64 && |selected_ir|::word_division(inst.opcode);
@@ -1637,7 +1640,7 @@ public machine allocate_selected_instructions(
                     match inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL {
                         true -> {
                             vstate.has_calls = true;
-                            match inst.call_arg_count > max_args {
+                            match inst.arguments.count > max_args || !|selected_ir|::contains_arguments(@src_prog.arguments, inst.arguments) {
                                 true -> {
                                     vstate.problem.domain_count = 1025u64;
                                 },
@@ -1679,16 +1682,14 @@ public machine allocate_selected_instructions(
                             false -> {
                                 let is_call_op: bool = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
                                 mutable arguments: [|bound_ir|::CallArgument; 8];
-                                let count: u64 = match is_call_op {
-                                    true -> inst.call_arg_count,
-                                    false -> 0
+                                let span: |selected_ir|::CallArgumentSpan = match is_call_op {
+                                    true -> inst.arguments,
+                                    false -> |selected_ir|::CallArgumentSpan { .. }
                                 };
-                                transition count > inst.call_argument_vregs.length || count > arguments.length || !bind_call_arguments(
-                                        state,
-                                        @inst.call_argument_vregs[..count],
-                                        @mutable arguments[..],
-                                        0
-                                    ) {
+                                let count: u64 = span.count;
+                                let offset: u64 = span.start;
+                                transition count > arguments.length || offset > src.arguments.vregs.length || count > src.arguments.vregs.length - offset
+                                        || !bind_call_arguments(state, @src.arguments.vregs[offset..offset + count], @mutable arguments[..], 0) {
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                     false -> {
                                         let dst_bind: OperandBinding = resolve_operand_vreg(state, inst.destination_vreg);

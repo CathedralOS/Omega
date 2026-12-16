@@ -128,17 +128,30 @@ public machine test_call_argument_aliases_and_last_use(
         opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
         destination_vreg: 4,
         call_target_id: 2,
-        call_arg_count: 8,
-        call_argument_vregs: [2, 1, 2, 1, 1, 1, 2, 3],
+        arguments: |selected_ir|::CallArgumentSpan { start: 1, count: 9 },
         ..
     };
+    // Keep row zero outside the call and make the ninth argument the
+    // only use of v3. Elimination must preserve that definition.
+    bufs.selected_program.arguments.count = 10;
+    bufs.selected_program.arguments.vregs[0] = 2;
+    bufs.selected_program.arguments.vregs[1] = 2;
+    bufs.selected_program.arguments.vregs[2] = 1;
+    bufs.selected_program.arguments.vregs[3] = 2;
+    bufs.selected_program.arguments.vregs[4] = 1;
+    bufs.selected_program.arguments.vregs[5] = 1;
+    bufs.selected_program.arguments.vregs[6] = 1;
+    bufs.selected_program.arguments.vregs[7] = 2;
+    bufs.selected_program.arguments.vregs[8] = 2;
+    bufs.selected_program.arguments.vregs[9] = 3;
     bufs.selected_program.terminators[0].condition_vreg = 4;
     let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.blocks[0].instructions_len == 3);
     require_ok(bufs.selected_program.instructions[1].destination_vreg == 3);
     let call: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[2];
-    require_ok(call.opcode == |selected_ir|::SEL_OP_CALL_DIRECT && call.call_arg_count == 8);
-    require_ok(call.call_argument_vregs[0] == 1 && call.call_argument_vregs[6] == 1 && call.call_argument_vregs[7] == 3);
+    require_ok(call.opcode == |selected_ir|::SEL_OP_CALL_DIRECT && call.arguments.start == 1 && call.arguments.count == 9);
+    require_ok(bufs.selected_program.arguments.vregs[0] == 2 && bufs.selected_program.arguments.vregs[1] == 1);
+    require_ok(bufs.selected_program.arguments.vregs[7] == 1 && bufs.selected_program.arguments.vregs[8] == 1 && bufs.selected_program.arguments.vregs[9] == 3);
 }
 
 public machine test_strength_reduces_mul_folds_mask_and_removes_self_copy(
