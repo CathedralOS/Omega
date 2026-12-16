@@ -171,8 +171,10 @@ public data TraitDefinition [copy] {
     span: |spans|::SyntaxSourceSpan;
 }
 
+public const MACHINE_PAGE_CAPACITY: u64 = 512u64;
+
 public data MachinePage {
-    items: [Machine; 128];
+    items: [Machine; MACHINE_PAGE_CAPACITY];
     used: u32;
 }
 

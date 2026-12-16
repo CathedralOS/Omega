@@ -218,7 +218,7 @@ data Frame [copy] {
 }
 
 data Stack {
-    frames: [Frame; 129];
+    frames: [Frame; 513];
 }
 
 machine parse_children(
