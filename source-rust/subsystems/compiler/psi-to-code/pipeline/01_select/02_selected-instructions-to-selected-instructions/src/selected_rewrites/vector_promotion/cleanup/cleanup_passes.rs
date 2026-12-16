@@ -678,6 +678,7 @@ pub(super) fn split_x86_tbl_u8x16(
     // its high bit and leave an invalid index. Only a low-nibble bound
     // survives AND with an arbitrary operand.
     let mut low_nibbles = StampSet::new();
+    let mut widening_masks = StampSet::new();
     let high_bits = 0xf0f0_f0f0_f0f0_f0f0u64;
     let mut def_sites: StampMap<DefSite> = StampMap::new();
     for vreg in &function.virtual_registers {
@@ -736,6 +737,15 @@ pub(super) fn split_x86_tbl_u8x16(
                         && bytes.iter().all(|b| !(16..128).contains(b))
                     {
                         already_sanitized.insert(dst.virtual_register.0);
+                        // A low-half byte in each even position and a zero
+                        // in each odd position extend eight bytes to words.
+                        if bytes
+                            .chunks_exact(2)
+                            .enumerate()
+                            .all(|(lane, pair)| usize::from(pair[0]) == lane && pair[1] >= 128)
+                        {
+                            widening_masks.insert(dst.virtual_register.0);
+                        }
                         if bytes.iter().all(|&b| b < 16) {
                             low_nibbles.insert(dst.virtual_register.0);
                         }
@@ -887,6 +897,19 @@ pub(super) fn split_x86_tbl_u8x16(
             {
                 let table = inst.operands[0].virtual_register;
                 let dst = inst.operands[2].virtual_register;
+                if widening_masks.contains(mapped_idx.0)
+                    && let Some(key) = keys.packed_widen_u8x8_to_i16x8_reg
+                    && let Some(row) = environment.constraint(key)
+                {
+                    inst.kind = SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg;
+                    inst.constraint = key;
+                    inst.operands = make_operands(row, &[table, dst]);
+                    inst.implicit_uses = row.implicit_uses.clone();
+                    inst.implicit_defs = row.implicit_defs.clone();
+                    inst.clobbers = row.clobbers.clone();
+                    changed = true;
+                    continue;
+                }
                 inst.kind = SelectedInstructionKind::PackedTblU8x16RawReg;
                 inst.constraint = raw_key;
                 inst.operands = make_operands(raw_row, &[table, mapped_idx, dst]);

@@ -2365,6 +2365,11 @@ fn x86_table_indices_require_sixteen_proved_literal_bytes() {
         operation,
         place,
     };
+    let mask = |id| Image::InlinedByteLiteral {
+        owner: MachineId::new(id).unwrap(),
+        operation,
+        place,
+    };
     let wrong = Image::ByteLiteral {
         operation,
         place: PlaceId::new(2).unwrap(),
@@ -2372,7 +2377,16 @@ fn x86_table_indices_require_sixteen_proved_literal_bytes() {
     // The same operation number in the callee has a different selector.
     let source = |id, last| {
         let mut bytes = [15u8; 17];
-        bytes[16] = last;
+        if id >= 3 {
+            bytes[1..].copy_from_slice(&[
+                0, 128, 1, 255, 2, 128, 3, 128, 4, 128, 5, 128, 6, 128, 7, last,
+            ]);
+            if id == 5 {
+                bytes[15] = 6;
+            }
+        } else {
+            bytes[16] = last;
+        }
         NativeFunctionPublication {
             machine: MachineId::new(id).unwrap(),
             operation_count: 1,
@@ -2386,9 +2400,17 @@ fn x86_table_indices_require_sixteen_proved_literal_bytes() {
             call_targets: Vec::new(),
         }
     };
-    let facts =
-        NativePublicationFacts::seal(vec![source(1, 128), source(2, 16)], Default::default())
-            .unwrap();
+    let facts = NativePublicationFacts::seal(
+        vec![
+            source(1, 128),
+            source(2, 16),
+            source(3, 128),
+            source(4, 0),
+            source(5, 128),
+        ],
+        Default::default(),
+    )
+    .unwrap();
     for (reference, byte_offset, multi, check) in [
         (direct, 1, None, false),
         (inlined, 1, None, true),
@@ -2397,6 +2419,9 @@ fn x86_table_indices_require_sixteen_proved_literal_bytes() {
         (direct, u32::MAX, None, true),
         (wrong, 0, None, true),
         (direct, 0, Some(0), true),
+        (mask(3), 1, None, false),
+        (mask(4), 1, None, false),
+        (mask(5), 1, None, false),
     ] {
         let mut registers = Vec::new();
         let mut instructions = Vec::new();
@@ -2465,6 +2490,16 @@ fn x86_table_indices_require_sixteen_proved_literal_bytes() {
             check
         );
         let lookup = instructions.last().unwrap();
+        if reference == mask(3) {
+            assert_eq!(
+                lookup.kind,
+                SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg
+            );
+            assert_eq!(lookup.operands.len(), 2);
+            assert_eq!(lookup.operands[0].virtual_register, VirtualRegisterId(1));
+            assert_eq!(lookup.operands[1].virtual_register, VirtualRegisterId(2));
+            continue;
+        }
         assert_eq!(lookup.kind, SelectedInstructionKind::PackedTblU8x16RawReg);
         assert_eq!(
             lookup.operands[1].virtual_register,
