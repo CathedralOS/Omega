@@ -172,10 +172,10 @@ public machine test_canonical_float_meaning_and_equality_reordering()
 
     // Substituting formal (1 == 2) with actuals [8, 3] canonically reorders to (3 == 8).
     let actuals: [u64; 8] = [8u64, 3u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let eq_ok: |can|::CanonicalEqualResult = |can|::substitute_canonical_equal(1u64, 2u64, @actuals, 2u64);
+    let eq_ok: |can|::CanonicalEqualResult = |can|::substitute_canonical_equal(1u64, 2u64, @actuals[..], 2u64);
     assert_true((eq_ok.status == 0u64) && (eq_ok.left == 3u64) && (eq_ok.right == 8u64));
 
-    let eq_oob: |can|::CanonicalEqualResult = |can|::substitute_canonical_equal(1u64, 2u64, @actuals, 1u64);
+    let eq_oob: |can|::CanonicalEqualResult = |can|::substitute_canonical_equal(1u64, 2u64, @actuals[..], 1u64);
     assert_true(eq_oob.status == 7u64);
 }
 

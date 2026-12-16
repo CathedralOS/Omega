@@ -250,16 +250,16 @@ public data ArgLaneState [copy] {
 }
 
 machine eval_arguments_loop(
-    args: @[CallArgSpec; 16],
+    args: @[CallArgSpec],
     arg_count: u64,
     result_is_unit_or_scalar: bool,
     pos: u64,
     state: ArgLaneState
 ) -> ArgLaneState
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= args.length
+    terminates by args.length - pos
 {
-    match (pos < arg_count) && (pos < 16u64) && (state.actual_count < 1000u64) && (state.scalar_count < 1000u64) && (state.structural_count < 1000u64)
+    match (pos < arg_count) && (pos < args.length) && (state.actual_count < 1000u64) && (state.scalar_count < 1000u64) && (state.structural_count < 1000u64)
             && (state.erased_count < 1000u64) && (state.proof_count < 1000u64) && (state.loan_count < 1000u64) && (state.exclusive_loan_count < 1000u64)
             && (state.home_count < 1000u64) {
         false -> state,
@@ -408,7 +408,7 @@ public machine lower_call(
     expr_rigid_id: u64,
     proof_arg_count: u64,
     sig: CallSignatureSpec,
-    args: @[CallArgSpec; 16],
+    args: @[CallArgSpec],
     arg_count: u64
 ) -> CallLoweringSummary {
     match has_designated && (target_kind != target_boundary()) {

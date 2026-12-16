@@ -24,7 +24,7 @@ public data PublishProvidersResult [copy] {
 }
 
 machine publish_rows_loop(
-    rows: @[ExternalProviderSpec; 4],
+    rows: @[ExternalProviderSpec],
     row_count: u64,
     has_typed_source: bool,
     has_toolchain_sources: bool,
@@ -33,10 +33,10 @@ machine publish_rows_loop(
     toolchain_lookups: @mutable u64,
     published: @mutable u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= rows.length
+    terminates by rows.length - idx
 {
-    match (idx < row_count) && (idx < 4u64) {
+    match (idx < row_count) && (idx < rows.length) {
         false -> 0u64,
         true -> {
             let row: ExternalProviderSpec = rows[idx];
@@ -104,7 +104,7 @@ machine publish_rows_loop(
 
 public machine publish_external_providers(
     existing_external_providers: u64,
-    rows: @[ExternalProviderSpec; 4],
+    rows: @[ExternalProviderSpec],
     row_count: u64,
     has_typed_source: bool,
     has_toolchain_sources: bool

@@ -35,7 +35,7 @@ public data ExternalCompletionEmit [copy] {
 }
 
 public machine invoke_boundary_no_normal(
-    boundaries: @[BoundaryContractRow; 8],
+    boundaries: @[BoundaryContractRow],
     boundary_id: u64,
     args: BoundaryCallArgs,
     next_edge_id: u64
@@ -50,7 +50,7 @@ public machine invoke_boundary_no_normal(
         scalar_args: 0u64,
         structural_args: 0u64
     };
-    match (boundary_id >= 1u64) && (boundary_id <= 8u64) {
+    match (boundary_id >= 1u64) && (boundary_id <= boundaries.length) {
         false -> empty,
         true -> {
             let row: BoundaryContractRow = boundaries[boundary_id - 1u64];

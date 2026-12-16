@@ -291,7 +291,7 @@ public machine validate_stage05_lowering_envelope(
                         }
                     ];
                     _ = |s5_35|::invoke_boundary_no_normal(
-                        @fa_35_0,
+                        @fa_35_0[..],
                         0u64,
                         |s5_35|::BoundaryCallArgs {
                             erased_count: 0u64,

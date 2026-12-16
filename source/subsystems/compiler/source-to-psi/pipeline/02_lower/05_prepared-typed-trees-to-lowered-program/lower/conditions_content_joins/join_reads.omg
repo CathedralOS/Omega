@@ -72,15 +72,15 @@ public data IncomingReadResult [copy] {
 }
 
 machine has_post_split_selector(
-    steps: @[ReadStep; 4],
+    steps: @[ReadStep],
     step_count: u64,
     before_values: u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= steps.length
+    terminates by steps.length - idx
 {
-    match (idx < step_count) && (idx < 4u64) {
+    match (idx < step_count) && (idx < steps.length) {
         false -> false,
         true -> {
             let s: ReadStep = steps[idx];
@@ -113,16 +113,16 @@ machine block_has_non_constant_op(
 }
 
 machine slice_contains_place(
-    writes: @[u64; 8],
+    writes: @[u64],
     start: u64,
     end: u64,
     target: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= writes.length
+    terminates by writes.length - idx
 {
-    match (idx < end) && (idx < 8u64) && (idx >= start) {
+    match (idx < end) && (idx < writes.length) && (idx >= start) {
         false -> false,
         true ->
             match writes[idx] == target {
@@ -134,9 +134,9 @@ machine slice_contains_place(
 
 // Walk leaf -> parent projection chain until a branch write hits or a Root is reached.
 machine ancestor_written_in_branches(
-    places: @[PlaceRow; 8],
+    places: @[PlaceRow],
     place_count: u64,
-    writes: @[u64; 8],
+    writes: @[u64],
     writes_before: u64,
     writes_total: u64,
     leaf: u64,
@@ -145,10 +145,10 @@ machine ancestor_written_in_branches(
     requires steps <= 8u64
     terminates by 8u64 - steps
 {
-    match (steps < 8u64) && (leaf > 0u64) && (leaf <= place_count) && (leaf <= 8u64) {
+    match (steps < 8u64) && (leaf > 0u64) && (leaf <= place_count) && (leaf <= places.length) {
         false -> false,
         true ->
-            match (writes_before < 8u64) && slice_contains_place(writes, writes_before, writes_total, leaf, writes_before) {
+            match (writes_before < writes.length) && slice_contains_place(writes, writes_before, writes_total, leaf, writes_before) {
                 true -> true,
                 false -> {
                     let row: PlaceRow = places[leaf - 1u64];
@@ -210,12 +210,12 @@ public machine incoming_read(
     is_integer_carrier: bool,
     root_place: u64,
     leaf_place: u64,
-    steps: @[ReadStep; 4],
+    steps: @[ReadStep],
     step_count: u64,
     block_info: @JoinBlockInfo,
-    places: @[PlaceRow; 8],
+    places: @[PlaceRow],
     place_count: u64,
-    writes: @[u64; 8],
+    writes: @[u64],
     writes_total: u64
 ) -> IncomingReadResult {
     match (!join.active) || (!is_integer_carrier) || (current_block != join.block_id) || (root_place > join.before.roots) || (join.before.writes >= writes_total)

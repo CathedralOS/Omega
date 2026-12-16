@@ -45,16 +45,16 @@ public data QualifyContentResult [copy] {
 }
 
 machine find_projection_loop(
-    rows: @[StructuralProjectionRow; 8],
+    rows: @[StructuralProjectionRow],
     row_count: u64,
     algebra_id: u64,
     op: ContentOperand,
     idx: u64
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <= rows.length
+    terminates by rows.length - idx
 {
-    match (idx < row_count) && (idx < 8u64) {
+    match (idx < row_count) && (idx < rows.length) {
         false -> 0u64,
         true -> {
             let row: StructuralProjectionRow = rows[idx];
@@ -67,7 +67,7 @@ machine find_projection_loop(
 }
 
 machine resolve_side(
-    rows: @[StructuralProjectionRow; 8],
+    rows: @[StructuralProjectionRow],
     row_count: u64,
     algebra_id: u64,
     is_separate: bool,
@@ -117,14 +117,16 @@ machine resolve_side(
 }
 
 machine has_existing_conservation(
-    ensures: @[QualifiedEnsureClause; 8],
+    ensures: @[QualifiedEnsureClause],
     count: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <=
+    ensures.length
+    terminates by
+    ensures.length - idx
 {
-    match (idx < count) && (idx < 8u64) {
+    match (idx < count) && (idx < ensures.length) {
         false -> false,
         true ->
             match ensures [idx].is_content_conservation {
@@ -135,15 +137,17 @@ machine has_existing_conservation(
 }
 
 machine max_obligation_loop(
-    ensures: @[QualifiedEnsureClause; 8],
+    ensures: @[QualifiedEnsureClause],
     count: u64,
     idx: u64,
     best: u64
 ) -> u64
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <=
+    ensures.length
+    terminates by
+    ensures.length - idx
 {
-    match (idx < count) && (idx < 8u64) {
+    match (idx < count) && (idx < ensures.length) {
         false -> best,
         true -> {
             let cur: u64 = ensures [idx].obligation_id;
@@ -157,17 +161,19 @@ machine max_obligation_loop(
 }
 
 machine has_duplicate_guarantee(
-    ensures: @[QualifiedEnsureClause; 8],
+    ensures: @[QualifiedEnsureClause],
     count: u64,
     algebra_id: u64,
     left_sig: u64,
     right_sig: u64,
     idx: u64
 ) -> bool
-    requires idx <= 8u64
-    terminates by 8u64 - idx
+    requires idx <=
+    ensures.length
+    terminates by
+    ensures.length - idx
 {
-    match (idx < count) && (idx < 8u64) {
+    match (idx < count) && (idx < ensures.length) {
         false -> false,
         true -> {
             let clause: QualifiedEnsureClause = ensures [idx];
@@ -180,21 +186,21 @@ machine has_duplicate_guarantee(
 }
 
 machine qualify_equations_loop(
-    equations: @[ContentEquationSpec; 4],
+    equations: @[ContentEquationSpec],
     eq_count: u64,
-    rows: @[StructuralProjectionRow; 8],
+    rows: @[StructuralProjectionRow],
     row_count: u64,
-    published: @[u64; 8],
+    published: @[u64],
     published_count: u64,
-    ensures: @mutable [QualifiedEnsureClause; 8],
+    ensures: @mutable [QualifiedEnsureClause],
     ensures_count: @mutable u64,
     last_ob: @mutable u64,
     idx: u64
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= equations.length
+    terminates by equations.length - idx
 {
-    match (idx < eq_count) && (idx < 4u64) {
+    match (idx < eq_count) && (idx < equations.length) {
         false -> 0u64,
         true -> {
             let eq: ContentEquationSpec = equations[idx];
@@ -208,7 +214,7 @@ machine qualify_equations_loop(
                     match r_err != 0u64 {
                         true -> r_err,
                         false ->
-                            match has_duplicate_guarantee(@$ensures, $ensures_count, eq.algebra_id, left_sig, right_sig, 0u64) {
+                            match has_duplicate_guarantee(@ensures [..], $ensures_count, eq.algebra_id, left_sig, right_sig, 0u64) {
                                 true -> 1u64,
                                 false -> {
                                     mutable ob: u64 = 0u64;
@@ -226,7 +232,7 @@ machine qualify_equations_loop(
                                             };
                                         },
                                         false -> {
-                                            match ($ensures_count < published_count) && ($ensures_count < 8u64) {
+                                            match ($ensures_count < published_count) && ($ensures_count < published.length) {
                                                 true -> {
                                                     let pos: u64 = $ensures_count;
                                                     ob = published[pos];
@@ -240,7 +246,7 @@ machine qualify_equations_loop(
                                     match ob_err != 0u64 {
                                         true -> ob_err,
                                         false ->
-                                            match $ensures_count < 8u64 {
+                                            match $ensures_count < ensures.length {
                                                 false -> 2u64,
                                                 true -> {
                                                     let pos: u64 = $ensures_count;
@@ -279,13 +285,13 @@ machine qualify_equations_loop(
 // Fast-path skips all ensures scans when content_ensures is empty, and only
 // scans max obligation when published obligations are empty.
 public machine qualify_content_equations(
-    equations: @[ContentEquationSpec; 4],
+    equations: @[ContentEquationSpec],
     eq_count: u64,
-    rows: @[StructuralProjectionRow; 8],
+    rows: @[StructuralProjectionRow],
     row_count: u64,
-    published: @[u64; 8],
+    published: @[u64],
     published_count: u64,
-    ensures: @mutable [QualifiedEnsureClause; 8],
+    ensures: @mutable [QualifiedEnsureClause],
     ensures_count: @mutable u64
 ) -> QualifyContentResult {
     match eq_count == 0u64 {
@@ -296,7 +302,7 @@ public machine qualify_content_equations(
                 computed_max_obligation: false
             },
         false ->
-            match has_existing_conservation(@$ensures, $ensures_count, 0u64) {
+            match has_existing_conservation(@ensures [..], $ensures_count, 0u64) {
                 true -> QualifyContentResult {
                         error_code: 2u64,
                         ensures_count: $ensures_count,
@@ -306,7 +312,7 @@ public machine qualify_content_equations(
                 false -> {
                     let need_max: bool = published_count == 0u64;
                     mutable last_ob: u64 = match need_max {
-                        true -> max_obligation_loop(@$ensures, $ensures_count, 0u64, 0u64),
+                        true -> max_obligation_loop(@ensures [..], $ensures_count, 0u64, 0u64),
                         false -> 0u64
                     };
                     let err: u64 = qualify_equations_loop(

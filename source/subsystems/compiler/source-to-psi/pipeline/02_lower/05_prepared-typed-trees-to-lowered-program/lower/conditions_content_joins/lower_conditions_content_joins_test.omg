@@ -76,13 +76,13 @@ public machine test_qualify_content_equations_fast_paths_and_refusals()
 
     // Fast path: 0 content equations scans nothing and returns ok.
     let empty_res: |eq|::QualifyContentResult = |eq|::qualify_content_equations(
-        @eqs,
+        @eqs[..],
         0u64,
-        @rows,
+        @rows[..],
         1u64,
-        @published,
+        @published[..],
         0u64,
-        @mutable ensures,
+        @mutable ensures [..],
         @mutable ensures_count
     );
     assert_true((empty_res.error_code == 0u64) && (!empty_res.scanned_existing_ensures) && (!empty_res.computed_max_obligation));
@@ -116,26 +116,26 @@ public machine test_qualify_content_equations_fast_paths_and_refusals()
         right_b: op3
     };
     let ok_res: |eq|::QualifyContentResult = |eq|::qualify_content_equations(
-        @eqs,
+        @eqs[..],
         1u64,
-        @rows,
+        @rows[..],
         1u64,
-        @published,
+        @published[..],
         0u64,
-        @mutable ensures,
+        @mutable ensures [..],
         @mutable ensures_count
     );
     assert_true((ok_res.error_code == 0u64) && (ok_res.ensures_count == 2u64) && (ensures [1u64].obligation_id == 4u64));
 
     // Existing ContentConservation in ensures -> ForeignIdentity (err=2).
     let existing_res: |eq|::QualifyContentResult = |eq|::qualify_content_equations(
-        @eqs,
+        @eqs[..],
         1u64,
-        @rows,
+        @rows[..],
         1u64,
-        @published,
+        @published[..],
         0u64,
-        @mutable ensures,
+        @mutable ensures [..],
         @mutable ensures_count
     );
     assert_true(existing_res.error_code == 2u64);
@@ -146,13 +146,13 @@ public machine test_qualify_content_equations_fast_paths_and_refusals()
     published[1u64] = 11u64;
     eqs[0u64].right_b = op2;
     let sep_res: |eq|::QualifyContentResult = |eq|::qualify_content_equations(
-        @eqs,
+        @eqs[..],
         1u64,
-        @rows,
+        @rows[..],
         1u64,
-        @published,
+        @published[..],
         2u64,
-        @mutable ensures,
+        @mutable ensures [..],
         @mutable ensures_count
     );
     assert_true((sep_res.error_code == 1u64) && (!sep_res.computed_max_obligation));
@@ -161,13 +161,13 @@ public machine test_qualify_content_equations_fast_paths_and_refusals()
     eqs[0u64].right_b = op3;
     eqs[1u64] = eqs[0u64];
     let dup_res: |eq|::QualifyContentResult = |eq|::qualify_content_equations(
-        @eqs,
+        @eqs[..],
         2u64,
-        @rows,
+        @rows[..],
         1u64,
-        @published,
+        @published[..],
         3u64,
-        @mutable ensures,
+        @mutable ensures [..],
         @mutable ensures_count
     );
     assert_true(dup_res.error_code == 1u64);
@@ -202,18 +202,57 @@ public machine test_join_reads_parent_walk_constant_prefix_and_arrival_splitting
     };
 
     // Reading Place 2 (child of Place 1, which was written in branch writes[1..3]) succeeds and splits both arrivals!
-    let r1: |jr|::IncomingReadResult = |jr|::incoming_read(@mutable join, 5u64, true, 1u64, 2u64, @steps, 0u64, @const_block, @places, 3u64, @writes, 3u64);
+    let r1: |jr|::IncomingReadResult = |jr|::incoming_read(
+        @mutable join,
+        5u64,
+        true,
+        1u64,
+        2u64,
+        @steps[..],
+        0u64,
+        @const_block,
+        @places[..],
+        3u64,
+        @writes[..],
+        3u64
+    );
     assert_true(r1.emitted && (r1.value_id == 50u64) && (r1.splits_performed == 2u64) && join.split);
     assert_true((join.arrival_blocks[0u64] == 20u64) && (join.arrival_blocks[1u64] == 21u64));
 
     // Second read at same join reuses already-split arrival blocks (0 new splits, 2 jump args per arrival).
-    let r2: |jr|::IncomingReadResult = |jr|::incoming_read(@mutable join, 5u64, true, 1u64, 2u64, @steps, 0u64, @const_block, @places, 3u64, @writes, 3u64);
+    let r2: |jr|::IncomingReadResult = |jr|::incoming_read(
+        @mutable join,
+        5u64,
+        true,
+        1u64,
+        2u64,
+        @steps[..],
+        0u64,
+        @const_block,
+        @places[..],
+        3u64,
+        @writes[..],
+        3u64
+    );
     assert_true(r2.emitted && (r2.value_id == 51u64) && (r2.splits_performed == 0u64));
     assert_true((join.arrival_jump_arg_counts[0u64] == 2u64) && (join.join_param_count == 2u64));
 
     // Post-split dynamic selector (> before.values) is skipped without disabling join_reads.
     steps[0u64] = |jr|::ReadStep { is_dynamic_index: true, selector_value_id: 11u64 };
-    let r_sel: |jr|::IncomingReadResult = |jr|::incoming_read(@mutable join, 5u64, true, 1u64, 2u64, @steps, 1u64, @const_block, @places, 3u64, @writes, 3u64);
+    let r_sel: |jr|::IncomingReadResult = |jr|::incoming_read(
+        @mutable join,
+        5u64,
+        true,
+        1u64,
+        2u64,
+        @steps[..],
+        1u64,
+        @const_block,
+        @places[..],
+        3u64,
+        @writes[..],
+        3u64
+    );
     assert_true((!r_sel.emitted) && (!r_sel.cleared_join_reads) && join.active);
 
     // Effectful op in join block disables join_reads cleanly.
@@ -222,7 +261,20 @@ public machine test_join_reads_parent_walk_constant_prefix_and_arrival_splitting
         op_count: 1u64,
         op_kinds: [4u64, 0u64, 0u64, 0u64]
     };
-    let r_eff: |jr|::IncomingReadResult = |jr|::incoming_read(@mutable join, 5u64, true, 1u64, 2u64, @steps, 0u64, @eff_block, @places, 3u64, @writes, 3u64);
+    let r_eff: |jr|::IncomingReadResult = |jr|::incoming_read(
+        @mutable join,
+        5u64,
+        true,
+        1u64,
+        2u64,
+        @steps[..],
+        0u64,
+        @eff_block,
+        @places[..],
+        3u64,
+        @writes[..],
+        3u64
+    );
     assert_true((!r_eff.emitted) && r_eff.cleared_join_reads && (!join.active));
 }
 
