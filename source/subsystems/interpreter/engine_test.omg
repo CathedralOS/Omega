@@ -4243,6 +4243,253 @@ public machine test_record_entry_owns_the_returned_storage(
     }
 }
 
+// The CLI parameter is the operand itself, without a Build field projection.
+machine write_cli_item(
+    writer: @mutable |wire|::WireWriter,
+    bytes: @mutable [u8]
+) {
+    _ = |wire|::write_id(writer, bytes, 8);
+    _ = |wire|::write_u8(writer, bytes, |tags|::ACCESS_SHARED_BORROW);
+    _ = |wire|::write_u32(writer, bytes, 1);
+    _ = |wire|::write_u8(writer, bytes, |places|::SEG_RUNTIME_INDEX);
+    _ = |wire|::write_id(writer, bytes, 1);
+    _ = |wire|::write_id(writer, bytes, 61);
+}
+
+machine write_cli_entry(
+    bufs: @mutable EngineTestBufs,
+    formal: u64,
+    access: u8,
+    nested: bool
+) -> u64 {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 32);
+    bufs.tables.structural_types[1].header.type_id = 33;
+    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_ELEMENT_VIEW;
+    bufs.tables.structural_types[1].header.no_code_affine_cleanup = true;
+    bufs.tables.structural_types[1].header.descriptor_cleanup = true;
+    bufs.tables.structural_types[1].target_type = 32;
+    bufs.tables.structural_types[1].target_access = |tags|::ACCESS_SHARED_BORROW;
+    let order: u64 = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1);
+    let params: u64 = writer.offset;
+    write_record_parameter(@mutable writer, @mutable bufs.semantic[..], formal, 0, access);
+    let blocks: u64 = writer.offset;
+    let count: u32 = match nested {
+        true -> 4,
+        false -> 2
+    };
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, count);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 201, 1, scalar_u64_type(), 1, 0);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 202, 2, scalar_u64_type());
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 112);
+    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 8, |tags|::ACCESS_SHARED_BORROW);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    match nested {
+        true -> {
+            write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 203, 3, scalar_u64_type());
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 115);
+            write_cli_item(@mutable writer, @mutable bufs.semantic[..]);
+            write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+            write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 204, 4, scalar_u8_type());
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 151);
+            write_cli_item(@mutable writer, @mutable bufs.semantic[..]);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 62);
+            write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+        },
+        false -> {}
+    };
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    bufs.tables.machines[0].contract.parameter_order_count = 1;
+    bufs.tables.machines[0].contract.parameter_order_start = order;
+    bufs.tables.machines[0].contract.structural_parameter_count = 1;
+    bufs.tables.machines[0].contract.structural_parameters_start = params;
+    writer.offset
+}
+
+public machine test_linux_cli_supplies_empty_list(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
+    summary.counts.structural_type_count = 2;
+    mutable input: |eng|::EntryInput = |eng|::EntryInput { linux_cli: true, .. };
+    let simple: u64 = write_cli_entry(bufs, 33, |tags|::ACCESS_SHARED_BORROW, false);
+    transition simple <= bufs.semantic.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let empty: @[u8] = @bufs.semantic[..simple];
+            require_ok(|eng|::init(empty, @summary, @bufs.tables, 100, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            require_ok(|eng|::init_with_input(empty, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(bufs.vm.initial_sequence_root != 0 && bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
+            require_ok(|eng|::exec_one_op(empty, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(empty, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(bufs.vm.scalar_vals[1].lo == 0);
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(empty, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(done.kind == 2 && is_complete_unit(done.event));
+        }
+    }
+}
+
+public machine test_linux_cli_retains_nested_bytes_across_host_reuse(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    let spans: [|views|::FieldSpan; 2] = [
+        |views|::FieldSpan { offset: 0, length: 0 },
+        |views|::FieldSpan { offset: 0, length: 3 }
+    ];
+    mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
+    summary.counts.structural_type_count = 2;
+    mutable input: |eng|::EntryInput = |eng|::EntryInput { linux_cli: true, .. };
+    let length: u64 = write_cli_entry(bufs, 33, |tags|::ACCESS_SHARED_BORROW, true);
+    transition length <= bufs.semantic.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..length];
+            mutable bytes: [u8; 3] = [45, 113, 120];
+            require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, 100, @mutable input, @spans[..], @bytes[..], @mutable bufs.vm) == |eng|::INIT_OK);
+            bytes[1] = 0;
+            require_ok(bufs.vm.byte_field_count == 2 && bufs.vm.byte_arena_used == 3 && bufs.vm.byte_fields[0].binding.len == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(bufs.vm.scalar_vals[1].lo == 2 && bufs.vm.scalar_vals[2].lo == 3 && bufs.vm.scalar_vals[3].lo == 113);
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(done.kind == 2 && is_complete_unit(done.event));
+        }
+    }
+}
+
+public machine test_linux_cli_rejects_wrong_shape_or_entry_obligations(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
+    summary.counts.structural_type_count = 2;
+    mutable input: |eng|::EntryInput = |eng|::EntryInput { linux_cli: true, .. };
+    let flat: u64 = write_cli_entry(bufs, 32, |tags|::ACCESS_SHARED_BORROW, false);
+    match flat <= bufs.semantic.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_ok(|eng|::init_with_input(@bufs.semantic[..flat], @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+        }
+    };
+    let writable: u64 = write_cli_entry(bufs, 33, |tags|::ACCESS_MUTABLE_BORROW, false);
+    match writable <= bufs.semantic.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            require_ok(|eng|::init_with_input(@bufs.semantic[..writable], @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+        }
+    };
+    let length: u64 = write_cli_entry(bufs, 33, |tags|::ACCESS_SHARED_BORROW, false);
+    transition length <= bufs.semantic.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..length];
+            bufs.tables.structural_types[1].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            bufs.tables.structural_types[1].target_access = |tags|::ACCESS_SHARED_BORROW;
+            bufs.tables.machines[0].contract.structural_parameter_count = 0;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            bufs.tables.machines[0].contract.structural_parameter_count = 1;
+            bufs.tables.machines[0].contract.requires_count = 1;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            bufs.tables.machines[0].contract.requires_count = 0;
+            bufs.tables.machines[0].contract.published_service_ceiling_count = 1;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            bufs.tables.machines[0].contract.published_service_ceiling_count = 0;
+            summary.counts.access_view_input_count = 1;
+            bufs.tables.access_view_inputs[0].machine_id = 1;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            require_ok(bufs.vm.frame_depth == 0 && bufs.vm.initial_sequence_root == 0);
+            bufs.tables.access_view_inputs[0].machine_id = 2;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
+        }
+    }
+}
+
+public machine test_linux_cli_refuses_unsupported_target_and_untrusted_artifact(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    mutable metadata: |mi|::EntryMetadataBuffer;
+    mutable fingerprint: [u8; 32];
+    let spans: [|views|::FieldSpan; 0] = [];
+    bufs.vm.waiting.serial = 41;
+    bufs.vm.waiting.call.available = true;
+    let unsupported: |eng|::RunEvent = |eng|::execute_linux_cli_compilation(
+        "",
+        fingerprint,
+        1,
+        "linux_x86_64_extra",
+        @spans[..],
+        "",
+        100,
+        @mutable bufs.identities[..],
+        @mutable bufs.semantic[..],
+        @mutable metadata,
+        @mutable bufs.tables,
+        @mutable bufs.vm
+    );
+    require_ok(
+        match unsupported {
+            |eng|::RunEvent::NoTargetEntry -> true,
+            _ -> false
+        }
+    );
+    require_ok(!bufs.vm.waiting.call.available && bufs.vm.waiting.serial == 41);
+    let invalid: |eng|::RunEvent = |eng|::execute_linux_cli_compilation(
+        "",
+        fingerprint,
+        1,
+        "linux_arm64",
+        @spans[..],
+        "",
+        100,
+        @mutable bufs.identities[..],
+        @mutable bufs.semantic[..],
+        @mutable metadata,
+        @mutable bufs.tables,
+        @mutable bufs.vm
+    );
+    require_ok(
+        match invalid {
+            |eng|::RunEvent::InvalidArtifact -> true,
+            _ -> false
+        }
+    );
+    require_ok(!bufs.vm.waiting.call.available && bufs.vm.waiting.serial == 41 && bufs.vm.frame_depth == 0);
+}
+
 // Exercise the same descriptor path used by a compiled arguments[1][1].
 // The outer and inner lengths differ. The index is a runtime value and
 // both observations must resolve through the receiver's field identity.

@@ -14,6 +14,7 @@ use {interpreter_element_views}/element_views.omg as elem_views;
 use {interpreter_element_views}/representation_views.omg as representation;
 use {interpreter_host_numerics}/c_integer_word.omg as c_int;
 use {interpreter_host_numerics}/integer_division.omg as c_div;
+use {interpreter_host_imports}/hosted_entry_and_execution.omg as hosted;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
 use {interpreter_scalar_array_init_loans}/ieee_binary16.omg as f16;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
@@ -1501,23 +1502,20 @@ public data RecordInputs [copy] {
 }
 
 data EntryInput [copy] {
+    linux_cli: bool;
     record_type: u64;
     root_id: u64;
     contents: RecordInputs;
     pending: |requests|::Pending;
 }
 
-machine accepts_record_entry(
+machine accepts_structural_entry(
     semantic: @[u8],
-    stypes: @[|structural|::StructuralRow],
     entry: |catalog|::MachineEntryRow,
-    record_type: u64,
     boundaries: @[|access_calling|::BoundaryMachineRow],
     calls: @[|requests|::Site]
 ) -> bool {
-    let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, record_type, 0);
     transition {
-        !row.found || row.index >= stypes.length -> false,
         entry.contract.scalar_parameter_count != 0 || entry.contract.structural_parameter_count != 1 || entry.contract.parameter_order_count != 1 -> false,
         entry.contract.result_tag != |callable|::MACHINE_RESULT_UNIT -> false,
         // No caller proofs or ambient services are supplied by this launcher.
@@ -1525,12 +1523,90 @@ machine accepts_record_entry(
         entry.contract.entry_claim_count != 0 || entry.contract.content_entry_claim_count != 0 || entry.contract.termination_premise_count != 0 -> false,
         !|requests|::supplies_services(semantic, @entry.contract, boundaries, calls) -> false,
         _ -> {
-            let shape: u8 = stypes[row.index].header.shape.shape_tag;
             mutable order: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.parameter_order_start };
             let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable order, semantic);
             let kind: |wire|::ReadU8Result = |wire|::read_u8(@mutable order, semantic);
+            count.status == |codec|::CODEC_OK && count.value == 1 && kind.status == |codec|::CODEC_OK && kind.value == |callable|::PARAMETER_KIND_STRUCTURAL
+        }
+    }
+}
+
+machine record_shape(
+    stypes: @[|structural|::StructuralRow],
+    record_type: u64
+) -> bool {
+    let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, record_type, 0);
+    transition {
+        !row.found || row.index >= stypes.length -> false,
+        _ -> {
+            let shape: u8 = stypes[row.index].header.shape.shape_tag;
             (shape == |stype|::TAG_RECORD_AUTHORED || shape == |stype|::TAG_RECORD_PACKED) && !stypes[row.index].header.shape.declares_requires
-                && count.status == |codec|::CODEC_OK && count.value == 1 && kind.status == |codec|::CODEC_OK && kind.value == |callable|::PARAMETER_KIND_STRUCTURAL
+        }
+    }
+}
+
+// Use the selected machine's own parameter and access inputs. An unrelated
+// helper can have a different signature, even in the same closed artifact.
+machine linux_cli_element(
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    entry: |catalog|::MachineEntryRow,
+    inputs: @[|access_calling|::AccessViewInputRow]
+) -> u64 {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.structural_parameters_start };
+    let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
+    let place: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+    let position: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
+    let formal: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+    let mult: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
+    let access: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
+    transition {
+        count.status != |codec|::CODEC_OK || count.value != 1 || place.status != |codec|::CODEC_OK || place.value == 0 -> 0,
+        position.status != |codec|::CODEC_OK || position.value != 0 || formal.status != |codec|::CODEC_OK -> 0,
+        mult.status != |codec|::CODEC_OK || mult.value != |tags|::MULTIPLICITY_UNRESTRICTED || access.status != |codec|::CODEC_OK -> 0,
+        !empty_qualifications(@mutable reader, semantic) -> 0,
+        entry.contract.erased_scalar_formal_count != 0 || entry.contract.erased_proof_formal_count != 0 -> 0,
+        _ -> {
+            let element: u64 = |contents|::shared_element(stypes, formal.value);
+            let status: u8 = |hosted|::validate_linux_cli_signature(
+                entry.contract.scalar_parameter_count,
+                entry.contract.structural_parameter_count,
+                access_inputs(inputs, entry.body.machine_id, 0, 0),
+                access.value == |tags|::ACCESS_SHARED_BORROW,
+                element != 0,
+                |contents|::readable_bytes(semantic, stypes, element)
+            );
+            match status == |hosted|::ENTRY_STATUS_OK_LINUX_CLI {
+                true -> element,
+                false -> 0
+            }
+        }
+    }
+
+    machine empty_qualifications(
+        reader: @mutable |wire|::WireReader,
+        semantic: @[u8]
+    ) -> bool {
+        let direct: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+        let projected: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+        let additional: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+        direct.status == |codec|::CODEC_OK && direct.value == 0 && projected.status == |codec|::CODEC_OK && projected.value == 0 && additional.status == |codec|::CODEC_OK
+            && additional.value == 0
+    }
+
+    machine access_inputs(
+        inputs: @[|access_calling|::AccessViewInputRow],
+        id: u64,
+        index: u64,
+        found: u64
+    ) -> u64
+        requires index <= inputs.length, found <= inputs.length
+        terminates by inputs.length - index
+    {
+        transition {
+            index >= inputs.length || found >= inputs.length -> found,
+            inputs[index].machine_id == id -> access_inputs(inputs, id, index + 1, found + 1),
+            _ -> access_inputs(inputs, id, index + 1, found)
         }
     }
 }
@@ -1540,18 +1616,33 @@ machine launch_entry(
     machines: @[|catalog|::MachineEntryRow],
     stypes: @[|structural|::StructuralRow],
     id: u64,
+    cli_element: u64,
     input: @mutable EntryInput,
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
-    transition input.record_type == 0 {
-        true ->
+    transition {
+        input.linux_cli ->
+            match |contents|::stage_byte_sequence(vm, cli_element, 0, |st|::empty_path(), spans, bytes) && push_call_frame(
+                    semantic,
+                    machines,
+                    stypes,
+                    vm,
+                    id,
+                    0,
+                    1,
+                    false
+                ) {
+                true -> INIT_OK,
+                false -> INIT_ERR_MALFORMED
+            },
+        input.record_type == 0 ->
             match push_call_frame(semantic, machines, stypes, vm, id, 0, 0, false) {
                 true -> INIT_OK,
                 false -> INIT_ERR_MALFORMED
             },
-        false -> {
+        _ -> {
             let home: |st|::PlaceBinding = |st|::PlaceBinding {
                 access: |tags|::ACCESS_MUTABLE_BORROW,
                 kind: |st|::PLACE_HOME,
@@ -1662,14 +1753,27 @@ machine init_with_requests(
                         false -> INIT_ERR_NO_ENTRY,
                         true -> {
                             let entry_m: |catalog|::MachineEntryRow = machines[found.index];
-                            let admissible: bool = match input.record_type == 0 {
-                                true ->
+                            let access_count: u64 = summary.counts.access_view_input_count;
+                            let cli_element: u64 = match input.linux_cli && access_count <= tables.access_view_inputs.length {
+                                true -> linux_cli_element(semantic, stypes, entry_m, @tables.access_view_inputs[..access_count]),
+                                false -> 0
+                            };
+                            let admissible: bool = match {
+                                input.linux_cli && (cli_element == 0 || input.record_type != 0 || input.contents.has_scalar || input.contents.sequence_field_id != 0 || calls.length != 0) ->
+                                    false,
+                                !input.linux_cli && input.record_type == 0 ->
                                     entry_m.contract.scalar_parameter_count == 0 && entry_m.contract.structural_parameter_count == 0 && !input.contents.has_scalar
                                         && input.contents.sequence_field_id == 0 && spans.length == 0 && bytes.length == 0,
-                                false -> {
+                                _ -> {
                                     let count: u64 = summary.counts.boundary_machine_count;
                                     match count <= tables.boundary_machines.length {
-                                        true -> accepts_record_entry(semantic, stypes, entry_m, input.record_type, @tables.boundary_machines[..count], calls),
+                                        true ->
+                                            (input.linux_cli || record_shape(stypes, input.record_type)) && accepts_structural_entry(
+                                                semantic,
+                                                entry_m,
+                                                @tables.boundary_machines[..count],
+                                                calls
+                                            ),
                                         false -> false
                                     }
                                 }
@@ -1687,7 +1791,7 @@ machine init_with_requests(
                                                 false -> idx_status,
                                                 true ->
                                                     match seen == calls.length {
-                                                        true -> launch_entry(semantic, machines, stypes, id, input, spans, bytes, vm),
+                                                        true -> launch_entry(semantic, machines, stypes, id, cli_element, input, spans, bytes, vm),
                                                         false -> INIT_ERR_MALFORMED
                                                     }
                                             }
@@ -6859,6 +6963,51 @@ public machine execute_compilation(
         @calls[..],
         vm
     )
+}
+
+// The source launcher has already selected a Linux CliEntry. The guest
+// arguments exclude the executable name and occupy one packed byte buffer.
+// An empty argument list still supplies the shared structural parameter.
+public machine execute_linux_cli_compilation(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    bound_entry: u64,
+    target: @[u8],
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |mi|::EntryMetadataBuffer,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RunEvent
+    terminates?
+{
+    vm.waiting.call.available = false;
+    let name: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: target.length };
+    transition |views|::view_bytes_equal(target, name, "linux_arm64") || |views|::view_bytes_equal(target, name, "linux_x86_64") {
+        false -> RunEvent::NoTargetEntry,
+        true -> {
+            mutable input: EntryInput = EntryInput { linux_cli: true, .. };
+            let calls: [|requests|::Site; 0] = [];
+            execute_bound(
+                artifact,
+                fingerprint,
+                bound_entry,
+                work_budget,
+                identities,
+                declaration_scratch,
+                metadata,
+                tables,
+                @mutable input,
+                spans,
+                bytes,
+                @calls[..],
+                vm
+            )
+        }
+    }
 }
 
 // The returned root belongs to this run's workspace. Only normal completion
