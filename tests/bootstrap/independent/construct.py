@@ -1982,7 +1982,7 @@ CLI_DEPENDENCIES = {
     'backend_wasm': (
         'backend_wasm_emit_and_component_wrap', 'backend_wasm_lower_function_and_coroutine',
         'backend_wasm_id_table_and_imports_exports', 'backend_wasm_lower_ops',
-        'psi_artifact_codec', 'psi_artifact_wire',
+        'native_abstract_operations', 'function_identity', 'operation_operands', 'target_vocabulary',
     ),
     'canonical_native_pipeline': (
         'wire', 'backend_wasm',

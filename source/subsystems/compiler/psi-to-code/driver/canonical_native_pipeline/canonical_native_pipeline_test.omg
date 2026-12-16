@@ -719,8 +719,9 @@ public machine test_emit_from_the_selected_program_after_releasing_the_artifact(
         @mutable bufs.psiart_bytes[..]
     );
     require_ok(published.ok && published.written > 0 && published.written <= bufs.psiart_bytes.length);
-    check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_WASM32_FREESTANDING, |target_profile_mod|::FMT_WASM_MODULE);
+    // The stack target must not report the previous register allocation.
     check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_LINUX_X64, |target_profile_mod|::FMT_ELF);
+    check_selected_program(bufs, published.written, |target_profile_mod|::PROFILE_WASM32_FREESTANDING, |target_profile_mod|::FMT_WASM_MODULE);
 }
 
 machine check_selected_program(
@@ -774,6 +775,8 @@ machine check_selected_program(
         @mutable bufs.image_output[..]
     );
     bufs.psiart_bytes[0] = header;
+    let allocation: |driver|::AllocationSummary = |driver|::allocation_summary(@bufs.bridge_workspace.pipeline_workspace);
+    require_ok(allocation.admitted == (target == |target_profile_mod|::PROFILE_LINUX_X64));
     require_ok(emitted.admitted && emitted.object_format == format && emitted.image_byte_length != 0 && |closed_module|::digest32_eq(
         @expected,
         @emitted.program_fingerprint
