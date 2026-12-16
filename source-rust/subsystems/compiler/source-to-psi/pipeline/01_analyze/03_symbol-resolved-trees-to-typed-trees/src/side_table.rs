@@ -150,6 +150,7 @@ pub fn type_resolved_syntax(
         trait_schemas: Vec::new(),
         conformance_keys: Vec::new(),
         conformance_member_types: Vec::new(),
+        domain_carrier_types: Vec::new(),
         owner_lifetime_counts: Vec::new(),
         active_lifetimes: Vec::new(),
         state_parameter_lifetimes: Vec::new(),
@@ -284,6 +285,7 @@ struct SideTableTyper<'input> {
     trait_schemas: Vec<TraitSchemaEntry>,
     conformance_keys: Vec<ConformanceKeyEntry>,
     conformance_member_types: Vec<(String, String, TypeId)>,
+    domain_carrier_types: Vec<(u32, TypeId)>,
     owner_lifetime_counts: Vec<(u32, u32)>,
     active_lifetimes: Vec<String>,
     state_parameter_lifetimes: Vec<(String, Option<String>)>,
@@ -958,8 +960,13 @@ impl<'input> SideTableTyper<'input> {
     fn type_domain_declaration(&mut self, domain: &DomainDefinition, symbol: Option<SymbolId>) {
         let owner_sym = symbol.map_or(0, SymbolId::raw);
         let saved_generics = self.push_generic_parameters(owner_sym, domain.type_parameters);
-        if domain.target_type.is_valid() {
-            let _ = self.lower_type_reference(domain.target_type, domain.name.source_span());
+        if domain.target_type.is_valid()
+            && let Some(carrier_ty) =
+                self.lower_type_reference(domain.target_type, domain.name.source_span())
+            && owner_sym != 0
+            && !self.is_generic_parameter_type(carrier_ty)
+        {
+            self.domain_carrier_types.push((owner_sym, carrier_ty));
         }
         for &arg in self
             .ast
@@ -2477,6 +2484,10 @@ impl<'input> SideTableTyper<'input> {
             }
         }
 
+        if actual == TypeId::UNTYPED_INT && self.is_generic_parameter_type(expected) {
+            return Some(expected);
+        }
+
         self.record_refusal(
             TypeRefusalKind::TypeMismatch,
             self.ast.expressions.source_span(expression),
@@ -2523,8 +2534,10 @@ impl<'input> SideTableTyper<'input> {
                     if let Some(symbol_type) = self.symbol_type(symbol) {
                         Some(symbol_type)
                     } else if let Some(variant) = {
-                        let owner_hint =
-                            (idents.len() >= 2).then(|| idents[idents.len() - 2].as_str(self.ast));
+                        let owner_hint = (idents.len() >= 2).then(|| {
+                            let raw = idents[idents.len() - 2].as_str(self.ast);
+                            raw.rsplit("::").next().unwrap_or(raw)
+                        });
                         self.lookup_variant_by_names(owner_hint, name_text)
                             .map(|entry| entry.owner_symbol)
                     } {
@@ -2547,7 +2560,8 @@ impl<'input> SideTableTyper<'input> {
                         Some(*state_sig)
                     } else if let Some(conf_member_ty) = (idents.len() >= 2)
                         .then(|| {
-                            let owner_name = idents[idents.len() - 2].as_str(self.ast);
+                            let raw_owner = idents[idents.len() - 2].as_str(self.ast);
+                            let owner_name = raw_owner.rsplit("::").next().unwrap_or(raw_owner);
                             self.conformance_member_types
                                 .iter()
                                 .rev()
@@ -2600,7 +2614,9 @@ impl<'input> SideTableTyper<'input> {
                         }
                     }
                     UnaryOperator::BitwiseNot => {
-                        if self.typed.type_pool.is_integer(operand_type) {
+                        if self.typed.type_pool.is_integer(operand_type)
+                            || self.is_generic_parameter_type(operand_type)
+                        {
                             Some(operand_type)
                         } else {
                             self.record_refusal(
@@ -2681,14 +2697,14 @@ impl<'input> SideTableTyper<'input> {
                 {
                     let _ = self.lower_type_reference(arg, span);
                 }
-                let is_domain_entry_without_target =
+                let is_domain_cast_without_target =
                     matches!(cast.form, language_core::cast_form::CastForm::Entry(_))
                         && (!cast.target_type.is_valid()
                             || matches!(
                                 self.ast.type_references.type_reference(cast.target_type),
                                 TypeReferenceNode::Unit
                             ));
-                let target_type = if is_domain_entry_without_target {
+                let target_type = if is_domain_cast_without_target {
                     value_type
                 } else if cast.target_type.is_valid() {
                     self.lower_type_reference(cast.target_type, span)
@@ -3034,13 +3050,37 @@ impl<'input> SideTableTyper<'input> {
                 start_type.or(end_type).or(bound_expected)
             }
             ExpressionNode::Membership(membership) => {
-                let _ = self.type_expression(membership.value, None);
+                let value_type = self.type_expression(membership.value, None);
                 for &arg in self
                     .ast
                     .type_references
                     .type_reference_handles(membership.domain_arguments)
                 {
                     let _ = self.lower_type_reference(arg, span);
+                }
+                if let (Some(actual_ty), Some(domain_sym)) = (
+                    value_type,
+                    self.resolved.expression_symbol(self.dense_index, handle),
+                ) && let Some(&(_, expected_carrier)) = self
+                    .domain_carrier_types
+                    .iter()
+                    .find(|&&(sym, _)| sym == domain_sym.raw())
+                {
+                    let actual_carrier = self.typed.type_pool.peel_references(actual_ty);
+                    if !self.is_generic_parameter_type(actual_carrier)
+                        && self
+                            .typed
+                            .type_pool
+                            .unify_types(expected_carrier, actual_carrier)
+                            .is_none()
+                    {
+                        self.record_refusal(
+                            TypeRefusalKind::TypeMismatch,
+                            span,
+                            Some(expected_carrier),
+                            Some(actual_ty),
+                        );
+                    }
                 }
                 Some(TypeId::BOOL)
             }
@@ -3112,6 +3152,31 @@ impl<'input> SideTableTyper<'input> {
             if let Some(builtin) = builtin_type_from_name(&mut self.typed.type_pool, text) {
                 return Some(builtin);
             }
+            if let Some(active) = self
+                .active_generic_params
+                .iter()
+                .rev()
+                .find(|param| param.param_name == text)
+                .cloned()
+            {
+                if active.is_const {
+                    return Some(active.const_type.unwrap_or(TypeId::U64));
+                }
+                let param_sym = self
+                    .generic_params
+                    .iter()
+                    .find(|entry| {
+                        entry.owner_symbol == active.owner_symbol
+                            && entry.param_index == active.param_index
+                    })
+                    .and_then(|entry| entry.param_symbol)
+                    .map_or(active.owner_symbol, SymbolId::raw);
+                return Some(
+                    self.typed
+                        .type_pool
+                        .intern(TypeKind::GenericParam, param_sym, 0, 0),
+                );
+            }
             if let Some(data_sym) = self.lookup_data_symbol_by_name(text) {
                 return Some(self.typed.type_pool.intern_data(data_sym));
             }
@@ -3127,8 +3192,21 @@ impl<'input> SideTableTyper<'input> {
     ) -> Option<TypeId> {
         let argument_handles = self.ast.expressions.expression_handles(call.arguments);
 
+        let has_resolved_direct_callee = call.callee.is_valid()
+            && self
+                .resolved
+                .expression_symbol(self.dense_index, handle)
+                .or_else(|| {
+                    self.resolved
+                        .expression_symbol(self.dense_index, call.callee)
+                })
+                .is_some();
+
         // 1. Receiver method call (`receiver.method(args...)`).
-        if call.receiver.is_valid() {
+        // Static qualified calls (e.g. `FloatSemantics::add(...)`, `F64::is_finite(...)`)
+        // carry a synthetic namespace prefix in `call.receiver` alongside a resolved
+        // `call.callee`; route those directly to branch 2.
+        if call.receiver.is_valid() && !has_resolved_direct_callee {
             // Build selection calls (`root.file(...)`, `product.executable(...)`)
             if self
                 .resolved
@@ -3336,10 +3414,24 @@ impl<'input> SideTableTyper<'input> {
                 for &arg in argument_handles {
                     let _ = self.type_expression(arg, None);
                 }
-                if callee_name.rsplit("::").next() == Some("Identity") {
-                    return Some(TypeId::BOOL);
-                }
-                return Some(TypeId::UNIT);
+                let leaf = callee_name.rsplit("::").next().unwrap_or(callee_name);
+                return match leaf {
+                    "Identity" => Some(TypeId::BOOL),
+                    "embed" => Some(TypeId::UNTYPED_INT),
+                    _ if self.ast.root_mathematical_definition_handles().iter().any(
+                        |&math_handle| {
+                            self.ast
+                                .root_mathematical_definition(math_handle)
+                                .name
+                                .as_str(self.ast)
+                                == leaf
+                        },
+                    ) =>
+                    {
+                        Some(TypeId::BOOL)
+                    }
+                    _ => Some(TypeId::UNIT),
+                };
             }
             self.record_refusal(TypeRefusalKind::NotCallable, span, None, None);
             return None;
@@ -3535,7 +3627,12 @@ impl<'input> SideTableTyper<'input> {
                         | BinaryOperator::ShiftRight
                 );
                 let valid_operand = |pool: &typed_trees::side_table::TypePool, ty: TypeId| {
-                    if is_bitwise {
+                    if pool
+                        .row(ty)
+                        .is_some_and(|row| row.kind == TypeKind::GenericParam)
+                    {
+                        true
+                    } else if is_bitwise {
                         pool.is_integer(ty)
                     } else {
                         pool.is_numeric(ty)
@@ -3552,10 +3649,20 @@ impl<'input> SideTableTyper<'input> {
                     );
                     return None;
                 }
+                if matches!(
+                    operator,
+                    BinaryOperator::ShiftLeft | BinaryOperator::ShiftRight
+                ) {
+                    return Some(left_type);
+                }
                 if let Some(unified) = self.typed.type_pool.unify_types(left_type, right_type) {
                     let _ = self.apply_expected_type(left_handle, unified, left_type);
                     let _ = self.apply_expected_type(right_handle, unified, right_type);
                     Some(unified)
+                } else if self.is_generic_parameter_type(left_type) {
+                    Some(left_type)
+                } else if self.is_generic_parameter_type(right_type) {
+                    Some(right_type)
                 } else {
                     self.record_refusal(
                         TypeRefusalKind::TypeMismatch,

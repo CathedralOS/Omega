@@ -56,6 +56,7 @@ pub(crate) fn index_file_aliases(
             if file.origin != source_admission::SourceOrigin::Toolchain {
                 continue;
             }
+            symbols.mark_toolchain_source(file.source_id);
             let relative = file
                 .path
                 .strip_prefix(&file.package_root)
@@ -291,17 +292,31 @@ pub(crate) fn index_all_declarations(
 ) {
     let root_items: Vec<ItemHandle> = program.ast.root_item_handles().to_vec();
     let mut deferred_attached_machines: Vec<(SymbolId, ItemHandle)> = Vec::new();
+    let mut deferred_qualified_consts: Vec<(SymbolId, ItemHandle)> = Vec::new();
     for item_handle in root_items {
         let source_id = item_source_id(&program.ast, program.ast.root_item(item_handle));
         let module_scope = symbols.ensure_source_module(source_id);
-        if matches!(
-            program.ast.root_item(item_handle),
-            Item::Machine(machine) if machine.attached_data.is_some()
-        ) {
-            deferred_attached_machines.push((module_scope, item_handle));
-            continue;
+        match program.ast.root_item(item_handle) {
+            Item::Machine(machine) if machine.attached_data.is_some() => {
+                deferred_attached_machines.push((module_scope, item_handle));
+                continue;
+            }
+            Item::Const(constant)
+                if !constant.scope.as_str(&program.ast).is_empty()
+                    || constant.name.as_str(&program.ast).contains("::") =>
+            {
+                deferred_qualified_consts.push((module_scope, item_handle));
+                continue;
+            }
+            _ => {}
         }
         index_item(program, symbols, module_scope, item_handle, false);
+    }
+
+    // Index qualified constants (e.g. `FloatFormat::BINARY32`) after nominal `Data` items
+    // so they attach to their owning nominal type or toolchain namespace cleanly.
+    for (module_scope, item_handle) in deferred_qualified_consts {
+        index_qualified_const_item(program, symbols, module_scope, item_handle);
     }
 
     // Index data-owned / attached machines after all nominal `Data` and `TypeAlias`
@@ -795,6 +810,80 @@ fn index_item(
     }
 }
 
+fn index_qualified_const_item(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    module_scope: SymbolId,
+    item_handle: ItemHandle,
+) {
+    let Item::Const(constant) = program.ast.root_item(item_handle) else {
+        return;
+    };
+    let source_id = constant.name.source_span().source_id;
+    let is_public = constant.is_public;
+    let span = constant.name.source_span();
+    let scope_text = constant.scope.as_str(&program.ast).to_owned();
+    let raw_name = constant.name.as_str(&program.ast).to_owned();
+    let (owner_prefix, leaf_name) = if !scope_text.is_empty() {
+        (scope_text.as_str(), raw_name.as_str())
+    } else if let Some(split) = raw_name.rsplit_once("::") {
+        split
+    } else {
+        index_item(program, symbols, module_scope, item_handle, false);
+        return;
+    };
+    let owner_segments: Vec<&str> = owner_prefix.split("::").collect();
+    let owner_scope = match symbols.resolve_qualified_path(
+        &program.side_table,
+        module_scope,
+        source_id,
+        &owner_segments,
+        NS_TYPE | NS_VALUE,
+    ) {
+        super::symbols::QualifiedNameLookup::Resolved { symbol, .. } => symbol,
+        _ if symbols.is_toolchain_source(source_id) && owner_segments.len() == 1 => {
+            let ns_name = symbols.names.intern(owner_segments[0]);
+            symbols
+                .find_direct_child_by_name_and_kind(
+                    module_scope,
+                    ns_name,
+                    SideTableSymbolKind::Namespace,
+                )
+                .unwrap_or_else(|| {
+                    symbols.insert_symbol(
+                        SideTableSymbolKind::Namespace,
+                        Some(module_scope),
+                        ns_name,
+                        source_id,
+                        true,
+                        None,
+                    )
+                })
+        }
+        _ => module_scope,
+    };
+    let name_id = symbols.names.intern(leaf_name);
+    if let Some(existing) = symbols.find_direct_child_in_namespace(owner_scope, name_id, NS_VALUE) {
+        SideTableSymbolIndex::record_refusal(
+            &mut program.side_table,
+            ResolveRefusalKind::DuplicateDeclaration,
+            span,
+            Some(existing),
+            None,
+        );
+        return;
+    }
+    let const_symbol = symbols.insert_symbol(
+        SideTableSymbolKind::Constant,
+        Some(owner_scope),
+        name_id,
+        source_id,
+        is_public,
+        Some(item_handle),
+    );
+    program.bind_item_symbol(item_handle, const_symbol);
+}
+
 fn index_attached_machine_item(
     program: &mut ResolvedSyntaxProgram,
     symbols: &mut SideTableSymbolIndex,
@@ -817,9 +906,33 @@ fn index_attached_machine_item(
         NS_TYPE,
     ) {
         super::symbols::QualifiedNameLookup::Resolved { symbol, .. }
-            if symbols.is_data_or_alias(symbol) =>
+            if symbols.is_data_or_alias(symbol)
+                || symbols
+                    .record(symbol)
+                    .is_some_and(|record| record.kind == SideTableSymbolKind::Namespace) =>
         {
             symbol
+        }
+        _ if symbols.is_toolchain_source(source_id) && owner_segments.len() == 1 => {
+            // Compiler/core primitive namespaces (e.g. `Float`, `F32`, `F64`, `FloatSemantics`)
+            // group toolchain-supplied machines without a nominal `data` declaration.
+            let ns_name = symbols.names.intern(owner_segments[0]);
+            symbols
+                .find_direct_child_by_name_and_kind(
+                    module_scope,
+                    ns_name,
+                    SideTableSymbolKind::Namespace,
+                )
+                .unwrap_or_else(|| {
+                    symbols.insert_symbol(
+                        SideTableSymbolKind::Namespace,
+                        Some(module_scope),
+                        ns_name,
+                        source_id,
+                        true,
+                        None,
+                    )
+                })
         }
         _ => {
             SideTableSymbolIndex::record_refusal(
@@ -862,10 +975,12 @@ fn index_machine_item(
 
     let (parameter_count, first_parameter_slot, has_constrained_return) =
         entry_state_overload_metadata(&program.ast, &machine);
+    let is_toolchain_namespace_machine =
+        machine.attached_data.is_some() && symbols.is_toolchain_source(source_id);
     let is_free_machine = !is_nested
-        && machine.attached_data.is_none()
+        && (machine.attached_data.is_none() || is_toolchain_namespace_machine)
         && machine.type_parameters.is_empty()
-        && !has_constrained_return;
+        && (!has_constrained_return || is_toolchain_namespace_machine);
 
     let prior = symbols.find_direct_child_in_namespace(parent_scope, name_id, NS_VALUE);
     let is_overload_peer = prior.is_some_and(|prior_symbol| {
