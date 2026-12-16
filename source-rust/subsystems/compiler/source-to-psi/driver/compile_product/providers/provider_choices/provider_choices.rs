@@ -6,7 +6,11 @@
 mod tests;
 
 mod authored_defaults;
-pub use authored_defaults::retain_provider_defaults;
+#[allow(unused_imports)]
+pub use authored_defaults::{
+    SideTableTargetProviderDefaults, retain_provider_defaults,
+    retain_provider_defaults_from_side_tables,
+};
 
 use crate::compile_product::provider_declarations::SideTableProviderSelection;
 use crate::source_state::provider_declarations::ProviderPlanningContext;
@@ -85,6 +89,199 @@ pub fn prepare_provider_choices_from_side_tables(
             }
         }
     }
+    Ok(SideTablePreparedProviderChoices {
+        selections,
+        declaration_roots,
+    })
+}
+
+/// Side-table counterpart of [`prepare_export`]: validates supplier-exported
+/// provider selections directly over Stage 02 [`SymbolId`]s, refusing targeted
+/// exports and conflicting duplicate slot exports fail-closed.
+#[allow(dead_code)]
+pub fn prepare_export_from_side_tables(
+    exports: &[SideTableProviderSelection],
+) -> Result<SideTablePreparedProviderChoices, Vec<Diagnostic>> {
+    let mut selections: Vec<SideTableProviderSelection> = Vec::with_capacity(exports.len());
+    let mut declaration_roots: Vec<SymbolId> = Vec::new();
+    for export in exports {
+        if export.target.is_some() {
+            return Err(diagnostic(
+                DriverRefusalKind::ProviderSelectionInvalid,
+                "a supplier export does not choose its receiver or target",
+            ));
+        }
+        if let Some(existing) = selections
+            .iter()
+            .find(|existing| existing.subject.symbol == export.subject.symbol)
+        {
+            if existing.provider.symbol != export.provider.symbol {
+                return Err(diagnostic(
+                    DriverRefusalKind::ConflictingProviders,
+                    format!(
+                        "conflicting exported providers for slot `{}`: `{}` and `{}`",
+                        export.subject.path, existing.provider.path, export.provider.path
+                    ),
+                ));
+            }
+            continue;
+        }
+        selections.push(export.clone());
+        for sym in [export.subject.symbol, export.provider.symbol] {
+            if !declaration_roots.contains(&sym) {
+                declaration_roots.push(sym);
+            }
+        }
+    }
+    declaration_roots.sort_unstable();
+    declaration_roots.dedup();
+    Ok(SideTablePreparedProviderChoices {
+        selections,
+        declaration_roots,
+    })
+}
+
+/// Side-table counterpart of [`prepare_with_source_defaults`]: normalizes
+/// explicit Build overrides, dependency defaults, and authored source defaults
+/// across all requested and declared targets directly over Stage 02
+/// [`SymbolId`]s, failing closed on conflicting overrides or competing
+/// defaults with [`DriverRefusalKind::ConflictingProviders`].
+#[allow(dead_code)]
+pub fn prepare_with_source_defaults_from_side_tables(
+    targets: &[&str],
+    overrides: &[SideTableProviderSelection],
+    defaults: &[SideTableProviderSelection],
+    source_defaults: &[SideTableTargetProviderDefaults],
+) -> Result<SideTablePreparedProviderChoices, Vec<Diagnostic>> {
+    let mut seen_targets = SeenTargetSet::default();
+    let mut selections: Vec<SideTableProviderSelection> = Vec::new();
+    let mut declaration_roots: Vec<SymbolId> = Vec::new();
+
+    let source_default_targets = source_defaults
+        .iter()
+        .filter_map(|row| row.target.as_deref());
+    let declared_targets = defaults
+        .iter()
+        .chain(overrides)
+        .filter_map(|row| row.target.map(|target| target.canonical_name()))
+        .chain(source_default_targets);
+
+    for target in targets.iter().copied().chain(declared_targets) {
+        if !seen_targets.insert(target) {
+            continue;
+        }
+        let matches_target = |selection: &SideTableProviderSelection,
+                              outer_target: Option<&str>|
+         -> Result<bool, Vec<Diagnostic>> {
+            let inner_target = selection.target.map(|choice| choice.canonical_name());
+            if outer_target
+                .zip(inner_target)
+                .is_some_and(|(outer, inner)| outer != inner)
+            {
+                return Err(diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
+                    "provider default changed its exact source target",
+                ));
+            }
+            Ok(outer_target
+                .or(inner_target)
+                .is_none_or(|selected| selected == target))
+        };
+
+        let mut target_overrides: Vec<&SideTableProviderSelection> = Vec::new();
+        for selection in overrides {
+            if !matches_target(selection, None)? {
+                continue;
+            }
+            if let Some(existing) = target_overrides
+                .iter()
+                .find(|existing| existing.subject.symbol == selection.subject.symbol)
+            {
+                if existing.provider.symbol != selection.provider.symbol {
+                    return Err(diagnostic(
+                        DriverRefusalKind::ConflictingProviders,
+                        format!(
+                            "conflicting providers on target `{target}`: the Build declares `{}` and `{}`",
+                            existing.provider.path, selection.provider.path
+                        ),
+                    ));
+                }
+                continue;
+            }
+            target_overrides.push(selection);
+        }
+
+        let mut target_defaults: Vec<&SideTableProviderSelection> = Vec::new();
+        for wrapper in source_defaults {
+            for selection in &wrapper.selections {
+                if !matches_target(selection, wrapper.target.as_deref())? {
+                    continue;
+                }
+                if target_overrides
+                    .iter()
+                    .any(|override_row| override_row.subject.symbol == selection.subject.symbol)
+                {
+                    continue;
+                }
+                if let Some(existing) = target_defaults
+                    .iter()
+                    .find(|existing| existing.subject.symbol == selection.subject.symbol)
+                {
+                    if existing.provider.symbol != selection.provider.symbol {
+                        return Err(diagnostic(
+                            DriverRefusalKind::ConflictingProviders,
+                            format!(
+                                "conflicting providers on target `{target}`: the target package declares `{}` and `{}`",
+                                existing.provider.path, selection.provider.path
+                            ),
+                        ));
+                    }
+                    continue;
+                }
+                target_defaults.push(selection);
+            }
+        }
+        for selection in defaults {
+            if !matches_target(selection, None)? {
+                continue;
+            }
+            if target_overrides
+                .iter()
+                .any(|override_row| override_row.subject.symbol == selection.subject.symbol)
+            {
+                continue;
+            }
+            if let Some(existing) = target_defaults
+                .iter()
+                .find(|existing| existing.subject.symbol == selection.subject.symbol)
+            {
+                if existing.provider.symbol != selection.provider.symbol {
+                    return Err(diagnostic(
+                        DriverRefusalKind::ConflictingProviders,
+                        format!(
+                            "conflicting providers on target `{target}`: the target package declares `{}` and `{}`",
+                            existing.provider.path, selection.provider.path
+                        ),
+                    ));
+                }
+                continue;
+            }
+            target_defaults.push(selection);
+        }
+
+        for selection in target_overrides.into_iter().chain(target_defaults) {
+            if !selections.contains(selection) {
+                selections.push(selection.clone());
+            }
+            for sym in [selection.subject.symbol, selection.provider.symbol] {
+                if !declaration_roots.contains(&sym) {
+                    declaration_roots.push(sym);
+                }
+            }
+        }
+    }
+    declaration_roots.sort_unstable();
+    declaration_roots.dedup();
     Ok(SideTablePreparedProviderChoices {
         selections,
         declaration_roots,

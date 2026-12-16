@@ -632,3 +632,153 @@ machine SecondDefaults::provider_defaults(defaults: @mutable SecondDefaults) {
         "{refusal:?}"
     );
 }
+
+#[test]
+fn side_table_authored_defaults_export_and_prepare_validate_and_fail_closed() {
+    use crate::compile_product::provider_choices::{
+        prepare_export_from_side_tables, prepare_with_source_defaults_from_side_tables,
+        retain_provider_defaults_from_side_tables,
+    };
+    use crate::compile_product::provider_declarations::{
+        SideTableProviderSelection, SideTableProviderSelectionIdentity,
+    };
+    use diagnostics::{DriverRefusalKind, RefusalKind};
+    use semantic_vocabulary::source_selections::ProductTarget;
+    use source_admission::{SourceOrigin, SourceResolutionStratum};
+    use source_provenance::DependencyScope;
+    use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+
+    let parse_and_bind = |text: &str| {
+        let mut sources = crate::representations::source_inputs::SourceMap::default();
+        let id = sources
+            .add_checked_instance(
+                "pkg/provider.omg".into(),
+                text,
+                "pkg".into(),
+                Some(package()),
+                SourceOrigin::Toolchain,
+                SourceResolutionStratum::Base,
+                DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = crate::test_support::frontend_fixture::Lexer::new(text)
+            .tokenize()
+            .unwrap();
+        let syntax =
+            crate::test_support::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
+        let dense_index = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_counts(syntax.table_counts());
+        for (index, &handle) in syntax.root_item_handles().iter().enumerate() {
+            resolved.bind_item_symbol(&dense_index, handle, SymbolId::from_zero_based(index));
+        }
+        (syntax, dense_index, resolved, sources)
+    };
+
+    // Positive: harvest valid `provider_defaults` machine.
+    let (syntax, dense_index, resolved, sources) =
+        parse_and_bind(&format!("{NAMED_SLOT}{NATIVE_DEFAULT}"));
+    let harvested = retain_provider_defaults_from_side_tables(
+        &syntax,
+        &dense_index,
+        &resolved,
+        &sources,
+        DependencyScope::Product,
+    )
+    .expect("valid provider_defaults harvests cleanly");
+    assert_eq!(harvested.len(), 1);
+    assert_eq!(harvested[0].selections.len(), 1);
+    assert_eq!(harvested[0].selections[0].subject.path, "Service");
+    assert_eq!(harvested[0].selections[0].provider.path, "Native");
+
+    // Negative twin 1: data type cannot supply a provider default.
+    let (bad_syntax, bad_index, bad_resolved, bad_sources) =
+        parse_and_bind(&format!("{SLOT}{ORIGINAL_NATIVE_DEFAULT}"));
+    let data_err = retain_provider_defaults_from_side_tables(
+        &bad_syntax,
+        &bad_index,
+        &bad_resolved,
+        &bad_sources,
+        DependencyScope::Product,
+    )
+    .unwrap_err();
+    assert_eq!(
+        data_err[0].refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::ProviderNotNamedImplementation
+        ))
+    );
+
+    // Negative twin 2: explicit composition mode (2 value args) fails closed.
+    let explicit_mode = format!(
+        "{NAMED_SLOT}machine NativeDefaults::provider_defaults(defaults: @mutable NativeDefaults) {{\n    NativeDefaults::select_provider::<Service, Native>(defaults, defaults);\n}}\n"
+    );
+    let (mode_syntax, mode_index, mode_resolved, mode_sources) = parse_and_bind(&explicit_mode);
+    let mode_err = retain_provider_defaults_from_side_tables(
+        &mode_syntax,
+        &mode_index,
+        &mode_resolved,
+        &mode_sources,
+        DependencyScope::Product,
+    )
+    .unwrap_err();
+    assert_eq!(
+        mode_err[0].refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::ProviderDefaultInvalid
+        ))
+    );
+
+    // `prepare_with_source_defaults_from_side_tables`: override outranks default, conflicting defaults fail closed.
+    let other_selection = SideTableProviderSelection {
+        subject: harvested[0].selections[0].subject.clone(),
+        provider: SideTableProviderSelectionIdentity {
+            symbol: SymbolId::from_zero_based(2),
+            path: "Other".to_owned(),
+        },
+        target: None,
+        source_span: source_text::SourceSpan::default(),
+    };
+    let prepared = prepare_with_source_defaults_from_side_tables(
+        &[TARGET],
+        std::slice::from_ref(&other_selection),
+        &[],
+        &harvested,
+    )
+    .expect("override beats source default");
+    assert_eq!(prepared.selections, vec![other_selection.clone()]);
+
+    let conflict_err = prepare_with_source_defaults_from_side_tables(
+        &[TARGET],
+        &[],
+        std::slice::from_ref(&other_selection),
+        &harvested,
+    )
+    .unwrap_err();
+    assert_eq!(
+        conflict_err[0].refusal_kind,
+        Some(RefusalKind::Driver(DriverRefusalKind::ConflictingProviders))
+    );
+
+    // `prepare_export_from_side_tables`: positive untargeted export + negative targeted & conflicting exports.
+    let exported = prepare_export_from_side_tables(&harvested[0].selections)
+        .expect("untargeted export succeeds");
+    assert_eq!(exported.selections.len(), 1);
+
+    let mut targeted_export = other_selection.clone();
+    targeted_export.target = Some(ProductTarget::LinuxX86_64);
+    let target_err = prepare_export_from_side_tables(&[targeted_export]).unwrap_err();
+    assert_eq!(
+        target_err[0].refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::ProviderSelectionInvalid
+        ))
+    );
+
+    let conflict_export_err =
+        prepare_export_from_side_tables(&[harvested[0].selections[0].clone(), other_selection])
+            .unwrap_err();
+    assert_eq!(
+        conflict_export_err[0].refusal_kind,
+        Some(RefusalKind::Driver(DriverRefusalKind::ConflictingProviders))
+    );
+}

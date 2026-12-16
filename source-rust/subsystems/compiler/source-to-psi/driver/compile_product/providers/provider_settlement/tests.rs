@@ -412,3 +412,111 @@ fn a_chain_of_seventeen_defaults_is_predicted_in_declaration_order() {
         .collect::<Vec<_>>();
     assert_eq!(predict(&fixture, &[]), expected);
 }
+
+#[test]
+fn side_table_predict_default_layouts_follows_transitive_reach_and_respects_outranking() {
+    use super::predict_default_layouts_from_side_tables;
+    use crate::compile_product::provider_choices::SideTableTargetProviderDefaults;
+    use crate::compile_product::provider_declarations::{
+        SideTableProviderSelection, SideTableProviderSelectionIdentity,
+    };
+    use symbol_resolved_trees::side_table::SymbolId;
+
+    let main_sym = SymbolId::from_zero_based(0);
+    let service_slot = SymbolId::from_zero_based(1);
+    let host_slot = SymbolId::from_zero_based(2);
+    let spare_slot = SymbolId::from_zero_based(3);
+    let native_provider = SymbolId::from_zero_based(4);
+    let native_host_provider = SymbolId::from_zero_based(5);
+    let spare_provider = SymbolId::from_zero_based(6);
+    let competing_provider = SymbolId::from_zero_based(7);
+
+    let selection =
+        |slot, slot_name: &str, provider, provider_name: &str| SideTableProviderSelection {
+            subject: SideTableProviderSelectionIdentity {
+                symbol: slot,
+                path: slot_name.to_owned(),
+            },
+            provider: SideTableProviderSelectionIdentity {
+                symbol: provider,
+                path: provider_name.to_owned(),
+            },
+            target: None,
+            source_span: source_text::SourceSpan::default(),
+        };
+    let host_default = selection(host_slot, "Host", native_host_provider, "NativeHost");
+    let service_default = selection(service_slot, "Service", native_provider, "Native");
+    let spare_default = selection(spare_slot, "Spare", spare_provider, "SpareHost");
+    let defaults = vec![SideTableTargetProviderDefaults {
+        target: None,
+        machines: Vec::new(),
+        selections: vec![host_default.clone(), service_default.clone(), spare_default],
+    }];
+
+    // Graph: main -> Service; Native -> Host. Spare is unreached.
+    let deps = |symbol: SymbolId| -> Vec<SymbolId> {
+        if symbol == main_sym {
+            vec![service_slot]
+        } else if symbol == native_provider {
+            vec![host_slot]
+        } else {
+            Vec::new()
+        }
+    };
+
+    // Positive: predicts NativeHost then Native (declaration order) on every target, skips Spare.
+    let predicted =
+        predict_default_layouts_from_side_tables(&[main_sym], &TARGETS, &[], &[], &defaults, deps);
+    let predicted_names: Vec<(String, String)> = predicted
+        .iter()
+        .map(|layout| {
+            (
+                layout.target.clone(),
+                layout.selection.provider.path.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(predicted_names, on_every_target(&["NativeHost", "Native"]));
+
+    // Outranking: Build selection for Service suppresses Service default, still follows Native -> Host.
+    let predicted_with_build = predict_default_layouts_from_side_tables(
+        &[main_sym],
+        &TARGETS,
+        std::slice::from_ref(&service_default),
+        &[],
+        &defaults,
+        deps,
+    );
+    let build_names: Vec<(String, String)> = predicted_with_build
+        .iter()
+        .map(|layout| {
+            (
+                layout.target.clone(),
+                layout.selection.provider.path.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(build_names, on_every_target(&["NativeHost"]));
+
+    // Negative twin: competing defaults for Service predict neither Service nor transitive Host.
+    let mut competing_defaults = defaults.clone();
+    competing_defaults.push(SideTableTargetProviderDefaults {
+        target: None,
+        machines: Vec::new(),
+        selections: vec![selection(
+            service_slot,
+            "Service",
+            competing_provider,
+            "Other",
+        )],
+    });
+    let competing_predicted = predict_default_layouts_from_side_tables(
+        &[main_sym],
+        &TARGETS,
+        &[],
+        &[],
+        &competing_defaults,
+        deps,
+    );
+    assert!(competing_predicted.is_empty());
+}

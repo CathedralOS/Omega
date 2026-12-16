@@ -114,6 +114,122 @@ pub fn settle_provider_work_from_side_tables(
     }
 }
 
+/// Side-table counterpart of [`predict_default_layouts`]: predicts uncontested,
+/// unoutranked target default layouts reachable from `roots`, `build`
+/// selections, and already-predicted defaults directly over Stage 02
+/// [`SymbolId`]s, sorted deterministically by target then declaration order.
+#[allow(dead_code)]
+pub(in super::super) fn predict_default_layouts_from_side_tables(
+    roots: &[SymbolId],
+    targets: &[&str],
+    build: &[SideTableProviderSelection],
+    native_bindings: &[crate::compile_product::SideTableNativeBuildSupply],
+    defaults: &[crate::compile_product::provider_choices::SideTableTargetProviderDefaults],
+    mut demanded_dependencies: impl FnMut(SymbolId) -> Vec<SymbolId>,
+) -> Vec<SideTableChosenDefaultLayout> {
+    let mut predicted = Vec::new();
+    if roots.is_empty() || defaults.iter().all(|row| row.selections.is_empty()) {
+        return predicted;
+    }
+    let applies = |selection: &SideTableProviderSelection, target: &str| {
+        selection
+            .target
+            .is_none_or(|selected| selected.canonical_name() == target)
+    };
+    let mut outranked_slots: Vec<SymbolId> = Vec::new();
+    let mut available_slot_owners: Vec<(SymbolId, usize)> = Vec::new();
+    let mut available: Vec<&SideTableProviderSelection> = Vec::new();
+
+    for &target in targets {
+        available.clear();
+        available.extend(
+            defaults
+                .iter()
+                .filter(|row| row.target.as_deref().is_none_or(|row| row == target))
+                .flat_map(|row| &row.selections)
+                .filter(|selection| applies(selection, target)),
+        );
+        if available.is_empty() {
+            continue;
+        }
+        let target_build: Vec<&SideTableProviderSelection> = build
+            .iter()
+            .filter(|selection| applies(selection, target))
+            .collect();
+        outranked_slots.clear();
+        for selection in &target_build {
+            outranked_slots.push(selection.subject.symbol);
+        }
+        for supply in native_bindings {
+            if supply.selection.target.canonical_name() == target {
+                outranked_slots.push(supply.selection.subject);
+            }
+        }
+        available_slot_owners.clear();
+        for (available_index, selection) in available.iter().enumerate() {
+            available_slot_owners.push((selection.subject.symbol, available_index));
+        }
+        available_slot_owners.sort_unstable();
+        available_slot_owners.dedup();
+        for pair in available_slot_owners.windows(2) {
+            if pair[0].0 == pair[1].0 {
+                outranked_slots.push(pair[0].0);
+            }
+        }
+        outranked_slots.sort_unstable();
+        outranked_slots.dedup();
+
+        let mut reached: Vec<SymbolId> = Vec::new();
+        let mut queue: Vec<SymbolId> = roots.to_vec();
+        for selection in &target_build {
+            queue.push(selection.provider.symbol);
+        }
+        let mut target_predicted: Vec<SideTableChosenDefaultLayout> = Vec::new();
+        loop {
+            while let Some(symbol) = queue.pop() {
+                if reached.contains(&symbol) {
+                    continue;
+                }
+                reached.push(symbol);
+                for next in demanded_dependencies(symbol) {
+                    if !reached.contains(&next) {
+                        queue.push(next);
+                    }
+                }
+            }
+            let before = available.len();
+            available.retain(|selection| {
+                let is_reached = outranked_slots
+                    .binary_search(&selection.subject.symbol)
+                    .is_err()
+                    && reached.contains(&selection.subject.symbol);
+                if is_reached {
+                    queue.push(selection.provider.symbol);
+                    target_predicted.push(SideTableChosenDefaultLayout {
+                        target: target.to_owned(),
+                        selection: (*selection).clone(),
+                    });
+                }
+                !is_reached
+            });
+            if available.is_empty() || available.len() == before {
+                break;
+            }
+        }
+        predicted.extend(target_predicted);
+    }
+    predicted.sort_by_cached_key(|layout| {
+        (
+            targets.iter().position(|target| *target == layout.target),
+            defaults
+                .iter()
+                .flat_map(|row| &row.selections)
+                .position(|selection| *selection == layout.selection),
+        )
+    });
+    predicted
+}
+
 /// Iterate the single bound slot or all coordinates of an operator family in
 /// canonical order. The roster and the default predictor see the same slots.
 pub(crate) fn selected_supplies(
