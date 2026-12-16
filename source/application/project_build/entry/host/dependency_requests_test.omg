@@ -1,3 +1,5 @@
+use {build_host_requests}/workspace_catalogs.omg as paths;
+use {wire}/codec_bytes.omg as codec;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_host_requests}/dependency_options.omg as sets;
 use host/bundled_requests.omg as bundled;
@@ -195,6 +197,46 @@ public machine test_registration_retains_issued_service_closure(
     check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
     check(host.dependencies[2].service_start == 2 && host.dependencies[2].service_count == 2);
     check(host.registrations.count == 3 && host.service_ids[2] == 5 && host.service_ids[3] == 3);
+
+    let written: |codec|::WriteResult = |codec|::write_bytes(@mutable host.roots.service_paths[..], 0, "|fs|::Read");
+    check(written.ok);
+    host.roots.service_bytes = written.next_pos;
+    let pending: |sets|::OptionIssueResult = |sets|::issue_deferred_service(
+        @host.roots.service_paths[..],
+        @mutable host.roots.deferred[..],
+        @mutable host.roots.deferred_count,
+        |paths|::PathSpan { offset: 0, len: written.next_pos },
+        11
+    );
+    check(pending.status == |sets|::OPT_OK);
+    let both: |sets|::OptionIssueResult = |sets|::extend_service_option(
+        @host.roots.catalog.services[..],
+        2,
+        @host.roots.services[..],
+        host.roots.service_count,
+        @host.roots.deferred[..],
+        host.roots.deferred_count,
+        @mutable host.roots.options[..],
+        @mutable host.roots.option_count,
+        issued.opaque_identity,
+        8,
+        pending.opaque_identity,
+        11,
+        8
+    );
+    check(both.status == |sets|::OPT_OK);
+    check(|storage|::bind_opaque_result(@mutable buffers.vm, 13, 8, both.opaque_identity));
+    buffers.vm.tmp_places[3] = |storage|::frame_get_place(@buffers.vm, 13).binding;
+    next_request(@mutable buffers.vm);
+    host.roots.service_bytes = 0;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(host.registrations.count == 3 && host.used == 18);
+    host.roots.service_bytes = written.next_pos;
+    next_request(@mutable buffers.vm);
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity != 0);
+    check(host.dependencies[3].service_start == 4 && host.dependencies[3].service_count == 2);
+    check(host.dependencies[3].deferred_start == 0 && host.dependencies[3].deferred_count == 1);
+    check(host.deferred[0].offset == 0 && host.deferred[0].len == written.next_pos);
 }
 
 public machine test_git_selection_and_revoked_arguments(

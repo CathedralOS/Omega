@@ -68,7 +68,7 @@ machine append(
             transition {
                 // A name and locator alone cannot convey a service ceiling.
                 // Never turn a restricted edge into a default one.
-                rows[i].service_count != 0 -> |children|::Result::InvalidRegistration,
+                rows[i].service_count != 0 || rows[i].deferred_count != 0 -> |children|::Result::InvalidRegistration,
                 binding.prepared_index != i || !binding.supply_library || !binding.retain_input -> |children|::Result::InvalidRegistration,
                 locator.length == 0 || locator.offset > issued.length || locator.length > issued.length - locator.offset ->
                     |children|::Result::InvalidRegistration,
