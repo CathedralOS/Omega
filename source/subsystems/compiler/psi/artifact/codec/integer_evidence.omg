@@ -71,7 +71,7 @@ machine checked_endpoint(
 }
 
 public data Payload {
-    bytes: [u8; 2048];
+    bytes: [u8; 4096];
     cursor: |bytes|::WriteResult;
     carrier: |scalar|::ScalarType;
     left: u64;
@@ -1392,30 +1392,282 @@ public machine encode_shift(
             let bounds: |goal|::FixedBounds = q.shifted.bounds;
             let amount: |goal|::IntegerTypeMeta = fixed_type(count_ty);
             let cb: |goal|::FixedBounds = |goal|::fixed_bounds(amount);
-            let x: Witness = checked_endpoint(lhs, false, bounds.minimum, bounds.maximum);
-            let y: Witness = checked_endpoint(rhs, false, cb.minimum, cb.maximum);
-            let shift: u64 = rhs.lo_mag;
+            let x_low: Witness = checked_endpoint(lhs, false, bounds.minimum, bounds.maximum);
+            let x_high: Witness = checked_endpoint(lhs, true, bounds.minimum, bounds.maximum);
+            let y_low: Witness = checked_endpoint(rhs, false, cb.minimum, cb.maximum);
+            let y_high: Witness = checked_endpoint(rhs, true, cb.minimum, cb.maximum);
             transition {
-                !cb.valid || !x.known || !y.known || !x.constant || !y.constant -> false,
-                left == right && x.endpoint != y.endpoint -> false,
-                y.endpoint < 0 || shift >= (ty.width as u64) -> false,
-                shift >= 64 -> false,
+                !cb.valid || !x_low.known || !x_high.known || !y_low.known || !y_high.known -> false,
+                left == right && (x_low.endpoint != y_low.endpoint || x_high.endpoint != y_high.endpoint) -> false,
+                y_low.endpoint < 0 || y_high.endpoint < y_low.endpoint || y_high.endpoint >= (ty.width as i128) || y_high.endpoint >= 64i128 -> false,
+                x_low.constant && y_low.constant -> {
+                    let shift: u64 = rhs.lo_mag;
+                    transition shift >= 64 {
+                        true -> false,
+                        false -> {
+                            // At most a 64-bit operand times 2^63, within i128.
+                            let result: i128 = x_low.endpoint *% ((1u64 << shift) as i128);
+                            q.shifted.left = x_low.endpoint;
+                            q.shifted.right = y_low.endpoint;
+                            q.shifted.definitions = match left == right {
+                                true -> 1,
+                                false -> 2
+                            };
+                            transition result >= bounds.minimum && result <= bounds.maximum {
+                                true -> encode_range(w, identity, q, rhs),
+                                false -> false
+                            }
+                        }
+                    }
+                },
+                left == right -> false,
                 _ -> {
-                    // At most a 64-bit operand times 2^63, within i128.
-                    let result: i128 = x.endpoint *% ((1u64 << shift) as i128);
-                    q.shifted.left = x.endpoint;
-                    q.shifted.right = y.endpoint;
-                    q.shifted.definitions = match left == right {
-                        true -> 1,
-                        false -> 2
+                    let shift_min: u64 = (y_low.endpoint & 63i128) as u64;
+                    let shift_max: u64 = (y_high.endpoint & 63i128) as u64;
+                    let lower_shift: u64 = match x_low.endpoint < 0 {
+                        true -> shift_max,
+                        false -> shift_min
                     };
-                    transition result >= bounds.minimum && result <= bounds.maximum {
-                        true -> encode_range(w, identity, q, rhs),
+                    let upper_shift: u64 = match x_high.endpoint < 0 {
+                        true -> shift_min,
+                        false -> shift_max
+                    };
+                    let min_result: i128 = x_low.endpoint *% ((1u64 << lower_shift) as i128);
+                    let max_result: i128 = x_high.endpoint *% ((1u64 << upper_shift) as i128);
+                    transition min_result >= bounds.minimum && max_result <= bounds.maximum {
+                        true ->
+                            encode_bounded_shift_left(w, identity, q, x_low.endpoint, x_high.endpoint, y_low.endpoint, y_high.endpoint, min_result, max_result),
                         false -> false
                     }
                 }
             }
         }
+    }
+}
+
+machine encode_bounded_shift_left(
+    w: @mutable Payload,
+    identity: u64,
+    q: RangeGoal,
+    x_low: i128,
+    x_high: i128,
+    y_low: i128,
+    y_high: i128,
+    min_result: i128,
+    max_result: i128
+) -> bool {
+    let count_type: |scalar|::ScalarType = w.carrier;
+    let value_type: |scalar|::ScalarType = q.value_type;
+    let conjunct_count: u32 = q.scalar_count +% q.math_count;
+    let base: u32 = q.scalar_count *% 3;
+    let stride: u32 = 7;
+    let rows: u32 = base +% stride *% q.math_count;
+    transition {
+        !q.formed || identity == 0 || q.math_count == 0 -> false,
+        _ -> {
+            w.cursor.ok = true;
+            range_question(w, q);
+            // Context premises:
+            //   0: right <= y_high (count_type)
+            //   1: y_low <= right  (count_type)
+            //   2: left <= x_high  (value_type)
+            //   3: x_low <= left   (value_type, only when q.math_count == 2)
+            count(w, 2 +% q.math_count);
+            count(w, 1);
+            relation(w, |goal|::ScalarBound { left: false, upper: true, limit: y_high,.. }, false, 0);
+            count(w, 1);
+            relation(w, |goal|::ScalarBound { left: false, upper: false, limit: y_low,.. }, false, 0);
+            w.carrier = value_type;
+            count(w, 1);
+            relation(w, |goal|::ScalarBound { left: true, upper: true, limit: x_high,.. }, false, 0);
+            match q.math_count == 2 {
+                true -> {
+                    count(w, 1);
+                    relation(w, |goal|::ScalarBound { left: true, upper: false, limit: x_low,.. }, false, 0);
+                },
+                false -> {}
+            };
+            w.carrier = count_type;
+            count(w, 0);
+            word(w, identity);
+            short(w, 11);
+            count(
+                w,
+                match conjunct_count == 1 {
+                    true -> rows,
+                    false -> rows +% 1
+                }
+            );
+            let upper_count_witness: Witness = Witness { known: true, constant: false, endpoint: y_high };
+            let lower_count_witness: Witness = Witness { known: true, constant: false, endpoint: y_low };
+            match q.scalar_count > 0 {
+                true ->
+                    match q.first.upper {
+                        true -> prove(w, q.first, upper_count_witness, 0, 0),
+                        false -> prove(w, q.first, lower_count_witness, 1, 0)
+                    },
+                false -> {}
+            };
+            match q.scalar_count == 2 {
+                true -> prove(w, q.second, lower_count_witness, 1, 3),
+                false -> {}
+            };
+            match q.math_count == 2 {
+                true -> {
+                    shift_bound_proof(w, q, count_type, x_low, y_low, y_high, min_result, max_result, false, base);
+                    shift_bound_proof(w, q, count_type, x_high, y_low, y_high, min_result, max_result, true, base +% stride);
+                },
+                false -> shift_bound_proof(w, q, count_type, x_high, y_low, y_high, min_result, max_result, true, base)
+            };
+            w.carrier = count_type;
+            match conjunct_count > 1 {
+                true -> {
+                    tag(w, 5);
+                    count(w, conjunct_count);
+                    range_question(w, q);
+                    match q.scalar_count > 0 {
+                        true -> count(w, 2),
+                        false -> {}
+                    };
+                    match q.scalar_count == 2 {
+                        true -> count(w, 5),
+                        false -> {}
+                    };
+                    count(w, base +% stride -% 1);
+                    match q.math_count == 2 {
+                        true -> count(w, rows -% 1),
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            w.cursor.ok
+        }
+    }
+
+    machine shift_bound_proof(
+        out: @mutable Payload,
+        goal_range: RangeGoal,
+        count_ty: |scalar|::ScalarType,
+        value_limit: i128,
+        count_low: i128,
+        count_high: i128,
+        min_res: i128,
+        max_res: i128,
+        upper: bool,
+        start: u32
+    ) {
+        let val_ty: |scalar|::ScalarType = goal_range.value_type;
+        let first: u32 = match upper {
+            true -> start,
+            false -> {
+                closed_limit(out, goal_range.shifted.bounds.minimum, min_res);
+                start +% 1
+            }
+        };
+        let value_slot: u64 = match upper {
+            true -> 2,
+            false -> 3
+        };
+        out.carrier = val_ty;
+        tag(out, 4); // Assumption: left <= x_high or x_low <= left
+        word(out, value_slot);
+        count(out, 1);
+        relation(out, |goal|::ScalarBound { left: true, upper: upper, limit: value_limit,.. }, false, 0);
+        out.carrier = count_ty;
+        tag(out, 4); // Assumption: right <= y_high
+        word(out, 0);
+        count(out, 1);
+        relation(out, |goal|::ScalarBound { left: false, upper: true, limit: count_high,.. }, false, 0);
+        tag(out, 4); // Assumption: y_low <= right
+        word(out, 1);
+        count(out, 1);
+        relation(out, |goal|::ScalarBound { left: false, upper: false, limit: count_low,.. }, false, 0);
+
+        tag(out, 5); // ConjunctionIntroduction(3)
+        count(out, 3);
+        count(out, 4);
+        out.carrier = val_ty;
+        relation(out, |goal|::ScalarBound { left: true, upper: upper, limit: value_limit,.. }, false, 0);
+        out.carrier = count_ty;
+        relation(out, |goal|::ScalarBound { left: false, upper: true, limit: count_high,.. }, false, 0);
+        relation(out, |goal|::ScalarBound { left: false, upper: false, limit: count_low,.. }, false, 0);
+        tag(out, 7); // Proposition::Conjunction
+        count(out, 3);
+        count(out, 0);
+        count(out, 1);
+        count(out, 2);
+        count(out, first);
+        count(out, first +% 1);
+        count(out, first +% 2);
+
+        out.carrier = val_ty;
+        mutable mapped: Arithmetic = goal_range.shifted;
+        mapped.bounds.minimum = min_res;
+        mapped.bounds.maximum = max_res;
+        direct_shift_witness(out, count_ty, mapped, upper, first +% 3);
+
+        match upper {
+            true -> closed_limit(out, max_res, goal_range.shifted.bounds.maximum),
+            false -> {}
+        };
+        tag(out, 20); // IntegerMathLessOrEqualTransitivity
+        count(out, 1);
+        comparison(out, goal_range.shifted, upper, false);
+        count(
+            out,
+            match upper {
+                true -> start +% 4,
+                false -> start
+            }
+        );
+        count(out, start +% 5);
+    }
+
+    machine direct_shift_witness(
+        out: @mutable Payload,
+        count_ty: |scalar|::ScalarType,
+        target: Arithmetic,
+        upper: bool,
+        premise: u32
+    ) {
+        let val_ty: |scalar|::ScalarType = out.carrier;
+        let left: u64 = out.left;
+        let right: u64 = out.right;
+        tag(out, 23); // ProofRule::IntegerAffineBound
+        term(out, left, 0);
+        count(out, 3);
+        value_term(out, left);
+        out.carrier = count_ty;
+        value_term(out, right);
+        out.carrier = val_ty;
+        tag(out, 24); // ScalarTerm::ExactIntegerShiftLeft
+        carrier(out);
+        out.carrier = count_ty;
+        carrier(out);
+        out.carrier = val_ty;
+        count(out, 0);
+        count(out, 1);
+        count(out, 0); // no definition chain
+        count(out, 0); // no literal chain
+        count(out, 1);
+        comparison(out, target, upper, false);
+        count(out, premise);
+    }
+
+    machine closed_limit(
+        out: @mutable Payload,
+        left_limit: i128,
+        right_limit: i128
+    ) {
+        tag(out, 2);
+        tag(out, 2);
+        count(out, 1);
+        tag(out, 16);
+        count(out, 1);
+        literal(out, left_limit);
+        count(out, 1);
+        literal(out, right_limit);
     }
 }
 
